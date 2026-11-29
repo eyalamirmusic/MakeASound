@@ -174,6 +174,56 @@ auto tAudioThread = test("Allocations/theAudioCallbackThreadStaysOffTheHeap") = 
     check(violations == 0);
 };
 
+// The voice-processing backend's render path, measured the same way: its FIFO read,
+// the block split and the copy out, plus the input callback that renders the
+// microphone into the FIFO between two blocks. Where there is no voice processing,
+// no microphone or no output, nothing is measured.
+auto tVoiceThread =
+    test("Allocations/theVoiceProcessingCallbackThreadStaysOffTheHeap") = []
+{
+    if (!MakeASound::isVoiceProcessingAvailable())
+        return;
+
+    auto probe = Probe::ThreadProbe {};
+    auto manager = DeviceManager {};
+
+    auto config = manager.getDefaultDuplexConfig();
+
+    if (!config.output.has_value() || !config.input.has_value())
+        return;
+
+    config.sampleRate = 16000;
+    config.maxBlockSize = 128;
+    config.voiceProcessing.enabled = true;
+    config.voiceProcessing.ducking = MakeASound::OtherAudioDucking::Minimum;
+
+    auto error = manager.start(config,
+                               [&probe](AudioCallbackInfo& info)
+                               {
+                                   for (auto channel: info.getOutput())
+                                       channel.fill(0.f);
+
+                                   probe.mark();
+                               });
+
+    if (error != Error::NoError)
+        return;
+
+    auto ran = waitForVisits(probe, 64, 5s);
+
+    releaseTheWatchedThread(probe);
+
+    auto violations = probe.violations.load();
+    auto blocks = probe.visits.load();
+
+    manager.stop();
+
+    if (!ran && blocks < 2)
+        return;
+
+    check(violations == 0);
+};
+
 auto tMidiInputThread = test("Allocations/theMidiInputThreadStaysOffTheHeap") = []
 {
     auto probe = Probe::ThreadProbe {};

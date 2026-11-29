@@ -6,6 +6,7 @@ add_library(MakeASound STATIC
         MakeASound/Devices/DeviceInfo.cpp
         MakeASound/Devices/DeviceManager.cpp
         MakeASound/Devices/AudioSession.cpp
+        MakeASound/Devices/VoiceProcessing.cpp
         MakeASound/Devices/Engine.cpp
         MakeASound/MiniAudio/MiniAudio-Backend.cpp
         MakeASound/MiniAudio/MiniAudioDeviceManager.cpp
@@ -34,6 +35,33 @@ else()
     target_sources(MakeASound PRIVATE
             MakeASound/Devices/DeviceQueries.cpp
             MakeASound/Devices/AudioSession-Default.cpp)
+endif()
+
+# Voice processing (echo cancellation) is a stream backend of its own beside
+# miniaudio, used only for a config that asks for it: a VoiceProcessingIO unit on
+# Apple, and a factory that has none elsewhere, where such a config fails with
+# NOT_SUPPORTED. The shared half is built everywhere; the platform half picks the
+# device (macOS) or watches the session (iOS).
+if(APPLE)
+    target_sources(MakeASound PRIVATE
+            MakeASound/VoiceIO/VoiceIODeviceManager.cpp
+            MakeASound/VoiceIO/VoiceIO-Factory.cpp)
+    target_link_libraries(MakeASound PRIVATE "-framework AudioToolbox")
+
+    if(IOS)
+        target_sources(MakeASound PRIVATE MakeASound/VoiceIO/VoiceIOPlatform-iOS.mm)
+
+        # Its observer tokens are held in a std::vector, which needs ARC to keep
+        # them alive; the rest of the library's Objective-C is not ARC.
+        set_source_files_properties(MakeASound/VoiceIO/VoiceIOPlatform-iOS.mm
+                PROPERTIES COMPILE_OPTIONS -fobjc-arc
+                SKIP_UNITY_BUILD_INCLUSION ON)
+    else()
+        target_sources(MakeASound PRIVATE
+                MakeASound/VoiceIO/VoiceIOPlatform-macOS.cpp)
+    endif()
+else()
+    target_sources(MakeASound PRIVATE MakeASound/VoiceIO/NullVoiceIO-Factory.cpp)
 endif()
 
 # One MIDI backend per platform, picked the same way: Core MIDI on macOS and iOS,

@@ -39,6 +39,42 @@ SessionCategory fromCategory(AVAudioSessionCategory category)
     return SessionCategory::Playback;
 }
 
+AVAudioSessionMode toMode(SessionMode mode)
+{
+    switch (mode)
+    {
+        case SessionMode::VoiceChat:
+            return AVAudioSessionModeVoiceChat;
+        case SessionMode::VideoChat:
+            return AVAudioSessionModeVideoChat;
+        case SessionMode::SpokenAudio:
+            return AVAudioSessionModeSpokenAudio;
+        case SessionMode::Measurement:
+            return AVAudioSessionModeMeasurement;
+        case SessionMode::Default:
+            break;
+    }
+
+    return AVAudioSessionModeDefault;
+}
+
+SessionMode fromMode(AVAudioSessionMode mode)
+{
+    if ([mode isEqualToString:AVAudioSessionModeVoiceChat])
+        return SessionMode::VoiceChat;
+
+    if ([mode isEqualToString:AVAudioSessionModeVideoChat])
+        return SessionMode::VideoChat;
+
+    if ([mode isEqualToString:AVAudioSessionModeSpokenAudio])
+        return SessionMode::SpokenAudio;
+
+    if ([mode isEqualToString:AVAudioSessionModeMeasurement])
+        return SessionMode::Measurement;
+
+    return SessionMode::Default;
+}
+
 bool capturesAudio(SessionCategory category)
 {
     return category == SessionCategory::Record
@@ -126,9 +162,19 @@ Error applySessionConfig(const SessionConfig& config, bool wantsInput)
 
         NSError* error = nil;
 
-        if (![session setCategory:toCategory(category)
-                      withOptions:toOptions(config.options, category)
-                            error:&error])
+        auto options = toOptions(config.options, category);
+
+        // An unset mode leaves whatever the app set itself, as it always did.
+        auto applied = config.mode.has_value()
+                           ? [session setCategory:toCategory(category)
+                                             mode:toMode(*config.mode)
+                                          options:options
+                                            error:&error]
+                           : [session setCategory:toCategory(category)
+                                      withOptions:options
+                                            error:&error];
+
+        if (!applied)
             return Error::INVALID_PARAMETER;
 
         // Preferences, not settings: the route grants what it can and getSessionState
@@ -176,6 +222,7 @@ SessionState getSessionState()
         state.available = true;
         state.category = fromCategory(session.category);
         state.options = fromOptions(session.categoryOptions);
+        state.mode = fromMode(session.mode);
         state.outputChannels = static_cast<int>(session.outputNumberOfChannels);
         state.inputChannels = static_cast<int>(session.inputNumberOfChannels);
         state.sampleRate = roundSampleRate(session.sampleRate);

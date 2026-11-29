@@ -1,6 +1,7 @@
 #pragma once
 
 #include "MiniAudio-Backend.h"
+#include "../Devices/StreamBackend.h"
 
 #include <atomic>
 #include <cstdint>
@@ -20,10 +21,10 @@ void audioCallback(ma_device* device,
 
 void deviceNotificationCallback(const ma_device_notification* notification);
 
-struct DeviceManager
+struct DeviceManager final : StreamBackend
 {
     DeviceManager();
-    ~DeviceManager();
+    ~DeviceManager() override;
 
     Vector<DeviceInfo> getDevices();
     DeviceInfo getDefaultInputDevice();
@@ -41,15 +42,15 @@ struct DeviceManager
 
     // On failure the recovery worker keeps retrying in the background, unless the
     // config names no device at all — retrying that would change nothing.
-    Error start(const StreamConfig& configToUse);
-    void stop();
+    Error start(const StreamConfig& configToUse) override;
+    void stop() override;
 
-    bool isRunning() const;
-    Error getLastError() const;
+    bool isRunning() const override;
+    Error getLastError() const override;
 
-    int getStreamLatency() const;
-    int getStreamSampleRate() const;
-    int getStreamBlockSize() const;
+    int getStreamLatency() const override;
+    int getStreamSampleRate() const override;
+    int getStreamBlockSize() const override;
 
     void onCallback(void* output, const void* input, ma_uint32 frameCount);
     void onNotification(ma_device_notification_type type);
@@ -65,14 +66,12 @@ struct DeviceManager
     // Everything queued since the last call, in order, for whatever thread asks.
     Vector<DeviceNotification> takeNotifications();
 
-    Callback callback;
+    // Both delivery paths for one notification. Public so a stream backend running
+    // beside this one (voice processing) reports through the same queue and
+    // callback the host already reads.
+    void notifyHost(DeviceNotification notification);
+
     StreamConfig config;
-
-    // Applied by every open, recovery's included, so an interruption that hands the
-    // session back deactivated cannot leave it configured for someone else.
-    SessionConfig sessionConfig;
-
-    std::atomic<bool> autoRecover {true};
 
 private:
     DeviceInfo buildDeviceInfo(const ma_device_info& enumInfo,
@@ -108,7 +107,6 @@ private:
     void requestRecovery();
     void runRecovery();
     bool tryReopen();
-    void notifyHost(DeviceNotification notification);
 
     // miniaudio's data callback carries no status of its own, and the backends that
     // know about xruns handle them internally, so the clock is what is left.
