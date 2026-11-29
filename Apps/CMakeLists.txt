@@ -12,6 +12,7 @@ endif ()
 # The GPU/UI app is the one that builds everywhere eacp draws, iOS included.
 if (MAKEASOUND_BUILD_UI_APPS)
     add_subdirectory(AudioProbe)
+    add_subdirectory(VoiceProbe)
 endif ()
 
 # The console demos are desktop-only.

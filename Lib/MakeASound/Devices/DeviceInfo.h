@@ -99,7 +99,10 @@ enum class Error
     INVALID_USE,
     DRIVER_ERROR,
     SYSTEM_ERROR,
-    THREAD_ERROR
+    THREAD_ERROR,
+
+    // The platform has no such feature (voice processing off Apple).
+    NOT_SUPPORTED
 };
 
 // A message fit to put in front of a user. Empty for NoError.
@@ -149,6 +152,48 @@ struct StreamOptions
     MIRO_REFLECT(flags, numberOfBuffers, streamName, priority)
 };
 
+// How much a voice-processing stream turns down whatever else is playing on the
+// machine while it runs. Apple's echo canceller ducks other audio by default.
+enum class OtherAudioDucking
+{
+    // The platform's own choice.
+    Default,
+    Minimum,
+    Medium,
+    Maximum
+};
+
+// Echo cancellation, noise suppression and gain control on the microphone, done by
+// the platform rather than by MakeASound. Off by default, and nothing about an
+// ordinary stream changes when it is.
+//
+// Only Apple has it (a VoiceProcessingIO unit: macOS and iOS). Asking for it
+// anywhere else fails the open with Error::NOT_SUPPORTED rather than quietly
+// opening a stream without it: a caller that asked for echo cancellation and did
+// not get it feeds its own output back into its input.
+//
+// A voice-processing stream is always duplex with one processed input channel,
+// at whatever rate the config asks for (the platform converts). It needs an input
+// side; the output side is optional and renders silence when absent. Block sizes
+// vary from callback to callback, never past the config's maxBlockSize.
+struct VoiceProcessingOptions
+{
+    bool enabled = false;
+
+    // Runs the voice-processing unit with its processing turned off, for an A/B
+    // comparison that keeps the same route and latency.
+    bool bypass = false;
+
+    bool automaticGainControl = true;
+
+    // Silences the output inside the unit, which keeps the echo reference intact.
+    bool muteOutput = false;
+
+    OtherAudioDucking ducking = OtherAudioDucking::Default;
+
+    MIRO_REFLECT(enabled, bypass, automaticGainControl, muteOutput, ducking)
+};
+
 // What the block that just arrived cost. miniaudio's data callback carries no status
 // of its own, so this is measured: a block that arrives a whole period late means the
 // deadline was missed and the OS filled the gap — with silence on the way out, or by
@@ -186,6 +231,12 @@ struct StreamConfig
     int sampleRate {};
     int maxBlockSize = 0;
     std::optional<StreamOptions> options;
+
+    // Off unless asked for; see VoiceProcessingOptions. Not reflected: it is the
+    // app's runtime choice rather than a device setting, and leaving it out keeps
+    // the files that serialize a StreamConfig (the standalone's settings) byte for
+    // byte what earlier builds wrote and read.
+    VoiceProcessingOptions voiceProcessing;
 
     MIRO_REFLECT(input, output, sampleRate, maxBlockSize, options)
 };

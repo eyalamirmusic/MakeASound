@@ -77,6 +77,7 @@ set(MAKEASOUND_TEST_SOURCES
         EngineTests.cpp
         DeviceInfoTests.cpp
         DeviceManagerTests.cpp
+        VoiceProcessingTests.cpp
         MiniAudioNotificationTests.cpp
         MidiParserTests.cpp
         MidiFileTests.cpp
@@ -596,6 +597,11 @@ set_property(DIRECTORY APPEND PROPERTY
 # changes (see the file).
 set_property(DIRECTORY APPEND PROPERTY
         TEST_INCLUDE_FILES "${CMAKE_CURRENT_SOURCE_DIR}/HostedEditorLock.cmake")
+
+# And the case that opens a voice-processing unit, which disturbs every other
+# stream on its devices (see the file).
+set_property(DIRECTORY APPEND PROPERTY
+        TEST_INCLUDE_FILES "${CMAKE_CURRENT_SOURCE_DIR}/VoiceProcessingSerial.cmake")
 
 # Release LTO as every target of ours has: eacp's Release archives are LTO bitcode
 # under Clang, which a link without -flto cannot read.

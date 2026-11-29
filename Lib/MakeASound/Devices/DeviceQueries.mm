@@ -1,4 +1,5 @@
 #include "DeviceQueries.h"
+#include "CoreAudioDevices-macOS.h"
 
 #include <CoreAudio/CoreAudio.h>
 #include <CoreFoundation/CoreFoundation.h>
@@ -207,6 +208,11 @@ int queryNominalSampleRate(AudioObjectID id)
     return static_cast<int>(rate);
 }
 } // namespace
+
+std::optional<AudioObjectID> findCoreAudioDeviceByName(const std::string& name)
+{
+    return findCoreAudioDevice(name);
+}
 
 Vector<int> getSupportedBlockSizes(const DeviceInfo& device)
 {

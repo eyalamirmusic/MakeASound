@@ -12,6 +12,9 @@ namespace MiniAudio
 struct DeviceManager;
 }
 
+class StreamBackend;
+class VoiceProcessingBackend;
+
 class DeviceManager
 {
 public:
@@ -55,9 +58,22 @@ public:
 
     // A failure leaves no stream running and the manager usable. A config naming a
     // device that is merely busy comes back on its own once it frees up.
+    //
+    // A config with voiceProcessing.enabled runs on the platform's voice-processing
+    // unit instead of miniaudio (Apple only; NOT_SUPPORTED elsewhere, with nothing
+    // opened). See VoiceProcessingOptions in DeviceInfo.h.
     Error setConfig(const StreamConfig& configToUse);
     Error start(const StreamConfig& configToUse, const Callback& cb);
     void stop() const;
+
+    // Changes the voice-processing options of the current config. Bypass, gain
+    // control, output mute and ducking apply to a running voice-processing stream
+    // in place; turning voice processing on or off re-opens the stream, as
+    // setConfig would. Before the first start() this only records them.
+    Error setVoiceProcessingOptions(const VoiceProcessingOptions& options);
+
+    // Whether the stream that was opened last went to the voice-processing unit.
+    bool isUsingVoiceProcessing() const;
 
     bool isRunning() const;
     Error getLastError() const;
@@ -95,12 +111,23 @@ public:
 private:
     StreamConfig makeDefaultConfig(bool wantsOutput, bool wantsInput) const;
     Error openStream();
+    Error openVoiceProcessingStream(const Callback& wrapped);
+    VoiceProcessingBackend* ensureVoiceBackend();
+    StreamBackend& activeStream() const;
 
     AudioCallbackInfo prevInfo;
     Callback callback;
     StreamConfig config;
 
+    // What the last open refused before reaching a backend, which therefore has no
+    // record of it.
+    Error refusal = Error::NoError;
+    bool usingVoiceProcessing = false;
+
+    // Declared in this order so the voice backend, which reports through the
+    // miniaudio backend's queue, goes first.
     OwningPointer<MiniAudio::DeviceManager> pimpl;
+    OwningPointer<VoiceProcessingBackend> voicePimpl;
 };
 
 } // namespace MakeASound
