@@ -730,3 +730,70 @@ jobs:
           /usr/libexec/PlistBuddy -c "Print :ApplicationProperties:ApplicationPath" \
                 "$archive/Info.plist" | grep -qx "Applications/$name.app"
           echo "$archive: ok"
+
+  # Android is cross-compiled with the NDK, as eacp's own Android job is, and
+  # compiled only: the examples' -Standalone apps (the format Android has) come
+  # out as the shared libraries NativeActivity loads, and the test executables
+  # link, but nothing runs without an emulator. Gradle, which packages the APKs
+  # from <build>/AndroidStudio, is the developer's step.
+  android:
+    name: Android arm64-v8a (build only)
+    runs-on: ubuntu-latest
+    env:
+      NDK_VERSION: 30.0.16248370
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install CMake & Ninja
+        uses: lukka/get-cmake@latest
+
+      # The runner's SDK carries sdkmanager and older NDKs; the configure names
+      # the one installed here.
+      - name: Install the NDK and a platform
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
+                "ndk;$NDK_VERSION" "platforms;android-35"
+
+      - name: Set up the compiler cache
+        uses: hendrikmuhs/ccache-action@f09c25b45002a07be2955cbe52e8cee55643f89d # v1.2.24
+        with:
+          key: android-arm64
+          max-size: 1G
+          evict-old-files: job
+
+      - name: Configure
+        shell: bash
+        run: |
+          cmake -S . -B build-android -G Ninja \
+                -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+                -DCMAKE_SYSTEM_NAME=Android \
+                -DEACP_ANDROID_NDK_VERSION=$NDK_VERSION \
+                -DMAKEASOUND_CI_BUILD=ON \
+                -DMAKEASOUND_INSTALL_PLUGINS=OFF \
+                -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+                -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+
+      - name: Build
+        shell: bash
+        run: cmake --build build-android
+
+      # An audio input asks for RECORD_AUDIO, and NO_AUDIO_INPUT (the synth)
+      # leaves it out of the generated manifest.
+      - name: Verify the apps
+        shell: bash
+        run: |
+          set -euo pipefail
+          for lib in build-android/Plugins/Gain/libGain-Standalone.so \
+                     build-android/Plugins/Synth/libSynthPlugin-Standalone.so; do
+            file "$lib"
+            file "$lib" | grep -q 'ELF 64-bit LSB shared object, ARM aarch64'
+          done
+          studio=build-android/AndroidStudio
+          permission='android.permission.RECORD_AUDIO'
+          grep -q "$permission" "$studio/Gain-Standalone/src/main/AndroidManifest.xml"
+          if grep -q "$permission" \
+                "$studio/SynthPlugin-Standalone/src/main/AndroidManifest.xml"; then
+            echo "ERROR: the synth asks for the microphone"; exit 1
+          fi
+          echo "apps: ok"

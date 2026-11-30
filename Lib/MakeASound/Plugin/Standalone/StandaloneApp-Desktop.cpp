@@ -4,9 +4,11 @@
 #include "TypingKeyboard.h"
 
 #include <eacp/Graphics/Window/Window.h>
+#include <eacp/Core/Threads/EventLoop.h>
 #include <eacp/Core/Threads/Timer.h>
 
 #include <cmath>
+#include <memory>
 
 namespace MakeASound::Standalone
 {
@@ -53,11 +55,11 @@ struct StandaloneApp::Shell
     void typeKey(const Graphics::KeyEvent& event);
 
     void createEditorWindow();
-    void createSettingsWindow();
     void installMenuBar();
 
     void toggleTyping();
-    void showSettings() const;
+    void showSettings();
+    void closeSettings();
 
     StandaloneHost& host;
 
@@ -67,13 +69,16 @@ struct StandaloneApp::Shell
     OwningPointer<Editor> editor;
     OwningPointer<Graphics::Window> editorWindow;
 
-    SettingsPanel panel {host.devices(),
-                         host.midi(),
-                         SettingsPanelOptions::forLayout(host.busLayout())};
+    // Only while shown: made by showSettings, destroyed once the window closes.
+    // The window goes before the panel it shows.
+    OwningPointer<SettingsPanel> panel;
     OwningPointer<Graphics::Window> settingsWindow;
 
     KeyRouter keys {*this};
     EditorWindowHost editorHost {*this};
+
+    // What a deferred close checks, so one queued past the shell does nothing.
+    std::shared_ptr<bool> alive = std::make_shared<bool>(true);
 
     // Reopens a picked MIDI port plugged back in. Last, so it stops first.
     eacp::Threads::Timer pollTimer {[this] { pollHost(panel, host); }, pollHz};
@@ -128,14 +133,13 @@ StandaloneApp::Shell::Shell(StandaloneHost& hostToUse)
     typingEnabled = host.hasMidiInput();
 
     createEditorWindow();
-    createSettingsWindow();
     installMenuBar();
 }
 
 StandaloneApp::Shell::~Shell()
 {
+    closeSettings();
     editorWindow->events.input.removeListener(keys);
-    settingsWindow->events.input.removeListener(keys);
 
     editor->onRemoved();
     editor->setHost(nullptr);
@@ -171,22 +175,49 @@ void StandaloneApp::Shell::createEditorWindow()
     editor->onAttached();
 }
 
-void StandaloneApp::Shell::createSettingsWindow()
+// Closing the window only hides it, so it is destroyed from the message loop
+// rather than inside the platform's close handling.
+void StandaloneApp::Shell::showSettings()
 {
-    connectSettings(panel, host);
+    if (settingsWindow == nullptr)
+    {
+        panel =
+            createSettings(host, SettingsPanelOptions::forLayout(host.busLayout()));
 
-    auto options = Graphics::WindowOptions {};
-    options.title = "Audio / MIDI Settings";
-    options.width = panel.preferredWidth();
-    options.height = panel.preferredHeight();
-    options.isPrimary = false;
-    options.hidesOnClose = true;
-    removeResizable(options);
+        auto options = Graphics::WindowOptions {};
+        options.title = "Audio / MIDI Settings";
+        options.width = panel->preferredWidth();
+        options.height = panel->preferredHeight();
+        options.isPrimary = false;
+        options.hidesOnClose = true;
+        removeResizable(options);
 
-    settingsWindow = EA::makeOwned<Graphics::Window>(options);
-    settingsWindow->setContentView(panel);
-    settingsWindow->setVisible(false);
-    settingsWindow->events.input.addListener(keys);
+        settingsWindow = EA::makeOwned<Graphics::Window>(options);
+        settingsWindow->setContentView(*panel);
+        settingsWindow->events.input.addListener(keys);
+        settingsWindow->events.onHidden = [this, weak = std::weak_ptr<bool>(alive)]
+        {
+            eacp::Threads::callAsync(
+                [this, weak]
+                {
+                    if (weak.lock())
+                        closeSettings();
+                });
+        };
+    }
+
+    settingsWindow->setVisible(true);
+    settingsWindow->toFront();
+}
+
+void StandaloneApp::Shell::closeSettings()
+{
+    if (settingsWindow == nullptr)
+        return;
+
+    settingsWindow->events.input.removeListener(keys);
+    settingsWindow.reset();
+    panel.reset();
 }
 
 void StandaloneApp::Shell::toggleTyping()
@@ -195,12 +226,6 @@ void StandaloneApp::Shell::toggleTyping()
 
     if (!typingEnabled)
         typing.allNotesOff();
-}
-
-void StandaloneApp::Shell::showSettings() const
-{
-    settingsWindow->setVisible(true);
-    settingsWindow->toFront();
 }
 
 } // namespace MakeASound::Standalone

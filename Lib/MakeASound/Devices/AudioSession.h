@@ -114,11 +114,24 @@ struct SessionState
                  inputLatencySeconds)
 };
 
+// What the stream opening the session needs from it.
+struct SessionRequest
+{
+    // Resolves an unset category: PlayAndRecord with an input, Playback without.
+    bool wantsInput = false;
+
+    // Puts the system's microphone prompt up for an input the user has not allowed
+    // (Android). A host's own open asks, recovery's retries never do: they would
+    // put the prompt back every interval after the user declined it.
+    bool mayAskUser = false;
+};
+
 bool hasAudioSession();
 
-// Resolves an unset category from `wantsInput`, applies the rest and activates.
-// NoError where there is no session to apply it to.
-Error applySessionConfig(const SessionConfig& config, bool wantsInput);
+// Applies the config and activates. NoError where there is no session to apply it
+// to. PERMISSION_DENIED for an input the user has not allowed (Android).
+Error applySessionConfig(const SessionConfig& config,
+                         const SessionRequest& request = {});
 
 Error deactivateSession();
 

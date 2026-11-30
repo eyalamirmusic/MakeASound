@@ -34,6 +34,8 @@ Error getError(ma_result result)
         case MA_FAILED_TO_START_BACKEND_DEVICE:
         case MA_FAILED_TO_STOP_BACKEND_DEVICE:
             return Error::THREAD_ERROR;
+        case MA_ACCESS_DENIED:
+            return Error::PERMISSION_DENIED;
         default:
             return Error::UNKNOWN_ERROR;
     }

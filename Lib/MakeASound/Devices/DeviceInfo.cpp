@@ -105,6 +105,8 @@ std::string getErrorMessage(Error error)
             return "The audio device could not be started";
         case Error::NOT_SUPPORTED:
             return "This platform does not support the requested audio feature";
+        case Error::PERMISSION_DENIED:
+            return "Microphone access has not been granted";
         case Error::UNKNOWN_ERROR:
         default:
             return "The audio device could not be opened";

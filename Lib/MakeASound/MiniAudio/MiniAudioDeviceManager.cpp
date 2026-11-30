@@ -53,6 +53,10 @@ ma_device_config makeDeviceConfig(const StreamConfig& streamConfig,
     config.sampleRate = static_cast<ma_uint32>(streamConfig.sampleRate);
     config.periodSizeInFrames = static_cast<ma_uint32>(streamConfig.maxBlockSize);
 
+    // AAudio only: a reroute stops the device instead of restarting it, so the
+    // Stopped notification hands the re-open to the recovery worker like any other.
+    config.aaudio.noAutoStartAfterReroute = MA_TRUE;
+
     // Full native channel count, not the selected slice, so miniaudio does no
     // channel conversion or down-mixing; the callback picks the selected ones out.
     if (wantsPlayback)
@@ -505,7 +509,7 @@ Error DeviceManager::start(const StreamConfig& configToUse)
     shouldRun = true;
     ensureRecoveryThread();
 
-    auto error = openStreamLocked();
+    auto error = openStreamLocked({.mayAskUser = true});
 
     if (error == Error::NoError)
         error = startLocked();
@@ -578,7 +582,7 @@ void DeviceManager::stopLocked()
     deactivateSession();
 }
 
-Error DeviceManager::openStreamLocked()
+Error DeviceManager::openStreamLocked(SessionRequest request)
 {
     if (!contextInitialised)
         return setError(Error::SYSTEM_ERROR);
@@ -635,7 +639,9 @@ Error DeviceManager::openStreamLocked()
     if (session.preferredBlockSize == 0)
         session.preferredBlockSize = config.maxBlockSize;
 
-    if (auto sessionError = applySessionConfig(session, config.input.has_value());
+    request.wantsInput = config.input.has_value();
+
+    if (auto sessionError = applySessionConfig(session, request);
         sessionError != Error::NoError)
         return setError(sessionError);
 
@@ -1002,7 +1008,7 @@ bool DeviceManager::tryReopen()
     stopLocked();
     repointConfigToCache();
 
-    if (openStreamLocked() != Error::NoError)
+    if (openStreamLocked({.mayAskUser = false}) != Error::NoError)
         return false;
 
     return startLocked() == Error::NoError;

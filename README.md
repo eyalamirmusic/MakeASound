@@ -30,7 +30,7 @@ A C++20 library for platform-agnostic audio, MIDI and audio plugins.
 
 | Format | Platforms |
 | --- | --- |
-| Standalone app | macOS, Windows, Linux, iOS |
+| Standalone app | macOS, Windows, Linux, iOS, Android |
 | VST3 | macOS, Windows, Linux |
 | AU v2 | macOS |
 | AUv3 | iOS |
@@ -58,7 +58,7 @@ A C++20 library for platform-agnostic audio, MIDI and audio plugins.
 ## Requirements
 
 - CMake 3.31+ and a C++20 compiler.
-- macOS 11+, iOS 15+, Windows (x64 and ARM64) or Linux.
+- macOS 11+, iOS 15+, Android 13+ (API 33, arm64-v8a), Windows (x64 and ARM64) or Linux.
 - Linux needs `libasound2-dev`, plus the graphics and libcurl dev packages listed in `.github/workflows/ci.yml`.
 
 Dependencies are fetched by [CPM.cmake](CMake/CPM.cmake) at configure time.
@@ -101,6 +101,23 @@ xcodebuild archive -project build-ios-xcode/MakeASound.xcodeproj \
 ```
 
 The archive holds the app in `Products/Applications`, its extension embedded.
+
+For Android (arm64-v8a, API 33+), with the SDK and an NDK installed (Android
+Studio's SDK Manager). The NDK is the newest in `$ANDROID_HOME`, or the one
+`-DEACP_ANDROID_NDK_VERSION` names:
+
+```bash
+cmake -S . -B build-android -G Ninja -DCMAKE_SYSTEM_NAME=Android \
+      -DMAKEASOUND_INSTALL_PLUGINS=OFF
+cmake --build build-android
+cd build-android/AndroidStudio && ./gradlew :Gain-Standalone:assembleDebug
+```
+
+The standalone app is the only format there: each `-Standalone` is a module in
+`build-android/AndroidStudio`, a Gradle project to open in Android Studio or run
+from the terminal (`installDebug` puts it on a device). Its manifest asks for
+`RECORD_AUDIO` unless the plugin passes `NO_AUDIO_INPUT`, and the app asks for
+the permission when it first opens an input. MIDI is the null backend.
 
 Main options: `MAKEASOUND_BUILD_DEVICES`, `MAKEASOUND_MIDI_BACKEND` (`Auto` or `Null`), `MAKEASOUND_BUILD_PLUGIN`, `MAKEASOUND_BUILD_HOSTING`, `MAKEASOUND_BUILD_AAX`, `MAKEASOUND_BUILD_CLAP`, `MAKEASOUND_INSTALL_PLUGINS`, `MAKEASOUND_IOS_TEAM`.
 

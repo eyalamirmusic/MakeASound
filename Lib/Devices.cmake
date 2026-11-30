@@ -31,6 +31,15 @@ elseif(APPLE)
             MakeASound/Devices/DeviceQueries.mm
             MakeASound/Devices/AudioSession-Default.cpp)
     target_link_libraries(MakeASound PRIVATE "-framework CoreAudio")
+elseif(ANDROID)
+    # Android's session is the RECORD_AUDIO runtime permission, which eacp-core
+    # asks the activity for.
+    find_package(eacp REQUIRED)
+
+    target_sources(MakeASound PRIVATE
+            MakeASound/Devices/DeviceQueries.cpp
+            MakeASound/Devices/AudioSession-Android.cpp)
+    target_link_libraries(MakeASound PRIVATE eacp-core)
 else()
     target_sources(MakeASound PRIVATE
             MakeASound/Devices/DeviceQueries.cpp

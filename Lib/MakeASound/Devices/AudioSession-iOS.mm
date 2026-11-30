@@ -146,18 +146,21 @@ bool hasAudioSession()
     return true;
 }
 
-Error applySessionConfig(const SessionConfig& config, bool wantsInput)
+// The prompt is the system's: it asks on the first activation that can capture,
+// once per install, whatever mayAskUser says.
+Error applySessionConfig(const SessionConfig& config, const SessionRequest& request)
 {
     @autoreleasepool
     {
         auto* session = [AVAudioSession sharedInstance];
 
-        auto category = config.category.value_or(
-            wantsInput ? SessionCategory::PlayAndRecord : SessionCategory::Playback);
+        auto category = config.category.value_or(request.wantsInput
+                                                     ? SessionCategory::PlayAndRecord
+                                                     : SessionCategory::Playback);
 
         // Asking for a capture side the category cannot carry opens a stream that
         // reads silence, which is harder to diagnose than a refusal.
-        if (wantsInput && !capturesAudio(category))
+        if (request.wantsInput && !capturesAudio(category))
             return Error::INVALID_PARAMETER;
 
         NSError* error = nil;
