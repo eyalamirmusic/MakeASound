@@ -22,6 +22,9 @@ namespace MakeASound::Validator
 //                                    byte-identical
 //   Discrete parameter state      8  each discrete value read the same after
 //   restoration                      two restores of one state
+//   Automation                    3  } pluginval's parameter tests,
+//   Parameters                    7  } ParameterTests.h
+//   Parameter thread safety       7  }
 //   Allocations during process    9  no heap activity in process()
 //                                    (ScopedMemoryAllocations; skipped with the
 //                                    reason where this process cannot tell)

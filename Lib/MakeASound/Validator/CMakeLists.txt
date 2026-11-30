@@ -21,6 +21,7 @@ add_library(MakeASoundValidator STATIC
         CoreTests.cpp
         Events.cpp
         Options.cpp
+        ParameterTests.cpp
         Random.cpp
         Report.cpp
         Runner.cpp

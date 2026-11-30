@@ -14,3 +14,4 @@
 #include "Runner.h"
 #include "Report.h"
 #include "CoreTests.h"
+#include "ParameterTests.h"

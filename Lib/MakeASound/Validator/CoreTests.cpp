@@ -1,5 +1,6 @@
 #include "CoreTests.h"
 #include "AllocationCheck.h"
+#include "ParameterTests.h"
 #include "Signal.h"
 #include "TestContext.h"
 
@@ -667,6 +668,11 @@ Catalogue coreTests()
                               "once after setting a value 0.4 away, and expects "
                               "the same value both times.",
                .run = discreteParameterStateRestoration});
+
+    // "Automation", "Parameters" and "Parameter thread safety", after the
+    // state tests as in pluginval's BasicTests.cpp.
+    for (auto& test: parameterTests())
+        tests.add(std::move(test));
 
     tests.add({.name = "Allocations during process",
                .level = 9,

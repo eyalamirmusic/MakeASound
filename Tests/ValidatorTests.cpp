@@ -1,7 +1,8 @@
 // The validator library over the VST3 fixture plugins (Tests/HostFixtures): every
 // core test passes on the effect and the instrument at strictness 10, catches
-// the NaN, swapped-state and raw-switch fixtures' bugs and passes the
-// dependent-state one, and the Runner's events, skips and errors behave.
+// the NaN, swapped-state, raw-switch and NaN-under-automation fixtures' bugs
+// and passes the dependent-state one, and the Runner's events, skips and
+// errors behave.
 
 #include "ValidatorTestHelpers.h"
 
@@ -286,6 +287,132 @@ auto tReplayOnlyWhenRun =
     check(failedSeeds > 0);
 };
 
+// pluginval's parameter tests are in the catalogue under its names and levels,
+// after the state tests and before the allocation check.
+auto tParameterCatalogue =
+    test("Validator/theParameterTestsAreCataloguedAtPluginvalsLevels") = []
+{
+    const auto catalogue = coreTests();
+    const auto* automation = findTest(catalogue, "Automation");
+    const auto* parameters = findTest(catalogue, "Parameters");
+    const auto* threadSafety = findTest(catalogue, "Parameter thread safety");
+
+    check(automation != nullptr && automation->level == 3);
+    check(parameters != nullptr && parameters->level == 7);
+    check(threadSafety != nullptr && threadSafety->level == 7);
+
+    if (automation == nullptr || parameters == nullptr || threadSafety == nullptr)
+        return;
+
+    check(automation > findTest(catalogue, "Discrete parameter state restoration"));
+    check(threadSafety < findTest(catalogue, "Allocations during process"));
+
+    const auto formats = DefaultFormats();
+    const auto plugin = describe(formats, vst3Fixture("HostFixtureEffect"));
+    auto low = jobFor("Parameter thread safety", plugin);
+    low.options.strictness = 6;
+    check(runJob(low, catalogue, formats).status == Status::skipped);
+};
+
+// A plugin whose output goes NaN under some parameter values: "Automation",
+// which processes under random values and checks the output, fails at every
+// strictness it runs at and over several seeds; the processing tests that
+// never move a parameter, and those that expect nothing of the output, pass.
+auto tBrokenAutomation =
+    test("Validator/automationFailsAPluginThatGoesNaNUnderSomeValues") = []
+{
+    const auto formats = DefaultFormats();
+    const auto plugin =
+        describe(formats, brokenFixture("HostFixtureBrokenAutomation"));
+    const auto catalogue = coreTests();
+
+    for (auto strictness: {3, 5, 10})
+    {
+        for (auto seed: {1, 7, 42})
+        {
+            auto job = jobFor("Automation", plugin);
+            job.options.strictness = strictness;
+            job.seed = seed;
+
+            const auto result = runJob(job, catalogue, formats);
+
+            if (result.status != Status::failed)
+                printResult(result);
+
+            check(result.status == Status::failed);
+            check(mentions(result, "NaN samples out under automation"));
+        }
+    }
+
+    for (const auto* name: {"Audio processing",
+                            "Fuzz parameters",
+                            "Parameters",
+                            "Parameter thread safety"})
+    {
+        const auto result = runJob(jobFor(name, plugin), catalogue, formats);
+
+        if (result.status != Status::passed)
+            printResult(result);
+
+        check(result.status == Status::passed);
+    }
+
+    // Across the whole run, Automation is the one failure.
+    auto failed = 0;
+
+    for (const auto& result: validate(formats, plugin))
+        if (result.status == Status::failed)
+            failed += result.test == "Automation" ? 1 : 100;
+
+    check(failed == 1);
+};
+
+// The NaN fixture outputs a NaN in every block, sub-blocks included.
+auto tAutomationNaN = test("Validator/automationFailsAPluginThatOutputsNaN") = []
+{
+    const auto formats = DefaultFormats();
+    const auto plugin = describe(formats, brokenFixture("HostFixtureBrokenNaN"));
+
+    const auto result = runJob(jobFor("Automation", plugin), coreTests(), formats);
+    check(result.status == Status::failed);
+    check(mentions(result, "NaN samples out under automation"));
+};
+
+// The three parameter tests pass every clean fixture and every other broken
+// one but the NaN fixture, over two seeds, at 10.
+auto tCleanParameterTests =
+    test("Validator/theParameterTestsPassTheOtherFixtures") = []
+{
+    const auto formats = DefaultFormats();
+    const auto catalogue = coreTests();
+
+    for (const auto& path: {vst3Fixture("HostFixtureEffect"),
+                            vst3Fixture("HostFixtureInstrument"),
+                            brokenFixture("HostFixtureDependentState"),
+                            brokenFixture("HostFixtureBrokenState"),
+                            brokenFixture("HostFixtureBrokenDiscrete")})
+    {
+        const auto plugin = describe(formats, path);
+
+        for (const auto* name:
+             {"Automation", "Parameters", "Parameter thread safety"})
+        {
+            for (auto seed: {1, 42})
+            {
+                auto job = jobFor(name, plugin);
+                job.seed = seed;
+
+                const auto result = runJob(job, catalogue, formats);
+
+                if (result.status != Status::passed)
+                    printResult(result);
+
+                check(result.status == Status::passed);
+            }
+        }
+    }
+};
+
 auto tEvents = test("Validator/theRunnersEventsFoldIntoItsResult") = []
 {
     const auto formats = DefaultFormats();
@@ -363,10 +490,11 @@ auto tReport = test("Validator/aRunOverTheFixturesReportsEveryResult") = []
     const auto clean = summarise(report.plugins[0].results);
     const auto bad = summarise(report.plugins[1].results);
     check(clean.failed == 0 && clean.errors == 0 && clean.passed == clean.tests);
-    check(bad.failed == 1);
+    // "Audio processing" and "Automation", both level 3, see the NaN.
+    check(bad.failed == 2);
 
     const auto xml = toJUnitXml(report);
-    check(xml.find("failures=\"1\"") != std::string::npos);
+    check(xml.find("failures=\"2\"") != std::string::npos);
     check(toTextLog(report).find("Audio processing: failed") != std::string::npos);
 };
 

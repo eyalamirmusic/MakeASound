@@ -143,6 +143,9 @@ auto tListTests = test("MSValidatorTool/listTestsShowsTheCatalogue") = []
     check(run.exitCode() == 0);
     check(contains(run.output(), "Audio processing"));
     check(contains(run.output(), "Allocations during process"));
+    check(contains(run.output(), "Automation"));
+    check(contains(run.output(), "\nParameters "));
+    check(contains(run.output(), "Parameter thread safety"));
     check(contains(run.output(), "not at this strictness"));
     check(contains(run.output(), "auval"));
     check(contains(run.output(), "vst3 validator  external: every VST3"));
@@ -279,6 +282,25 @@ auto tBrokenDiscrete =
     check(report["summary"]["failed"].asInteger() == 1);
 };
 
+// Per plugin, so the parameter tests share a worker with the rest: only
+// "Automation" fails, and the clean effect's run (checkCleanRun) passes it.
+auto tBrokenAutomation =
+    test("MSValidatorTool/theBrokenAutomationFixtureFailsAutomation") = []
+{
+    const auto json = caseFolder("broken-automation") / "report.json";
+    const auto run =
+        quickRun("per-plugin", json, broken("HostFixtureBrokenAutomation"));
+    const auto report = readJson(json);
+
+    check(run.exitCode() == 1);
+    check(statusOf(report, "Automation") == "failed");
+    check(contains(messagesOf(report, "Automation"), "under automation"));
+    check(statusOf(report, "Audio processing") == "passed");
+    check(statusOf(report, "Parameters") == "passed");
+    check(statusOf(report, "Parameter thread safety") == "passed");
+    check(report["summary"]["failed"].asInteger() == 1);
+};
+
 auto tAllocates =
     test("MSValidatorTool/theAllocatingFixtureFailsThroughTheTool") = []
 {
@@ -348,7 +370,7 @@ auto tHang = test("MSValidatorTool/aHangIsKilledAtItsTimeout") = []
                               "--no-external",
                               "--disabled-tests",
                               "Open plugin (cold),Open plugin (warm),Plugin info,"
-                              "Plugin state,Automatable Parameters",
+                              "Plugin state,Automatable Parameters,Automation",
                               "--json-results",
                               json.string(),
                               broken("HostFixtureBrokenHang")});
