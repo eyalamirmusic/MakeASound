@@ -1,0 +1,765 @@
+#include "Scheduler.h"
+#include "External.h"
+#include "WorkerProtocol.h"
+
+#include <MakeASound/Hosting/Scan/Scanner.h>
+
+#include <eacp/Core/Utils/Files.h>
+
+#include <algorithm>
+#include <chrono>
+#include <cstdint>
+#include <filesystem>
+#include <map>
+#include <memory>
+#include <set>
+#include <thread>
+
+namespace MakeASound::MSValidator
+{
+
+namespace
+{
+namespace fs = std::filesystem;
+
+std::int64_t nowMs()
+{
+    const auto now = std::chrono::steady_clock::now().time_since_epoch();
+
+    return std::chrono::duration_cast<std::chrono::milliseconds>(now).count();
+}
+
+enum class UnitKind
+{
+    validate, // our tests, in a worker of ours
+    auval, // /usr/bin/auval itself
+    aaxval // our aaxval worker mode
+};
+
+// One worker's worth of work: one job (per test), a plugin's jobs (per
+// plugin), or one external validator, as one job naming it.
+struct Unit
+{
+    UnitKind kind = UnitKind::validate;
+    Hosting::PluginDescription plugin;
+    Vector<Validator::Job> jobs;
+};
+
+// A unit in the pool, queued or running, and what its events have said.
+struct Worker
+{
+    Unit unit;
+    Vector<Validator::ResultBuilder> builders;
+    Vector<int> reported;
+
+    // The job that has started and not finished, or -1.
+    int current = -1;
+
+    // When the worker launched (0 while queued), and when it last moved on: a
+    // launch, a test's start or a test's end. The watchdog times from there.
+    std::int64_t startedAtMs = 0;
+    std::int64_t progressAtMs = 0;
+
+    // The request file when the request was too long to pass inline.
+    std::string requestFile;
+};
+
+bool isFailure(Validator::Status status) noexcept
+{
+    return status == Validator::Status::failed || status == Validator::Status::error;
+}
+
+Validator::Event eventFor(Validator::EventKind kind, const Validator::Job& job)
+{
+    auto event = Validator::Event();
+    event.kind = kind;
+    event.test = job.test;
+    event.seed = job.seed;
+    event.repeat = job.repeat;
+    return event;
+}
+
+Validator::Job externalJob(std::string_view test,
+                           const Hosting::PluginDescription& plugin,
+                           std::int64_t seed)
+{
+    auto job = Validator::Job();
+    job.test = std::string(test);
+    job.plugin = plugin;
+    job.seed = seed;
+    return job;
+}
+
+// How a worker's end reads as the reason a test got no verdict.
+std::string deathReason(const Hosting::WorkerResult& result,
+                        const std::string& executable,
+                        int limitMs)
+{
+    const auto tail = Hosting::stderrTail(result.errorOutput);
+
+    switch (result.end)
+    {
+        case Hosting::WorkerEnd::notLaunched:
+            return "ERROR: the worker could not be launched (" + executable + ")";
+
+        case Hosting::WorkerEnd::timedOut:
+            return "ERROR: timed out: no verdict within " + std::to_string(limitMs)
+                   + " ms, so the worker was killed" + tail;
+
+        case Hosting::WorkerEnd::crashed:
+            if (result.signal != 0)
+                return "ERROR: the worker crashed in this test (signal "
+                       + std::to_string(result.signal) + ")" + tail;
+
+            return "ERROR: the worker crashed in this test (exit code "
+                   + std::to_string(result.exitCode) + ")" + tail;
+
+        case Hosting::WorkerEnd::exited:
+            break;
+    }
+
+    if (result.exitCode != 0)
+        return "ERROR: the worker exited with code "
+               + std::to_string(result.exitCode) + " in this test" + tail;
+
+    return "ERROR: the worker ended without finishing this test" + tail;
+}
+} // namespace
+
+std::string pluginKey(const Hosting::PluginDescription& plugin)
+{
+    return std::to_string(static_cast<int>(plugin.format)) + "|" + plugin.path + "|"
+           + plugin.classId;
+}
+
+struct Scheduler::Impl
+{
+    Impl(Scheduler& ownerToUse,
+         const Hosting::FormatManager& formatsToUse,
+         const Validator::Catalogue& catalogueToUse,
+         SchedulerSettings settingsToUse)
+        : owner(ownerToUse)
+        , formats(formatsToUse)
+        , catalogue(catalogueToUse)
+        , settings(std::move(settingsToUse))
+    {
+        pool.setMaxConcurrent(settings.jobs);
+        pool.setMaxPerGroup(settings.maxPerPlugin);
+
+        // The validation workers' watchdog is this class's, per test; the pool's
+        // times only the external validators, through their own timeouts.
+        pool.setTimeoutMs(0);
+
+        pool.onJobStarted = [this](Hosting::WorkerJobId id) { workerStarted(id); };
+        pool.onJobFinished =
+            [this](Hosting::WorkerJobId id, const Hosting::WorkerResult& result)
+        { workerFinished(id, result); };
+    }
+
+    ~Impl()
+    {
+        pool.cancelAll();
+
+        if (!requestFolder.empty())
+        {
+            auto error = std::error_code();
+            fs::remove_all(requestFolder, error);
+        }
+    }
+
+    void addJobs(const Vector<Validator::Job>& jobs)
+    {
+        for (const auto& job: jobs)
+        {
+            if (settings.mode == RunMode::perPlugin)
+            {
+                if (auto* unit = pendingUnitFor(job.plugin))
+                {
+                    unit->jobs.add(job);
+                    continue;
+                }
+            }
+
+            pending.add(Unit {UnitKind::validate, job.plugin, {job}});
+        }
+    }
+
+    // The validation unit already queued for `plugin`, or null.
+    Unit* pendingUnitFor(const Hosting::PluginDescription& plugin)
+    {
+        const auto key = pluginKey(plugin);
+
+        for (auto& unit: pending)
+            if (unit.kind == UnitKind::validate && pluginKey(unit.plugin) == key)
+                return &unit;
+
+        return nullptr;
+    }
+
+    void addExternal(UnitKind kind,
+                     const Hosting::PluginDescription& plugin,
+                     std::int64_t seed)
+    {
+        const auto name = kind == UnitKind::auval ? auvalTestName : aaxvalTestName;
+        pending.add(Unit {kind, plugin, {externalJob(name, plugin, seed)}});
+    }
+
+    void start()
+    {
+        started = true;
+
+        if (owner.expectedDurationMs)
+        {
+            auto expected = [this](const Unit& unit)
+            {
+                auto total = std::int64_t(0);
+
+                for (const auto& job: unit.jobs)
+                    total += owner.expectedDurationMs(job);
+
+                return total;
+            };
+
+            std::stable_sort(pending.begin(),
+                             pending.end(),
+                             [&](const Unit& a, const Unit& b)
+                             { return expected(a) > expected(b); });
+        }
+
+        for (auto& unit: pending)
+        {
+            if (unit.kind == UnitKind::aaxval)
+                aaxQueue.add(std::move(unit));
+            else if (unit.kind == UnitKind::validate
+                     && settings.mode == RunMode::inProcess)
+                for (const auto& job: unit.jobs)
+                    inProcessJobs.add(job);
+            else
+                launch(std::move(unit));
+        }
+
+        pending = Vector<Unit>();
+        launchNextAAX();
+    }
+
+    void poll()
+    {
+        if (!started)
+            return;
+
+        pool.poll();
+        killOverdue();
+        launchNextAAX();
+        runNextInProcess();
+    }
+
+    bool isFinished() const
+    {
+        return started && pool.isIdle() && workers.empty() && aaxQueue.empty()
+               && !aaxRunning && nextInProcess >= inProcessJobs.size();
+    }
+
+    // Queues a unit's worker in the pool.
+    void launch(Unit unit)
+    {
+        auto worker = Worker();
+        worker.unit = std::move(unit);
+        worker.builders.resize(worker.unit.jobs.size());
+        worker.reported.resize(worker.unit.jobs.size());
+
+        auto job = workerJobFor(worker);
+        auto heldId = std::make_shared<Hosting::WorkerJobId>(0);
+
+        // Lines arrive only from poll(), after add() has returned the id.
+        job.onOutputLine = [this, heldId](std::string_view line)
+        { workerLine(*heldId, line); };
+
+        const auto id = pool.add(std::move(job));
+        *heldId = id;
+        workers[id] = std::move(worker);
+    }
+
+    Hosting::WorkerJob workerJobFor(Worker& worker)
+    {
+        const auto& unit = worker.unit;
+        auto job = Hosting::WorkerJob();
+
+        switch (unit.kind)
+        {
+            case UnitKind::auval:
+                job = auvalJob(unit.plugin, settings.externalTimeoutMs)
+                          .value_or(Hosting::WorkerJob());
+                break;
+
+            case UnitKind::aaxval:
+                job.executable = settings.executable;
+                job.arguments = {std::string(aaxvalArgument),
+                                 unit.plugin.path,
+                                 "--aax-tools",
+                                 settings.aaxTools};
+                job.timeoutMs = settings.externalTimeoutMs;
+                break;
+
+            case UnitKind::validate:
+                job.executable = settings.executable;
+                job.arguments = {std::string(validateArgument),
+                                 requestArgument(worker)};
+                break;
+        }
+
+        job.group = pluginKey(unit.plugin);
+        job.killDescendants = true;
+        return job;
+    }
+
+    std::string requestArgument(Worker& worker)
+    {
+        const auto request = WorkerRequest {worker.unit.jobs};
+        auto encoded = encodeRequest(request);
+
+        if (encoded.size() <= longestInlineRequest)
+            return encoded;
+
+        if (requestFolder.empty())
+        {
+            const auto unique =
+                std::to_string(nowMs()) + "-"
+                + std::to_string(reinterpret_cast<std::uintptr_t>(this));
+
+            requestFolder = fs::temp_directory_path() / ("MSValidator-" + unique);
+            fs::create_directories(requestFolder);
+        }
+
+        const auto path =
+            requestFolder / ("request-" + std::to_string(++requestCount) + ".json");
+
+        eacp::Files::writeFile(eacp::FilePath(path), requestJson(request));
+        worker.requestFile = path.string();
+        return "@" + worker.requestFile;
+    }
+
+    void workerStarted(Hosting::WorkerJobId id)
+    {
+        const auto found = workers.find(id);
+
+        if (found == workers.end())
+            return;
+
+        ++launchedCount;
+        peakCount = std::max(peakCount, pool.runningCount());
+        found->second.startedAtMs = nowMs();
+        found->second.progressAtMs = found->second.startedAtMs;
+    }
+
+    void workerLine(Hosting::WorkerJobId id, std::string_view line)
+    {
+        const auto found = workers.find(id);
+
+        if (found == workers.end())
+            return;
+
+        auto& worker = found->second;
+        const auto plugin = worker.unit.plugin;
+        auto event = std::optional<Validator::Event>();
+
+        if (worker.unit.kind != UnitKind::auval)
+            event = decodeEventLine(line);
+
+        if (!event.has_value())
+        {
+            if (owner.onWorkerOutput && !line.empty())
+                owner.onWorkerOutput(plugin, line);
+
+            return;
+        }
+
+        const auto index = jobIndexFor(worker, *event);
+
+        if (index < 0)
+            return;
+
+        if (event->kind == Validator::EventKind::started)
+        {
+            worker.current = index;
+            worker.progressAtMs = nowMs();
+        }
+
+        worker.builders[index].add(*event);
+
+        if (owner.onEvent)
+            owner.onEvent(plugin, *event);
+
+        if (event->kind == Validator::EventKind::finished)
+        {
+            // Settling may cancel this worker (--fail-fast), so nothing of it
+            // is touched after.
+            worker.progressAtMs = nowMs();
+            settle(worker, index);
+        }
+    }
+
+    // The job of `worker` an event is about: same test and repeat, not settled.
+    static int jobIndexFor(const Worker& worker, const Validator::Event& event)
+    {
+        for (auto i = 0; i < worker.unit.jobs.size(); ++i)
+        {
+            const auto& job = worker.unit.jobs[i];
+
+            if (worker.reported[i] == 0 && job.test == event.test
+                && job.repeat == event.repeat)
+                return i;
+        }
+
+        return -1;
+    }
+
+    // Reports a job whose builder has finished, and applies --fail-fast.
+    void settle(Worker& worker, int index)
+    {
+        worker.reported[index] = 1;
+
+        if (worker.current == index)
+            worker.current = -1;
+
+        const auto plugin = worker.unit.plugin;
+        const auto result = worker.builders[index].result();
+
+        report(plugin, result);
+
+        if (settings.failFast && isFailure(result.status))
+            stopPlugin(plugin, result.test);
+    }
+
+    void report(const Hosting::PluginDescription& plugin,
+                const Validator::TestResult& result)
+    {
+        if (owner.onResult)
+            owner.onResult(plugin, result);
+    }
+
+    // Settles every job of `worker` not yet settled as skipped for `reason`.
+    void skipRemaining(Worker& worker, const std::string& reason)
+    {
+        for (auto i = 0; i < worker.unit.jobs.size(); ++i)
+        {
+            if (worker.reported[i] != 0)
+                continue;
+
+            const auto& job = worker.unit.jobs[i];
+            auto& builder = worker.builders[i];
+
+            if (worker.current != i)
+                builder.add(eventFor(Validator::EventKind::started, job));
+
+            auto skipped = eventFor(Validator::EventKind::finished, job);
+            skipped.status = Validator::Status::skipped;
+            skipped.text = reason;
+            builder.add(skipped);
+
+            worker.reported[i] = 1;
+            report(worker.unit.plugin, builder.result());
+        }
+
+        worker.current = -1;
+    }
+
+    // --fail-fast: the plugin's queued workers are dropped and their jobs
+    // skipped, and so is what a per-plugin worker had left. A per-test worker
+    // already running is left to finish.
+    void stopPlugin(const Hosting::PluginDescription& plugin,
+                    const std::string& test)
+    {
+        const auto key = pluginKey(plugin);
+
+        if (!stopped.insert(key).second)
+            return;
+
+        const auto reason = "skipped: --fail-fast, after \"" + test + "\" failed";
+        auto toCancel = Vector<Hosting::WorkerJobId>();
+
+        for (const auto& [id, worker]: workers)
+            if (pluginKey(worker.unit.plugin) == key
+                && (pool.isQueued(id) || worker.unit.jobs.size() > 1))
+                toCancel.add(id);
+
+        for (auto id: toCancel)
+        {
+            auto worker = takeWorker(id);
+            pool.cancel(id);
+            skipRemaining(worker, reason);
+
+            if (worker.unit.kind == UnitKind::aaxval)
+                aaxRunning = false;
+        }
+
+        for (auto i = 0; i < aaxQueue.size();)
+        {
+            if (pluginKey(aaxQueue[i].plugin) != key)
+            {
+                ++i;
+                continue;
+            }
+
+            auto worker = Worker();
+            worker.unit = std::move(aaxQueue[i]);
+            worker.builders.resize(worker.unit.jobs.size());
+            worker.reported.resize(worker.unit.jobs.size());
+            aaxQueue.erase(aaxQueue.begin() + i);
+            skipRemaining(worker, reason);
+        }
+    }
+
+    // Removes a worker's record, and its request file.
+    Worker takeWorker(Hosting::WorkerJobId id)
+    {
+        auto found = workers.find(id);
+        auto worker = std::move(found->second);
+        workers.erase(found);
+
+        if (!worker.requestFile.empty())
+        {
+            auto error = std::error_code();
+            fs::remove(worker.requestFile, error);
+        }
+
+        return worker;
+    }
+
+    void workerFinished(Hosting::WorkerJobId id, const Hosting::WorkerResult& result)
+    {
+        if (workers.find(id) == workers.end())
+            return;
+
+        auto worker = takeWorker(id);
+
+        switch (worker.unit.kind)
+        {
+            case UnitKind::auval:
+                report(worker.unit.plugin,
+                       judgeAuval(result,
+                                  worker.unit.jobs[0].seed,
+                                  settings.externalTimeoutMs));
+                return;
+
+            case UnitKind::aaxval:
+                aaxRunning = false;
+                settleDeadWorker(worker, result, settings.externalTimeoutMs);
+                return;
+
+            case UnitKind::validate:
+                settleDeadWorker(
+                    worker, result, settings.timeoutMs + settings.graceMs);
+                return;
+        }
+    }
+
+    // A worker ended (or was killed) with jobs unsettled: the one it was in, or
+    // its first, is an error saying how it died; in per-plugin mode the rest go
+    // on in a new worker.
+    void settleDeadWorker(Worker& worker,
+                          const Hosting::WorkerResult& result,
+                          int limitMs)
+    {
+        auto unsettled = Vector<int>();
+
+        for (auto i = 0; i < worker.unit.jobs.size(); ++i)
+            if (worker.reported[i] == 0)
+                unsettled.add(i);
+
+        if (unsettled.empty())
+            return;
+
+        const auto inTest =
+            worker.current >= 0 && worker.reported[worker.current] == 0;
+        const auto culprit = inTest ? worker.current : unsettled[0];
+        auto& builder = worker.builders[culprit];
+
+        if (!inTest)
+            builder.add(
+                eventFor(Validator::EventKind::started, worker.unit.jobs[culprit]));
+
+        const auto since = worker.progressAtMs != 0 ? worker.progressAtMs : nowMs();
+        builder.finishAsError(deathReason(result, settings.executable, limitMs),
+                              nowMs() - since);
+        worker.current = culprit;
+        settle(worker, culprit);
+
+        const auto key = pluginKey(worker.unit.plugin);
+
+        if (stopped.count(key) != 0)
+        {
+            skipRemaining(worker, "skipped: --fail-fast");
+            return;
+        }
+
+        auto rest = Unit {worker.unit.kind, worker.unit.plugin, {}};
+
+        for (auto i = 0; i < worker.unit.jobs.size(); ++i)
+            if (worker.reported[i] == 0)
+                rest.jobs.add(worker.unit.jobs[i]);
+
+        if (!rest.jobs.empty())
+            launch(std::move(rest));
+    }
+
+    // Kills a validation worker whose current test has outlived its timeout,
+    // and settles it as a worker that timed out.
+    void killOverdue()
+    {
+        const auto limit = settings.timeoutMs + settings.graceMs;
+        const auto now = nowMs();
+        auto overdue = Vector<Hosting::WorkerJobId>();
+
+        for (const auto& [id, worker]: workers)
+            if (worker.unit.kind == UnitKind::validate && worker.startedAtMs != 0
+                && now - worker.progressAtMs > limit && pool.isRunning(id))
+                overdue.add(id);
+
+        for (auto id: overdue)
+        {
+            if (workers.find(id) == workers.end())
+                continue;
+
+            auto worker = takeWorker(id);
+            pool.cancel(id);
+
+            auto result = Hosting::WorkerResult();
+            result.end = Hosting::WorkerEnd::timedOut;
+            settleDeadWorker(worker, result, limit);
+        }
+    }
+
+    // One aaxval at a time: DigiShell listens on a fixed port.
+    void launchNextAAX()
+    {
+        if (!started || aaxRunning || aaxQueue.empty())
+            return;
+
+        auto unit = std::move(aaxQueue[0]);
+        aaxQueue.erase(aaxQueue.begin());
+        aaxRunning = true;
+        launch(std::move(unit));
+    }
+
+    // In-process mode: one job per poll, on this thread.
+    void runNextInProcess()
+    {
+        if (nextInProcess >= inProcessJobs.size())
+            return;
+
+        const auto job = inProcessJobs[nextInProcess++];
+
+        if (stopped.count(pluginKey(job.plugin)) != 0)
+        {
+            auto builder = Validator::ResultBuilder();
+            builder.add(eventFor(Validator::EventKind::started, job));
+
+            auto skipped = eventFor(Validator::EventKind::finished, job);
+            skipped.status = Validator::Status::skipped;
+            skipped.text = "skipped: --fail-fast";
+            builder.add(skipped);
+
+            report(job.plugin, builder.result());
+            return;
+        }
+
+        const auto sink = [this, &job](const Validator::Event& event)
+        {
+            if (owner.onEvent)
+                owner.onEvent(job.plugin, event);
+        };
+
+        const auto result = Validator::runJob(job, catalogue, formats, sink);
+        report(job.plugin, result);
+
+        if (settings.failFast && isFailure(result.status))
+            stopPlugin(job.plugin, result.test);
+    }
+
+    Scheduler& owner;
+    const Hosting::FormatManager& formats;
+    const Validator::Catalogue& catalogue;
+    SchedulerSettings settings;
+
+    Hosting::WorkerPool pool;
+    bool started = false;
+    int launchedCount = 0;
+    int peakCount = 0;
+
+    Vector<Unit> pending;
+    std::map<Hosting::WorkerJobId, Worker> workers;
+    std::set<std::string> stopped;
+
+    Vector<Unit> aaxQueue;
+    bool aaxRunning = false;
+
+    Vector<Validator::Job> inProcessJobs;
+    int nextInProcess = 0;
+
+    fs::path requestFolder;
+    int requestCount = 0;
+};
+
+Scheduler::Scheduler(const Hosting::FormatManager& formats,
+                     const Validator::Catalogue& catalogue,
+                     SchedulerSettings settings)
+    : impl(EA::makeOwned<Impl>(*this, formats, catalogue, std::move(settings)))
+{
+}
+
+Scheduler::~Scheduler() = default;
+
+void Scheduler::addJobs(const Vector<Validator::Job>& jobs)
+{
+    impl->addJobs(jobs);
+}
+
+void Scheduler::addAuval(const Hosting::PluginDescription& plugin, std::int64_t seed)
+{
+    if (auvalJob(plugin, impl->settings.externalTimeoutMs).has_value())
+        impl->addExternal(UnitKind::auval, plugin, seed);
+}
+
+void Scheduler::addAAXVal(const Hosting::PluginDescription& plugin,
+                          std::int64_t seed)
+{
+    impl->addExternal(UnitKind::aaxval, plugin, seed);
+}
+
+void Scheduler::start()
+{
+    impl->start();
+}
+
+void Scheduler::poll()
+{
+    impl->poll();
+}
+
+bool Scheduler::isFinished() const
+{
+    return impl->isFinished();
+}
+
+void Scheduler::run()
+{
+    start();
+
+    while (!isFinished())
+    {
+        poll();
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+}
+
+int Scheduler::workersLaunched() const
+{
+    return impl->launchedCount;
+}
+
+int Scheduler::peakWorkers() const
+{
+    return impl->peakCount;
+}
+
+} // namespace MakeASound::MSValidator

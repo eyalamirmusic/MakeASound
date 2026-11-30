@@ -459,6 +459,39 @@ if (MAKEASOUND_BUILD_PLUGIN)
         endif ()
     endif ()
 
+    # The validator library: its parts that need no plugin, and its core tests
+    # over the fixtures (VST3, CLAP where built, and on macOS the Audio Units,
+    # registered in process) and the fixtures broken on purpose.
+    if (TARGET MakeASoundValidator)
+        list(APPEND MAKEASOUND_TEST_SOURCES ValidatorReportTests.cpp)
+        list(APPEND MAKEASOUND_TEST_TARGETS MakeASoundValidator)
+
+        if (MAKEASOUND_TEST_HOST_FIXTURES)
+            list(APPEND MAKEASOUND_TEST_SOURCES ValidatorTests.cpp)
+            set(MAKEASOUND_TEST_VALIDATOR_FIXTURES ON)
+
+            if (MAKEASOUND_TEST_HOST_FIXTURES_CLAP)
+                list(APPEND MAKEASOUND_TEST_SOURCES ValidatorCLAPTests.cpp)
+            endif ()
+
+            if (APPLE AND TARGET HostFixtureEffect-AU)
+                list(APPEND MAKEASOUND_TEST_SOURCES ValidatorAUTests.cpp)
+            endif ()
+
+            # Tools/MSValidator run as a program over the fixtures: its run
+            # modes, workers that crash and hang, reports and exit codes; on
+            # macOS auval over Apple's own delay.
+            if (TARGET MSValidator)
+                list(APPEND MAKEASOUND_TEST_SOURCES MSValidatorToolTests.cpp)
+                set(MAKEASOUND_TEST_MSVALIDATOR ON)
+
+                if (APPLE)
+                    list(APPEND MAKEASOUND_TEST_SOURCES MSValidatorToolTests-macOS.cpp)
+                endif ()
+            endif ()
+        endif ()
+    endif ()
+
     # pluginval and auval over the example bundles, run only when MAKEASOUND_PLUGINVAL
     # is set.
     if (TARGET MakeASoundPluginval AND TARGET MakeASoundVST3)
@@ -560,6 +593,11 @@ if (APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
         list(APPEND MAKEASOUND_TEST_SOURCES HostingAUAllocationTests.cpp)
     endif ()
 
+    # The validator's own allocation check, which this binary makes live.
+    if (MAKEASOUND_TEST_VALIDATOR_FIXTURES)
+        list(APPEND MAKEASOUND_TEST_SOURCES ValidatorAllocationTests.cpp)
+    endif ()
+
     # The same drivers over the example plugins, one executable each, through
     # the function a consumer calls (CMake/MakeASoundAllocationTests.cmake).
     if (MAKEASOUND_BUILD_PLUGIN)
@@ -642,6 +680,20 @@ if (MAKEASOUND_TEST_HOST_FIXTURES_CLAP)
         target_compile_definitions(MakeASoundTests PRIVATE
                 MAKEASOUND_HOST_FIXTURE_CLAP_HAS_EDITOR=0)
     endif ()
+endif ()
+
+if (MAKEASOUND_TEST_VALIDATOR_FIXTURES)
+    add_dependencies(MakeASoundTests
+            HostFixtureBrokenNaN-VST3 HostFixtureBrokenAllocates-VST3)
+    target_compile_definitions(MakeASoundTests PRIVATE
+            MAKEASOUND_HOST_FIXTURE_BROKEN_DIR="${MAKEASOUND_HOST_FIXTURE_BROKEN_DIR}")
+endif ()
+
+if (MAKEASOUND_TEST_MSVALIDATOR)
+    add_dependencies(MakeASoundTests MSValidator
+            HostFixtureBrokenCrash-VST3 HostFixtureBrokenHang-VST3)
+    target_compile_definitions(MakeASoundTests PRIVATE
+            MAKEASOUND_MSVALIDATOR="$<TARGET_FILE:MSValidator>")
 endif ()
 
 if (MAKEASOUND_BUNDLE_ID_FIXTURES)

@@ -50,6 +50,15 @@ if (MAKEASOUND_BUILD_HOSTING AND NOT MAKEASOUND_DESCRIBE_BUILD)
     endif ()
 endif ()
 
+# Validating plugins, over the hosting library; skipped wherever that is not built.
+if (MAKEASOUND_BUILD_VALIDATOR AND NOT MAKEASOUND_DESCRIBE_BUILD)
+    if (TARGET MakeASoundHosting)
+        add_subdirectory(MakeASound/Validator)
+    else ()
+        message(STATUS "MakeASoundValidator skipped (needs MakeASoundHosting)")
+    endif ()
+endif ()
+
 # The optional audio-file library (WAV, AIFF), like DSP always built and linked
 # only by what asks for it.
 add_subdirectory(MakeASound/Files)

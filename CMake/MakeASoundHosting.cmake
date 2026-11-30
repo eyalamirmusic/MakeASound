@@ -15,10 +15,20 @@
 # business calling in. A plugin bundle is already sealed by its own export list
 # (see MakeASoundPlugin.cmake), so only executables get the flag here.
 #
+# makeasound_enable_hosting(<target> EXPORT_ALLOCATORS) seals everything but the
+# global operator new and delete family (AllocatorExports.txt), for a host that
+# must see what its plugins allocate: dyld coalesces a plugin's operator new onto
+# the executable's exported copy, so an allocation checker compiled into the
+# executable (ScopedMemoryAllocations, through MakeASoundValidator) counts it. The
+# operators' layout is the language's, so exporting them shares nothing a plugin
+# could disagree on. Tools/MSValidator uses it.
+#
 # Nothing else is needed. The VST3 SDK's moduleinit.cpp, which references the
 # moduleHandle a plugin's entry file defines, is an object of its own in vst3sdk
 # that no host references, so a host executable needs no stand-in for it.
 function(makeasound_enable_hosting target)
+    cmake_parse_arguments(PARSE_ARGV 1 ARG "EXPORT_ALLOCATORS" "" "")
+
     if (NOT TARGET MakeASoundHosting)
         message(FATAL_ERROR "makeasound_enable_hosting(${target}): MakeASoundHosting "
                 "does not exist. It needs MAKEASOUND_BUILD_HOSTING and "
@@ -30,6 +40,16 @@ function(makeasound_enable_hosting target)
     get_target_property(target_type ${target} TYPE)
 
     if (APPLE AND target_type STREQUAL "EXECUTABLE")
-        target_link_options(${target} PRIVATE "LINKER:-no_exported_symbols")
+        if (ARG_EXPORT_ALLOCATORS)
+            set(allocator_exports
+                    "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/AllocatorExports.txt")
+
+            target_link_options(${target} PRIVATE
+                    "LINKER:-exported_symbols_list,${allocator_exports}")
+            set_property(TARGET ${target} APPEND PROPERTY
+                    LINK_DEPENDS "${allocator_exports}")
+        else ()
+            target_link_options(${target} PRIVATE "LINKER:-no_exported_symbols")
+        endif ()
     endif ()
 endfunction()

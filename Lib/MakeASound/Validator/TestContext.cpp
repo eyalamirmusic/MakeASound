@@ -1,0 +1,204 @@
+#include "TestContext.h"
+#include "Signal.h"
+
+#include <eacp/Core/Threads/EventLoop.h>
+
+#include <atomic>
+#include <exception>
+#include <thread>
+#include <utility>
+
+namespace MakeASound::Validator
+{
+
+TestContext::TestContext(const Hosting::FormatManager& formatsToUse,
+                         Hosting::HostInfo hostToUse,
+                         const Hosting::PluginDescription& descriptionToUse,
+                         const Options& optionsToUse,
+                         const Test& testToUse,
+                         std::uint64_t testSeed,
+                         EventSink sinkToUse)
+    : formats(formatsToUse)
+    , host(std::move(hostToUse))
+    , described(descriptionToUse)
+    , runOptions(optionsToUse)
+    , test(testToUse)
+    , sequence(testSeed)
+    , sink(std::move(sinkToUse))
+    , deadline(std::chrono::steady_clock::now()
+               + std::chrono::milliseconds(optionsToUse.timeoutMs))
+{
+}
+
+TestContext::~TestContext() = default;
+
+Hosting::HostedPlugin& TestContext::plugin()
+{
+    if (instance == nullptr)
+    {
+        auto loaded = loadInstance();
+
+        if (loaded.plugin == nullptr)
+            throw TestStopped {Status::error,
+                               "could not load " + described.name + ": "
+                                   + loaded.error};
+
+        instance = std::move(loaded.plugin);
+    }
+
+    return *instance;
+}
+
+void TestContext::unloadPlugin()
+{
+    instance = nullptr;
+}
+
+Hosting::LoadResult TestContext::loadInstance()
+{
+    auto result = formats.load(described, host);
+
+    if (result.plugin == nullptr && result.error.empty())
+        result.error = "the format loaded nothing";
+
+    return result;
+}
+
+void TestContext::expect(bool condition, std::string_view message)
+{
+    if (condition)
+    {
+        ++passCount;
+        return;
+    }
+
+    ++failureCount;
+    emit(EventKind::failure, "FAILED: " + std::string(message));
+}
+
+void TestContext::log(std::string_view message)
+{
+    emit(EventKind::log, message);
+}
+
+void TestContext::logVerbose(std::string_view message)
+{
+    if (runOptions.verbose)
+        log(message);
+}
+
+void TestContext::skip(std::string_view reason)
+{
+    throw TestStopped {Status::skipped, std::string(reason)};
+}
+
+bool TestContext::expired() const noexcept
+{
+    return std::chrono::steady_clock::now() >= deadline;
+}
+
+void TestContext::onAudioThread(const std::function<void()>& blocks)
+{
+    if (test.thread == TestThread::message)
+    {
+        blocks();
+        return;
+    }
+
+    auto done = std::atomic<bool>(false);
+    auto failure = std::exception_ptr();
+
+    auto audio = std::thread(
+        [&]
+        {
+            try
+            {
+                blocks();
+            }
+            catch (...)
+            {
+                failure = std::current_exception();
+            }
+
+            done = true;
+        });
+
+    // No timeout of its own: a plugin that never returns from process() cannot
+    // be stopped from inside its process, which is what a worker's parent is for.
+    while (!eacp::Threads::runEventLoopUntil([&] { return done.load(); },
+                                             eacp::Time::MS {1000}))
+    {
+    }
+
+    audio.join();
+
+    if (failure != nullptr)
+        std::rethrow_exception(failure);
+}
+
+bool TestContext::waitFor(const std::function<bool()>& ready, int timeoutMs)
+{
+    return eacp::Threads::runEventLoopUntil(ready, eacp::Time::MS {timeoutMs});
+}
+
+ProcessContext
+    TestContext::prepareToProcess(Plugin& target, double sampleRate, int blockSize)
+{
+    auto context = ProcessContext();
+    const auto layout = target.getBusLayout();
+    context.prepare(layout);
+
+    for (auto i = 0; i < layout.inputs.size(); ++i)
+        context.inputs[i].setSize(layout.inputs[i].numChannels, blockSize);
+
+    for (auto i = 0; i < layout.outputs.size(); ++i)
+        context.outputs[i].setSize(layout.outputs[i].numChannels, blockSize);
+
+    target.prepare(
+        {.sampleRate = sampleRate, .maxBlockSize = blockSize, .layout = layout});
+    return context;
+}
+
+void TestContext::fillNoise(ProcessContext& context) noexcept
+{
+    for (auto& input: context.inputs)
+        Validator::fillNoise(input, sequence);
+}
+
+float TestContext::randomNormalised(const Parameter& parameter) noexcept
+{
+    auto twoState = parameter.isBoolean() || parameter.numSteps() == 1;
+
+    if (twoState && strictness() < 8)
+        return sequence.nextBool() ? 1.f : 0.f;
+
+    return sequence.nextFloat();
+}
+
+void TestContext::randomiseParameters(Plugin& target)
+{
+    const auto& list = target.parameters();
+
+    for (auto i = 0; i < list.size(); ++i)
+        if (list[i].isAutomatable())
+            list[i].setNormalized(randomNormalised(list[i]));
+}
+
+bool TestContext::takesNotes() const noexcept
+{
+    return described.hasMidiInput || described.isInstrument();
+}
+
+void TestContext::emit(EventKind kind, std::string_view text)
+{
+    if (!sink)
+        return;
+
+    auto event = Event();
+    event.kind = kind;
+    event.test = test.name;
+    event.text = std::string(text);
+    sink(event);
+}
+
+} // namespace MakeASound::Validator

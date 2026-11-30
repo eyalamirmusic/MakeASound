@@ -1,0 +1,137 @@
+#pragma once
+
+#include "Events.h"
+#include "Random.h"
+#include "Test.h"
+#include "../Hosting/FormatManager.h"
+
+#include <chrono>
+#include <cstdint>
+#include <functional>
+#include <string>
+#include <string_view>
+
+namespace MakeASound::Validator
+{
+
+// What a running test sees: its plugin, its own random sequence, the run's
+// options, and where its expectations and log go. Made by the Runner for one
+// job and used on the message thread (see TestThread), with eacp's event loop
+// available: loading a plugin needs one.
+class TestContext
+{
+public:
+    TestContext(const Hosting::FormatManager& formatsToUse,
+                Hosting::HostInfo hostToUse,
+                const Hosting::PluginDescription& descriptionToUse,
+                const Options& optionsToUse,
+                const Test& testToUse,
+                std::uint64_t testSeed,
+                EventSink sinkToUse);
+
+    ~TestContext();
+
+    TestContext(const TestContext&) = delete;
+    TestContext& operator=(const TestContext&) = delete;
+
+    // The job's instance, freshly loaded for this test the first time it is
+    // asked (a test that never asks never loads one, which is what lets the
+    // open tests time a load of their own). A load that fails ends the test as
+    // an error.
+    Hosting::HostedPlugin& plugin();
+
+    // Destroys the job's instance; the next plugin() loads another.
+    void unloadPlugin();
+
+    // Another instance, owned by the caller: a load that fails is a null plugin
+    // and the error.
+    Hosting::LoadResult loadInstance();
+
+    const Hosting::PluginDescription& description() const noexcept
+    {
+        return described;
+    }
+
+    const Options& options() const noexcept { return runOptions; }
+    int strictness() const noexcept { return runOptions.strictness; }
+
+    // The test's own sequence, the same on every run with the same seed.
+    Random& random() noexcept { return sequence; }
+
+    // Records a passed or a failed expectation; a failed one logs `message`.
+    void expect(bool condition, std::string_view message);
+
+    template <typename T>
+    void expectEquals(const T& actual, const T& expected, std::string_view message)
+    {
+        expect(actual == expected, message);
+    }
+
+    void log(std::string_view message);
+
+    // log(), only with Options::verbose.
+    void logVerbose(std::string_view message);
+
+    // Ends the test as skipped, with why. Does not return.
+    [[noreturn]] void skip(std::string_view reason);
+
+    // Past the test's timeout. A test's loops stop when it is, failing the test.
+    bool expired() const noexcept;
+
+    // Runs `blocks`, a test's process calls: on a thread of their own for a
+    // `background` test, pumping the event loop until they return (a plugin may
+    // need its main thread meanwhile), and right here for a `message` one.
+    void onAudioThread(const std::function<void()>& blocks);
+
+    // Pumps the event loop until `ready()` or `timeoutMs`, the event-driven wait
+    // a fixed sleep would otherwise be. True when ready.
+    bool waitFor(const std::function<bool()>& ready, int timeoutMs);
+
+    // A context over `plugin`'s own buses, every one supplied, and the plugin
+    // prepared for it. Message thread.
+    ProcessContext
+        prepareToProcess(Plugin& plugin, double sampleRate, int blockSize);
+
+    // Every input bus of `context` filled with this test's noise.
+    void fillNoise(ProcessContext& context) noexcept;
+
+    // A normalised value for `parameter` from this test's sequence. Below
+    // strictness 8 a two-state parameter gets only 0 or 1, as pluginval does,
+    // since many plugins misbehave between their two states.
+    float randomNormalised(const Parameter& parameter) noexcept;
+
+    // Every automatable parameter of `plugin` to a randomNormalised() value.
+    // Message thread.
+    void randomiseParameters(Plugin& plugin);
+
+    // Whether the plugin takes notes: an instrument, or one with a MIDI input.
+    bool takesNotes() const noexcept;
+
+    int passes() const noexcept { return passCount; }
+    int failures() const noexcept { return failureCount; }
+
+private:
+    void emit(EventKind kind, std::string_view text);
+
+    const Hosting::FormatManager& formats;
+    Hosting::HostInfo host;
+    Hosting::PluginDescription described;
+    const Options& runOptions;
+    const Test& test;
+    Random sequence;
+    EventSink sink;
+    OwningPointer<Hosting::HostedPlugin> instance;
+    std::chrono::steady_clock::time_point deadline;
+    int passCount = 0;
+    int failureCount = 0;
+};
+
+// Thrown by TestContext::skip and by a plugin() that cannot load; the Runner
+// turns it into the job's status.
+struct TestStopped
+{
+    Status status = Status::error;
+    std::string reason;
+};
+
+} // namespace MakeASound::Validator

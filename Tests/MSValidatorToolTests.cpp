@@ -1,0 +1,380 @@
+// Tools/MSValidator run as a program over the fixtures: the clean ones pass in
+// every run mode with the allocation check live, the broken ones fail the test
+// that catches them, a worker that crashes or hangs costs only the test it was
+// in, the reports parse, --jobs holds, the exit codes say what happened, and the
+// worker protocol answers on its own.
+
+#include "MSValidatorToolHelpers.h"
+
+#include <MakeASound/Validator/MakeASoundValidator.h>
+
+#include <Miro/Reflection/Serialize.h>
+
+#include <eacp/Core/Utils/Base64.h>
+
+#include <NanoTest/NanoTest.h>
+
+#include <string>
+
+#ifndef MAKEASOUND_HOST_FIXTURE_VST3_DIR
+#error "MAKEASOUND_HOST_FIXTURE_VST3_DIR must name the fixtures' VST3 folder"
+#endif
+
+#ifndef MAKEASOUND_HOST_FIXTURE_BROKEN_DIR
+#error "MAKEASOUND_HOST_FIXTURE_BROKEN_DIR must name the broken fixtures' folder"
+#endif
+
+namespace MSValidatorToolTests
+{
+using namespace nano;
+using namespace MakeASound;
+using namespace MSValidatorToolHelpers;
+
+namespace
+{
+std::string effect()
+{
+    return bundleIn(MAKEASOUND_HOST_FIXTURE_VST3_DIR, "HostFixtureEffect");
+}
+
+std::string broken(const char* name)
+{
+    return bundleIn(MAKEASOUND_HOST_FIXTURE_BROKEN_DIR, name);
+}
+
+// A quick, complete run: every core test (strictness 10) over one rate and two
+// block sizes, with a fixed seed and no external validator.
+Vector<std::string> quickArguments(const std::string& mode, const fs::path& json)
+{
+    return {"validate",
+            "--strictness-level",
+            "10",
+            "--sample-rates",
+            "44100",
+            "--block-sizes",
+            "64,512",
+            "--random-seed",
+            "0x2026",
+            "--timeout-ms",
+            "60000",
+            "--no-external",
+            "--run-mode",
+            mode,
+            "--json-results",
+            json.string()};
+}
+
+ToolRun quickRun(const std::string& mode,
+                 const fs::path& json,
+                 const std::string& plugin,
+                 const Vector<std::string>& more = {})
+{
+    auto arguments = quickArguments(mode, json);
+
+    for (const auto& argument: more)
+        arguments.add(argument);
+
+    arguments.add(plugin);
+    return runTool(arguments);
+}
+
+// The clean effect through `mode`: every test passes, "Allocations during
+// process" included wherever this platform can watch the heap (where the test
+// binary itself can), which is what proves the tool exports its operator new.
+void checkCleanRun(const std::string& mode)
+{
+    const auto folder = caseFolder("clean-" + mode);
+    const auto json = folder / "report.json";
+    const auto run = quickRun(mode, json, effect());
+
+    if (run.exitCode() != 0)
+        printRun(run);
+
+    check(run.exitCode() == 0);
+    check(!contains(run.output(), "MAKEASOUND_VALIDATE:"),
+          "the parent's stdout carries no protocol lines");
+
+    const auto report = readJson(json);
+    check(report.isObject());
+
+    if (!report.isObject())
+        return;
+
+    check(report["summary"]["failed"].asInteger() == 0);
+    check(report["summary"]["errors"].asInteger() == 0);
+    check(report["summary"]["tests"].asInteger() >= 8);
+    check(statusOf(report, "Audio processing") == "passed");
+
+    const auto allocations = statusOf(report, "Allocations during process");
+
+    if (Validator::allocationChecking().available)
+        check(allocations == "passed",
+              messagesOf(report, "Allocations during process"));
+    else
+        check(allocations == "skipped");
+}
+} // namespace
+
+auto tHelp = test("MSValidatorTool/helpListsTheOptionsAndModes") = []
+{
+    const auto run = runTool({"--help"});
+
+    check(run.exitCode() == 0);
+    check(contains(run.output(), "--run-mode"));
+    check(contains(run.output(), "--strictness-level"));
+    check(contains(run.output(), "--makeasound-validate"));
+};
+
+auto tBadArguments = test("MSValidatorTool/badArgumentsExitWithTwo") = []
+{
+    check(runTool({}).exitCode() == 2);
+    check(runTool({"--bogus", effect()}).exitCode() == 2);
+    check(runTool({"--run-mode", "sideways", effect()}).exitCode() == 2);
+    check(runTool({"--random-seed", "0xZZ", effect()}).exitCode() == 2);
+    check(runTool({"--strictness-level", "11", effect()}).exitCode() == 2);
+    check(runTool({"--external", "pluginval", effect()}).exitCode() == 2);
+    check(runTool({"--makeasound-validate", "not a request"}).exitCode() == 2);
+};
+
+auto tListTests = test("MSValidatorTool/listTestsShowsTheCatalogue") = []
+{
+    const auto run = runTool({"list-tests", "--strictness-level", "5"});
+
+    check(run.exitCode() == 0);
+    check(contains(run.output(), "Audio processing"));
+    check(contains(run.output(), "Allocations during process"));
+    check(contains(run.output(), "not at this strictness"));
+    check(contains(run.output(), "auval"));
+};
+
+auto tCleanPerTest = test("MSValidatorTool/aCleanPluginPassesPerTest") = []
+{ checkCleanRun("per-test"); };
+
+auto tCleanPerPlugin = test("MSValidatorTool/aCleanPluginPassesPerPlugin") = []
+{ checkCleanRun("per-plugin"); };
+
+auto tCleanInProcess = test("MSValidatorTool/aCleanPluginPassesInProcess") = []
+{ checkCleanRun("in-process"); };
+
+auto tNaN = test("MSValidatorTool/theNaNFixtureFailsAudioProcessing") = []
+{
+    const auto json = caseFolder("nan") / "report.json";
+    const auto run = quickRun("per-test", json, broken("HostFixtureBrokenNaN"));
+
+    check(run.exitCode() == 1);
+    check(statusOf(readJson(json), "Audio processing") == "failed");
+    check(contains(run.output(), "to repeat this run"));
+};
+
+auto tAllocates =
+    test("MSValidatorTool/theAllocatingFixtureFailsThroughTheTool") = []
+{
+    const auto json = caseFolder("allocates") / "report.json";
+    const auto run =
+        quickRun("per-test", json, broken("HostFixtureBrokenAllocates"));
+    const auto status = statusOf(readJson(json), "Allocations during process");
+
+    if (Validator::allocationChecking().available)
+    {
+        check(run.exitCode() == 1);
+        check(status == "failed", run.output());
+    }
+    else
+    {
+        check(status == "skipped");
+    }
+};
+
+auto tCrashPerTest = test("MSValidatorTool/aCrashCostsOnlyItsTestPerTest") = []
+{
+    const auto json = caseFolder("crash-per-test") / "report.json";
+    const auto run = quickRun("per-test", json, broken("HostFixtureBrokenCrash"));
+    const auto report = readJson(json);
+
+    check(run.exitCode() == 1);
+    check(statusOf(report, "Audio processing") == "error");
+    check(contains(messagesOf(report, "Audio processing"), "crashed"),
+          messagesOf(report, "Audio processing"));
+
+    // The tests that never process still ran, and passed.
+    check(statusOf(report, "Open plugin (cold)") == "passed");
+    check(statusOf(report, "Plugin info") == "passed");
+    check(statusOf(report, "Automatable Parameters") == "passed");
+    check(testIn(report, "Plugin state restoration") != nullptr);
+};
+
+auto tCrashPerPlugin = test("MSValidatorTool/aCrashRequeuesTheRestPerPlugin") = []
+{
+    const auto json = caseFolder("crash-per-plugin") / "report.json";
+    const auto run = quickRun("per-plugin", json, broken("HostFixtureBrokenCrash"));
+    const auto report = readJson(json);
+
+    check(run.exitCode() == 1);
+    check(statusOf(report, "Audio processing") == "error");
+    check(contains(messagesOf(report, "Audio processing"), "crashed"));
+
+    // Every test after the crash was reported, from new workers.
+    check(statusOf(report, "Plugin info") == "passed");
+    check(testIn(report, "Fuzz parameters") != nullptr);
+    check(testIn(report, "Plugin state restoration") != nullptr);
+    check(testIn(report, "Allocations during process") != nullptr);
+    check(numberBefore(run.output(), " worker process") > 1, run.output());
+};
+
+auto tHang = test("MSValidatorTool/aHangIsKilledAtItsTimeout") = []
+{
+    const auto json = caseFolder("hang") / "report.json";
+    const auto run = runTool({"--strictness-level",
+                              "3",
+                              "--sample-rates",
+                              "44100",
+                              "--block-sizes",
+                              "64",
+                              "--timeout-ms",
+                              "1500",
+                              "--no-external",
+                              "--disabled-tests",
+                              "Open plugin (cold),Open plugin (warm),Plugin info,"
+                              "Plugin state,Automatable Parameters",
+                              "--json-results",
+                              json.string(),
+                              broken("HostFixtureBrokenHang")});
+    const auto report = readJson(json);
+
+    check(run.exitCode() == 1);
+    check(statusOf(report, "Audio processing") == "error");
+    check(contains(messagesOf(report, "Audio processing"), "timed out"));
+
+    // The test's 1.5 s, the 3 s grace, a scan and a launch: well under 20 s.
+    check(run.elapsedMs < 20000);
+};
+
+auto tReports = test("MSValidatorTool/theReportsAreWrittenAndParse") = []
+{
+    const auto folder = caseFolder("reports");
+    const auto json = folder / "report.json";
+    const auto junit = folder / "report.xml";
+    const auto logs = folder / "logs";
+
+    const auto run =
+        quickRun("per-test",
+                 json,
+                 effect(),
+                 {"--junit-xml", junit.string(), "--output-dir", logs.string()});
+    check(run.exitCode() == 0);
+
+    const auto report = readJson(json);
+    check(report.isObject());
+    check(report["pluginval_version"].asString().starts_with("MSValidator"));
+    check(report["properties"]["seed"].asInteger() == 0x2026);
+    check(report["properties"]["strictness_level"].asInteger() == 10);
+
+    const auto xml = eacp::Files::readFile(eacp::FilePath(junit));
+    check(xml.starts_with("<?xml"));
+    check(contains(xml, "<testsuites"));
+    check(contains(xml, "classname=\"pluginval.validate\""));
+
+    auto testcases = 0;
+
+    for (auto at = xml.find("<testcase"); at != std::string::npos;
+         at = xml.find("<testcase", at + 1))
+        ++testcases;
+
+    check(testcases == static_cast<int>(report["tests"].asArray().size()));
+
+    auto texts = 0;
+    auto jsons = 0;
+
+    for (const auto& entry: fs::directory_iterator(logs))
+    {
+        texts += entry.path().extension() == ".txt" ? 1 : 0;
+        jsons += entry.path().extension() == ".json" ? 1 : 0;
+    }
+
+    check(texts == 1);
+    check(jsons == 1);
+};
+
+auto tJobs = test("MSValidatorTool/theJobLimitHolds") = []
+{
+    const auto folder = caseFolder("jobs");
+
+    const auto one =
+        quickRun("per-test", folder / "one.json", effect(), {"--jobs", "1"});
+    check(one.exitCode() == 0);
+    check(numberBefore(one.output(), " at once") == 1, one.output());
+
+    const auto three =
+        quickRun("per-test", folder / "three.json", effect(), {"--jobs", "3"});
+    check(three.exitCode() == 0);
+
+    const auto most = numberBefore(three.output(), " at once");
+    check(most >= 1 && most <= 3, three.output());
+};
+
+auto tFailFast = test("MSValidatorTool/failFastSkipsTheRest") = []
+{
+    const auto json = caseFolder("fail-fast") / "report.json";
+    const auto run = quickRun(
+        "per-plugin", json, broken("HostFixtureBrokenNaN"), {"--fail-fast"});
+    const auto report = readJson(json);
+
+    check(run.exitCode() == 1);
+    check(statusOf(report, "Audio processing") == "failed");
+    check(statusOf(report, "Fuzz parameters") == "skipped");
+    check(contains(messagesOf(report, "Fuzz parameters"), "fail-fast"));
+};
+
+auto tWorkerProtocol = test("MSValidatorTool/aWorkerStreamsOneLinePerEvent") = []
+{
+    // The request a parent would build: one job, base64 of its JSON.
+    auto formats = Hosting::FormatManager();
+    formats.addDefaultFormats();
+
+    const auto scan = formats.scanTarget(effect()).scan;
+    check(scan.classes.size() == 1);
+
+    if (scan.classes.empty())
+        return;
+
+    auto job = Validator::Job();
+    job.test = "Plugin info";
+    job.plugin = scan.classes[0];
+    job.seed = 7;
+
+    const auto request = "{\"jobs\":[" + Miro::toJSONString(job) + "]}";
+    const auto run =
+        runTool({"--makeasound-validate", eacp::Base64::encode(request)});
+
+    check(run.exitCode() == 0);
+
+    auto started = 0;
+    auto finished = 0;
+    auto passed = false;
+
+    const auto& output = run.output();
+    const auto prefix = std::string("MAKEASOUND_VALIDATE:");
+
+    for (auto at = output.find(prefix); at != std::string::npos;
+         at = output.find(prefix, at + 1))
+    {
+        const auto start = at + prefix.size();
+        const auto line = output.substr(start, output.find('\n', at) - start);
+        const auto event =
+            Miro::createFromJSON<Validator::Event>(Miro::Json::parse(line));
+
+        started += event.kind == Validator::EventKind::started ? 1 : 0;
+
+        if (event.kind == Validator::EventKind::finished)
+        {
+            ++finished;
+            passed = event.status == Validator::Status::passed;
+        }
+    }
+
+    check(started == 1);
+    check(finished == 1);
+    check(passed, run.output());
+};
+
+} // namespace MSValidatorToolTests

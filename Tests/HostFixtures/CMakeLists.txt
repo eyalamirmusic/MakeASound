@@ -49,6 +49,31 @@ else ()
     target_sources(HostFixtureInstrument PRIVATE NoInstrumentEditor.cpp)
 endif ()
 
+# Plugins broken on purpose, for the validator's self-tests: each has one bug a
+# validator test must catch. VST3 only, in <build>/HostFixtures/Broken, apart so
+# the hosting suites' fixture folders and counts stand.
+#
+#   HostFixtureBrokenNaN         outputs a NaN in every block
+#   HostFixtureBrokenAllocates   allocates in every process()
+#   HostFixtureBrokenCrash       writes through a null pointer in process()
+#   HostFixtureBrokenHang        never returns from process()
+#
+# The crash and hang fixtures run only out of process, through MSValidator.
+if (TARGET MakeASoundValidator)
+    foreach (fixture BrokenNaN BrokenAllocates BrokenCrash BrokenHang)
+        makeasound_add_plugin(HostFixture${fixture}
+                FORMATS VST3
+                OUTPUT_NAME "HostFixture${fixture}"
+                BUNDLE_DIRECTORY "${host_fixture_dir}/Broken"
+                NO_INSTALL
+                FOLDER Tests/HostFixtures
+                SOURCES ${fixture}.cpp)
+    endforeach ()
+
+    set(MAKEASOUND_HOST_FIXTURE_BROKEN_DIR "${host_fixture_dir}/Broken/VST3"
+            PARENT_SCOPE)
+endif ()
+
 set(MAKEASOUND_HOST_FIXTURE_VST3_DIR "${host_fixture_dir}/VST3" PARENT_SCOPE)
 set(MAKEASOUND_HOST_FIXTURE_AU_DIR "${host_fixture_dir}/AU" PARENT_SCOPE)
 
