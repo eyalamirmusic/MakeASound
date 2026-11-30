@@ -102,17 +102,18 @@ auto tValidation = test("VoiceProcessing/refusesWhatItCannotOpen") = []
 auto tRefusal = test("VoiceProcessing/failsClearlyInsteadOfOpeningWithoutIt") = []
 {
     // A config the manager refuses before any backend sees it: off Apple because
-    // there is no voice processing, on Apple because there is no input side. Either
-    // way nothing is opened, the error is the manager's last error, and the stream
-    // is not reported as a voice-processing one.
+    // there is no voice processing, on Apple because the sample rate is invalid (a
+    // missing input is no refusal on iOS, where it is taken from the session).
+    // Either way nothing is opened, the error is the manager's last error, and the
+    // stream is not reported as a voice-processing one.
     auto manager = DeviceManager {};
     auto config = makeVoiceConfig();
     auto expected = Error::NOT_SUPPORTED;
 
     if (MakeASound::isVoiceProcessingAvailable())
     {
-        config.input.reset();
-        expected = Error::NO_DEVICES_FOUND;
+        config.sampleRate = -1;
+        expected = Error::INVALID_PARAMETER;
     }
 
     check(manager.start(config, [](auto&) {}) == expected);

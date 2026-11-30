@@ -272,6 +272,8 @@ Error DeviceManager::openVoiceProcessingStream(const Callback& wrapped)
 {
     usingVoiceProcessing = false;
 
+    adoptSessionInput();
+
     refusal = validateVoiceProcessingConfig(config);
 
     if (refusal != Error::NoError)
@@ -289,6 +291,27 @@ Error DeviceManager::openVoiceProcessingStream(const Callback& wrapped)
     voice->callback = wrapped;
 
     return voice->start(config);
+}
+
+// On iOS the route has no input until the session can capture: the context leaves the
+// session alone, so a default duplex config read before any capturing stream comes
+// back without one, and the voice stream would be refused for a microphone it was
+// about to bring up itself. The session decides the route there, so a missing input
+// is taken from it once the voice session is active.
+void DeviceManager::adoptSessionInput()
+{
+    if (config.input.has_value() || !hasAudioSession()
+        || !isVoiceProcessingAvailable())
+        return;
+
+    auto session = makeVoiceSessionConfig(pimpl->sessionConfig);
+
+    if (applySessionConfig(session, {.wantsInput = true, .mayAskUser = true})
+        != Error::NoError)
+        return;
+
+    if (auto input = getDefaultInputDevice(); input.hasChannels(true))
+        config.input = StreamParameters(input, true);
 }
 
 } // namespace MakeASound
