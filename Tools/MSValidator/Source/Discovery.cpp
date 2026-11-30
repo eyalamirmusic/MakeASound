@@ -148,7 +148,9 @@ Discovered scanTargets(const Hosting::FormatManager& formats,
         while (coordinator.isRunning())
         {
             coordinator.poll();
-            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+
+            // Until a worker ends or comes due; the bound only caps a missed wake.
+            coordinator.waitForActivity(1000);
         }
     }
 

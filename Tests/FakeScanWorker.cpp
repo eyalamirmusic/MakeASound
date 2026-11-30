@@ -23,6 +23,13 @@
 //   segfault      faults at once: a real access violation, as a plugin crashes
 //   spawn         starts a "hang" child that shares its stdout, then hangs
 //   env           prints $MAKEASOUND_WORKER_TEST and its working directory
+//   stamp         waits --pause ms (default 300), prints "stamp <ns>" with
+//                 steady_clock's count (one clock for the whole machine) and
+//                 flushes, then exits 200 ms later
+//   flood         prints --size bytes (default 1 MB) of 'x' with no newline,
+//                 then a newline and an "after" line, exits 0
+//   stubborn      ignores SIGTERM, says so on a line, then hangs: only a kill
+//                 ends it
 //
 // The target is always the last argument, which is how the coordinator builds a
 // command line. A separate executable rather than a mode of the test binary,
@@ -35,6 +42,7 @@
 #include <eacp/Core/Process/Process.h>
 
 #include <chrono>
+#include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -153,6 +161,41 @@ int main(int argc, char** argv)
         auto child = eacp::Processes::Process(std::move(options));
 
         std::printf("spawned %ld\n", child.id());
+        std::fflush(stdout);
+        sleepMs(60000);
+        return 0;
+    }
+
+    if (mode == "stamp")
+    {
+        const auto pause = argumentAfter(argc, argv, "--pause");
+        sleepMs(pause.empty() ? 300 : std::stoi(pause));
+
+        const auto now = std::chrono::steady_clock::now().time_since_epoch();
+        const auto ns =
+            std::chrono::duration_cast<std::chrono::nanoseconds>(now).count();
+
+        std::printf("stamp %lld\n", static_cast<long long>(ns));
+        std::fflush(stdout);
+        sleepMs(200);
+        return 0;
+    }
+
+    if (mode == "flood")
+    {
+        const auto size = argumentAfter(argc, argv, "--size");
+        const auto bytes = size.empty() ? 1000000 : std::stoi(size);
+        const auto line = std::string(static_cast<std::size_t>(bytes), 'x');
+
+        std::fwrite(line.data(), 1, line.size(), stdout);
+        std::printf("\nafter\n");
+        return 0;
+    }
+
+    if (mode == "stubborn")
+    {
+        std::signal(SIGTERM, SIG_IGN);
+        std::printf("ignoring SIGTERM\n");
         std::fflush(stdout);
         sleepMs(60000);
         return 0;

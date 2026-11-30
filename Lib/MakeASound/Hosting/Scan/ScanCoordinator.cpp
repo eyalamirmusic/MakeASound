@@ -116,6 +116,31 @@ struct ScanCoordinator::Impl
             finish();
     }
 
+    bool waitForActivity(int waitMs)
+    {
+        if (!running)
+            return false;
+
+        if (runMode == ScanMode::InProcess && inProcessHasWorkNow())
+            return true;
+
+        // In-process scans wake the pool's wait when they finish.
+        return pool.waitForActivity(waitMs);
+    }
+
+    // A thread finished, or a target can start.
+    bool inProcessHasWorkNow() const
+    {
+        if (inProcessJobs.size() < maxConcurrent && nextPending < pending.size())
+            return true;
+
+        for (const auto& job: inProcessJobs)
+            if (job.state->finished.load(std::memory_order_acquire))
+                return true;
+
+        return false;
+    }
+
     bool isIdle() const
     {
         return pool.isIdle() && inProcessJobs.empty()
@@ -323,6 +348,7 @@ struct ScanCoordinator::Impl
                 }
 
                 state->finished.store(true, std::memory_order_release);
+                pool.wake();
             });
     }
 
@@ -423,6 +449,11 @@ void ScanCoordinator::setPollIntervalMs(int intervalToUse)
 void ScanCoordinator::poll()
 {
     impl->poll();
+}
+
+bool ScanCoordinator::waitForActivity(int timeoutMs)
+{
+    return impl->waitForActivity(timeoutMs);
 }
 
 void ScanCoordinator::start(const Vector<std::string>& targets)

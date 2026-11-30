@@ -1,13 +1,16 @@
 // The generic worker pool under the scan coordinator: child processes N at a
 // time, how each one ended, the watchdog, streamed lines, cancellation and jobs
-// queued mid-run. The children are FakeScanWorker in the modes this suite needs
-// (stream, stream-crash, segfault, spawn, env) and the scan suites' own.
+// queued mid-run, waiting for activity, the line cap and stopping with a grace.
+// The children are FakeScanWorker in the modes this suite needs (stream,
+// stream-crash, segfault, spawn, env, stamp, flood, stubborn) and the scan
+// suites' own.
 
 #include "HostingTestFormats.h"
 
 #include <NanoTest/NanoTest.h>
 
 #include <chrono>
+#include <csignal>
 #include <filesystem>
 #include <map>
 #include <string>
@@ -65,6 +68,52 @@ bool pumpUntilIdle(WorkerPool& pool, int budgetMs = 30000)
     }
 
     return pool.isIdle();
+}
+
+// Drives the pool as the console tools do: poll, then sleep in
+// waitForActivity() with a wait long enough that only a wake ends it in time.
+bool waitUntilIdle(WorkerPool& pool, int budgetMs = 30000)
+{
+    const auto start = Clock::now();
+
+    while (!pool.isIdle() && msSince(start) < budgetMs)
+    {
+        pool.poll();
+
+        if (!pool.isIdle())
+            pool.waitForActivity(5000);
+    }
+
+    return pool.isIdle();
+}
+
+// Waits and polls until `done` holds or the budget runs out.
+template <typename Condition>
+bool waitUntil(WorkerPool& pool, Condition done, int budgetMs = 20000)
+{
+    const auto start = Clock::now();
+
+    while (!done() && msSince(start) < budgetMs)
+    {
+        pool.waitForActivity(5000);
+        pool.poll();
+    }
+
+    return done();
+}
+
+WorkerJob withArguments(WorkerJob job, const char* name, const char* value)
+{
+    job.arguments.insert(2, name);
+    job.arguments.insert(3, value);
+    return job;
+}
+
+std::int64_t steadyNs()
+{
+    const auto now = Clock::now().time_since_epoch();
+
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(now).count();
 }
 
 struct Recorder
@@ -422,6 +471,243 @@ auto tQueueWhileRunning = test("HostingWorkerPool/jobsQueuedMidRunRunToo") = []
     check(recorder.allFinished == 1);
 };
 
+auto tWaitLine = test("HostingWorkerPool/waitForActivityWakesOnALine") = []
+{
+    auto pool = WorkerPool();
+    auto recorder = Recorder();
+    recorder.listenTo(pool);
+
+    // The child stamps its line with the machine's steady clock, so the
+    // latency from its write to the line reaching onOutputLine is measured.
+    auto stampNs = std::int64_t(0);
+    auto seenNs = std::int64_t(0);
+
+    auto job = withArguments(fakeJob("stamp"), "--pause", "300");
+    job.onOutputLine = [&](std::string_view line)
+    {
+        if (line.starts_with("stamp "))
+        {
+            seenNs = steadyNs();
+            stampNs = std::stoll(std::string(line.substr(6)));
+        }
+    };
+
+    pool.add(std::move(job));
+    pool.poll();
+
+    const auto start = Clock::now();
+    check(waitUntil(pool, [&] { return seenNs != 0; }));
+
+    const auto latencyMs = (seenNs - stampNs) / 1000000;
+    check(latencyMs >= 0 && latencyMs < 50, std::to_string(latencyMs));
+
+    // Never sat out a whole 5 s wait.
+    check(msSince(start) < 4000);
+
+    check(waitUntilIdle(pool));
+    check(recorder.results.size() == 1);
+};
+
+auto tWaitExit = test("HostingWorkerPool/waitForActivityWakesOnAnExit") = []
+{
+    auto pool = WorkerPool();
+    auto recorder = Recorder();
+    recorder.listenTo(pool);
+
+    // No onOutputLine, so no line wakes it: only the end of the child.
+    const auto id = pool.add(fakeJob("ok", "300"));
+    pool.poll();
+    check(pool.isRunning(id));
+
+    const auto start = Clock::now();
+    check(pool.waitForActivity(5000));
+    check(msSince(start) < 3000, std::to_string(msSince(start)));
+
+    pool.poll();
+    check(recorder.results.size() == 1);
+    check(recorder.results[id].succeeded());
+    check(contains(recorder.results[id].output, "[FakePlugin] goodbye"));
+    check(pool.isIdle());
+};
+
+auto tWaitTimeout = test("HostingWorkerPool/waitForActivityHonoursItsTimeout") = []
+{
+    auto pool = WorkerPool();
+    auto recorder = Recorder();
+    recorder.listenTo(pool);
+
+    // An idle pool waits out the timeout.
+    auto start = Clock::now();
+    check(!pool.waitForActivity(100));
+    check(msSince(start) >= 95 && msSince(start) < 2000);
+
+    // So does one whose child neither writes nor ends, with no watchdog.
+    pool.setTimeoutMs(0);
+    const auto hung = pool.add(fakeJob("hang"));
+
+    // A job that can start is work already.
+    start = Clock::now();
+    check(pool.waitForActivity(5000));
+    check(msSince(start) < 100);
+
+    pool.poll();
+    check(pool.isRunning(hung));
+
+    start = Clock::now();
+    check(!pool.waitForActivity(150));
+    check(msSince(start) >= 145 && msSince(start) < 2000);
+
+    // wake() ends a wait, from this thread before it or from another.
+    pool.wake();
+    start = Clock::now();
+    check(pool.waitForActivity(5000));
+    check(msSince(start) < 100);
+
+    auto waker = std::thread(
+        [&pool]
+        {
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            pool.wake();
+        });
+
+    start = Clock::now();
+    check(pool.waitForActivity(5000));
+    check(msSince(start) < 2000);
+    waker.join();
+
+    // A job's timeout coming due ends the wait, well before the caller's.
+    pool.cancelAll();
+
+    auto timed = fakeJob("hang");
+    timed.timeoutMs = 300;
+    const auto id = pool.add(std::move(timed));
+    pool.poll();
+
+    start = Clock::now();
+    check(pool.waitForActivity(10000));
+    check(msSince(start) >= 250 && msSince(start) < 3000);
+
+    pool.poll();
+    check(recorder.results.count(id) == 1);
+    check(recorder.results[id].end == WorkerEnd::timedOut);
+    check(pool.isIdle());
+};
+
+auto tLineCap = test("HostingWorkerPool/aFloodingLineIsCutAtTheCap") = []
+{
+    auto run = [](const char* size, Vector<std::string>& lines)
+    {
+        auto pool = WorkerPool();
+        auto recorder = Recorder();
+        recorder.listenTo(pool);
+        pool.setMaxLineBytes(1000);
+
+        auto job = withArguments(fakeJob("flood"), "--size", size);
+        job.onOutputLine = [&](std::string_view line)
+        { lines.add(std::string(line)); };
+
+        const auto id = pool.add(std::move(job));
+        check(waitUntilIdle(pool));
+
+        return recorder.results[id];
+    };
+
+    auto lines = Vector<std::string>();
+    const auto flooded = run("100000", lines);
+
+    check(flooded.succeeded());
+    check(flooded.truncatedLines == 1);
+    check(lines.size() == 2);
+    const auto cut = std::string(1000, 'x') + std::string(workerTruncatedLineMarker);
+    check(lines.size() == 2 && lines[0] == cut);
+    check(lines.size() == 2 && lines[1] == "after");
+
+    // The whole output is eacp's capture, and keeps everything.
+    check(flooded.output.size() >= 100000);
+
+    // A line within the cap is untouched. The cap counts a "\r" before the
+    // newline, which the fake's text-mode stdout adds on Windows.
+    auto shortLines = Vector<std::string>();
+    const auto fits = run("999", shortLines);
+
+    check(fits.truncatedLines == 0);
+    check(shortLines.size() == 2 && shortLines[0] == std::string(999, 'x'));
+};
+
+auto tStop = test("HostingWorkerPool/stopAsksThenKillsAfterTheGrace") = []
+{
+    auto pool = WorkerPool();
+    auto recorder = Recorder();
+    recorder.listenTo(pool);
+    pool.setTimeoutMs(0);
+
+    check(!pool.stop(12345));
+
+    // A child that heeds the request ends long before its grace: on POSIX
+    // SIGTERM ends it; Windows cannot send the request, and kills at once.
+    pool.setStopGraceMs(10000);
+    check(pool.stopGraceMs() == 10000);
+
+    const auto heeds = pool.add(fakeJob("hang"));
+    check(!pool.stop(heeds));
+    pool.poll();
+
+    auto start = Clock::now();
+    check(pool.stop(heeds));
+    check(!pool.stop(heeds));
+    check(waitUntilIdle(pool));
+    check(msSince(start) < 5000);
+    check(recorder.results[heeds].stopRequested);
+    check(!recorder.results[heeds].succeeded());
+
+    // One that ignores it is killed when the grace runs out.
+    pool.setStopGraceMs(300);
+
+    auto ignoring = false;
+    auto stubborn = fakeJob("stubborn");
+    stubborn.onOutputLine = [&](std::string_view line)
+    { ignoring = ignoring || line == "ignoring SIGTERM"; };
+
+    const auto ignores = pool.add(std::move(stubborn));
+    pool.poll();
+    check(waitUntil(pool, [&] { return ignoring; }));
+
+    start = Clock::now();
+    check(pool.stop(ignores));
+    check(waitUntilIdle(pool));
+
+    const auto& killed = recorder.results[ignores];
+    check(killed.stopRequested);
+    check(!killed.succeeded());
+    check(killed.signal != SIGTERM);
+    check(msSince(start) < 5000);
+
+    // A POSIX kill reads as its signal, and came after the grace.
+    if (killed.signal != 0)
+        check(msSince(start) >= 250, std::to_string(msSince(start)));
+
+    // With no grace, stop() kills at once, and the job still reports.
+    pool.setStopGraceMs(0);
+    const auto atOnce = pool.add(fakeJob("hang"));
+    pool.poll();
+
+    start = Clock::now();
+    check(pool.stop(atOnce));
+    check(waitUntilIdle(pool));
+    check(msSince(start) < 3000);
+    check(recorder.results[atOnce].stopRequested);
+
+    // A timeout with a grace asks first, and still reads as a timeout.
+    pool.setTimeoutMs(300);
+    pool.setStopGraceMs(5000);
+
+    const auto overdue = pool.add(fakeJob("hang"));
+    start = Clock::now();
+    check(waitUntilIdle(pool));
+    check(recorder.results[overdue].end == WorkerEnd::timedOut);
+    check(msSince(start) < 4000);
+};
+
 auto tDefaults = test("HostingWorkerPool/theDefaultsAreSane") = []
 {
     auto pool = WorkerPool();
@@ -430,11 +716,16 @@ auto tDefaults = test("HostingWorkerPool/theDefaultsAreSane") = []
     check(pool.maxConcurrent() == defaultWorkerJobCount());
     check(pool.maxPerGroup() == 0);
     check(pool.timeoutMs() == 30000);
+    check(pool.stopGraceMs() == 0);
+    check(pool.maxLineBytes() == 8 * 1024 * 1024);
     check(defaultWorkerJobCount() >= 1 && defaultWorkerJobCount() <= 8);
     check(defaultScanJobCount() == defaultWorkerJobCount());
 
     pool.setMaxConcurrent(0);
     check(pool.maxConcurrent() == 1);
+
+    pool.setMaxLineBytes(0);
+    check(pool.maxLineBytes() == 1);
 
     // Polling an empty pool does nothing, and announces nothing.
     auto announced = false;

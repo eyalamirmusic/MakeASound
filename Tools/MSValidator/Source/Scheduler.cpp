@@ -253,6 +253,27 @@ struct Scheduler::Impl
         runNextInProcess();
     }
 
+    // Sleeps until poll() has something to do, at most `capMs`: a worker's
+    // line or end, a pool deadline, or a validation worker's watchdog (the
+    // limit killOverdue() applies) coming due. In-process jobs and a free
+    // aaxval slot are work now.
+    void waitForActivity(int capMs)
+    {
+        if (!started || nextInProcess < inProcessJobs.size()
+            || (!aaxRunning && !aaxQueue.empty()))
+            return;
+
+        const auto limit = settings.timeoutMs + settings.graceMs;
+        const auto now = nowMs();
+        auto waitMs = static_cast<std::int64_t>(capMs);
+
+        for (const auto& [id, worker]: workers)
+            if (worker.unit.kind == UnitKind::validate && worker.startedAtMs != 0)
+                waitMs = std::min(waitMs, worker.progressAtMs + limit + 1 - now);
+
+        pool.waitForActivity(static_cast<int>(std::max<std::int64_t>(waitMs, 0)));
+    }
+
     bool isFinished() const
     {
         return started && pool.isIdle() && workers.empty() && aaxQueue.empty()
@@ -748,7 +769,11 @@ void Scheduler::run()
     while (!isFinished())
     {
         poll();
-        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+
+        // Until a worker speaks, ends or comes due; the bound only caps a
+        // missed wake.
+        if (!isFinished())
+            impl->waitForActivity(1000);
     }
 }
 

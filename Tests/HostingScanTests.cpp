@@ -670,6 +670,69 @@ auto tInProcess = test("HostingScan/inProcessModeScansThroughTheFormats") = []
     fs::remove_all(folder);
 };
 
+auto tWaitForActivity =
+    test("HostingScan/waitForActivityWakesForWorkersAndThreads") = []
+{
+    const auto folder = freshFolder("waitForActivity");
+    const auto module = makeBundle(folder / "Wait.vst3");
+    const auto hung = makeBundle(folder / "Hung.vst3");
+    const auto formats = StubFormats();
+
+    // Polls, then sleeps in a wait far longer than the run: only wakes end it.
+    auto waitUntilFinished = [](ScanCoordinator& coordinator)
+    {
+        const auto start = Clock::now();
+
+        while (coordinator.isRunning() && msSince(start) < 30000)
+        {
+            coordinator.poll();
+            coordinator.waitForActivity(10000);
+        }
+
+        return msSince(start);
+    };
+
+    // No run in flight: nothing to wait for.
+    auto idle = ScanCoordinator(formats);
+    auto start = Clock::now();
+    check(!idle.waitForActivity(5000));
+    check(msSince(start) < 100);
+
+    // A worker's end wakes it.
+    auto workers = ScanCoordinator(formats);
+    auto workerRecorder = Recorder();
+    workerRecorder.listenTo(workers);
+    workers.setWorkerCommand(fakeWorker("ok", "100"));
+    workers.start({module});
+
+    check(waitUntilFinished(workers) < 5000);
+    check(workerRecorder.scans.size() == 1 && workerRecorder.scans[0].succeeded());
+
+    // So does the watchdog coming due.
+    auto watched = ScanCoordinator(formats);
+    auto watchedRecorder = Recorder();
+    watchedRecorder.listenTo(watched);
+    watched.setWorkerCommand(fakeWorker("hang"));
+    watched.setTimeoutMs(300);
+    watched.start({hung});
+
+    check(waitUntilFinished(watched) < 5000);
+    check(watchedRecorder.scans.size() == 1 && watchedRecorder.scans[0].crashed);
+
+    // And an in-process scan's thread finishing.
+    auto threads = ScanCoordinator(formats);
+    auto threadRecorder = Recorder();
+    threadRecorder.listenTo(threads);
+    threads.setMode(ScanMode::InProcess);
+    threads.setMaxConcurrent(1);
+    threads.start({module, module});
+
+    check(waitUntilFinished(threads) < 5000);
+    check(threadRecorder.scans.size() == 2);
+
+    fs::remove_all(folder);
+};
+
 auto tEmptyRun = test("HostingScan/anEmptyRunFinishesAtOnce") = []
 {
     const auto formats = StubFormats();

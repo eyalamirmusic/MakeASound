@@ -88,7 +88,8 @@ public:
     void poll();
     bool isFinished() const;
 
-    // start(), then poll() every couple of milliseconds until finished.
+    // start(), then poll() until finished, sleeping between polls until a
+    // worker writes, ends or comes due (WorkerPool::waitForActivity).
     void run();
 
     // Worker processes launched so far (validation, aaxval and auval), and the

@@ -57,9 +57,15 @@ struct WorkerJob
     // from poll() on the polling thread, never from eacp's reader thread. A last
     // line with no newline is delivered when the job ends, just before
     // onJobFinished. Lines stream while the child runs, so a crash keeps every
-    // line written before it.
+    // line written before it. A line longer than the pool's maxLineBytes() is
+    // cut there and ends with workerTruncatedLineMarker; the rest of it, up to
+    // its newline, is dropped.
     std::function<void(std::string_view line)> onOutputLine;
 };
+
+// Ends a line onOutputLine got cut short, in place of the bytes dropped.
+inline constexpr std::string_view workerTruncatedLineMarker =
+    " [...line truncated by WorkerPool]";
 
 // How one job ended. A job that was cancelled has none: it simply stops.
 struct WorkerResult
@@ -81,6 +87,14 @@ struct WorkerResult
     // From launch to the moment the pool saw it end.
     int durationMs = 0;
 
+    // The job was asked to stop (WorkerPool::stop, or a timeout with a stop
+    // grace that the request reached): `end` is still how it actually ended, a
+    // crash by SIGTERM, say, except that a timeout always reads timedOut.
+    bool stopRequested = false;
+
+    // Lines onOutputLine got cut at maxLineBytes(). output keeps them whole.
+    int truncatedLines = 0;
+
     bool succeeded() const noexcept
     {
         return end == WorkerEnd::exited && exitCode == 0;
@@ -93,7 +107,8 @@ struct WorkerResult
 // inside poll(), and every callback fires from whoever called it (an onOutput
 // chunk from eacp's pipe reader thread is only buffered there, under a lock,
 // and becomes lines in poll()). A console tool or a test drives poll() in a
-// loop; a GUI app lets setAutoPoll(true) drive it from an eacp timer.
+// loop, sleeping in waitForActivity() between polls; a GUI app lets
+// setAutoPoll(true) drive it from an eacp timer.
 //
 // Callbacks may add jobs, cancel any job, or cancel everything. They may not
 // destroy the pool.
@@ -123,6 +138,23 @@ public:
     void setTimeoutMs(int timeoutToUse);
     int timeoutMs() const;
 
+    // How long a job asked to stop gets before the pool kills it. Above zero,
+    // an overdue job is first asked (eacp's Process::requestStop: SIGTERM on
+    // POSIX) and killed only if it still runs after this long; it reports
+    // timedOut either way. Zero or less (the default) kills at once. Windows
+    // cannot deliver the request to a child started without a console window,
+    // which is how the pool starts them, so there the kill is always at once.
+    void setStopGraceMs(int graceToUse);
+    int stopGraceMs() const;
+
+    // The longest line onOutputLine sees, in bytes; a longer one is cut (see
+    // WorkerJob::onOutputLine), which bounds the line buffer of a child that
+    // floods without a newline. A "\r" before the newline counts toward it. At
+    // least 1; defaults to 8 MiB. A job reads it when it starts.
+    // WorkerResult::output is eacp's capture and stays whole.
+    void setMaxLineBytes(int maxLineBytesToUse);
+    int maxLineBytes() const;
+
     // Drives poll() from an eacp timer on the message thread while there is
     // work. Off by default: a console tool or a test has no loop for the timer
     // to tick on, and a timer behind a test that polls itself would race it.
@@ -137,6 +169,27 @@ public:
     // starts queued ones up to the limits, in that order. Cheap and safe when
     // there is nothing to do.
     void poll();
+
+    // Blocks the calling thread until poll() has something to do, or for at
+    // most `timeoutMs`: a running job wrote a whole line or ended, a job's
+    // timeout or stop grace came due, a queued job can start, or wake() was
+    // called. Returns at once when one of those is already so, and returns
+    // whether one of them ended the wait rather than `timeoutMs`. It never
+    // polls itself: a loop calls poll() after it either way. An idle pool
+    // still waits, for wake() or the timeout. Call it from the polling thread.
+    bool waitForActivity(int timeoutMs);
+
+    // Ends a waitForActivity() in progress, or makes the next one return at
+    // once. Safe from any thread: for work of the caller's own, beside the
+    // pool's, that the polling thread must see (a thread that finished).
+    void wake();
+
+    // Asks a running job to stop, and kills it if it still runs stopGraceMs()
+    // later (at once with no grace, or where the request cannot be sent).
+    // Unlike cancel() the job still reports, from a later poll(), with
+    // WorkerResult::stopRequested set. Returns false for a job that is not
+    // running, or was already asked.
+    bool stop(WorkerJobId id);
 
     // Drops a queued job, or kills a running one and waits for it to go. A
     // cancelled job reports nothing, no lines still buffered and no
