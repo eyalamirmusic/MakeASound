@@ -49,18 +49,18 @@ runs only for LV2/LADSPA; no CLAP or AAX.
 
 ## Run modes
 
-A process per test (the default, settled by the phase 1 benchmark), a process per
-plugin (the module loaded once, a fresh instance per test), and in process
-(debugging). A per-plugin concurrency cap for plugins that hate parallel
-instances.
+A process per test (the default for now; reopened by the phase 1 benchmark, see
+the open decisions), a process per plugin (the module loaded once, a fresh
+instance per test), and in process (debugging). A per-plugin concurrency cap for
+plugins that hate parallel instances.
 
 ## Performance
 
 Jobs in parallel across plugins and tests; the external validators as concurrent
 jobs (one aaxval `dsh` at a time); longest first, from recorded durations;
 event-driven waits rather than sleeps; `--fail-fast` per plugin. Benchmarked
-against pluginval on a few real plugins in phase 1, before the default mode was
-fixed.
+against pluginval 286684f on a few real plugins in phase 1 (below); the default
+mode is still open.
 
 ## Hosting gaps to close (phase 2)
 
@@ -82,10 +82,11 @@ fixed.
   a hosted plugin without ramps and a plugin's own process.
 - SysEx is capped at `MIDI::SysEx::maxBytes` (32) through the hosting
   conversions: `VST3HostedPlugin` and `HostedAudioUnit` drop a longer dump the
-  hosted plugin sends out, and nothing longer can be sent in. A "MIDI out well formed" test must not read
-  a dropped dump as the plugin's fault. Lifting the cap means an out-of-line
-  arena per `MIDI::Buffer` (inline payload kept, longer dumps in a preallocated
-  byte arena) rather than a larger fixed cap, which would grow every event.
+  hosted plugin sends out, and nothing longer can be sent in. A "MIDI out well
+  formed" test must not read a dropped dump as the plugin's fault. Lifting the
+  cap means an out-of-line arena per `MIDI::Buffer` (inline payload kept, longer
+  dumps in a preallocated byte arena) rather than a larger fixed cap, which would
+  grow every event.
 
 Beyond parity: double precision (`kSample64`, `process_64`) and offline
 (`kOffline`, AU `OfflineRender`, `clap.render`).
@@ -112,7 +113,11 @@ to eacp, not this repo.
 Fixtures broken on purpose in `Tests/HostFixtures` (NaN out, allocates in process,
 state not restored, a crash in a chosen test, a hang, a locale change): each test
 must catch its bug and pass on the clean fixtures and on Gain and Synth, in CI on
-all three platforms.
+all three platforms. Done: NaN out (`HostFixtureBrokenNaN`), allocates
+(`HostFixtureBrokenAllocates`), state not restored (`HostFixtureBrokenState`,
+with `HostFixtureDependentState` as its clean twin), a crash
+(`HostFixtureBrokenCrash`) and a hang (`HostFixtureBrokenHang`); a locale
+change remains.
 
 ## Build
 
@@ -174,54 +179,93 @@ on Linux.
      Fixtures `HostFixtureBrokenCrash` (a null write in process) and
      `HostFixtureBrokenHang` (process never returns); `MSValidatorToolTests`
      drive the binary.
-   - Benchmark (MacBook M5 Max, 18 cores; wall ms; pluginval 1.0.4, the one
-     `MakeASoundPluginval` fetches, not the 2.0.0 we match, with
-     `--skip-gui-tests`; MSValidator `--no-external`, same seed, rates and
-     block sizes; one plugin per run):
+   - Benchmark (MacBook M5 Max, 18 cores, Release; wall ms, the lower of two
+     runs; pluginval 286684f with `--skip-gui-tests`; MSValidator
+     `--no-external`; both with seed 0x2a, rates 44100, 48000, 96000 and
+     blocks 64 to 1024; one plugin per run):
 
      | plugin (strictness) | pluginval | in-process | per-plugin 1 | per-test 1 | per-test 8 | per-plugin 8 |
      | --- | --- | --- | --- | --- | --- | --- |
-     | Gain (5) | 831 | 520 | 605 | 850 | 637 | 618 |
-     | Gain (10) | 838 | 1428 | 1514 | 1987 | 1115 | 1530 |
-     | Synth (5) | 835 | 522 | 649 | 896 | 664 | 622 |
-     | Synth (10) | 3247 | 1463 | 1543 | 2048 | 1106 | 1536 |
-     | Pro-Q 3 (5) | 949 | 636 | 750 | 1052 | 699 | 721 |
-     | Pro-Q 3 (10) | 1190 | 1660 | 1780 | 2210 | 1195 | 1770 |
-     | Pro-C 2 (5) | 814 | 598 | 727 | 1063 | 703 | 705 |
-     | Pro-C 2 (10) | 821 | 1618 | 1716 | 2169 | 1160 | 1735 |
-     | Serum 2, two classes (5) | 1853 | 2265 | 2484 | 3374 | 1117 | 1356 |
-     | Serum 2, two classes (10) | 13913 | 4648 | 4860 | 6098 | 1669 | 2583 |
+     | Gain (5) | 797 | 83 | 164 | 417 | 232 | 167 |
+     | Gain (10) | 795 | 84 | 165 | 599 | 297 | 166 |
+     | Synth (5) | 1134 | 80 | 167 | 415 | 231 | 167 |
+     | Synth (10) | 1454 | 96 | 167 | 598 | 299 | 164 |
+     | Pro-Q 3 (5) | 1116 | 184 | 289 | 566 | 283 | 281 |
+     | Pro-Q 3 (10) | 1892 | 270 | 346 | 832 | 382 | 348 |
+     | Pro-C 2 (5) | 1011 | 200 | 299 | 598 | 283 | 303 |
+     | Pro-C 2 (10) | 1037 | 249 | 337 | 828 | 382 | 335 |
+     | Serum 2, two classes (5) | 3750 | 467 | 683 | 1549 | 550 | 465 |
+     | Serum 2, two classes (10) | 23194 | 11412 | 11489 | 12947 | 5917 | 6505 |
 
-     All five in one MSValidator run, 8 workers: 1629 (per-test) and 1507
-     (per-plugin) at 5, against 5282 for pluginval's five runs; 2742 and 2600
-     at 10, against 20009. Spawn and module load cost 55 to 80 ms per job
-     ((per-test 1 - in-process) / jobs), about 90 to 110 ms per per-plugin
-     worker. pluginval runs about 20 tests at 10 to our 9, but its own
-     per-test times ("Time taken to run test") are far below ours for the
-     tests we share: our "Audio processing" takes about 390 ms and "Fuzz
-     parameters" about 840 ms even on Gain, against pluginval's 2 to 200,
-     because `TestContext::onAudioThread` waits for each burst of blocks in
-     `runEventLoopUntil`, which wakes about every 25 ms (15 bursts in Audio
-     processing, 32 in Fuzz); see the open items below. The small plugins
-     (Gain, Pro-Q 3, Pro-C 2) about break even at 10 (1.1 to 1.2 s), where
-     the spawn cost eats the parallelism; Serum 2 goes from 13.9 s to 1.7 s.
-     Decision: per-test is the default run mode, with jobs = cores (clamped
-     to 8): fastest in nearly every row, best isolation, and the gap to
-     in-process is the spawn cost spread over the workers. Per-plugin stays
-     for plugins with a costly module load or that resent parallel instances.
+     All five in one MSValidator run, 8 workers: 1015 (per-test) and 552
+     (per-plugin) at 5, against 7808 for pluginval's five runs; 6673 and 6610
+     at 10, against 28372. pluginval runs 16 tests per class at 5 and 24 at
+     10 (with "auval" and "vst3 validator"), we run 6 and 9. The first run
+     (pluginval 1.0.4) had our in-process Gain at 1428 ms at 10, almost all of
+     it `onAudioThread` waiting on the event loop's ~25 ms tick; waking the
+     loop when the audio work ends took "Audio processing" from 390 to 2 ms
+     and "Fuzz parameters" from 830 to 1 ms. Our tests now take milliseconds,
+     so a job is mostly its spawn and module load, about 55 ms ((per-test 1 -
+     in-process) / jobs), 70 to 110 ms per per-plugin worker. Serum 2 at 10
+     is "Plugin state restoration" (about 5 s per class: one `setState` per
+     parameter, as pluginval does it), the critical path in every parallel
+     mode. Verdicts: pluginval fails Pro-Q 3 and Pro-C 2 at 5 and 10 (its
+     "vst3 validator": "Scan Programs", "Programlist 000 (id=0): No name"; on
+     Pro-C 2 at 10 in one run of two) and at 10 also on "Discrete parameter
+     state restoration" (Pro-Q 3 and Pro-C 2 "MIDI CC", Serum 2 "Bank"), so
+     Serum 2 passes at 5 only; it passes Gain and Synth. MSValidator passes
+     all five at both levels. Decision so far: per-test is the default run
+     mode, with jobs = cores (clamped to 8), for its isolation; with the
+     tests this fast, per-plugin now ties or beats it (552 against 1015 for
+     the five at 5), so the default is open again (below).
 
    **Findings and open issues after phase 1.**
 
-   - Next: `TestContext::onAudioThread` should wake the event loop when the
-     audio-thread work completes, not wait for `runEventLoopUntil`'s ~25 ms
-     tick. About 1.2 s off every plugin's run at 10.
-   - "Plugin state restoration" false positives on plugins pluginval passes:
-     Pro-Q 3 "Band N Speakers", Pro-C 2 "MIDI CC", Serum 2 "Pitch Bend" and a
-     macro, likely MIDI-mapping, dependent or non-persisted parameters. Match
-     pluginval's semantics exactly (non-bypass automatable parameters only,
-     ±0.1 tolerance, one `setState` first to sync) and add a fixture with a
-     dependent parameter. Before CI relies on the test.
-   - Re-run the benchmark against pluginval 2.0.0.
+   Next (not started): the two parity tests, "Discrete parameter state
+   restoration" and the "vst3 validator" job (Steinberg's SDK validator), see
+   Parity below.
+
+   - Done: `TestContext::onAudioThread` wakes the event loop when the audio
+     work ends. `MessageThreadWait` (`Plugin/Realtime/MessageThread.h`) pumps
+     the message loop until a condition holds and `wake()`, from any thread
+     but the audio one, posts the stop that ends the pump at once, rather than
+     at `runEventLoopUntil`'s next ~20 ms slice; a missed wake costs one
+     slice, never the wait. About 1.3 s off every plugin's run at 10.
+   - Done: "Plugin state" and "Plugin state restoration" match pluginval
+     286684f exactly: non-bypass automatable parameters only; a VST3 state is
+     both the component and the controller chunk, in JUCE's order; one
+     synchronous `setState` of the saved state first, then per parameter a
+     random value, a restore and the value back within 0.1; the state saved
+     after must be byte-identical from strictness 8. JUCE's
+     `UnitTest::getRandom` hands every test a copy of the same generator, so
+     restoration sets the very values "Plugin state" set before it, which is
+     why pluginval passes parameters a plugin does not persist (Pro-C 2 "MIDI
+     CC"); we replay "Plugin state"'s values to match. Fixtures
+     `HostFixtureDependentState` (a dependent parameter; passes) and
+     `HostFixtureBrokenState` (its load swaps Low and High Cut; fails from
+     8). Pro-Q 3, Pro-C 2 and Serum 2 now pass at 10 over four seeds. At 6 a
+     load that ignores a parameter cannot be caught (only the bytes from 8
+     do).
+   - Done: the benchmark against pluginval 2.0.0 (286684f), above.
+   - Parity: pluginval fails real plugins on two tests we lack. "Discrete
+     parameter state restoration" (8: Pro-Q 3 and Pro-C 2 "MIDI CC", Serum 2
+     "Bank") and its "vst3 validator" block, Steinberg's validator ("Scan
+     Programs" on Pro-Q 3 and Pro-C 2: "Programlist 000 (id=0): No name"),
+     the External job named in Architecture. Both before CI compares
+     verdicts with pluginval.
+   - `Scheduler.cpp` (the run loop) and `Discovery.cpp` (scan results) still
+     poll with a 2 ms sleep: `WorkerPool` needs a blocking wait for activity
+     (a line, an exit, a timeout).
+   - The replay of "Plugin state" runs even when "Plugin state" is disabled
+     (`--disabled-tests`). pluginval's instance then never held those values,
+     so it fails a non-persisted parameter that we pass. Replay only when
+     "Plugin state" runs too.
+   - Open decision: an optional mode stricter than pluginval for state
+     restoration, with fresh random values and non-persisted automatable
+     parameters flagged rather than passed by the shared sequence.
+   - Open decision: the default run mode. With the tests in milliseconds,
+     per-plugin ties or beats per-test in every row but Serum 2 at 10;
+     per-test keeps the crash isolation.
    - A worker that finishes all its tests and then crashes at exit is
      ignored: report it as a warning on that plugin, not a test failure.
    - `MSValidatorCore`'s scheduler and CLI are tested only through the built
