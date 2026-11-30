@@ -1,5 +1,6 @@
 #include "TestContext.h"
 #include "Signal.h"
+#include "../Plugin/Realtime/MessageThread.h"
 
 #include <eacp/Core/Threads/EventLoop.h>
 
@@ -107,6 +108,7 @@ void TestContext::onAudioThread(const std::function<void()>& blocks)
 
     auto done = std::atomic<bool>(false);
     auto failure = std::exception_ptr();
+    auto wait = MessageThreadWait();
 
     auto audio = std::thread(
         [&]
@@ -121,12 +123,12 @@ void TestContext::onAudioThread(const std::function<void()>& blocks)
             }
 
             done = true;
+            wait.wake();
         });
 
     // No timeout of its own: a plugin that never returns from process() cannot
     // be stopped from inside its process, which is what a worker's parent is for.
-    while (!eacp::Threads::runEventLoopUntil([&] { return done.load(); },
-                                             eacp::Time::MS {1000}))
+    while (!wait.until([&] { return done.load(); }, 1000))
     {
     }
 

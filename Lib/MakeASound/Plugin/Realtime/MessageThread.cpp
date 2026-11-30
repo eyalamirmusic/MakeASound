@@ -1,4 +1,5 @@
 #include "MessageThread.h"
+#include "MessageThreadPlatform.h"
 
 #include "../../Common/Common.h"
 
@@ -129,6 +130,54 @@ void stopReclaiming(Reclaimable& reclaimable)
 int reclaimNow()
 {
     return getReclaimer().sweep();
+}
+
+// Message thread only, both of them: until() writes them and the call wake()
+// queues reads them, on the same thread, so neither needs to be atomic.
+struct MessageThreadWait::State
+{
+    bool waiting = false;
+    bool canStop = false;
+};
+
+MessageThreadWait::MessageThreadWait()
+    : state(std::make_shared<State>())
+{
+}
+
+MessageThreadWait::~MessageThreadWait() = default;
+
+bool MessageThreadWait::until(const std::function<bool()>& ready, int timeoutMs)
+{
+    struct Waiting
+    {
+        explicit Waiting(State& stateToUse)
+            : current(stateToUse)
+        {
+            current.canStop = Detail::canStopNestedPump();
+            current.waiting = true;
+        }
+
+        ~Waiting() { current.waiting = false; }
+
+        State& current;
+    };
+
+    auto scope = Waiting {*state};
+    return eacp::Threads::runEventLoopUntil(ready, eacp::Time::MS {timeoutMs});
+}
+
+void MessageThreadWait::wake()
+{
+    // Runs inside until()'s pump when it lands while waiting, so the stop ends
+    // that pump; runEventLoopUntil then looks at ready() and returns or pumps
+    // again. The shared state keeps a late call safe after the waiter is gone.
+    eacp::Threads::callAsync(
+        [current = state]
+        {
+            if (current->waiting && current->canStop)
+                eacp::Threads::stopEventLoop();
+        });
 }
 
 } // namespace MakeASound
