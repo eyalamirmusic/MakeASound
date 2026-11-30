@@ -19,7 +19,8 @@ runs in the host's own process, as ordinary objects with callbacks:
 | --- | --- | --- |
 | `FormatManager` | the formats this host knows (VST3; AU on macOS; CLAP with `MAKEASOUND_BUILD_CLAP`), how a target is claimed, stamped and scanned | host |
 | `ScanSession` | one sweep: discover, plan against the cache, scan what changed, save | host |
-| `ScanCoordinator` | the worker pool: N children at a time, a timeout each, every failure turned into a result | host |
+| `ScanCoordinator` | the scan pool: N children at a time, a timeout each, every failure turned into a result | host |
+| `WorkerPool` | the generic child-process pool under it, which knows nothing of scans (see below) | host |
 | `PluginCache` | the database, its blacklist, and the JSON file | host |
 | `WorkerCommand` | how to launch a worker (`executable`, `argumentPrefix`) and read its stdout (`decode`) | host |
 | `prepareWorkerProcess`, `FormatManager::scanTarget` | the worker's half: ready the process, load one target | child |
@@ -58,6 +59,25 @@ on Linux and `CLAP_PATH` need to be set only in the host's environment.
 `ScanMode::InProcess` runs the same scans on a background thread of the host, with
 no isolation at all. It exists for tests and for stepping through a format in a
 debugger.
+
+### The worker pool underneath
+
+`ScanCoordinator` runs its children through `WorkerPool`
+(`Hosting/Workers/WorkerPool.h`), which any tool that runs one child per job
+can use directly, with its own protocol: a validator running each test in a
+child, say. A `WorkerJob` is an executable, its arguments, an optional
+environment and working folder, a timeout of its own and a `group`; a
+`WorkerResult` says how it ended (`exited`, `crashed` by a signal or a Windows
+exception status, `timedOut`, `notLaunched`), with the exit code, all of stdout
+and stderr, and the duration. Decoding the output is the caller's.
+
+The pool is polled the same way and calls back on the polling thread.
+`onOutputLine` streams a job's stdout line by line while it runs: eacp's pipe
+reader only buffers each chunk under a lock, and `poll()` delivers the complete
+lines, so whatever a child wrote before it crashed has already been seen.
+`setMaxPerGroup` caps how many jobs of one group run at once (one group per
+plugin, for instance), and `killDescendants` has a timeout or a cancel end the
+processes a job started as well as the job.
 
 ## Your own protocol
 

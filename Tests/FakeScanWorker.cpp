@@ -15,6 +15,15 @@
 //   abort     dies on a signal, the way a plugin really crashes
 //   hang      sleeps for a minute, waiting to be killed
 //
+// And for the worker pool's suite, which reads output rather than scans:
+//
+//   stream        writes a line, flushes, waits --pause ms (default 3000), then
+//                 a CRLF line and a last line with no newline, exits 0
+//   stream-crash  writes a line and half of another, flushes, then faults
+//   segfault      faults at once: a real access violation, as a plugin crashes
+//   spawn         starts a "hang" child that shares its stdout, then hangs
+//   env           prints $MAKEASOUND_WORKER_TEST and its working directory
+//
 // The target is always the last argument, which is how the coordinator builds a
 // command line. A separate executable rather than a mode of the test binary,
 // because NanoTest owns that main().
@@ -23,9 +32,12 @@
 
 #include <Miro/Reflection/Serialize.h>
 
+#include <eacp/Core/Process/Process.h>
+
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <string>
 #include <thread>
 
@@ -40,6 +52,24 @@ std::string argumentAfter(int argc, char** argv, const char* name)
             return argv[i + 1];
 
     return {};
+}
+
+void sleepMs(int ms)
+{
+    std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+}
+
+// A real fault, not a raise(): the pool must tell the OS's verdict apart from
+// an exit code, and on Windows only an exception status is one. No fault
+// dialog first, as a real scan worker would ask.
+[[noreturn]] void fault()
+{
+    prepareWorkerProcess();
+
+    volatile int* volatile nowhere = nullptr;
+    *nowhere = 1;
+
+    std::abort();
 }
 } // namespace
 
@@ -86,6 +116,56 @@ int main(int argc, char** argv)
 
     if (mode == "abort")
         std::abort();
+
+    if (mode == "segfault")
+        fault();
+
+    if (mode == "stream" || mode == "stream-crash")
+    {
+        std::printf(mode == "stream" ? "first line\n" : "before the crash\n");
+        std::fflush(stdout);
+
+        if (mode == "stream-crash")
+        {
+            std::printf("half");
+            std::fflush(stdout);
+            sleepMs(100);
+            fault();
+        }
+
+        const auto pause = argumentAfter(argc, argv, "--pause");
+        sleepMs(pause.empty() ? 3000 : std::stoi(pause));
+
+        std::printf("second line\r\nunterminated");
+        return 0;
+    }
+
+    if (mode == "spawn")
+    {
+        // The child inherits this process's stdout, so a pool reading it sees
+        // end-of-file only once both are gone.
+        auto options = eacp::Processes::ProcessOptions();
+        options.executable = argv[0];
+        options.arguments = {"--fake-worker", "hang", target};
+        options.captureOutput = false;
+        options.noWindow = true;
+
+        auto child = eacp::Processes::Process(std::move(options));
+
+        std::printf("spawned %ld\n", child.id());
+        std::fflush(stdout);
+        sleepMs(60000);
+        return 0;
+    }
+
+    if (mode == "env")
+    {
+        const auto* value = std::getenv("MAKEASOUND_WORKER_TEST");
+
+        std::printf("env=%s\n", value != nullptr ? value : "");
+        std::printf("cwd=%s\n", std::filesystem::current_path().string().c_str());
+        return 0;
+    }
 
     if (mode == "garbage")
     {

@@ -320,7 +320,7 @@ if (MAKEASOUND_BUILD_PLUGIN)
 
         list(APPEND MAKEASOUND_TEST_SOURCES
                 HostingCacheTests.cpp HostingJuceCompatTests.cpp HostingScanTests.cpp
-                HostingVST3StringsTests.cpp)
+                HostingVST3StringsTests.cpp HostingWorkerPoolTests.cpp)
         list(APPEND MAKEASOUND_TEST_TARGETS MakeASoundHosting MakeASoundScanProtocol)
 
         # The spellings of one Windows path that the cache must treat as one, and
@@ -339,10 +339,11 @@ if (MAKEASOUND_BUILD_PLUGIN)
         endif ()
 
         # A stand-in scan worker whose misbehaviour the command line picks
-        # (crash, abort, hang, garbage, the old marker), for the scan suites.
+        # (crash, abort, hang, garbage, the old marker), for the scan suites, and
+        # the streaming, faulting and spawning modes the worker pool's suite uses.
         add_executable(FakeScanWorker FakeScanWorker.cpp)
         makeasound_enable_hosting(FakeScanWorker)
-        target_link_libraries(FakeScanWorker PRIVATE MakeASoundScanProtocol)
+        target_link_libraries(FakeScanWorker PRIVATE MakeASoundScanProtocol eacp-core)
 
         # Its abort, and the crash fixture's, must end the process rather than
         # open a dialog no CI runner dismisses.

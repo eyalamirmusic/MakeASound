@@ -1,12 +1,12 @@
 #include "ScanCoordinator.h"
 #include "Scanner.h"
+#include "../Workers/WorkerPool.h"
 
-#include <eacp/Core/Process/Process.h>
 #include <eacp/Core/Threads/Timer.h>
 
 #include <algorithm>
 #include <atomic>
-#include <chrono>
+#include <map>
 #include <memory>
 #include <optional>
 #include <thread>
@@ -14,40 +14,29 @@
 namespace MakeASound::Hosting
 {
 
-namespace
-{
-std::int64_t nowMs()
-{
-    const auto now = std::chrono::steady_clock::now().time_since_epoch();
-
-    return std::chrono::duration_cast<std::chrono::milliseconds>(now).count();
-}
-} // namespace
-
 int defaultScanJobCount()
 {
-    const auto cores = static_cast<int>(std::thread::hardware_concurrency());
-
-    return std::clamp(cores, 1, 8);
+    return defaultWorkerJobCount();
 }
 
+// Subprocess runs go through a WorkerPool, which owns the children, the limit
+// and the watchdog; this class turns each WorkerResult into a ModuleScan. An
+// in-process run has no children, so it keeps its own small pool of threads.
 struct ScanCoordinator::Impl
 {
     // What an in-process scan hands back to poll(). Shared with the thread, so a
-    // Job can move inside the job list while its thread runs.
+    // job can move inside the job list while its thread runs.
     struct InProcessState
     {
         std::atomic<bool> finished {false};
         ModuleScan result;
     };
 
-    // One target being scanned: a child process, or a thread.
-    struct Job
+    // One target being scanned on a thread of this process.
+    struct InProcessJob
     {
         std::string target;
-        std::int64_t startedAtMs = 0;
-        std::shared_ptr<eacp::Processes::Process> process;
-        std::shared_ptr<InProcessState> inProcess;
+        std::shared_ptr<InProcessState> state;
         std::shared_ptr<std::thread> thread;
     };
 
@@ -55,6 +44,12 @@ struct ScanCoordinator::Impl
         : owner(ownerToUse)
         , formats(formatsToUse)
     {
+        pool.setMaxConcurrent(maxConcurrent);
+        pool.setTimeoutMs(timeout);
+
+        pool.onJobStarted = [this](WorkerJobId id) { workerStarted(id); };
+        pool.onJobFinished = [this](WorkerJobId id, const WorkerResult& result)
+        { workerFinished(id, result); };
     }
 
     ~Impl() { stopJobs(); }
@@ -67,6 +62,7 @@ struct ScanCoordinator::Impl
         nextPending = 0;
         completedCount = 0;
         totalCount = targets.size();
+        runMode = mode;
         running = true;
 
         if (autoPoll)
@@ -78,6 +74,14 @@ struct ScanCoordinator::Impl
 
         if (!running)
             return;
+
+        if (runMode == ScanMode::Subprocess)
+        {
+            for (const auto& target: pending)
+                workerTargets[pool.add(jobFor(target))] = target;
+
+            pending = Vector<std::string>();
+        }
 
         // The first batch starts now rather than on the first tick.
         poll();
@@ -99,32 +103,23 @@ struct ScanCoordinator::Impl
         if (!running)
             return;
 
-        for (auto i = 0; i < jobs.size();)
-        {
-            auto outcome = tryFinish(jobs[i]);
+        if (runMode == ScanMode::Subprocess)
+            pool.poll();
+        else
+            pollInProcess();
 
-            if (!outcome.has_value())
-            {
-                ++i;
-                continue;
-            }
-
-            jobs.erase(jobs.begin() + i);
-            report(*outcome);
-
-            // report() runs the caller's code, which may cancel or restart.
-            if (!running)
-                return;
-        }
-
-        launchUpToLimit();
-
-        // onTargetStarted runs the caller's code too.
+        // The callbacks run the caller's code, which may cancel or restart.
         if (!running)
             return;
 
-        if (jobs.empty() && nextPending >= pending.size())
+        if (isIdle())
             finish();
+    }
+
+    bool isIdle() const
+    {
+        return pool.isIdle() && inProcessJobs.empty()
+               && nextPending >= pending.size();
     }
 
     void report(const ModuleScan& scan)
@@ -160,62 +155,152 @@ struct ScanCoordinator::Impl
 
     void stopJobs()
     {
-        for (auto& job: jobs)
-        {
-            if (job.process != nullptr)
-                job.process->kill();
+        pool.cancelAll();
+        workerTargets.clear();
 
+        for (auto& job: inProcessJobs)
+        {
             // An in-process scan is inside plugin code with no way in.
             if (job.thread != nullptr && job.thread->joinable())
                 job.thread->join();
         }
 
-        jobs = Vector<Job>();
+        inProcessJobs = Vector<InProcessJob>();
     }
 
-    void launchUpToLimit()
+    Vector<std::string> inFlightTargets() const
     {
-        while (running && jobs.size() < maxConcurrent
+        auto targets = Vector<std::string>();
+
+        for (auto id: pool.runningJobs())
+        {
+            const auto found = workerTargets.find(id);
+
+            if (found != workerTargets.end())
+                targets.add(found->second);
+        }
+
+        for (const auto& job: inProcessJobs)
+            targets.add(job.target);
+
+        return targets;
+    }
+
+    // Subprocess mode: `executable argumentPrefix... target`.
+    WorkerJob jobFor(const std::string& target) const
+    {
+        auto job = WorkerJob();
+        job.executable = command.executable;
+        job.arguments = command.argumentPrefix;
+        job.arguments.add(target);
+
+        return job;
+    }
+
+    void workerStarted(WorkerJobId id)
+    {
+        const auto found = workerTargets.find(id);
+
+        if (found == workerTargets.end())
+            return;
+
+        // A copy: the caller may cancel or restart from inside.
+        const auto target = found->second;
+
+        if (owner.onTargetStarted)
+            owner.onTargetStarted(target);
+    }
+
+    void workerFinished(WorkerJobId id, const WorkerResult& result)
+    {
+        const auto found = workerTargets.find(id);
+
+        if (found == workerTargets.end())
+            return;
+
+        const auto target = found->second;
+        workerTargets.erase(found);
+
+        report(scanFrom(target, result));
+    }
+
+    // Every way a worker ends is a ModuleScan: a decoded answer, or a crash.
+    ModuleScan scanFrom(const std::string& target, const WorkerResult& result) const
+    {
+        if (result.end == WorkerEnd::notLaunched)
+            return crashedHere(target,
+                               "the scan worker could not be launched ("
+                                   + command.executable + ")");
+
+        if (result.end == WorkerEnd::timedOut)
+            return crashedHere(target,
+                               "the scan worker was killed after "
+                                   + std::to_string(timeout) + " ms");
+
+        const auto errors = stderrTail(result.errorOutput);
+
+        if (result.exitCode != 0)
+            return crashedHere(target,
+                               "the scan worker exited with code "
+                                   + std::to_string(result.exitCode) + errors);
+
+        if (!command.decode)
+            return crashedHere(target, "the worker command has no decoder");
+
+        auto decoded = command.decode(result.output);
+
+        if (!decoded.has_value())
+            return crashedHere(target,
+                               "the scan worker produced no usable result" + errors);
+
+        // The target as the host spelled it is what the cache keys on.
+        decoded->path = target;
+        return *decoded;
+    }
+
+    void pollInProcess()
+    {
+        for (auto i = 0; i < inProcessJobs.size();)
+        {
+            auto& job = inProcessJobs[i];
+
+            if (!job.state->finished.load(std::memory_order_acquire))
+            {
+                ++i;
+                continue;
+            }
+
+            job.thread->join();
+            const auto scan = job.state->result;
+            inProcessJobs.erase(inProcessJobs.begin() + i);
+            report(scan);
+
+            // report() runs the caller's code, which may cancel or restart.
+            if (!running)
+                return;
+        }
+
+        while (running && inProcessJobs.size() < maxConcurrent
                && nextPending < pending.size())
         {
             auto target = pending[nextPending++];
-            auto& job = jobs.create();
+            startInProcess(target);
 
-            job.target = target;
-            job.startedAtMs = nowMs();
-
-            if (mode == ScanMode::InProcess)
-                startInProcess(job);
-            else
-                startSubprocess(job);
-
-            // Last: the caller may cancel or restart from inside, which `job`
-            // would not survive.
+            // Last: the caller may cancel or restart from inside.
             if (owner.onTargetStarted)
                 owner.onTargetStarted(target);
         }
     }
 
-    void startSubprocess(Job& job)
-    {
-        auto options = eacp::Processes::ProcessOptions();
-
-        options.executable = command.executable;
-        options.arguments = command.argumentPrefix;
-        options.arguments.add(job.target);
-        options.captureOutput = true;
-        options.noWindow = true;
-
-        job.process = std::make_shared<eacp::Processes::Process>(std::move(options));
-    }
-
-    void startInProcess(Job& job)
+    void startInProcess(const std::string& target)
     {
         auto state = std::make_shared<InProcessState>();
-        job.inProcess = state;
+        auto& job = inProcessJobs.create();
 
+        job.target = target;
+        job.state = state;
         job.thread = std::make_shared<std::thread>(
-            [this, state, target = job.target]
+            [this, state, target]
             {
                 try
                 {
@@ -249,79 +334,30 @@ struct ScanCoordinator::Impl
                            formats.formatOfTarget(target));
     }
 
-    // The result for `job`, or nullopt while it is still working.
-    std::optional<ModuleScan> tryFinish(Job& job)
-    {
-        if (job.inProcess != nullptr)
-        {
-            if (!job.inProcess->finished.load(std::memory_order_acquire))
-                return std::nullopt;
-
-            job.thread->join();
-            return job.inProcess->result;
-        }
-
-        auto& process = *job.process;
-
-        if (!process.launched())
-            return crashedHere(job.target,
-                               "the scan worker could not be launched ("
-                                   + command.executable + ")");
-
-        if (process.isRunning())
-        {
-            if (timeout <= 0 || nowMs() - job.startedAtMs < timeout)
-                return std::nullopt;
-
-            process.kill();
-            process.wait();
-
-            return crashedHere(job.target,
-                               "the scan worker was killed after "
-                                   + std::to_string(timeout) + " ms");
-        }
-
-        // wait() reaps the child and joins the pipe readers, so it comes before
-        // output() to see everything the worker wrote.
-        const auto exitCode = process.wait();
-        const auto errors = stderrTail(process.errorOutput());
-
-        if (exitCode != 0)
-            return crashedHere(job.target,
-                               "the scan worker exited with code "
-                                   + std::to_string(exitCode) + errors);
-
-        if (!command.decode)
-            return crashedHere(job.target, "the worker command has no decoder");
-
-        auto decoded = command.decode(process.output());
-
-        if (!decoded.has_value())
-            return crashedHere(job.target,
-                               "the scan worker produced no usable result" + errors);
-
-        // The target as the host spelled it is what the cache keys on.
-        decoded->path = job.target;
-        return decoded;
-    }
-
     ScanCoordinator& owner;
     const FormatManager& formats;
 
     WorkerCommand command;
     ScanMode mode = ScanMode::Subprocess;
+    ScanMode runMode = ScanMode::Subprocess;
     int maxConcurrent = defaultScanJobCount();
     int timeout = 30000;
     int pollIntervalMs = 25;
     bool autoPoll = false;
 
     bool running = false;
-    Vector<std::string> pending;
-    int nextPending = 0;
     int completedCount = 0;
     int totalCount = 0;
 
-    Vector<Job> jobs;
+    // In-process mode: the targets not yet started.
+    Vector<std::string> pending;
+    int nextPending = 0;
+    Vector<InProcessJob> inProcessJobs;
+
+    // Subprocess mode: the target of each queued or running worker.
+    WorkerPool pool;
+    std::map<WorkerJobId, std::string> workerTargets;
+
     OwningPointer<eacp::Threads::Timer> timer;
 };
 
@@ -355,6 +391,7 @@ const WorkerCommand& ScanCoordinator::workerCommand() const
 void ScanCoordinator::setMaxConcurrent(int maxConcurrentToUse)
 {
     impl->maxConcurrent = std::max(maxConcurrentToUse, 1);
+    impl->pool.setMaxConcurrent(impl->maxConcurrent);
 }
 
 int ScanCoordinator::maxConcurrent() const
@@ -365,6 +402,7 @@ int ScanCoordinator::maxConcurrent() const
 void ScanCoordinator::setTimeoutMs(int timeoutToUse)
 {
     impl->timeout = timeoutToUse;
+    impl->pool.setTimeoutMs(timeoutToUse);
 }
 
 int ScanCoordinator::timeoutMs() const
@@ -414,12 +452,7 @@ int ScanCoordinator::total() const
 
 Vector<std::string> ScanCoordinator::inFlightTargets() const
 {
-    auto targets = Vector<std::string>();
-
-    for (const auto& job: impl->jobs)
-        targets.add(job.target);
-
-    return targets;
+    return impl->inFlightTargets();
 }
 
 } // namespace MakeASound::Hosting
