@@ -38,8 +38,8 @@ runs only for LV2/LADSPA; no CLAP or AAX.
   `expect`/`log`, the deadline and the spec; `Runner` runs one job (test × plugin
   × seed × repeat) in this process into an event stream; a `Scheduler` takes jobs
   to a worker pool and aggregates; `Report` writes JUnit, pluginval JSON and a
-  text log; `External/` wraps auval, aaxval (and later Steinberg's VST3
-  validator) as jobs, reusing `MakeASoundPluginval`'s runners.
+  text log; `External/` wraps auval, aaxval and Steinberg's VST3 validator as
+  jobs, reusing `MakeASoundPluginval`'s runners.
 - `Tools/MSValidator`: one binary that is the GUI, the CLI and its own worker
   (`--makeasound-validate …`), the worker streaming `MAKEASOUND_VALIDATE:` JSON
   lines, so a crash keeps the partial log and is pinned on one test.
@@ -115,9 +115,9 @@ state not restored, a crash in a chosen test, a hang, a locale change): each tes
 must catch its bug and pass on the clean fixtures and on Gain and Synth, in CI on
 all three platforms. Done: NaN out (`HostFixtureBrokenNaN`), allocates
 (`HostFixtureBrokenAllocates`), state not restored (`HostFixtureBrokenState`,
-with `HostFixtureDependentState` as its clean twin), a crash
-(`HostFixtureBrokenCrash`) and a hang (`HostFixtureBrokenHang`); a locale
-change remains.
+with `HostFixtureDependentState` as its clean twin), discrete state not
+restored (`HostFixtureBrokenDiscrete`), a crash (`HostFixtureBrokenCrash`) and
+a hang (`HostFixtureBrokenHang`); a locale change remains.
 
 ## Build
 
@@ -221,9 +221,66 @@ on Linux.
 
    **Findings and open issues after phase 1.**
 
-   Next (not started): the two parity tests, "Discrete parameter state
-   restoration" and the "vst3 validator" job (Steinberg's SDK validator), see
-   Parity below.
+   Next (not started): the pluginval tests no hosting gap blocks:
+   "Automation" (3), "Non-releasing audio processing" (6), "Parameters" (7),
+   "Parameter thread safety" (7), "Process called with a larger than
+   prepared block size" (8; pluginval runs it only for LV2/LADSPA and logs
+   INFO for VST3/AU), and the locale check without the editor. Blocked: by
+   the editor/GUI, the locale check with the editor, "Editor", "Editor DPI
+   Awareness", "Open editor whilst processing", "Editor Automation", "Editor
+   stress", "Background thread state"; by buses, "Basic bus" and "Bus layout
+   processing"; by programs, "Plugin programs".
+
+   - Done: "Discrete parameter state restoration" (8), pluginval's
+     `DiscreteParameterStateTest`: per discrete parameter (`stepCount > 0`;
+     automatable, not the bypass) a value in 0.1 to 0.9, the state saved and
+     restored, the value read; a value 0.4 away, the same state restored, the
+     read again equal within 0.0001. pluginval's sequence restarts, so the
+     n-th discrete parameter takes "Plugin state"'s n-th draw, and on the
+     shared instance a parameter the state does not hold keeps "Plugin
+     state"'s value, which we replay. All three state tests set values
+     unsnapped (`setUnsnapped`, JUCE's `setValue`). Fixture
+     `HostFixtureBrokenDiscrete` (a load that writes a step only when it sees
+     it change); fails it, passes the clean ones. Matches pluginval on all
+     three plugins: Pro-Q 3 and Pro-C 2 fail on "MIDI CC", Serum 2 on "Bank".
+   - Done: the replay caveat. "Plugin state"'s values are replayed only when
+     pluginval would have run it before (`pluginvalRanBefore`: at this
+     strictness, not in `--disabled-tests`).
+   - Done: "vst3 validator", Steinberg's validator as an external job.
+     `Tools/MSValidator/VST3Validator.cmake` CPM-fetches the vst3sdk umbrella
+     at the vendored tag (v3.8.1_build_84) with only its `public.sdk`
+     submodule, and builds `vst3validator` beside MSValidator over the
+     vendored `vst3sdk-hosting` (its own executable, as pluginval builds it).
+     pluginval's rules: VST3 only, strictness 5 and up, `-e` above 5, `-q`
+     unless `--verbose`, passed iff it exits 0; once per class, as pluginval.
+     `--external` takes `vst3validator`. Verdicts as pluginval's: Pro-Q 3
+     fails ("Scan Programs": "Programlist 000 (id=0): No name"); Pro-C 2
+     fails the same way in about one run of four, flaky inside Steinberg's
+     validator itself; Serum 2, Gain and Synth pass.
+   - Done: `WorkerPool::waitForActivity(timeoutMs)` blocks until a whole
+     line, an exit (a thread per child waits on it), a timeout or stop grace
+     coming due, a launchable job or `wake()`; the `Scheduler` run loop
+     (also bounded by its own watchdog) waits on it, and `Discovery.cpp` on
+     `ScanCoordinator::waitForActivity` over it, instead of a 2 ms sleep.
+     A per-line cap
+     (`setMaxLineBytes`, 8 MiB default; a longer line is cut, marked
+     `workerTruncatedLineMarker`, counted in `truncatedLines`; a "\r" before
+     the newline counts). A graceful `stop(id)` and `setStopGraceMs`
+     (`Process::requestStop`, SIGTERM, then the kill; at once on Windows,
+     which cannot signal a windowless child), `stopRequested` in the result.
+   - Benchmark after these (MacBook, Release, strictness 10, externals on,
+     seed 0x2a, `--jobs 8`; wall ms, two runs each; 11 tests per class):
+
+     | plugin | per-test 8 | per-plugin 8 | slowest tests (ms) |
+     | --- | --- | --- | --- |
+     | Gain | 314, 295 | 170, 176 | vst3 validator 10 |
+     | Synth | 401, 399 | 280, 278 | vst3 validator 170 |
+     | Pro-Q 3 | 671, 677 | 508, 531 | vst3 validator 363 to 407 |
+     | Pro-C 2 | 404, 376 | 350, 357 | vst3 validator 58 |
+     | Serum 2, two classes | 6217, 6126 | 8013, 7976 | restoration 5.3 to 5.9 s, vst3 validator 3.5 s, discrete 1.3 to 1.6 s |
+
+     All five in one run: 6613 (per-test), 8089 (per-plugin); per-plugin
+     loses on Serum 2, whose three slow tests share a worker.
 
    - Done: `TestContext::onAudioThread` wakes the event loop when the audio
      work ends. `MessageThreadWait` (`Plugin/Realtime/MessageThread.h`) pumps
@@ -247,22 +304,15 @@ on Linux.
      load that ignores a parameter cannot be caught (only the bytes from 8
      do).
    - Done: the benchmark against pluginval 2.0.0 (286684f), above.
-   - Parity: pluginval fails real plugins on two tests we lack. "Discrete
-     parameter state restoration" (8: Pro-Q 3 and Pro-C 2 "MIDI CC", Serum 2
-     "Bank") and its "vst3 validator" block, Steinberg's validator ("Scan
-     Programs" on Pro-Q 3 and Pro-C 2: "Programlist 000 (id=0): No name"),
-     the External job named in Architecture. Both before CI compares
-     verdicts with pluginval.
-   - `Scheduler.cpp` (the run loop) and `Discovery.cpp` (scan results) still
-     poll with a 2 ms sleep: `WorkerPool` needs a blocking wait for activity
-     (a line, an exit, a timeout).
-   - The replay of "Plugin state" runs even when "Plugin state" is disabled
-     (`--disabled-tests`). pluginval's instance then never held those values,
-     so it fails a non-persisted parameter that we pass. Replay only when
-     "Plugin state" runs too.
    - Open decision: an optional mode stricter than pluginval for state
      restoration, with fresh random values and non-persisted automatable
      parameters flagged rather than passed by the shared sequence.
+   - Open decision: the state tests set unsnapped values (between steps),
+     as JUCE's hosted `setValue` does; kept for parity, though a host
+     would snap them.
+   - Open decision: the vst3 validator runs once per class (Serum 2's two
+     classes cost 3.5 s each over the same module); `-cid` would test one
+     class per run. Kept per class, as pluginval.
    - Open decision: the default run mode. With the tests in milliseconds,
      per-plugin ties or beats per-test in every row but Serum 2 at 10;
      per-test keeps the crash isolation.
@@ -270,16 +320,27 @@ on Linux.
      ignored: report it as a warning on that plugin, not a test failure.
    - `MSValidatorCore`'s scheduler and CLI are tested only through the built
      binary: add direct `Scheduler` unit tests (phase 3).
-   - Unverified on Windows and Linux: Windows crash classification (NTSTATUS;
-     `abort()` reads as exit 3), `killDescendants` through job objects,
-     "Allocations during process" reporting skipped on Windows (no
-     interposition); the Linux interposers, expected to work without an
-     export list. aaxval has never run (no AAX tools here; never in CI).
-   - `WorkerPool` gaps the validator may want: a per-line output cap (a
-     flooding child grows memory without bound), per-group caps and
-     priorities (one shared cap today), a graceful `requestStop` before the
-     kill; POSIX `killDescendants` misses descendants that change process
-     group.
+   - Verified on Windows (x64 MSVC, Release; tests in the desktop session)
+     and Linux (Fedora aarch64, gcc, Release): everything builds, the
+     `vst3validator` target included, and the whole ctest passes twice
+     (Linux 1146 of 1146; Windows 1062 of 1064), the WorkerPool, scan and
+     tool suites five more times each; MSValidator at 10 passes Gain and
+     Synth on both, "vst3 validator" and "Discrete parameter state
+     restoration" included, "Allocations during process" skipped on
+     Windows as designed. The two Windows failures are older than this
+     work: `HostingWorkerPool/linesStreamBeforeTheJobEnds` and
+     `aCrashKeepsWhatTheJobWrote` expect the fake worker's exact bytes, but
+     its text-mode stdout writes "\r\n" for "\n" there (and "\r\r\n" for
+     "\r\n"). Still unverified: Windows crash classification (NTSTATUS;
+     `abort()` reads as exit 3) and `killDescendants` through job objects
+     beyond the suites; third-party plugins off macOS. aaxval has never run
+     (no AAX tools here; never in CI).
+   - `WorkerPool` gaps left: eacp's `Process` still buffers a child's whole
+     output (`WorkerResult::output`), so the line cap bounds only the line
+     buffer; per-group caps and priorities (one shared cap today); POSIX
+     `killDescendants` misses descendants that change process group;
+     `Apps/PluginScanner` still polls with a 5 ms sleep; nothing sets a stop
+     grace yet (the `Scheduler` kills at once).
    - auval sees only installed or registered components, so it cannot
      validate the AU test fixture without installing it; the tool tests use
      Apple's `aufx:dely:appl` instead.
