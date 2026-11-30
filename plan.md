@@ -116,8 +116,10 @@ must catch its bug and pass on the clean fixtures and on Gain and Synth, in CI o
 all three platforms. Done: NaN out (`HostFixtureBrokenNaN`), allocates
 (`HostFixtureBrokenAllocates`), state not restored (`HostFixtureBrokenState`,
 with `HostFixtureDependentState` as its clean twin), discrete state not
-restored (`HostFixtureBrokenDiscrete`), a crash (`HostFixtureBrokenCrash`) and
-a hang (`HostFixtureBrokenHang`); a locale change remains.
+restored (`HostFixtureBrokenDiscrete`), a crash (`HostFixtureBrokenCrash`), a
+hang (`HostFixtureBrokenHang`), a locale change (`HostFixtureBrokenLocale`,
+whose creation switches `LC_NUMERIC`) and NaN once a parameter moves
+(`HostFixtureBrokenAutomation`, caught by "Automation" only).
 
 ## Build
 
@@ -221,15 +223,11 @@ on Linux.
 
    **Findings and open issues after phase 1.**
 
-   Next (not started): the pluginval tests no hosting gap blocks:
-   "Automation" (3), "Non-releasing audio processing" (6), "Parameters" (7),
-   "Parameter thread safety" (7), "Process called with a larger than
-   prepared block size" (8; pluginval runs it only for LV2/LADSPA and logs
-   INFO for VST3/AU), and the locale check without the editor. Blocked: by
-   the editor/GUI, the locale check with the editor, "Editor", "Editor DPI
-   Awareness", "Open editor whilst processing", "Editor Automation", "Editor
-   stress", "Background thread state"; by buses, "Basic bus" and "Bus layout
-   processing"; by programs, "Plugin programs".
+   Next (not started): every pluginval test no hosting gap blocks is done.
+   Blocked: by the editor/GUI, the locale check's editor half, "Editor",
+   "Editor DPI Awareness", "Open editor whilst processing", "Editor
+   Automation", "Editor stress", "Background thread state"; by buses, "Basic
+   bus" and "Bus layout processing"; by programs, "Plugin programs".
 
    - Done: "Discrete parameter state restoration" (8), pluginval's
      `DiscreteParameterStateTest`: per discrete parameter (`stepCount > 0`;
@@ -304,6 +302,93 @@ on Linux.
      load that ignores a parameter cannot be caught (only the bytes from 8
      do).
    - Done: the benchmark against pluginval 2.0.0 (286684f), above.
+   - Done: "Automation" (3), "Parameters" (7) and "Parameter thread safety"
+     (7), pluginval's (BasicTests.cpp), in `Validator/ParameterTests.{h,cpp}`.
+     Automation follows pluginval's order: a prepare per rate and block size,
+     a note channel and number drawn (a note only for an instrument),
+     32-sample sub-blocks each after up to min(10, n) random values; no NaN
+     or infinity in the block's output. From 6 subnormals fail it, where
+     pluginval's check counts infinities (the fix in "What we fix"). Values
+     reach the plugin through `setParameterFromAudioThread` at offset 0, as
+     JUCE's hosted `setValue` from the test thread does; sample-accurate
+     automation stays a hosting gap. Parameters reads every non-bypass
+     automatable parameter's info and accessors and checks nothing, as
+     pluginval. Parameter thread safety runs 500 rounds of values from the
+     message thread (`callAsync`, its own copy of the sequence) while the
+     audio thread sets every parameter and processes 500 blocks of 32 at
+     44100 Hz, and checks nothing. It always overlaps the two threads, where
+     pluginval's VST3 path finishes the message-thread loop before it
+     prepares. Fixture `HostFixtureBrokenAutomation` (NaN once its Drive
+     passes 0.5): Automation fails it, every other test passes it.
+   - Done: "Non-releasing audio processing" (6), "Ensuring that the locale
+     does not change during execution" (1, without the editor) and "Process
+     called with a larger than prepared block size" (8), in
+     `Validator/ProcessingTests.{h,cpp}`. Catalogue order as pluginval runs
+     them: Non-releasing right after "Audio processing"; the parameter tests
+     (BasicTests.cpp) then the locale test (LocaleTest.cpp) after "Discrete
+     parameter state restoration"; the larger block test after "Allocations
+     during process" (ExtremeTests.cpp). (Our "Automatable Parameters" and
+     "Fuzz parameters" still sit earlier than pluginval runs them.)
+     Non-releasing is pluginval's `runAudioProcessingTest(…, false)`: one
+     prepare at the first spec, then a prepare per spec with no release, a
+     note (channel, then number) drawn per spec, 10 blocks, and for an
+     instrument a note on at min(10, block) and off in the last block,
+     velocity 0.5. It skips a VST3 prepare at the spec the plugin already
+     has, as JUCE's VST3 host does. There is no release to leave out (hosting
+     gap): every `prepare()` already stops the plugin, as JUCE's does when
+     called twice, so "Audio processing" (whose note details also differ
+     from pluginval's) is this test without that skip. The larger block test
+     logs pluginval's "INFO: Skipping test for plugin format" and passes for
+     every format, CLAP included: `activate`'s `max_frames_count` bounds
+     every block, as VST3, AU, AUv3 and AAX bound theirs. The locale check
+     reads `setlocale(LC_ALL, nullptr)` after a load, a prepare and 4 blocks
+     and compares it against the value just before its own load, then sets
+     that one back; it still logs pluginval's startup (read at static init)
+     and shutdown INFO lines, and a locale already changed before the load is
+     an INFO, not a failure. pluginval compares against startup alone, which
+     holds for its one plugin per process; here a process may load several, so
+     `runJob` and MSValidator's in-process discovery set the C locale back
+     after every job and scan (`Validator/Locale.h`, `ScopedLocaleRestore`),
+     and one plugin's change no longer fails the next plugin's locale test
+     nor turns the tool's own output into "3,5 s" (found on Linux in an
+     in-process run of BrokenLocale beside Gain). A plugin that changes the
+     locale once per process (at module load) is caught only where this
+     test's load is the first, as per-test workers are. It needs no GUI, so
+     it runs under `--skip-gui-tests`, which pluginval's does not; the editor
+     half waits for the GUI tests. Fixture `HostFixtureBrokenLocale`: the
+     locale test fails it, every other test passes it, in every run mode and
+     beside a clean plugin in one process.
+     Verdicts (MacBook, strictness 10, seed 0x2a): all six pass Gain, Synth,
+     Pro-Q 3, Pro-C 2 and Serum 2, matching pluginval 286684f for the three
+     processing tests and the locale check, and pluginval 1.0.4 for the
+     three parameter tests (whose versions differ from 286684f only in the
+     two-state value rule); pluginval 286684f fails `HostFixtureBrokenLocale`
+     on the locale test with the same message.
+     Also verified, before the locale fix above, on Windows (x64, MSVC
+     14.52, Release, normal and unity trees: validator and tool suites 52/52
+     three times, full ctest 1206/1208 with only the two known
+     `HostingWorkerPool` "\r\n" failures; BrokenLocale switches to
+     de_DE.UTF-8 under the UCRT; "Allocations during process" skipped as
+     designed) and on Linux (gcc 16, Release, normal and unity: 55/55 three
+     times, full ctest 1315/1315, all three run modes, the allocation check
+     live). On Linux (Fedora aarch64, glibc 2.44) clean plugins keep `[C]` in
+     all three run modes: nothing calls `setlocale` after static init. The
+     only caller among the dependencies, GTK's `setlocale(LC_ALL, "")` in
+     eacp's WebView (`gtk_init_check`), runs in eacp's separate
+     `eacp-webkit-helper` process (`WebKitHelper-Linux.cpp`: "so GTK never
+     enters the process that shows it"), never in a host; the WebView is
+     also off by default here.
+   - "Audio processing" does not match pluginval's note details (we send
+     note 60 at offset 0, and notes also to effects with a MIDI input):
+     bring it in line with Non-releasing's.
+   - The AU path of Parameter thread safety schedules at most 256
+     audio-thread parameter events per block
+     (`HostedAudioUnit::scheduledCapacity`), so a plugin with more
+     parameters silently drops the rest each block.
+   - The benchmark paragraphs' test counts ("we run 6 and 9", "11 tests per
+     class") predate the six tests above; `list-tests` now gives 8 core
+     tests per class at 5 and 16 at 10, 9 and 17 for a VST3 with "vst3
+     validator" (pluginval: 16 and 24).
    - Open decision: an optional mode stricter than pluginval for state
      restoration, with fresh random values and non-persisted automatable
      parameters flagged rather than passed by the shared sequence.
