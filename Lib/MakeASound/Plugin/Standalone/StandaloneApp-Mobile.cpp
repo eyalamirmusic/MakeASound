@@ -25,8 +25,11 @@ constexpr auto barPadding = 8.f;
 constexpr auto buttonWidth = 110.f;
 constexpr auto settingsTitle = "Audio / MIDI Settings";
 
+using Placement = std::function<Graphics::Rect(const Graphics::Rect&)>;
+
 // The largest size the editor allows inside the area: a fixed editor its own,
-// a resizable one the area fitted to its ratio and bounds.
+// a resizable one the area fitted to its ratio and bounds. The minimum wins
+// when the area is smaller, and the screen then clips the editor.
 EditorSize fitEditor(const Editor& editor, const Graphics::Rect& area)
 {
     auto rule = editor.constraints();
@@ -61,6 +64,7 @@ Graphics::Rect centreEditor(const Editor& editor, const Graphics::Rect& area)
             height};
 }
 
+// Across the top of the screen: what is showing, and the button that swaps it.
 class Bar final : public Widgets::Component
 {
 public:
@@ -70,6 +74,15 @@ public:
 
         addAndMakeVisible(title);
         addAndMakeVisible(button);
+    }
+
+    void label(const std::string& text,
+               const std::string& buttonText,
+               std::function<void()> onClick)
+    {
+        title.setText(text);
+        button.setText(buttonText);
+        button.onClick = std::move(onClick);
     }
 
     void paint(Widgets::Graphics& g) override
@@ -85,18 +98,17 @@ public:
         title.setBounds(area);
     }
 
+private:
     Widgets::Label title;
     Widgets::Button button;
 };
 
-// A host's own tree under a bar, as that host's new root. An Android window has
-// one presenting surface, so the bar cannot be a ComponentHost of its own beside
-// the editor's: it is drawn inside whichever host is showing.
+// A host's own tree under the bar, as that host's new root, which the host keeps
+// in the safe area. A window may have one presenting surface (Android's), so
+// the bar is drawn inside the tree showing rather than in a host beside it.
 class Framed final : public Widgets::Component
 {
 public:
-    using Placement = std::function<Graphics::Rect(const Graphics::Rect&)>;
-
     Framed(Widgets::Component& contentToUse, Placement placementToUse)
         : content(contentToUse)
         , placement(std::move(placementToUse))
@@ -124,34 +136,85 @@ private:
     Placement placement;
 };
 
-// Puts the bar into the host's tree, or does nothing for a view that is no
-// ComponentHost, which then fills the screen with no way to the settings.
-void frame(std::optional<Framed>& framed,
-           Graphics::View& view,
-           Framed::Placement placement)
+// Puts the bar into the host's tree; false for a view that is no ComponentHost.
+bool frame(std::optional<Framed>& framed, Graphics::View& view, Placement placement)
 {
     auto* host = dynamic_cast<Widgets::ComponentHost*>(&view);
     auto* root = host != nullptr ? host->getRootComponent() : nullptr;
 
     if (root == nullptr)
-        return;
+        return false;
 
     framed.emplace(*root, std::move(placement));
     host->setRootComponent(*framed);
+    return true;
 }
 
-// The window's content: the editor's view, with the settings panel over it while
-// they are shown, each over the whole window, since only one view can present
-// and its surface is the whole window's. Each host keeps its tree in the safe
-// area.
+// An editor that is no ComponentHost cannot take the bar into its tree, so the
+// bar gets a host of its own above it. Where the window has one presenting
+// surface, that works only for an editor that presents none.
+class OwnBarPage final : public Graphics::View
+{
+public:
+    OwnBarPage(Graphics::View& editorToUse, Placement placementToUse)
+        : editor(editorToUse)
+        , placement(std::move(placementToUse))
+    {
+        barHost.setFontPointSize(17.f);
+        barHost.setRootComponent(bar);
+
+        addSubview(barHost);
+        addSubview(editor);
+    }
+
+    void paint(Graphics::Context& context) override
+    {
+        context.setColor(
+            Widgets::defaultTheme().get(Widgets::ThemeKeys::background));
+        context.fillRect(getLocalBounds());
+    }
+
+    void resized() override
+    {
+        auto area = getLocalBounds().inset(getSafeAreaInsets());
+        barHost.setBounds(area.removeFromTop(barHeight));
+        editor.setBounds(placement(area));
+    }
+
+    void safeAreaInsetsChanged() override { resized(); }
+
+    Bar bar;
+
+private:
+    Graphics::View& editor;
+    Placement placement;
+    Widgets::ComponentHost barHost;
+};
+
+// The window's content: one page at a time, filling it. A page not showing is
+// out of the tree, since hidden views still take input, and goes before the
+// next arrives, so a surface it held is free for that one.
 class Screen final : public Graphics::View
 {
 public:
+    void show(Graphics::View& page)
+    {
+        if (shown != nullptr)
+            removeSubview(*shown);
+
+        shown = &page;
+        addSubview(page);
+        page.setBounds(getLocalBounds());
+    }
+
     void resized() override
     {
-        for (auto* view: getSubviews())
-            view->setBounds(getLocalBounds());
+        if (shown != nullptr)
+            shown->setBounds(getLocalBounds());
     }
+
+private:
+    Graphics::View* shown = nullptr;
 };
 
 // The screen is the size the system gives it, so a request is refused; the
@@ -170,27 +233,26 @@ SettingsPanelOptions touchOptions(const BusLayout& layout)
 }
 } // namespace
 
-// Android's shell: one window, one screen. The editor under a bar whose button
-// shows the settings panel in its place, the panel ending in the two resets the
-// desktop keeps in its menu bar. The panel exists only while shown. The frames
-// come first, so the hosts holding them as their roots go before them.
+// iOS's and Android's shell: one window, one screen. The editor under a bar
+// whose button shows the settings panel in its place, the panel ending in the
+// two resets the desktop keeps in its menu bar. No typing keyboard; an
+// on-screen one is later. The panel exists only while shown. The frames and the
+// page come first, so the views holding them go before them.
 struct StandaloneApp::Shell
 {
     explicit Shell(StandaloneHost& hostToUse);
     ~Shell();
 
+    Graphics::View& editorPage();
     void openSettings();
     void closeSettings();
-    void label(Framed& framed,
-               const std::string& title,
-               const std::string& button,
-               std::function<void()> onClick);
 
     StandaloneHost& host;
     std::string pluginName {host.plugin().name()};
 
     std::optional<Framed> editorFrame;
     std::optional<Framed> panelFrame;
+    std::optional<OwnBarPage> ownBarPage;
 
     OwningPointer<Editor> editor = createEditor(host);
     OwningPointer<SettingsPanel> panel;
@@ -199,8 +261,8 @@ struct StandaloneApp::Shell
 
     ScreenHost editorHost;
 
-    // What a deferred close checks: main() can run twice in one process, and
-    // what it queued outlives the first shell.
+    // What a deferred close checks: main() can run twice in one process (on
+    // Android), and what it queued outlives the first shell.
     std::shared_ptr<bool> alive = std::make_shared<bool>(true);
 
     // Reopens a picked MIDI port plugged back in. Last, so it stops first.
@@ -221,14 +283,15 @@ StandaloneApp::Shell::Shell(StandaloneHost& hostToUse)
     auto centred = [this](const Graphics::Rect& area)
     { return centreEditor(*editor, area); };
 
-    frame(editorFrame, editor->view(), centred);
+    auto& bar = frame(editorFrame, editor->view(), centred)
+                    ? editorFrame->bar
+                    : ownBarPage.emplace(editor->view(), centred).bar;
 
-    if (editorFrame)
-        label(*editorFrame, pluginName, "Settings", [this] { openSettings(); });
-    else
-        eacp::LOG("Standalone: the editor is no ComponentHost, so it has no bar");
+    if (ownBarPage)
+        eacp::LOG("Standalone: the editor is no ComponentHost; the bar has its own");
 
-    screen.addSubview(editor->view());
+    bar.label(pluginName, "Settings", [this] { openSettings(); });
+    screen.show(editorPage());
 
     auto options = Graphics::WindowOptions {};
     options.title = pluginName;
@@ -245,23 +308,18 @@ StandaloneApp::Shell::~Shell()
     editor->setHost(nullptr);
 }
 
-void StandaloneApp::Shell::label(Framed& framed,
-                                 const std::string& title,
-                                 const std::string& button,
-                                 std::function<void()> onClick)
+Graphics::View& StandaloneApp::Shell::editorPage()
 {
-    framed.bar.title.setText(title);
-    framed.bar.button.setText(button);
-    framed.bar.button.onClick = std::move(onClick);
+    if (ownBarPage)
+        return *ownBarPage;
+
+    return editor->view();
 }
 
-// The editor leaves first, so its surface is free for the panel arriving.
 void StandaloneApp::Shell::openSettings()
 {
     if (panel != nullptr)
         return;
-
-    editor->view().setVisible(false);
 
     panel = createSettings(host, touchOptions(host.busLayout()));
     panel->addAction("Reset Plugin to Defaults", [this] { host.resetPlugin(); });
@@ -271,32 +329,29 @@ void StandaloneApp::Shell::openSettings()
     frame(panelFrame, *panel, [](const Graphics::Rect& area) { return area; });
 
     // Done is in the panel's own tree, so the panel goes once its click is over.
-    label(*panelFrame,
-          settingsTitle,
-          "Done",
-          [this, weak = std::weak_ptr<bool>(alive)]
-          {
-              eacp::Threads::callAsync(
-                  [this, weak]
-                  {
-                      if (weak.lock())
-                          closeSettings();
-                  });
-          });
+    panelFrame->bar.label(settingsTitle,
+                          "Done",
+                          [this, weak = std::weak_ptr<bool>(alive)]
+                          {
+                              eacp::Threads::callAsync(
+                                  [this, weak]
+                                  {
+                                      if (weak.lock())
+                                          closeSettings();
+                                  });
+                          });
 
-    screen.addSubview(*panel);
-    screen.resized();
+    screen.show(*panel);
 }
 
-// The panel leaves first, so its surface is free for the editor arriving.
 void StandaloneApp::Shell::closeSettings()
 {
     if (panel == nullptr)
         return;
 
+    screen.show(editorPage());
     panel.reset();
     panelFrame.reset();
-    editor->view().setVisible(true);
 }
 
 } // namespace MakeASound::Standalone
