@@ -1,4 +1,4 @@
-Validates audio plugins (VST3, CLAP, and Audio Units on macOS) with pluginval's tests, under pluginval's names, strictness levels and options, plus auval and aaxval as jobs of the same run. "validate" before the options is optional; "MSValidator list-tests [--strictness-level N]" lists the tests.
+Validates audio plugins (VST3, CLAP, and Audio Units on macOS) with pluginval's tests, under pluginval's names, strictness levels and options, plus auval, aaxval and Steinberg's VST 3 validator as jobs of the same run. "validate" before the options is optional; "MSValidator list-tests [--strictness-level N]" lists the tests.
 
 Each test runs in a WORKER PROCESS, this binary relaunched, several at a time: a plugin that crashes or hangs costs the test it did it in, reported as an error, and the run goes on. --run-mode per-plugin runs each plugin's tests in one worker instead (a crash there moves the rest to a new one), and in-process runs everything here, for a debugger.
 

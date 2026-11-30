@@ -39,6 +39,12 @@ struct SchedulerSettings
 
     // The AAX Validator folder aaxval jobs pass on.
     std::string aaxTools;
+
+    // Steinberg's validator (vst3ValidatorExecutable()), and the run's
+    // strictness and verbosity, which choose its -e and -q.
+    std::string vst3Validator;
+    int strictness = 5;
+    bool verbose = false;
 };
 
 // Runs a validation's jobs over a WorkerPool and reports each result as it
@@ -55,9 +61,10 @@ struct SchedulerSettings
 // timeout has its worker killed the same way. Each death settles at least one
 // job, so a plugin that crashes every test still finishes.
 //
-// auval jobs run /usr/bin/auval directly, and aaxval jobs this binary in its
-// aaxval worker mode, one at a time (dsh listens on a fixed port); both run
-// beside the plugin tests and report as tests named "auval" and "aaxval".
+// auval jobs run /usr/bin/auval directly, vst3 validator jobs Steinberg's
+// validator directly, and aaxval jobs this binary in its aaxval worker mode,
+// one at a time (dsh listens on a fixed port); all run beside the plugin tests
+// and report as tests named "auval", "vst3 validator" and "aaxval".
 //
 // In-process mode runs the jobs here, one per poll(), while external jobs
 // still run in their processes.
@@ -77,6 +84,8 @@ public:
     void addJobs(const Vector<Validator::Job>& jobs);
     void addAuval(const Hosting::PluginDescription& plugin, std::int64_t seed);
     void addAAXVal(const Hosting::PluginDescription& plugin, std::int64_t seed);
+    void addVST3Validator(const Hosting::PluginDescription& plugin,
+                          std::int64_t seed);
 
     // Ordering hook, for longest-first scheduling from recorded durations:
     // when set, start() launches the queued workers in descending order of the

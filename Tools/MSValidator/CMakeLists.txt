@@ -4,9 +4,10 @@
 # GUI (plan.md, phase 4).
 #
 #   MSValidatorCore   the scheduler, the worker protocol, the command line and
-#                     the external validators (auval, aaxval), for Main.cpp now
-#                     and the GUI later
+#                     the external validators (auval, aaxval, Steinberg's VST 3
+#                     validator), for Main.cpp now and the GUI later
 #   MSValidator       the executable: Main.cpp over the core
+#   vst3validator     Steinberg's validator, built beside it (VST3Validator.cmake)
 #
 # The core links MakeASoundValidator INTERFACE only: the library carries
 # ScopedMemoryAllocations' interposers as INTERFACE sources, which belong in the
@@ -44,6 +45,19 @@ else ()
     target_sources(MSValidatorCore PRIVATE Source/AAXWorker-Off.cpp)
 endif ()
 
+# Steinberg's VST 3 validator, an executable of its own built beside MSValidator
+# (VST3Validator.cmake), which finds it by this name; with no name, the "vst3
+# validator" job is skipped.
+if (TARGET vst3sdk-hosting)
+    include(${CMAKE_CURRENT_SOURCE_DIR}/VST3Validator.cmake)
+    set(msvalidator_vst3_validator "$<TARGET_FILE_NAME:vst3validator>")
+else ()
+    set(msvalidator_vst3_validator "")
+endif ()
+
+target_compile_definitions(MSValidatorCore PRIVATE
+        "MSVALIDATOR_VST3_VALIDATOR_NAME=\"${msvalidator_vst3_validator}\"")
+
 target_include_directories(MSValidatorCore PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/Source)
 target_link_libraries(MSValidatorCore
         PUBLIC MakeASoundHosting MakeASoundScanProtocol eacp-core
@@ -61,6 +75,13 @@ res_embed_add(MSValidatorCore
 
 add_executable(MSValidator Main.cpp)
 target_link_libraries(MSValidator PRIVATE MSValidatorCore MakeASoundValidator)
+
+# Built with it, into the same folder, where MSValidator looks for it.
+if (TARGET vst3validator)
+    add_dependencies(MSValidator vst3validator)
+    set_target_properties(vst3validator PROPERTIES
+            RUNTIME_OUTPUT_DIRECTORY "$<TARGET_FILE_DIR:MSValidator>")
+endif ()
 
 # Sealed as every host is, except for operator new and delete: a plugin's new is
 # counted by "Allocations during process" only while this executable exports

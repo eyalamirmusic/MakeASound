@@ -135,7 +135,8 @@ Vector<std::string> parseDisabledTests(std::string_view text)
 
 std::optional<ExternalSelection> parseExternals(std::string_view text)
 {
-    auto selection = ExternalSelection {.auval = false, .aaxval = false};
+    auto selection =
+        ExternalSelection {.auval = false, .aaxval = false, .vst3Validator = false};
 
     for (const auto& item: splitList(text))
     {
@@ -143,6 +144,9 @@ std::optional<ExternalSelection> parseExternals(std::string_view text)
             selection.auval = true;
         else if (Strings::equalsCaseInsensitive(item, "aaxval"))
             selection.aaxval = true;
+        else if (Strings::equalsCaseInsensitive(item, "vst3validator")
+                 || Strings::equalsCaseInsensitive(item, vst3ValidatorTestName))
+            selection.vst3Validator = true;
         else if (!Strings::equalsCaseInsensitive(item, "none"))
             return std::nullopt;
     }

@@ -1,6 +1,6 @@
 Every test's seed derives from the run's (--random-seed), printed at the start and in the reports, so one seed repeats a whole run.
 
-External validators: auval runs over every Audio Unit (registered ones: nothing is installed for it). aaxval runs over every .aaxplugin only with your own AAX Validator folder (--aax-tools, or MAKEASOUND_AAX_TOOLS), one at a time.
+External validators: auval runs over every Audio Unit (registered ones: nothing is installed for it). The vst3 validator (Steinberg's, built from the VST 3 SDK beside this binary) runs over every VST3 at strictness 5 and up, with its extensive tests (-e) above 5, as pluginval runs it. aaxval runs over every .aaxplugin only with your own AAX Validator folder (--aax-tools, or MAKEASOUND_AAX_TOOLS), one at a time.
 
 Worker modes, for this binary relaunched (one MAKEASOUND_VALIDATE: line per event):
   MSValidator --makeasound-validate <request>

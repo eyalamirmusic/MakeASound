@@ -83,7 +83,7 @@ std::optional<Vector<int>> parseWholeNumberList(std::string_view text);
 // with '#' are ignored.
 Vector<std::string> parseDisabledTests(std::string_view text);
 
-// "auval,aaxval", "none" or "" (none).
+// "auval,aaxval,vst3validator" ("vst3 validator" too), "none" or "" (none).
 std::optional<ExternalSelection> parseExternals(std::string_view text);
 
 // Every item of a comma-separated list, trimmed, empty ones dropped.

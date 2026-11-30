@@ -181,10 +181,12 @@ void declareOptions(eacp::Args::Parser& cli, CommandLine& line)
                "workers of one plugin at once, 0 for no limit")
         .atLeast(0);
     cli.flag("--fail-fast", tool.failFast, "skip the rest after a failure");
-    cli.flag("--no-external", line.noExternal, "run neither auval nor aaxval");
+    cli.flag("--no-external",
+             line.noExternal,
+             "run no external validator (auval, aaxval, vst3 validator)");
     cli.option("--external", line.externals, "the external validators to run")
-        .hint("<auval,aaxval>")
-        .defaultText("auval,aaxval");
+        .hint("<auval,aaxval,vst3validator>")
+        .defaultText("auval,aaxval,vst3validator");
     cli.option("--aax-tools",
                tool.aaxTools,
                "your unpacked AAX Validator folder, holding CommandLineTools/dsh")
@@ -242,14 +244,14 @@ std::string finish(CommandLine& line)
     tool.mode = runModeNamed(line.runMode).value_or(RunMode::perTest);
 
     if (line.noExternal)
-        tool.externals = {.auval = false, .aaxval = false};
+        tool.externals = {.auval = false, .aaxval = false, .vst3Validator = false};
     else if (!line.externals.empty())
     {
         const auto externals = parseExternals(line.externals);
 
         if (!externals.has_value())
-            return "--external must list auval and/or aaxval, not '" + line.externals
-                   + "'";
+            return "--external must list auval, aaxval and/or vst3validator, not '"
+                   + line.externals + "'";
 
         tool.externals = *externals;
     }
@@ -417,6 +419,14 @@ int listTests(const Vector<std::string>& arguments)
 
     Console::print("auval      external: every Audio Unit, on macOS");
     Console::print("aaxval     external: every .aaxplugin, with --aax-tools");
+
+    if (strictness < vst3ValidatorLevel)
+        Console::print("vst3 validator  external, level 5  (not at this strictness)");
+    else if (strictness == vst3ValidatorLevel)
+        Console::print("vst3 validator  external: every VST3, Steinberg's validator");
+    else
+        Console::print("vst3 validator  external: every VST3, Steinberg's validator "
+                       "with its extensive tests (-e)");
     return exitAllPassed;
 }
 
@@ -493,11 +503,38 @@ int validate(const Vector<std::string>& arguments)
     settings.timeoutMs = options.timeoutMs;
     settings.executable = Hosting::currentExecutablePath();
     settings.aaxTools = tool.aaxTools;
+    settings.vst3Validator = vst3ValidatorExecutable().value_or("");
+    settings.strictness = options.strictness;
+    settings.verbose = options.verbose;
 
     auto scheduler = Scheduler(formats, catalogue, settings);
     scheduler.addJobs(jobs);
 
     auto externalCount = 0;
+
+    // Steinberg's validator, where pluginval runs it: over every VST3 at
+    // strictness 5 and up, unless disabled by name. A build without the
+    // validator beside it reports the test as skipped.
+    if (tool.externals.vst3Validator && options.strictness >= vst3ValidatorLevel
+        && !Validator::isDisabled(options, vst3ValidatorTestName))
+    {
+        for (const auto& plugin: discovered.plugins)
+        {
+            if (plugin.format != PluginFormat::VST3)
+                continue;
+
+            if (settings.vst3Validator.empty())
+                report.reportFor(plugin).results.add(
+                    setupSkip(vst3ValidatorTestName,
+                              "skipped: this MSValidator has no VST 3 validator "
+                              "(vst3validator) beside it"));
+            else
+            {
+                scheduler.addVST3Validator(plugin, options.seed);
+                ++externalCount;
+            }
+        }
+    }
 
     if (tool.externals.auval)
     {
