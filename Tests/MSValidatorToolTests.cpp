@@ -256,6 +256,27 @@ auto tDependentState =
 
     check(run.exitCode() == 0);
     check(statusOf(readJson(json), "Plugin state restoration") == "passed");
+    check(statusOf(readJson(json), "Discrete parameter state restoration")
+          == "passed");
+};
+
+// In per-plugin mode too, where the tests share a worker: only the discrete
+// test fails, naming the switch.
+auto tBrokenDiscrete =
+    test("MSValidatorTool/theBrokenDiscreteFixtureFailsDiscreteRestoration") = []
+{
+    const auto json = caseFolder("broken-discrete") / "report.json";
+    const auto run =
+        quickRun("per-plugin", json, broken("HostFixtureBrokenDiscrete"));
+    const auto report = readJson(json);
+
+    check(run.exitCode() == 1);
+    check(statusOf(report, "Discrete parameter state restoration") == "failed");
+    check(contains(messagesOf(report, "Discrete parameter state restoration"),
+                   "Raw Switch"));
+    check(statusOf(report, "Plugin state restoration") == "passed");
+    check(statusOf(report, "Plugin state") == "passed");
+    check(report["summary"]["failed"].asInteger() == 1);
 };
 
 auto tAllocates =

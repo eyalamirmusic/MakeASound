@@ -20,6 +20,8 @@ namespace MakeASound::Validator
 //   Plugin state restoration      6  each value back within 0.1 after a
 //                                    restore; at 8 the saved state
 //                                    byte-identical
+//   Discrete parameter state      8  each discrete value read the same after
+//   restoration                      two restores of one state
 //   Allocations during process    9  no heap activity in process()
 //                                    (ScopedMemoryAllocations; skipped with the
 //                                    reason where this process cannot tell)

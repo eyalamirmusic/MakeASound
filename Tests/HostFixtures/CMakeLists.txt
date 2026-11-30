@@ -58,6 +58,8 @@ endif ()
 #   HostFixtureBrokenCrash       writes through a null pointer in process()
 #   HostFixtureBrokenHang        never returns from process()
 #   HostFixtureBrokenState       a load swaps two parameters' values
+#   HostFixtureBrokenDiscrete    a switch that keeps a value between its steps
+#                                through a load of the same step
 #
 # Beside them, one that is not broken but must not be taken for it:
 #
@@ -68,7 +70,7 @@ endif ()
 # The crash and hang fixtures run only out of process, through MSValidator.
 if (TARGET MakeASoundValidator)
     foreach (fixture BrokenNaN BrokenAllocates BrokenCrash BrokenHang BrokenState
-             DependentState)
+             BrokenDiscrete DependentState)
         makeasound_add_plugin(HostFixture${fixture}
                 FORMATS VST3
                 OUTPUT_NAME "HostFixture${fixture}"

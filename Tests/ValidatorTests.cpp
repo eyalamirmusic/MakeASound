@@ -1,7 +1,7 @@
 // The validator library over the VST3 fixture plugins (Tests/HostFixtures): every
 // core test passes on the effect and the instrument at strictness 10, catches
-// the NaN and swapped-state fixtures' bugs and passes the dependent-state one, and
-// the Runner's events, skips and errors behave.
+// the NaN, swapped-state and raw-switch fixtures' bugs and passes the
+// dependent-state one, and the Runner's events, skips and errors behave.
 
 #include "ValidatorTestHelpers.h"
 
@@ -9,6 +9,7 @@
 
 #include <filesystem>
 #include <string>
+#include <string_view>
 
 #ifndef MAKEASOUND_HOST_FIXTURE_VST3_DIR
 #error "MAKEASOUND_HOST_FIXTURE_VST3_DIR must name the fixtures' VST3 folder"
@@ -39,6 +40,16 @@ std::string brokenFixture(const char* name)
     return (std::filesystem::path(MAKEASOUND_HOST_FIXTURE_BROKEN_DIR)
             / (std::string(name) + ".vst3"))
         .string();
+}
+
+// Whether any of `result`'s messages holds `text`.
+bool mentions(const TestResult& result, std::string_view text)
+{
+    for (const auto& line: result.messages)
+        if (line.find(text) != std::string::npos)
+            return true;
+
+    return false;
 }
 
 Job jobFor(std::string test, const Hosting::PluginDescription& plugin)
@@ -157,6 +168,122 @@ auto tBrokenState =
     // The plain state test expects nothing of the values, as pluginval's.
     check(runJob(jobFor("Plugin state", plugin), catalogue, formats).status
           == Status::passed);
+};
+
+// pluginval's "Discrete parameter state restoration" on a switch that keeps a
+// value between its steps through a load of the same step: it fails, naming the
+// switch alone (the fixture's choice and bool pass), from strictness 8, with
+// or without the earlier state tests' replay. "Plugin state restoration"
+// passes it, as pluginval does.
+auto tBrokenDiscrete =
+    test("Validator/discreteStateRestorationFailsASwitchKeepingRawValues") = []
+{
+    const auto formats = DefaultFormats();
+    const auto plugin =
+        describe(formats, brokenFixture("HostFixtureBrokenDiscrete"));
+    const auto catalogue = coreTests();
+    const auto name = std::string("Discrete parameter state restoration");
+
+    for (auto strictness: {8, 10})
+    {
+        for (auto seed: {1, 7, 42})
+        {
+            auto job = jobFor(name, plugin);
+            job.options.strictness = strictness;
+            job.seed = seed;
+
+            const auto result = runJob(job, catalogue, formats);
+
+            if (result.status != Status::failed || result.failures != 1)
+                printResult(result);
+
+            check(result.status == Status::failed);
+            check(result.failures == 1);
+            check(result.passes == 2);
+            check(mentions(result, "\"Raw Switch\""));
+
+            auto restoration = jobFor("Plugin state restoration", plugin);
+            restoration.options.strictness = strictness;
+            restoration.seed = seed;
+            check(runJob(restoration, catalogue, formats).status
+                  == Status::passed);
+        }
+    }
+
+    auto alone = jobFor(name, plugin);
+    alone.options.disabledTests = {"Plugin state", "Plugin state restoration"};
+    check(runJob(alone, catalogue, formats).status == Status::failed);
+
+    auto low = jobFor(name, plugin);
+    low.options.strictness = 7;
+    check(runJob(low, catalogue, formats).status == Status::skipped);
+};
+
+// The discrete test passes every clean fixture: a parameter that follows
+// another, or one never persisted, is continuous there and not its business.
+auto tCleanDiscrete =
+    test("Validator/discreteStateRestorationPassesTheCleanFixtures") = []
+{
+    const auto formats = DefaultFormats();
+    const auto catalogue = coreTests();
+
+    for (const auto& path: {vst3Fixture("HostFixtureEffect"),
+                            vst3Fixture("HostFixtureInstrument"),
+                            brokenFixture("HostFixtureDependentState"),
+                            brokenFixture("HostFixtureBrokenState")})
+    {
+        const auto plugin = describe(formats, path);
+
+        for (auto seed: {1, 42})
+        {
+            auto job = jobFor("Discrete parameter state restoration", plugin);
+            job.seed = seed;
+
+            const auto result = runJob(job, catalogue, formats);
+
+            if (result.status != Status::passed)
+                printResult(result);
+
+            check(result.status == Status::passed);
+        }
+    }
+};
+
+// "Plugin state restoration" replays "Plugin state"'s values only when "Plugin
+// state" is part of the run. Disabled, pluginval's instance never held them, so
+// a parameter the state does not hold and a load leaves alone (DependentState's
+// Macro) reads its default before the restore and the value set after: it
+// fails, as under pluginval (unless the value set is within 0.1 of the
+// default). Run, it passes. At 6, so the byte comparison (which the state
+// saved with Macro moved fails as well) stays out of the count.
+auto tReplayOnlyWhenRun =
+    test("Validator/stateRestorationReplaysPluginStateOnlyWhenItRuns") = []
+{
+    const auto formats = DefaultFormats();
+    const auto plugin =
+        describe(formats, brokenFixture("HostFixtureDependentState"));
+    const auto catalogue = coreTests();
+    auto failedSeeds = 0;
+
+    for (auto seed: {1, 7, 42, 2026})
+    {
+        auto job = jobFor("Plugin state restoration", plugin);
+        job.options.strictness = 6;
+        job.seed = seed;
+        check(runJob(job, catalogue, formats).status == Status::passed);
+
+        job.options.disabledTests = {"Plugin state"};
+        const auto result = runJob(job, catalogue, formats);
+
+        if (result.status == Status::failed)
+        {
+            ++failedSeeds;
+            check(result.failures == 1);
+            check(mentions(result, "\"Macro\""));
+        }
+    }
+
+    check(failedSeeds > 0);
 };
 
 auto tEvents = test("Validator/theRunnersEventsFoldIntoItsResult") = []
