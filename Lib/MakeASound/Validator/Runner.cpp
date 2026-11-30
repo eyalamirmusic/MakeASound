@@ -1,4 +1,5 @@
 #include "Runner.h"
+#include "Locale.h"
 #include "Random.h"
 #include "TestContext.h"
 
@@ -70,6 +71,10 @@ TestResult runJob(const Job& job,
     }
     else
     {
+        // Made before the context, so destroyed after the plugin: whatever C
+        // locale the plugin left is set back before the finished event, and the
+        // next job, whichever plugin it loads, starts under this one.
+        const auto locale = ScopedLocaleRestore();
         auto context =
             TestContext(formats,
                         host,

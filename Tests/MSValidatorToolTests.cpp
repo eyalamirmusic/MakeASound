@@ -146,6 +146,11 @@ auto tListTests = test("MSValidatorTool/listTestsShowsTheCatalogue") = []
     check(contains(run.output(), "Automation"));
     check(contains(run.output(), "\nParameters "));
     check(contains(run.output(), "Parameter thread safety"));
+    check(contains(run.output(), "Non-releasing audio processing"));
+    check(contains(run.output(),
+                   "Ensuring that the locale does not change during execution"));
+    check(contains(run.output(),
+                   "Process called with a larger than prepared block size"));
     check(contains(run.output(), "not at this strictness"));
     check(contains(run.output(), "auval"));
     check(contains(run.output(), "vst3 validator  external: every VST3"));
@@ -301,6 +306,104 @@ auto tBrokenAutomation =
     check(report["summary"]["failed"].asInteger() == 1);
 };
 
+// Each test in a worker of its own, which starts in the C locale: the locale
+// test's load changes it, and that test alone fails.
+auto tBrokenLocale =
+    test("MSValidatorTool/theBrokenLocaleFixtureFailsTheLocaleTest") = []
+{
+    const auto json = caseFolder("broken-locale") / "report.json";
+    const auto run = quickRun("per-test", json, broken("HostFixtureBrokenLocale"));
+    const auto report = readJson(json);
+    const auto name = "Ensuring that the locale does not change during execution";
+
+    check(run.exitCode() == 1);
+    check(statusOf(report, name) == "failed");
+    check(contains(messagesOf(report, name), "Plugin changed locale"));
+    check(statusOf(report, "Non-releasing audio processing") == "passed");
+    check(report["summary"]["failed"].asInteger() == 1);
+};
+
+// The locale fixture beside a clean one, all in the tool's own process, where
+// discovery loads both too: the fixture's change is set back after each scan
+// and job, so only its locale test fails, the clean effect passes everything,
+// in either order, and the tool's own summary still prints "3.5 s", not "3,5 s".
+auto tBrokenLocaleMixed =
+    test("MSValidatorTool/aLocaleChangeDoesNotLeakIntoAnotherPluginInProcess") = []
+{
+    const auto name = "Ensuring that the locale does not change during execution";
+
+    for (auto brokenFirst: {true, false})
+    {
+        const auto json = caseFolder(brokenFirst ? "locale-mixed-broken-first"
+                                                 : "locale-mixed-clean-first")
+                          / "report.json";
+        auto arguments = quickArguments("in-process", json);
+        arguments.add("--jobs");
+        arguments.add("1");
+        const auto first =
+            brokenFirst ? broken("HostFixtureBrokenLocale") : effect();
+        const auto second =
+            brokenFirst ? effect() : broken("HostFixtureBrokenLocale");
+        arguments.add(first);
+        arguments.add(second);
+
+        const auto run = runTool(arguments);
+        const auto reports = readJson(json);
+
+        check(run.exitCode() == 1);
+        check(reports.isArray());
+
+        if (!reports.isArray())
+        {
+            printRun(run);
+            continue;
+        }
+
+        check(reports.asArray().size() == 2);
+        auto sawBroken = false;
+        auto sawClean = false;
+
+        for (const auto& report: reports.asArray())
+        {
+            const auto target = report["target"].asString();
+
+            if (contains(target, "HostFixtureBrokenLocale"))
+            {
+                sawBroken = true;
+                check(statusOf(report, name) == "failed");
+                check(report["summary"]["failed"].asInteger() == 1);
+                check(report["summary"]["errors"].asInteger() == 0);
+            }
+            else
+            {
+                sawClean = true;
+                check(statusOf(report, name) == "passed", messagesOf(report, name));
+                check(!contains(messagesOf(report, name), "already changed"));
+                check(report["summary"]["failed"].asInteger() == 0);
+                check(report["summary"]["errors"].asInteger() == 0);
+            }
+        }
+
+        check(sawBroken && sawClean);
+
+        // The summary's seconds, "in 0.4 s": a point, under the startup locale.
+        const auto& output = run.output();
+        const auto at = output.rfind("skipped, in ");
+        check(at != std::string::npos, output);
+
+        if (at != std::string::npos)
+        {
+            auto digit = at + std::string_view("skipped, in ").size();
+
+            while (digit < output.size() && output[digit] >= '0'
+                   && output[digit] <= '9')
+                ++digit;
+
+            check(digit < output.size() && output[digit] == '.', output);
+        }
+    }
+};
+
 auto tAllocates =
     test("MSValidatorTool/theAllocatingFixtureFailsThroughTheTool") = []
 {
@@ -370,7 +473,9 @@ auto tHang = test("MSValidatorTool/aHangIsKilledAtItsTimeout") = []
                               "--no-external",
                               "--disabled-tests",
                               "Open plugin (cold),Open plugin (warm),Plugin info,"
-                              "Plugin state,Automatable Parameters,Automation",
+                              "Plugin state,Automatable Parameters,Automation,"
+                              "Ensuring that the locale does not change during "
+                              "execution",
                               "--json-results",
                               json.string(),
                               broken("HostFixtureBrokenHang")});

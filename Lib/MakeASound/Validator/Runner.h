@@ -37,9 +37,11 @@ inline constexpr auto validatorHostName = "MSValidator";
 //
 // The test gets a plugin of its own, loaded on first use and destroyed when it
 // ends. A test that `reasonNotToRun` rules out is skipped without loading
-// anything; one the catalogue does not have is an error. A plugin that crashes
-// or hangs takes this process with it: running jobs where that does not matter
-// is the caller's business (a worker process per job, or per plugin).
+// anything; one the catalogue does not have is an error. The C locale is set
+// back to the one the job started under when it ends (ScopedLocaleRestore), so
+// a plugin that changes it cannot leak that into the next job. A plugin that
+// crashes or hangs takes this process with it: running jobs where that does not
+// matter is the caller's business (a worker process per job, or per plugin).
 TestResult runJob(const Job& job,
                   const Catalogue& catalogue,
                   const Hosting::FormatManager& formats,

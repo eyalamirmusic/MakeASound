@@ -20,8 +20,10 @@ add_library(MakeASoundValidator STATIC
         AllocationCheck.cpp
         CoreTests.cpp
         Events.cpp
+        Locale.cpp
         Options.cpp
         ParameterTests.cpp
+        ProcessingTests.cpp
         Random.cpp
         Report.cpp
         Runner.cpp

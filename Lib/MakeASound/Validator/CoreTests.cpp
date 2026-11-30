@@ -1,6 +1,7 @@
 #include "CoreTests.h"
 #include "AllocationCheck.h"
 #include "ParameterTests.h"
+#include "ProcessingTests.h"
 #include "Signal.h"
 #include "TestContext.h"
 
@@ -633,6 +634,8 @@ Catalogue coreTests()
                    "sample may come out.",
                .run = audioProcessing});
 
+    tests.add(nonReleasingAudioProcessingTest());
+
     tests.add({.name = "Fuzz parameters",
                .level = 6,
                .thread = TestThread::background,
@@ -674,6 +677,9 @@ Catalogue coreTests()
     for (auto& test: parameterTests())
         tests.add(std::move(test));
 
+    // pluginval's LocaleTest.cpp registers after BasicTests.cpp.
+    tests.add(localeTest());
+
     tests.add({.name = "Allocations during process",
                .level = 9,
                .thread = TestThread::background,
@@ -681,6 +687,8 @@ Catalogue coreTests()
                               "audio thread; no allocation or free may happen. "
                               "Skipped where this process cannot watch the heap.",
                .run = allocationsDuringProcess});
+
+    tests.add(largerThanPreparedBlockSizeTest());
 
     return tests;
 }

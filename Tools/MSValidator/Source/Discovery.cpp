@@ -2,6 +2,7 @@
 #include "External.h"
 
 #include <MakeASound/Hosting/Scan/ScanCoordinator.h>
+#include <MakeASound/Validator/Locale.h>
 
 #include <ScanProtocol/ScanWorker.h>
 
@@ -129,9 +130,14 @@ Discovered scanTargets(const Hosting::FormatManager& formats,
     if (inProcess)
     {
         // On this thread, the message thread, rather than ScanCoordinator's
-        // in-process threads: a plugin must be loaded and destroyed here.
+        // in-process threads: a plugin must be loaded and destroyed here. Each
+        // scan sets back whatever C locale its plugin switched to, so it reaches
+        // neither the next plugin's tests nor this tool's own output.
         for (const auto& target: targets)
+        {
+            const auto locale = Validator::ScopedLocaleRestore();
             scans.add(formats.scanTarget(target).scan);
+        }
     }
     else if (!targets.empty())
     {

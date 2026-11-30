@@ -1,13 +1,14 @@
 // The validator library over the VST3 fixture plugins (Tests/HostFixtures): every
 // core test passes on the effect and the instrument at strictness 10, catches
-// the NaN, swapped-state, raw-switch and NaN-under-automation fixtures' bugs
-// and passes the dependent-state one, and the Runner's events, skips and
+// the NaN, swapped-state, raw-switch, locale and NaN-under-automation fixtures'
+// bugs and passes the dependent-state one, and the Runner's events, skips and
 // errors behave.
 
 #include "ValidatorTestHelpers.h"
 
 #include <NanoTest/NanoTest.h>
 
+#include <clocale>
 #include <filesystem>
 #include <string>
 #include <string_view>
@@ -314,6 +315,38 @@ auto tParameterCatalogue =
     check(runJob(low, catalogue, formats).status == Status::skipped);
 };
 
+// The catalogue's order. The tests added beside pluginval's sit where pluginval
+// 286684f runs them (BasicTests.cpp's in registration order, then LocaleTest.cpp's,
+// then ExtremeTests.cpp's); pluginval runs "Automatable Parameters" after
+// "Automation" and "Fuzz parameters" last, which this order does not yet follow.
+auto tCatalogueOrder = test("Validator/theCoreTestsKeepTheirOrder") = []
+{
+    const auto expected = Vector<std::string> {
+        "Open plugin (cold)",
+        "Open plugin (warm)",
+        "Plugin info",
+        "Plugin state",
+        "Automatable Parameters",
+        "Audio processing",
+        "Non-releasing audio processing",
+        "Fuzz parameters",
+        "Plugin state restoration",
+        "Discrete parameter state restoration",
+        "Automation",
+        "Parameters",
+        "Parameter thread safety",
+        "Ensuring that the locale does not change during execution",
+        "Allocations during process",
+        "Process called with a larger than prepared block size"};
+
+    auto names = Vector<std::string>();
+
+    for (const auto& entry: coreTests())
+        names.add(entry.name);
+
+    check(names == expected);
+};
+
 // A plugin whose output goes NaN under some parameter values: "Automation",
 // which processes under random values and checks the output, fails at every
 // strictness it runs at and over several seeds; the processing tests that
@@ -411,6 +444,202 @@ auto tCleanParameterTests =
             }
         }
     }
+};
+
+// pluginval's "Non-releasing audio processing": a prepare at every spec with no
+// release between them, which the NaN fixture fails and the clean ones pass
+// (every core test does, above); below strictness 6 it does not run.
+auto tNonReleasing =
+    test("Validator/nonReleasingAudioProcessingFailsOnAPluginThatOutputsNaN") = []
+{
+    const auto formats = DefaultFormats();
+    const auto catalogue = coreTests();
+    const auto name = std::string("Non-releasing audio processing");
+    const auto broken = describe(formats, brokenFixture("HostFixtureBrokenNaN"));
+
+    const auto result = runJob(jobFor(name, broken), catalogue, formats);
+    check(result.status == Status::failed);
+    check(mentions(result, "NaN samples out"));
+
+    // Every spec is logged, the first included, which a VST3 runs on from the
+    // first prepare.
+    check(mentions(result, "Testing with sample rate 44100 and block size 64"));
+    check(mentions(result, "Testing with sample rate 96000 and block size 512"));
+
+    for (const auto& path:
+         {vst3Fixture("HostFixtureEffect"), vst3Fixture("HostFixtureInstrument")})
+    {
+        const auto clean =
+            runJob(jobFor(name, describe(formats, path)), catalogue, formats);
+
+        if (clean.status != Status::passed)
+            printResult(clean);
+
+        check(clean.status == Status::passed);
+    }
+
+    auto low = jobFor(name, broken);
+    low.options.strictness = 5;
+    check(runJob(low, catalogue, formats).status == Status::skipped);
+};
+
+// pluginval runs "Process called with a larger than prepared block size" only
+// for LV2 and LADSPA and logs that it skips a VST3 or an Audio Unit, passing;
+// every format here takes the skip.
+auto tLargerBlock =
+    test("Validator/theLargerThanPreparedBlockTestSkipsEveryFormatHere") = []
+{
+    const auto formats = DefaultFormats();
+    const auto catalogue = coreTests();
+    const auto name =
+        std::string("Process called with a larger than prepared block size");
+
+    // Even on the NaN fixture: nothing is processed.
+    for (const auto& path:
+         {vst3Fixture("HostFixtureEffect"), brokenFixture("HostFixtureBrokenNaN")})
+    {
+        const auto result =
+            runJob(jobFor(name, describe(formats, path)), catalogue, formats);
+        check(result.status == Status::passed);
+        check(mentions(result, "INFO: Skipping test for plugin format"));
+    }
+
+    auto low = jobFor(name, describe(formats, vst3Fixture("HostFixtureEffect")));
+    low.options.strictness = 7;
+    check(runJob(low, catalogue, formats).status == Status::skipped);
+};
+
+// pluginval's locale check, without the editor: a plugin whose creation changes
+// the C locale fails it, every time (each job loads its own instance), and the
+// test sets the locale back after; the fixture's other tests have nothing to
+// find. Its scan here changes the locale too, and is set back (describe).
+auto tLocale = test("Validator/theLocaleTestFailsAPluginThatChangesTheLocale") = []
+{
+    const auto startup = std::string(std::setlocale(LC_ALL, nullptr));
+    const auto formats = DefaultFormats();
+    const auto catalogue = coreTests();
+    const auto name =
+        std::string("Ensuring that the locale does not change during execution");
+    const auto plugin = describe(formats, brokenFixture("HostFixtureBrokenLocale"));
+
+    for (auto run = 0; run < 2; ++run)
+    {
+        const auto result = runJob(jobFor(name, plugin), catalogue, formats);
+
+        if (result.status != Status::failed)
+            printResult(result);
+
+        check(result.status == Status::failed);
+        check(result.failures == 1);
+        check(mentions(result, "Plugin changed locale"));
+        check(mentions(result, "INFO: Startup Locale: [" + startup + "]"));
+        check(std::string(std::setlocale(LC_ALL, nullptr)) == startup,
+              "the test sets the startup locale back");
+    }
+
+    check(runJob(jobFor("Audio processing", plugin), catalogue, formats).status
+          == Status::passed);
+
+    // Across the whole run at 10, the parameter tests included, the locale test
+    // is the one failure.
+    auto failed = 0;
+
+    for (const auto& result: validate(formats, plugin))
+        if (result.status == Status::failed)
+            failed += result.test == name ? 1 : 100;
+
+    check(failed == 1);
+
+    // The clean fixtures leave the locale alone.
+    std::setlocale(LC_ALL, startup.c_str());
+
+    for (const auto& path:
+         {vst3Fixture("HostFixtureEffect"), vst3Fixture("HostFixtureInstrument")})
+    {
+        const auto result =
+            runJob(jobFor(name, describe(formats, path)), catalogue, formats);
+        check(result.status == Status::passed);
+        check(!mentions(result, "already changed"));
+    }
+};
+
+// Several plugins in one process, as MSValidator's in-process mode runs them:
+// the locale-changing fixture's change is set back after each of its jobs, so
+// only its own locale test fails, the clean effect passes everything, in either
+// order and interleaved, and the process ends under its startup locale.
+auto tLocaleMixed =
+    test("Validator/aLocaleChangeDoesNotLeakIntoAnotherPluginInProcess") = []
+{
+    const auto startup = std::string(std::setlocale(LC_ALL, nullptr));
+    const auto formats = DefaultFormats();
+    const auto catalogue = coreTests();
+    const auto name =
+        std::string("Ensuring that the locale does not change during execution");
+    const auto broken = describe(formats, brokenFixture("HostFixtureBrokenLocale"));
+    const auto clean = describe(formats, vst3Fixture("HostFixtureEffect"));
+
+    check(std::string(std::setlocale(LC_ALL, nullptr)) == startup,
+          "the scans set the locale back");
+
+    // A job that loads the fixture and leaves the locale alone itself.
+    runJob(jobFor("Audio processing", broken), catalogue, formats);
+    check(std::string(std::setlocale(LC_ALL, nullptr)) == startup,
+          "runJob sets the locale back after each job");
+
+    auto runOrder =
+        [&](const Vector<Hosting::PluginDescription>& plugins, bool shuffled)
+    {
+        auto options = strictOptions();
+        options.randomise = shuffled;
+        auto brokenResults = Vector<TestResult>();
+        auto cleanResults = Vector<TestResult>();
+
+        for (const auto& job: planJobs(catalogue, plugins, options))
+        {
+            auto result = runJob(job, catalogue, formats);
+            const auto isBroken = job.plugin.path == broken.path;
+            (isBroken ? brokenResults : cleanResults).add(std::move(result));
+        }
+
+        checkAllPass(cleanResults);
+        check(!cleanResults.empty());
+
+        for (const auto& result: cleanResults)
+            check(!mentions(result, "already changed"));
+
+        auto failed = 0;
+
+        for (const auto& result: brokenResults)
+            if (result.status == Status::failed)
+                failed += result.test == name ? 1 : 100;
+
+        check(failed == 1);
+        check(std::string(std::setlocale(LC_ALL, nullptr)) == startup,
+              "the process ends under its startup locale");
+    };
+
+    runOrder({broken, clean}, false);
+    runOrder({clean, broken}, false);
+    runOrder({broken, clean}, true);
+
+    // A locale already changed before the load (here by an unguarded scan) is
+    // logged, and a plugin that leaves it alone passes.
+    formats.scanTarget(brokenFixture("HostFixtureBrokenLocale"));
+    const auto leaked = std::string(std::setlocale(LC_ALL, nullptr));
+
+    if (leaked != startup)
+    {
+        const auto result = runJob(jobFor(name, clean), catalogue, formats);
+
+        if (result.status != Status::passed)
+            printResult(result);
+
+        check(result.status == Status::passed);
+        check(mentions(result, "already changed"));
+        check(mentions(result, "INFO: Startup Locale: [" + startup + "]"));
+    }
+
+    std::setlocale(LC_ALL, startup.c_str());
 };
 
 auto tEvents = test("Validator/theRunnersEventsFoldIntoItsResult") = []

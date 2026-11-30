@@ -21,10 +21,12 @@ struct DefaultFormats : Hosting::FormatManager
     DefaultFormats() { addDefaultFormats(); }
 };
 
-// The one class `target` holds, by a scan in this process.
+// The one class `target` holds, by a scan in this process, which sets back any
+// C locale the plugin switched to, as MSValidator's in-process discovery does.
 inline Hosting::PluginDescription describe(const Hosting::FormatManager& formats,
                                            const std::string& target)
 {
+    const auto locale = Validator::ScopedLocaleRestore();
     auto scan = formats.scanTarget(target).scan;
     nano::check(scan.classes.size() == 1);
     return scan.classes.empty() ? Hosting::PluginDescription() : scan.classes[0];

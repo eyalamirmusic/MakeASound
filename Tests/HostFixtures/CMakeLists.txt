@@ -61,6 +61,7 @@ endif ()
 #   HostFixtureBrokenDiscrete    a switch that keeps a value between its steps
 #                                through a load of the same step
 #   HostFixtureBrokenAutomation  outputs NaN once a parameter passes 0.5
+#   HostFixtureBrokenLocale      creating it changes the process's C locale
 #
 # Beside them, one that is not broken but must not be taken for it:
 #
@@ -71,7 +72,7 @@ endif ()
 # The crash and hang fixtures run only out of process, through MSValidator.
 if (TARGET MakeASoundValidator)
     foreach (fixture BrokenNaN BrokenAllocates BrokenCrash BrokenHang BrokenState
-             BrokenDiscrete BrokenAutomation DependentState)
+             BrokenDiscrete BrokenAutomation BrokenLocale DependentState)
         makeasound_add_plugin(HostFixture${fixture}
                 FORMATS VST3
                 OUTPUT_NAME "HostFixture${fixture}"
