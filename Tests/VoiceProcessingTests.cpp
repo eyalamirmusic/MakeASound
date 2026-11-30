@@ -184,12 +184,12 @@ auto tSessionMode = test("AudioSession/appliesTheModeItIsGiven") = []
 
     // The category and mode are set before activation, which a process with no
     // app around it may be refused; what is checked is what the session took.
-    auto error = MakeASound::applySessionConfig(config, false, false);
+    auto error = MakeASound::applySessionConfig(config);
     check(error == Error::NoError || error == Error::DEVICE_DISCONNECT);
     check(MakeASound::getSessionState().mode == SessionMode::SpokenAudio);
 
     config.mode = SessionMode::Default;
-    MakeASound::applySessionConfig(config, false, false);
+    MakeASound::applySessionConfig(config);
     check(MakeASound::getSessionState().mode == SessionMode::Default);
 
     MakeASound::deactivateSession();

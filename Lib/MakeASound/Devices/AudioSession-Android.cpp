@@ -27,9 +27,9 @@ bool hasAudioSession()
     return false;
 }
 
-Error applySessionConfig(const SessionConfig&, bool wantsInput, bool mayAskUser)
+Error applySessionConfig(const SessionConfig&, const SessionRequest& request)
 {
-    if (!wantsInput)
+    if (!request.wantsInput)
         return Error::NoError;
 
     // No JVM to ask (a process that never handed eacp one): AAudio's own open
@@ -40,7 +40,7 @@ Error applySessionConfig(const SessionConfig&, bool wantsInput, bool mayAskUser)
     if (eacp::Android::hasPermission(recordAudio))
         return Error::NoError;
 
-    if (mayAskUser)
+    if (request.mayAskUser)
         askForMicrophone();
 
     return Error::PERMISSION_DENIED;

@@ -421,7 +421,8 @@ Error DeviceManager::openLocked()
     if (session.preferredBlockSize == 0)
         session.preferredBlockSize = config.maxBlockSize;
 
-    if (auto error = applySessionConfig(session, true, true);
+    if (auto error =
+            applySessionConfig(session, {.wantsInput = true, .mayAskUser = true});
         error != Error::NoError)
         return setError(error);
 

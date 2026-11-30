@@ -509,7 +509,7 @@ Error DeviceManager::start(const StreamConfig& configToUse)
     shouldRun = true;
     ensureRecoveryThread();
 
-    auto error = openStreamLocked(true);
+    auto error = openStreamLocked({.mayAskUser = true});
 
     if (error == Error::NoError)
         error = startLocked();
@@ -582,7 +582,7 @@ void DeviceManager::stopLocked()
     deactivateSession();
 }
 
-Error DeviceManager::openStreamLocked(bool mayAskUser)
+Error DeviceManager::openStreamLocked(SessionRequest request)
 {
     if (!contextInitialised)
         return setError(Error::SYSTEM_ERROR);
@@ -639,8 +639,9 @@ Error DeviceManager::openStreamLocked(bool mayAskUser)
     if (session.preferredBlockSize == 0)
         session.preferredBlockSize = config.maxBlockSize;
 
-    if (auto sessionError =
-            applySessionConfig(session, config.input.has_value(), mayAskUser);
+    request.wantsInput = config.input.has_value();
+
+    if (auto sessionError = applySessionConfig(session, request);
         sessionError != Error::NoError)
         return setError(sessionError);
 
@@ -1007,7 +1008,7 @@ bool DeviceManager::tryReopen()
     stopLocked();
     repointConfigToCache();
 
-    if (openStreamLocked(false) != Error::NoError)
+    if (openStreamLocked({.mayAskUser = false}) != Error::NoError)
         return false;
 
     return startLocked() == Error::NoError;
