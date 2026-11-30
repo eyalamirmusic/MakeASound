@@ -1,4 +1,4 @@
-#include "AUv3TestHost.h"
+#include "AUv3TestHostPlatform.h"
 
 AudioComponentInstantiationOptions AUv3Host::inProcessOption() noexcept
 {

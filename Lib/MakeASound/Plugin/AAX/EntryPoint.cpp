@@ -1,7 +1,6 @@
-// Compiled into each <Name>-AAX module by makeasound_add_plugin, never into the
-// static target: the plugin's own TU defines describeModule(), and the bundle id
-// arrives as MAKEASOUND_AAX_BUNDLE_ID and the bundle's name as
-// MAKEASOUND_AAX_PACKAGE_NAME.
+// Compiled once, as MakeASoundAAXEntry, and linked into each <Name>-AAX module as
+// objects: the plugin's own TU defines describeModule(), and the module's
+// ModuleId.cpp the bundle id and the bundle's name.
 #include "Adapter.h"
 #include "Describe.h"
 #include "View.h"
@@ -11,11 +10,6 @@
 #define AAXShutdown AAXShutdown_SDK
 #include <AAXLibrary/source/AAX_Init.cpp>
 #undef AAXShutdown
-
-std::string_view MakeASound::AAX::moduleBundleId() noexcept
-{
-    return MAKEASOUND_AAX_BUNDLE_ID;
-}
 
 AAX_Result GetEffectDescriptions(AAX_ICollection* collection)
 {
@@ -30,7 +24,7 @@ AAX_Result GetEffectDescriptions(AAX_ICollection* collection)
         return Format::describeEffects(*collection,
                                        Format::Adapter::module(),
                                        Format::moduleBundleId(),
-                                       MAKEASOUND_AAX_PACKAGE_NAME);
+                                       Format::modulePackageName());
     }
     catch (...)
     {

@@ -1,9 +1,10 @@
 # MakeASoundCLAP: the CLAP format, an Adapter over PluginWrapper and the CLAP C
-# headers (no clap-helpers). Each <Name>-CLAP module links it and compiles the
-# entry file recorded on this target, since an archive would let the linker drop
-# it, and the plugin's own describeModule() is the module's. Built only with
-# MAKEASOUND_BUILD_CLAP, which fetches the headers; off, a consumer's own `clap`
-# target still builds no format.
+# headers (no clap-helpers). Each <Name>-CLAP module links it and
+# MakeASoundCLAPEntry, whose objects an archive would let the linker drop, and
+# compiles the bundle id file recorded on this target under its own
+# MAKEASOUND_CLAP_BUNDLE_ID; the plugin's own describeModule() is the module's.
+# Built only with MAKEASOUND_BUILD_CLAP, which fetches the headers; off, a
+# consumer's own `clap` target still builds no format.
 if (NOT MAKEASOUND_BUILD_CLAP OR NOT TARGET clap OR IOS OR ANDROID)
     return()
 endif ()
@@ -47,8 +48,16 @@ else ()
     message(STATUS "MakeASoundCLAP: no editor view (eacp graphics not built)")
 endif ()
 
+# clap_entry, compiled once for every module.
+add_library(MakeASoundCLAPEntry OBJECT EntryPoint.cpp)
+target_link_libraries(MakeASoundCLAPEntry PRIVATE MakeASoundCLAP)
+set_target_properties(MakeASoundCLAPEntry PROPERTIES
+        UNITY_BUILD OFF
+        POSITION_INDEPENDENT_CODE ON
+        INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE)
+
 set_target_properties(MakeASoundCLAP PROPERTIES
-        MAKEASOUND_CLAP_ENTRY "${CMAKE_CURRENT_LIST_DIR}/EntryPoint.cpp"
+        MAKEASOUND_CLAP_MODULE_ID "${CMAKE_CURRENT_LIST_DIR}/ModuleId.cpp"
         MAKEASOUND_CLAP_PLIST "${CMAKE_CURRENT_LIST_DIR}/CLAPInfo.plist.in"
         MAKEASOUND_CLAP_PKGINFO "${CMAKE_CURRENT_LIST_DIR}/PkgInfo"
         MAKEASOUND_CLAP_MAC_EXPORTS "${CMAKE_CURRENT_LIST_DIR}/CLAPExports.txt"

@@ -25,7 +25,7 @@
 #include <set>
 #include <thread>
 
-// The test binary's bundle id, as EntryPoint.cpp defines a module's. Outside the
+// The test binary's bundle id, as ModuleId.cpp defines a module's. Outside the
 // file's namespace, which does not enclose MakeASound::AAX.
 std::string_view MakeASound::AAX::moduleBundleId() noexcept
 {

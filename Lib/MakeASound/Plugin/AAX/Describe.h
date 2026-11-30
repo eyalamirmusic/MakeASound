@@ -1,6 +1,7 @@
 #pragma once
 
 #include "AAXCommon.h"
+#include "ModuleId.h"
 #include "../Core/Description.h"
 #include "../../Audio/BusLayout.h"
 
@@ -38,11 +39,6 @@ uint32_t categoryFor(const PluginDescription& plugin) noexcept;
 std::optional<BusLayout> layoutFor(const BusLayout& declared, StemPair pair);
 
 int channelCount(AAX_EStemFormat format) noexcept;
-
-// The bundle id the binary ships under, which every effect id derives from.
-// Defined once per binary: by EntryPoint.cpp from MAKEASOUND_AAX_BUNDLE_ID in a
-// module, by the tests in theirs.
-std::string_view moduleBundleId() noexcept;
 
 // The plugin whose aaxEffectIdFor(bundleId, plugin) (Core/Identity.h) is the
 // effect id, the first when two share it; null when none is.

@@ -1,7 +1,8 @@
 # MakeASoundAAX: the AAX format, one AAX_CEffectParameters Adapter over
 # PluginWrapper and Avid's AAX SDK, which is fetched only with MAKEASOUND_BUILD_AAX.
-# Each <Name>-AAX module links it and compiles the entry recorded on this target,
-# since the entry holds the SDK's ACF glue and the module's own bundle id.
+# Each <Name>-AAX module links it and MakeASoundAAXEntry, the SDK's ACF glue,
+# whose objects an archive would let the linker drop, and compiles the module id
+# file recorded on this target under its own bundle id and name.
 if (NOT TARGET aaxsdk)
     if (MAKEASOUND_BUILD_AAX)
         message(STATUS "MakeASoundAAX skipped (needs the AAX SDK, macOS or Windows x64)")
@@ -40,8 +41,18 @@ else ()
     message(STATUS "MakeASoundAAX: no editor view (eacp graphics not built)")
 endif ()
 
+# GetEffectDescriptions with AAX_Init.cpp, and AAX_Exports.cpp, compiled once for
+# every module. Out of unity: the entry renames AAXShutdown around AAX_Init.cpp.
+get_target_property(aax_sdk_exports aaxsdk MAKEASOUND_AAX_SDK_EXPORTS)
+add_library(MakeASoundAAXEntry OBJECT EntryPoint.cpp "${aax_sdk_exports}")
+target_link_libraries(MakeASoundAAXEntry PRIVATE MakeASoundAAX)
+set_target_properties(MakeASoundAAXEntry PROPERTIES
+        UNITY_BUILD OFF
+        POSITION_INDEPENDENT_CODE ON
+        INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE)
+
 set_target_properties(MakeASoundAAX PROPERTIES
-        MAKEASOUND_AAX_ENTRY "${CMAKE_CURRENT_LIST_DIR}/EntryPoint.cpp"
+        MAKEASOUND_AAX_MODULE_ID "${CMAKE_CURRENT_LIST_DIR}/ModuleId.cpp"
         MAKEASOUND_AAX_EXPORTS "${CMAKE_CURRENT_LIST_DIR}/AAXExports.txt"
         MAKEASOUND_AAX_PLIST "${CMAKE_CURRENT_LIST_DIR}/AAXInfo.plist.in"
         MAKEASOUND_AAX_PKGINFO "${CMAKE_CURRENT_LIST_DIR}/PkgInfo")
