@@ -537,13 +537,12 @@ endfunction()
 # <Name>-VST3: the module, the SDK's platform entry and our GetPluginFactory, laid
 # out as the VST3 bundle every host scans for. Reads the caller's ARG_* variables.
 function(_makeasound_add_vst3 name)
-    get_target_property(vst3_entry MakeASoundVST3 MAKEASOUND_VST3_ENTRY)
-    get_target_property(vst3_main vst3sdk MAKEASOUND_VST3_SDK_MAIN)
-
     set(target ${name}-VST3)
-    add_library(${target} MODULE "${vst3_entry}" "${vst3_main}")
-    # The format first, as for the Standalone: the core defines describeModule().
-    target_link_libraries(${target} PRIVATE MakeASoundVST3 ${name})
+    add_library(${target} MODULE)
+    # The entry's objects, then the format, as for the Standalone: the core
+    # defines describeModule().
+    target_link_libraries(${target} PRIVATE
+            MakeASoundVST3Entry MakeASoundVST3 ${name})
     set_target_properties(${target} PROPERTIES INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE)
 
     # Every bundle in one folder, to hand PluginValidator as a whole.
@@ -648,14 +647,16 @@ endfunction()
 # ad-hoc signature over both; on Windows and Linux the shared library itself,
 # named <OUTPUT_NAME>.clap. Reads the caller's ARG_* variables.
 function(_makeasound_add_clap name)
-    get_target_property(clap_entry MakeASoundCLAP MAKEASOUND_CLAP_ENTRY)
+    get_target_property(clap_module_id MakeASoundCLAP MAKEASOUND_CLAP_MODULE_ID)
 
     set(target ${name}-CLAP)
-    add_library(${target} MODULE "${clap_entry}")
-    # The format first, as for the others: the core defines describeModule().
-    target_link_libraries(${target} PRIVATE MakeASoundCLAP ${name})
-    # The plugin ids' base: identity a host stores, so BUNDLE_ID's whatever
-    # CLAP_BUNDLE_ID makes the bundle's identifier.
+    add_library(${target} MODULE "${clap_module_id}")
+    # The entry's objects, then the format, as for the others: the core defines
+    # describeModule().
+    target_link_libraries(${target} PRIVATE
+            MakeASoundCLAPEntry MakeASoundCLAP ${name})
+    # The plugin ids' base, which ModuleId.cpp returns: identity a host stores, so
+    # BUNDLE_ID's whatever CLAP_BUNDLE_ID makes the bundle's identifier.
     target_compile_definitions(${target} PRIVATE
             MAKEASOUND_CLAP_BUNDLE_ID="${ARG_BUNDLE_ID}")
 
@@ -739,16 +740,17 @@ endfunction()
 # scans. After the link MakeASoundAUPlistGen loads the module and has it write the
 # Info.plist its AudioComponents come from. Reads the caller's ARG_* variables.
 function(_makeasound_add_au name)
-    get_target_property(au_entry MakeASoundAU MAKEASOUND_AU_ENTRY)
     get_target_property(au_exports MakeASoundAU MAKEASOUND_AU_EXPORTS)
     get_target_property(au_pkginfo MakeASoundAU MAKEASOUND_AU_PKGINFO)
     get_target_property(au_view_source MakeASoundAU MAKEASOUND_AU_VIEW_SOURCE)
     get_target_property(au_view_libraries MakeASoundAU MAKEASOUND_AU_VIEW_LIBRARIES)
 
     set(target ${name}-AU)
-    add_library(${target} MODULE "${au_entry}" "${au_view_source}")
-    # The format first, as for the others: the core defines describeModule().
-    target_link_libraries(${target} PRIVATE MakeASoundAU ${name} ${au_view_libraries})
+    add_library(${target} MODULE "${au_view_source}")
+    # The entry's objects, then the format, as for the others: the core defines
+    # describeModule().
+    target_link_libraries(${target} PRIVATE
+            MakeASoundAUEntry MakeASoundAU ${name} ${au_view_libraries})
 
     # The Objective-C runtime is one per process, so two components defining one
     # class name would share whichever loaded first.
@@ -1139,15 +1141,16 @@ endfunction()
 # hosts read identity from GetEffectDescriptions, so the plist is configured here
 # rather than generated after the link. Reads the caller's ARG_* variables.
 function(_makeasound_add_aax name)
-    get_target_property(aax_entry MakeASoundAAX MAKEASOUND_AAX_ENTRY)
-    get_target_property(aax_sdk_exports aaxsdk MAKEASOUND_AAX_SDK_EXPORTS)
+    get_target_property(aax_module_id MakeASoundAAX MAKEASOUND_AAX_MODULE_ID)
 
     set(target ${name}-AAX)
-    add_library(${target} MODULE "${aax_entry}" "${aax_sdk_exports}")
-    # The format first, as for the others: the core defines describeModule().
-    target_link_libraries(${target} PRIVATE MakeASoundAAX ${name})
-    # The effect ids' base: identity Pro Tools stores, so BUNDLE_ID's whatever
-    # AAX_BUNDLE_ID makes the bundle's identifier.
+    add_library(${target} MODULE "${aax_module_id}")
+    # The entry's objects, then the format, as for the others: the core defines
+    # describeModule().
+    target_link_libraries(${target} PRIVATE
+            MakeASoundAAXEntry MakeASoundAAX ${name})
+    # The effect ids' base, which ModuleId.cpp returns: identity Pro Tools stores,
+    # so BUNDLE_ID's whatever AAX_BUNDLE_ID makes the bundle's identifier.
     target_compile_definitions(${target} PRIVATE
             MAKEASOUND_AAX_BUNDLE_ID="${ARG_BUNDLE_ID}"
             MAKEASOUND_AAX_PACKAGE_NAME="${ARG_OUTPUT_NAME}")

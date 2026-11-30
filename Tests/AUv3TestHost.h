@@ -5,6 +5,7 @@
 // with AudioToolbox, and a fixture owning a unit, the host's buffers, the
 // pull-input block, the timestamp and the MIDI the unit sends back.
 
+#include "AUv3TestHostPlatform.h"
 #include "HostBuffers.h"
 #include "JucePort.h"
 #include "TestPlugins.h"
@@ -30,10 +31,6 @@ using HostBuffers::SentMidi;
 
 constexpr auto maxBlock = TestPlugins::blockSize;
 constexpr auto sampleRate = 48000.0;
-
-// kAudioComponentInstantiation_LoadInProcess on macOS; iOS has no such option,
-// and a registered subclass loads in process there anyway. One TU per platform.
-AudioComponentInstantiationOptions inProcessOption() noexcept;
 
 inline const PluginDescription& pluginFor(FourCC code)
 {

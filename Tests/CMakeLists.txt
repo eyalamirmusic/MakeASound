@@ -179,14 +179,14 @@ if (MAKEASOUND_BUILD_PLUGIN)
     endif ()
 
     # The CLAP adapter hosted in-process through its C API, and the module's entry
-    # compiled in under a bundle id of the tests' own, so clap_entry serves
+    # linked in, its bundle id the tests' own, so clap_entry serves
     # PluginTests.cpp's describeModule(). Out of unity: its definition is its own.
     if (TARGET MakeASoundCLAP)
-        get_target_property(clap_entry MakeASoundCLAP MAKEASOUND_CLAP_ENTRY)
+        get_target_property(clap_module_id MakeASoundCLAP MAKEASOUND_CLAP_MODULE_ID)
         list(APPEND MAKEASOUND_TEST_SOURCES
-                CLAPTests.cpp IdentityManifestCLAP.cpp "${clap_entry}")
-        list(APPEND MAKEASOUND_TEST_TARGETS MakeASoundCLAP)
-        set_source_files_properties("${clap_entry}" PROPERTIES
+                CLAPTests.cpp IdentityManifestCLAP.cpp "${clap_module_id}")
+        list(APPEND MAKEASOUND_TEST_TARGETS MakeASoundCLAPEntry MakeASoundCLAP)
+        set_source_files_properties("${clap_module_id}" PROPERTIES
                 COMPILE_DEFINITIONS MAKEASOUND_CLAP_BUNDLE_ID="com.makeasound.tests"
                 SKIP_UNITY_BUILD_INCLUSION ON)
 
@@ -222,7 +222,6 @@ if (MAKEASOUND_BUILD_PLUGIN)
     # which include the C++23 SDK, build into a test-only archive that links the
     # format privately, so its standard does not reach the suites.
     if (TARGET MakeASoundAU)
-        get_target_property(au_entry MakeASoundAU MAKEASOUND_AU_ENTRY)
         get_target_property(au_view_source MakeASoundAU MAKEASOUND_AU_VIEW_SOURCE)
         get_target_property(au_view_libraries MakeASoundAU MAKEASOUND_AU_VIEW_LIBRARIES)
 
@@ -231,10 +230,9 @@ if (MAKEASOUND_BUILD_PLUGIN)
         # the tests' own. AUTestPluginAccess.cpp: the plugin behind a unit, asked
         # of its adapter.
         add_library(MakeASoundAUTestModule STATIC
-                "${au_entry}" "${au_view_source}" AUTestPortFactory.cpp
-                AUTestPluginAccess.cpp)
+                "${au_view_source}" AUTestPortFactory.cpp AUTestPluginAccess.cpp)
         target_link_libraries(MakeASoundAUTestModule PRIVATE
-                MakeASoundAU ${au_view_libraries})
+                MakeASoundAUEntry MakeASoundAU ${au_view_libraries})
         target_compile_definitions(MakeASoundAUTestModule PRIVATE
                 MAKEASOUND_AU_VIEW_CLASS=MakeASoundAUView_MakeASoundTests)
         target_compile_options(MakeASoundAUTestModule PRIVATE

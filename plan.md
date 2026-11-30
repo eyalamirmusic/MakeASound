@@ -501,7 +501,7 @@ settings (ids, codes, `CAN_REPLACE_VST2`, the AAX identifier).
       scheme every parameter is registered, a non-automatable one not
       automatable (`AAX.cpp` ~1764). `AddEffect` takes `aaxEffectIdFor`;
       `EffectInit` finds the plugin whose `aaxEffectIdFor` the controller names,
-      the bundle id being `moduleBundleId()`, defined by `EntryPoint.cpp` from
+      the bundle id being `moduleBundleId()`, defined by `ModuleId.cpp` from
       `MAKEASOUND_AAX_BUNDLE_ID` (the tests define theirs, and an
       `Adapter(module, bundleId)` hosts any module). `'elck'` checked against the
       SDK: `AAX_CChunkDataParser`'s `0x01010101` plus `d_<id>\0`, padding and a
