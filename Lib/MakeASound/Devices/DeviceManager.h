@@ -112,6 +112,7 @@ private:
     StreamConfig makeDefaultConfig(bool wantsOutput, bool wantsInput) const;
     Error openStream();
     Error openVoiceProcessingStream(const Callback& wrapped);
+    void adoptSessionInput();
     VoiceProcessingBackend* ensureVoiceBackend();
     StreamBackend& activeStream() const;
 
