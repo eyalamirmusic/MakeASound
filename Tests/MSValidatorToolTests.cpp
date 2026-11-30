@@ -166,6 +166,31 @@ auto tNaN = test("MSValidatorTool/theNaNFixtureFailsAudioProcessing") = []
     check(contains(run.output(), "to repeat this run"));
 };
 
+auto tBrokenState =
+    test("MSValidatorTool/theBrokenStateFixtureFailsRestoration") = []
+{
+    const auto json = caseFolder("broken-state") / "report.json";
+    const auto run = quickRun("per-test", json, broken("HostFixtureBrokenState"));
+    const auto report = readJson(json);
+
+    check(run.exitCode() == 1);
+    check(statusOf(report, "Plugin state restoration") == "failed");
+    check(statusOf(report, "Plugin state") == "passed");
+};
+
+auto tDependentState =
+    test("MSValidatorTool/theDependentStateFixturePassesEveryTest") = []
+{
+    const auto json = caseFolder("dependent-state") / "report.json";
+    const auto run = quickRun("per-test", json, broken("HostFixtureDependentState"));
+
+    if (run.exitCode() != 0)
+        printRun(run);
+
+    check(run.exitCode() == 0);
+    check(statusOf(readJson(json), "Plugin state restoration") == "passed");
+};
+
 auto tAllocates =
     test("MSValidatorTool/theAllocatingFixtureFailsThroughTheTool") = []
 {

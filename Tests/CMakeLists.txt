@@ -684,7 +684,8 @@ endif ()
 
 if (MAKEASOUND_TEST_VALIDATOR_FIXTURES)
     add_dependencies(MakeASoundTests
-            HostFixtureBrokenNaN-VST3 HostFixtureBrokenAllocates-VST3)
+            HostFixtureBrokenNaN-VST3 HostFixtureBrokenAllocates-VST3
+            HostFixtureBrokenState-VST3 HostFixtureDependentState-VST3)
     target_compile_definitions(MakeASoundTests PRIVATE
             MAKEASOUND_HOST_FIXTURE_BROKEN_DIR="${MAKEASOUND_HOST_FIXTURE_BROKEN_DIR}")
 endif ()

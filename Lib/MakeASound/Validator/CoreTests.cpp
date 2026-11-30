@@ -143,24 +143,77 @@ void pluginInfo(TestContext& test)
     test.expect(tail >= 0, "the tail is not negative");
 }
 
+// A hosted plugin's whole state as JUCE's host keeps it, so as pluginval saves,
+// restores and compares it: the component's chunk and, for a VST3, the
+// controller's (getStateInformation writes both, setStateInformation gives the
+// component's to the component and the controller, then the controller's own).
+struct HostState
+{
+    bool operator==(const HostState&) const = default;
+
+    int size() const noexcept
+    {
+        return static_cast<int>(component.size() + controller.size());
+    }
+
+    std::string component;
+    std::string controller;
+};
+
+HostState saveHostState(Hosting::HostedPlugin& plugin)
+{
+    return {.component = plugin.saveState(StateContext::Session),
+            .controller = plugin.saveControllerState()};
+}
+
+// Both halves back, in JUCE's order; each re-reads every parameter's value.
+void loadHostState(Hosting::HostedPlugin& plugin, const HostState& state)
+{
+    plugin.loadState(state.component, StateContext::Session);
+    plugin.loadControllerState(state.controller);
+}
+
+// The parameters pluginval's state tests touch: the automatable ones but the
+// bypass (getNonBypassAutomatableParameters).
+Vector<int> nonBypassAutomatable(const Plugin& plugin)
+{
+    auto indices = Vector<int>();
+    const auto& list = plugin.parameters();
+
+    for (auto i = 0; i < list.size(); ++i)
+        if (list[i].isAutomatable() && !list[i].isBypass())
+            indices.add(i);
+
+    return indices;
+}
+
+// pluginval's: save, randomise, restore, and nothing expected of the values; a
+// plugin passes by surviving it. Values a restore left outside [0, 1] are noted.
 void pluginState(TestContext& test)
 {
     auto& plugin = test.plugin();
 
-    const auto saved = plugin.saveState(StateContext::Session);
+    const auto saved = saveHostState(plugin);
     test.log("State: " + std::to_string(saved.size()) + " bytes");
 
-    test.randomiseParameters(plugin);
-    plugin.loadState(saved, StateContext::Session);
-
     const auto& list = plugin.parameters();
+
+    for (auto index: nonBypassAutomatable(plugin))
+        list[index].setNormalized(test.randomNormalised(list[index]));
+
+    loadHostState(plugin, saved);
+
+    test.expect(true, "the plugin survives a save, random values and a restore");
 
     for (auto i = 0; i < list.size(); ++i)
     {
         const auto value = list[i].getNormalized();
-        test.expect(std::isfinite(value) && value >= 0.f && value <= 1.f,
-                    "parameter \"" + list[i].name()
-                        + "\" has a normalised value in [0, 1] after a restore");
+
+        if (!std::isfinite(value) || value < 0.f || value > 1.f)
+            test.log("Note: parameter \"" + list[i].name()
+                     + "\" reads a normalised value outside [0, 1] after a "
+                       "restore: "
+                     + std::to_string(value));
     }
 }
 
@@ -289,87 +342,76 @@ void fuzzParameters(TestContext& test)
                  + " infinite samples came out under random parameter values");
 }
 
-Vector<float> valuesOf(const Plugin& plugin)
-{
-    auto values = Vector<float>();
-    const auto& list = plugin.parameters();
-
-    for (auto i = 0; i < list.size(); ++i)
-        values.add(list[i].getNormalized());
-
-    return values;
-}
-
+// pluginval's (BasicTests.cpp, PluginStateTestRestoration): the plugin's own
+// state saved and restored once, so every value reads what the plugin holds;
+// then one parameter at a time, the automatable ones but the bypass, its value
+// read, a random one set, that state restored, and the value read again within
+// 0.1 of the first. Nothing is processed in between, so nothing the processor
+// writes moves a value, and a parameter another one sets on a load passes as
+// long as the restore puts it back where it was.
+//
+// What pluginval actually sets is not fresh: JUCE's UnitTest::getRandom() gives
+// every test of a run the same sequence, and its "Plugin state" runs on the
+// same instance just before, randomising the same parameters in the same order
+// and restoring. So each parameter is set to the value it already holds when
+// the state does not (a MIDI-learn or controller-proxy parameter, a macro
+// outside the state), and that passes. This test plays "Plugin state" first
+// with the values it then sets, to judge every plugin as pluginval does.
 void pluginStateRestoration(TestContext& test)
 {
     auto& plugin = test.plugin();
-    auto context =
-        test.prepareToProcess(plugin, firstRate(test), firstBlockSize(test));
 
-    // Blocks of silence after a change, so the values reach the processor (a
-    // VST3's component saves what its processor holds) and whatever the plugin
-    // writes back settles.
-    auto settle = [&]
-    {
-        test.onAudioThread(
-            [&]
-            {
-                for (auto block = 0; block < 4; ++block)
-                {
-                    context.clearMidi();
+    // pluginval's instance is prepared by the processing tests run before it;
+    // this one is too, but processes nothing.
+    test.prepareToProcess(plugin, firstRate(test), firstBlockSize(test));
 
-                    for (auto& input: context.inputs)
-                        input.clear();
-
-                    plugin.process(context);
-                }
-            });
-
-        // Values the plugin wrote itself while processing are re-read, for a
-        // format whose host-side copy would otherwise keep the value last set
-        // (an Audio Unit's).
-        plugin.syncEditorWithProcessor();
-
-        for (auto i = 0; i < plugin.parameters().size(); ++i)
-            plugin.refreshParameterValue(i);
-    };
-
-    test.randomiseParameters(plugin);
-    settle();
-
-    const auto saved = plugin.saveState(StateContext::Session);
-    const auto expected = valuesOf(plugin);
-
-    test.randomiseParameters(plugin);
-    settle();
-
-    plugin.loadState(saved, StateContext::Session);
-    const auto restored = valuesOf(plugin);
     const auto& list = plugin.parameters();
+    const auto indices = nonBypassAutomatable(plugin);
+    auto values = Vector<float>();
 
-    test.expectEquals(restored.size(),
-                      expected.size(),
-                      "the restore keeps the number of parameters");
+    for (auto index: indices)
+        values.add(test.randomNormalised(list[index]));
 
-    for (auto i = 0; i < list.size() && i < expected.size(); ++i)
+    // "Plugin state", as pluginval's run leaves the instance.
+    const auto first = saveHostState(plugin);
+
+    for (auto i = 0; i < indices.size(); ++i)
+        list[indices[i]].setNormalized(values[i]);
+
+    loadHostState(plugin, first);
+
+    const auto original = saveHostState(plugin);
+    loadHostState(plugin, original);
+
+    constexpr auto tolerance = 0.1f;
+
+    for (auto i = 0; i < indices.size(); ++i)
     {
-        if (!list[i].isAutomatable())
-            continue;
+        if (test.expired())
+            return;
 
-        test.expect(std::abs(restored[i] - expected[i]) < 1.0e-3f,
-                    "parameter \"" + list[i].name()
-                        + "\" is restored: " + std::to_string(restored[i])
-                        + " where " + std::to_string(expected[i]) + " was saved");
+        auto& parameter = list[indices[i]];
+        const auto before = parameter.getNormalized();
+
+        parameter.setNormalized(values[i]);
+        loadHostState(plugin, original);
+
+        const auto after = parameter.getNormalized();
+        test.expect(std::abs(after - before) <= tolerance,
+                    "parameter \"" + parameter.name()
+                        + "\" is restored: " + std::to_string(after) + " where "
+                        + std::to_string(before) + " was restored (within "
+                        + std::to_string(tolerance) + ")");
     }
 
     if (test.strictness() >= 8)
     {
-        const auto again = plugin.saveState(StateContext::Session);
-        test.expect(again == saved,
+        const auto again = saveHostState(plugin);
+        test.expect(again == original,
                     "the state saved after a restore is byte-identical to the "
                     "one restored ("
                         + std::to_string(again.size()) + " bytes where "
-                        + std::to_string(saved.size()) + " were restored)");
+                        + std::to_string(original.size()) + " were restored)");
     }
 }
 
@@ -432,8 +474,9 @@ Catalogue coreTests()
 
     tests.add({.name = "Plugin state",
                .level = 2,
-               .description = "Saves the state, randomises every parameter and "
-                              "restores the saved state.",
+               .description = "Saves the state, randomises every automatable "
+                              "parameter but the bypass and restores the saved "
+                              "state.",
                .run = pluginState});
 
     tests.add({.name = "Automatable Parameters",
@@ -466,8 +509,12 @@ Catalogue coreTests()
     tests.add({.name = "Plugin state restoration",
                .level = 6,
                .thread = TestThread::background,
-               .description = "Saves the state of random values, randomises again, "
-                              "restores and expects the saved values back.",
+               .description = "For each automatable parameter but the bypass: "
+                              "reads its value, sets a random one (the one "
+                              "\"Plugin state\" set before it, as pluginval's "
+                              "shared sequence does), restores the plugin's "
+                              "saved state and expects the value back within "
+                              "0.1.",
                .levelNotes = {{.fromLevel = 8,
                                .text = "The state saved after the restore must be "
                                        "byte-identical to the one restored."}},

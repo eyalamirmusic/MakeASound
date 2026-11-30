@@ -17,8 +17,9 @@ namespace MakeASound::Validator
 //   Audio processing              3  every rate with every block size: no NaN,
 //                                    infinity or subnormal out
 //   Fuzz parameters               6  random values while processing
-//   Plugin state restoration      6  values back after a restore; at 8 the
-//                                    saved state byte-identical
+//   Plugin state restoration      6  each value back within 0.1 after a
+//                                    restore; at 8 the saved state
+//                                    byte-identical
 //   Allocations during process    9  no heap activity in process()
 //                                    (ScopedMemoryAllocations; skipped with the
 //                                    reason where this process cannot tell)

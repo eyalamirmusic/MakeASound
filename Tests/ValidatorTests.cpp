@@ -1,6 +1,7 @@
 // The validator library over the VST3 fixture plugins (Tests/HostFixtures): every
 // core test passes on the effect and the instrument at strictness 10, catches
-// the NaN fixture's bug, and the Runner's events, skips and errors behave.
+// the NaN and swapped-state fixtures' bugs and passes the dependent-state one, and
+// the Runner's events, skips and errors behave.
 
 #include "ValidatorTestHelpers.h"
 
@@ -87,6 +88,74 @@ auto tNaN = test("Validator/audioProcessingFailsOnAPluginThatOutputsNaN") = []
 
     // The same plugin's other tests have nothing to find.
     check(runJob(jobFor("Plugin info", plugin), catalogue, formats).status
+          == Status::passed);
+};
+
+// pluginval's semantics: a parameter that follows another on a load, or one
+// never persisted, is back where it was after a restore, and passes.
+auto tDependentState =
+    test("Validator/stateRestorationPassesAPluginWithDependentParameters") = []
+{
+    const auto formats = DefaultFormats();
+    const auto plugin =
+        describe(formats, brokenFixture("HostFixtureDependentState"));
+    const auto catalogue = coreTests();
+
+    for (auto strictness: {6, 8, 10})
+    {
+        for (auto seed: {1, 7, 42})
+        {
+            auto job = jobFor("Plugin state restoration", plugin);
+            job.options.strictness = strictness;
+            job.seed = seed;
+
+            const auto result = runJob(job, catalogue, formats);
+
+            if (result.status != Status::passed)
+                printResult(result);
+
+            check(result.status == Status::passed);
+        }
+    }
+
+    checkAllPass(validate(formats, plugin));
+};
+
+// A load that swaps two values fails from strictness 8, where the state saved
+// after a restore must match the one restored; below 8 it passes, as under
+// pluginval, whose per-parameter check any load that depends only on the
+// state passes.
+auto tBrokenState =
+    test("Validator/stateRestorationFailsAPluginWhoseLoadSwapsValues") = []
+{
+    const auto formats = DefaultFormats();
+    const auto plugin = describe(formats, brokenFixture("HostFixtureBrokenState"));
+    const auto catalogue = coreTests();
+
+    for (auto strictness: {8, 10})
+    {
+        auto job = jobFor("Plugin state restoration", plugin);
+        job.options.strictness = strictness;
+
+        const auto result = runJob(job, catalogue, formats);
+        check(result.status == Status::failed);
+        check(result.failures > 0);
+
+        auto namesState = false;
+
+        for (const auto& line: result.messages)
+            if (line.find("byte-identical") != std::string::npos)
+                namesState = true;
+
+        check(namesState);
+    }
+
+    auto lenient = jobFor("Plugin state restoration", plugin);
+    lenient.options.strictness = 6;
+    check(runJob(lenient, catalogue, formats).status == Status::passed);
+
+    // The plain state test expects nothing of the values, as pluginval's.
+    check(runJob(jobFor("Plugin state", plugin), catalogue, formats).status
           == Status::passed);
 };
 
