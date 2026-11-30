@@ -98,7 +98,8 @@ private:
     // The *Locked variants assume deviceMutex is already held.
     Error startLocked();
     void stopLocked();
-    Error openStreamLocked();
+    // mayAskUser: see applySessionConfig. The host's start() asks, recovery doesn't.
+    Error openStreamLocked(bool mayAskUser);
 
     // Own thread: re-opening from the notification callback deadlocks — on macOS it
     // arrives inside a Core Audio property listener, and tearing the device down

@@ -122,14 +122,16 @@ if (MAKEASOUND_BUILD_PLUGIN)
     list(APPEND MAKEASOUND_TEST_SOURCES RealtimeSwapTests.cpp)
     list(APPEND MAKEASOUND_TEST_TARGETS eacp-core)
 
-    # The vendored VST3 SDK, plugin and host side: compiled and linked here before
-    # any adapter or host needs it.
-    list(APPEND MAKEASOUND_TEST_SOURCES VST3SDKTests.cpp)
-    list(APPEND MAKEASOUND_TEST_TARGETS vst3sdk vst3sdk-hosting)
+    # The vendored VST3 SDK, plugin and host side, wherever it builds (not on
+    # Android): compiled and linked here before any adapter or host needs it.
+    if (TARGET vst3sdk)
+        list(APPEND MAKEASOUND_TEST_SOURCES VST3SDKTests.cpp)
+        list(APPEND MAKEASOUND_TEST_TARGETS vst3sdk vst3sdk-hosting)
 
-    # The module loader, which vst3sdk-hosting has everywhere but iOS.
-    if (NOT IOS)
-        list(APPEND MAKEASOUND_TEST_SOURCES VST3SDKLoaderTests.cpp)
+        # The module loader, which vst3sdk-hosting has everywhere but iOS.
+        if (NOT IOS)
+            list(APPEND MAKEASOUND_TEST_SOURCES VST3SDKLoaderTests.cpp)
+        endif ()
     endif ()
 
     # The generic editor and the resize grip, and the editor every format suite

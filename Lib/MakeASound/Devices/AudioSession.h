@@ -117,8 +117,13 @@ struct SessionState
 bool hasAudioSession();
 
 // Resolves an unset category from `wantsInput`, applies the rest and activates.
-// NoError where there is no session to apply it to.
-Error applySessionConfig(const SessionConfig& config, bool wantsInput);
+// NoError where there is no session to apply it to. PERMISSION_DENIED for an input
+// the user has not allowed (Android); with `mayAskUser` that also puts the
+// system's prompt up. A host's own open asks, recovery's retries never do: they
+// would put the prompt back every interval after the user declined it.
+Error applySessionConfig(const SessionConfig& config,
+                         bool wantsInput,
+                         bool mayAskUser);
 
 Error deactivateSession();
 

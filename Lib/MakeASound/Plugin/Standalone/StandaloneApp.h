@@ -11,10 +11,13 @@ namespace MakeASound::Standalone
 // its editor, the settings panel picking its devices. What shows them is the
 // platform's Shell, one TU each: on the desktop (StandaloneApp-Desktop.cpp) the
 // editor window, the settings window, the menu bar and the typing keyboard; on
-// iOS (StandaloneApp-iOS.cpp) one screen, the editor under a bar whose button
-// swaps it for the settings panel and its resets. The host is the first member,
-// so it goes last: the shell, its windows and the editor first, then the host's
-// stream, then its wrapper, all on the main thread.
+// iOS and Android (StandaloneApp-iOS.cpp, StandaloneApp-Android.cpp) one screen,
+// the editor under a bar whose button swaps it for the settings panel and its
+// resets. The settings are made when opened, from the host's current state,
+// and destroyed when closed; on Android, whose window has one presenting surface, the bar is drawn
+// inside the editor's and the panel's own trees. The host is the
+// first member, so it goes last: the shell, its windows and the editor first,
+// then the host's stream, then its wrapper, all on the main thread.
 class StandaloneApp
 {
 public:
@@ -27,13 +30,15 @@ public:
 private:
     struct Shell;
 
-    // What every shell does the same way, in StandaloneApp.cpp.
+    // What every shell does the same way, in StandaloneApp.cpp. The settings
+    // exist only while shown, so a panel argument is null while they are closed.
     static OwningPointer<Editor> createEditor(StandaloneHost& host);
-    static void connectSettings(SettingsPanel& panel, StandaloneHost& host);
-    static void resetAudioAndMidi(SettingsPanel& panel, StandaloneHost& host);
+    static OwningPointer<SettingsPanel> createSettings(StandaloneHost& host,
+                                                       SettingsPanelOptions options);
+    static void resetAudioAndMidi(SettingsPanel* panel, StandaloneHost& host);
 
     // The shell's timer: host.poll(), the panel shown what it reopened.
-    static void pollHost(SettingsPanel& panel, StandaloneHost& host);
+    static void pollHost(SettingsPanel* panel, StandaloneHost& host);
     static constexpr auto pollHz = 1;
 
     StandaloneHost host;

@@ -8,7 +8,7 @@ bool hasAudioSession()
     return false;
 }
 
-Error applySessionConfig(const SessionConfig&, bool)
+Error applySessionConfig(const SessionConfig&, bool, bool)
 {
     return Error::NoError;
 }

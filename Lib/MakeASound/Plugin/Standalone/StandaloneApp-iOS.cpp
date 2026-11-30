@@ -80,25 +80,29 @@ public:
 class Screen final : public Graphics::View
 {
 public:
-    Screen(Editor& editorToUse, SettingsPanel& panelToUse)
+    explicit Screen(Editor& editorToUse)
         : editor(editorToUse)
-        , panel(panelToUse)
     {
         barHost.setFontPointSize(17.f);
         barHost.setRootComponent(bar);
 
         addSubview(barHost);
         addSubview(editor.view());
-        addSubview(panel);
     }
 
-    void show(bool settings, const std::string& pluginName)
+    // The settings panel in the editor's place, or none and the editor back.
+    void show(SettingsPanel* settings, const std::string& pluginName)
     {
-        bar.title.setText(settings ? settingsTitle : pluginName);
-        bar.button.setText(settings ? "Done" : "Settings");
+        bar.title.setText(settings != nullptr ? settingsTitle : pluginName);
+        bar.button.setText(settings != nullptr ? "Done" : "Settings");
 
-        panel.setVisible(settings);
-        editor.view().setVisible(!settings);
+        panel = settings;
+        editor.view().setVisible(panel == nullptr);
+
+        if (panel != nullptr)
+            addSubview(*panel);
+
+        resized();
     }
 
     Widgets::Button& button() { return bar.button; }
@@ -114,7 +118,9 @@ public:
     {
         auto area = getLocalBounds().inset(getSafeAreaInsets());
         barHost.setBounds(area.removeFromTop(barHeight));
-        panel.setBounds(area);
+
+        if (panel != nullptr)
+            panel->setBounds(area);
 
         auto size = fitEditor(editor, area);
         auto width = static_cast<float>(size.width);
@@ -130,7 +136,7 @@ public:
 
 private:
     Editor& editor;
-    SettingsPanel& panel;
+    SettingsPanel* panel = nullptr;
 
     Bar bar;
     Widgets::ComponentHost barHost;
@@ -155,6 +161,8 @@ SettingsPanelOptions touchOptions(const BusLayout& layout)
 // iOS's shell: one window, one screen. The editor under a bar whose button
 // shows the settings panel in its place, the panel ending in the two resets the
 // desktop keeps in its menu bar. No typing keyboard; an on-screen one is later.
+// The panel exists only while shown. The bar is a host of its own, beside the
+// panel, so Done can destroy the panel there and then.
 struct StandaloneApp::Shell
 {
     explicit Shell(StandaloneHost& hostToUse);
@@ -164,12 +172,10 @@ struct StandaloneApp::Shell
 
     StandaloneHost& host;
     std::string pluginName {host.plugin().name()};
-    bool settingsShown = false;
 
     OwningPointer<Editor> editor = createEditor(host);
-    SettingsPanel panel {
-        host.devices(), host.midi(), touchOptions(host.busLayout())};
-    Screen screen {*editor, panel};
+    OwningPointer<SettingsPanel> panel;
+    Screen screen {*editor};
     OwningPointer<Graphics::Window> window;
 
     ScreenHost editorHost;
@@ -189,12 +195,7 @@ StandaloneApp::~StandaloneApp() = default;
 StandaloneApp::Shell::Shell(StandaloneHost& hostToUse)
     : host(hostToUse)
 {
-    connectSettings(panel, host);
-    panel.addAction("Reset Plugin to Defaults", [this] { host.resetPlugin(); });
-    panel.addAction("Reset Audio / MIDI Settings",
-                    [this] { resetAudioAndMidi(panel, host); });
-
-    screen.button().onClick = [this] { showSettings(!settingsShown); };
+    screen.button().onClick = [this] { showSettings(panel == nullptr); };
     showSettings(false);
 
     auto options = Graphics::WindowOptions {};
@@ -214,8 +215,19 @@ StandaloneApp::Shell::~Shell()
 
 void StandaloneApp::Shell::showSettings(bool show)
 {
-    settingsShown = show;
-    screen.show(show, pluginName);
+    if (!show)
+    {
+        screen.show(nullptr, pluginName);
+        panel.reset();
+        return;
+    }
+
+    panel = createSettings(host, touchOptions(host.busLayout()));
+    panel->addAction("Reset Plugin to Defaults", [this] { host.resetPlugin(); });
+    panel->addAction("Reset Audio / MIDI Settings",
+                     [this] { resetAudioAndMidi(panel, host); });
+
+    screen.show(panel, pluginName);
 }
 
 } // namespace MakeASound::Standalone

@@ -32,6 +32,8 @@ Each plug-in build copies its bundle into the user's plug-in folder (`MAKEASOUND
 
 On Windows ARM64, build from a VS dev shell (see memory).
 
+Android: `-DCMAKE_SYSTEM_NAME=Android` (arm64-v8a, API 33; `CMake/AndroidToolchain.cmake` finds the NDK), standalone format only, Null MIDI; APKs come from Gradle in `<build>/AndroidStudio` (see `README.md`).
+
 - Options: `MAKEASOUND_BUILD_DEVICES`, `_MIDI_BACKEND` (`Auto`, or `Null` for no MIDI), `_BUILD_ALL` (apps, examples, tools, tests, and the defaults of `_BUILD_PLUGIN` and `_BUILD_HOSTING`; ON only as the top-level project, so a workspace adding this tree as a subdirectory sets it), `_BUILD_PLUGIN`, `_BUILD_HOSTING` (needs `_BUILD_PLUGIN`; macOS, Windows and Linux; Linux hosted editors need an X11 window: the `EACP_WINDOW_SYSTEM=x11` environment variable at run time, not a CMake option), `_BUILD_APPS`, `_BUILD_EXAMPLES`, `_BUILD_AAX`, `_BUILD_CLAP`, `_UNITY_BUILD`, `_UNITY_BUILD_TESTS` (forced on with the rest by `_CI_BUILD`; a unity batch is one TU, so each test source keeps its `using`s and helpers inside a namespace named after the file), `_CI_BUILD`, `_INSTALL_PLUGINS`, `_IOS_TEAM`.
 - `CMAKE_CXX_SCAN_FOR_MODULES` is OFF on purpose. A scanned source falls out of its unity chunk, which silently un-unities MSVC and clang-cl builds.
 - `-DCPM_<Name>_SOURCE=/path` points a dependency at a local checkout.

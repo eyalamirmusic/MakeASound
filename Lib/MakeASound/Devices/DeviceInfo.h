@@ -102,7 +102,12 @@ enum class Error
     THREAD_ERROR,
 
     // The platform has no such feature (voice processing off Apple).
-    NOT_SUPPORTED
+    NOT_SUPPORTED,
+
+    // The user has not granted microphone access. On Android a refused open the
+    // host made also asks for it; with autoRecover on, the retry after a grant
+    // starts the stream and the host hears Started.
+    PERMISSION_DENIED
 };
 
 // A message fit to put in front of a user. Empty for NoError.

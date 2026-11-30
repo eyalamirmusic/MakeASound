@@ -1,4 +1,9 @@
 cmake_minimum_required(VERSION 3.31)
+
+if (CMAKE_SYSTEM_NAME STREQUAL "Android" AND NOT CMAKE_TOOLCHAIN_FILE)
+    set(CMAKE_TOOLCHAIN_FILE "${CMAKE_CURRENT_SOURCE_DIR}/CMake/AndroidToolchain.cmake")
+endif ()
+
 project(MakeASound)
 
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/CMake")
@@ -187,8 +192,9 @@ if (PROJECT_IS_TOP_LEVEL)
 endif ()
 
 # The vendored VST3 SDK, the fetched CLAP headers and, on macOS, the fetched
-# AudioUnitSDK; see ThirdParty/README.md.
-if (MAKEASOUND_BUILD_PLUGIN AND NOT MAKEASOUND_DESCRIBE_BUILD)
+# AudioUnitSDK; see ThirdParty/README.md. None of them on Android, where the
+# standalone is the only format.
+if (MAKEASOUND_BUILD_PLUGIN AND NOT MAKEASOUND_DESCRIBE_BUILD AND NOT ANDROID)
     add_subdirectory(ThirdParty)
 endif ()
 

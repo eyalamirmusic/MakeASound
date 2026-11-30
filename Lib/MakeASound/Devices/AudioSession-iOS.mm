@@ -146,7 +146,9 @@ bool hasAudioSession()
     return true;
 }
 
-Error applySessionConfig(const SessionConfig& config, bool wantsInput)
+// The prompt is the system's: it asks on the first activation that can capture,
+// once per install, whatever mayAskUser says.
+Error applySessionConfig(const SessionConfig& config, bool wantsInput, bool)
 {
     @autoreleasepool
     {

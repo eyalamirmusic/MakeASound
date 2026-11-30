@@ -9,14 +9,15 @@ else ()
     set(MAKEASOUND_BUILD_UI_APPS OFF)
 endif ()
 
-# The GPU/UI app is the one that builds everywhere eacp draws, iOS included.
-if (MAKEASOUND_BUILD_UI_APPS)
+# The GPU/UI apps build everywhere eacp draws, iOS included, but not yet on
+# Android, where an app has to be an eacp_add_app shared library.
+if (MAKEASOUND_BUILD_UI_APPS AND NOT ANDROID)
     add_subdirectory(AudioProbe)
     add_subdirectory(VoiceProbe)
 endif ()
 
 # The console demos are desktop-only.
-if (NOT IOS)
+if (NOT IOS AND NOT ANDROID)
     add_subdirectory(Example)
     add_subdirectory(MidiDemo)
 endif ()

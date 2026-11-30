@@ -48,7 +48,8 @@ set_makeasound_target_settings(MakeASoundStandaloneCore)
 
 # MakeASoundStandalone: the default app, the core's host with its editor and the
 # settings panel, over eacp's window tier: on the desktop a window each and the
-# menu bar (on Linux one eacp draws in the window), on iOS one screen. The shell
+# menu bar (on Linux one eacp draws in the window), on iOS and Android one screen
+# with no menu. The shell
 # is one TU per platform, and so is the menu the commands extend. Nothing
 # shared links it; a <Name>-Standalone executable does, which
 # makeasound_add_plugin builds from the main file recorded on the target, and
@@ -59,6 +60,8 @@ endif ()
 
 if (IOS)
     set(shell StandaloneApp-iOS.cpp)
+elseif (ANDROID)
+    set(shell StandaloneApp-Android.cpp)
 elseif (WIN32)
     set(shell StandaloneApp-Desktop.cpp AppCommands.cpp AppMenu-Windows.cpp)
 else ()

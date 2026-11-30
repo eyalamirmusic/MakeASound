@@ -76,7 +76,13 @@
 # time, so the flag is the caller's to keep true. On iOS the plist also gains
 # UIBackgroundModes audio, so the plugin keeps playing behind another app.
 #
-# ORIENTATION and DEVICE_FAMILY shape the iOS app and are ignored elsewhere.
+# On Android the standalone is the only format: <Name>-Standalone is an eacp app
+# (eacp_add_app), the shared library NativeActivity loads, with a module of its
+# own in <build>/AndroidStudio, named OUTPUT_NAME, its package BUNDLE_ID, and
+# its manifest asking for RECORD_AUDIO unless NO_AUDIO_INPUT.
+#
+# ORIENTATION and DEVICE_FAMILY shape the iOS app and are ignored elsewhere, bar
+# ORIENTATION, which locks the Android app too.
 # ORIENTATION locks the app to one orientation (UISupportedInterfaceOrientations),
 # landscape being either way up, as eacp_add_app's does; unset, the device rotates
 # it. DEVICE_FAMILY names the devices the app and its AUv3 install on, iphone,
@@ -268,7 +274,25 @@ function(makeasound_add_plugin name)
             endif ()
 
             set(target ${name}-Standalone)
-            add_executable(${target} ${standalone_sources})
+
+            # On Android the shared library NativeActivity loads, with its module
+            # in eacp's Android Studio project.
+            if (ANDROID)
+                if (ARG_NO_AUDIO_INPUT)
+                    set(permissions)
+                else ()
+                    set(permissions PERMISSIONS RECORD_AUDIO)
+                endif ()
+
+                eacp_add_app(${target} ${standalone_sources}
+                        BUNDLE_ID "${ARG_BUNDLE_ID}"
+                        DISPLAY_NAME "${ARG_OUTPUT_NAME}"
+                        VERSION "${ARG_VERSION}"
+                        ORIENTATION "${ARG_ORIENTATION}"
+                        ${permissions})
+            else ()
+                add_executable(${target} ${standalone_sources})
+            endif ()
             # The format before the core: the core defines describeModule(), which the
             # format references, and a single-pass linker resolves left to right.
             # MakeASoundStandaloneCore by name, since the reference is there and a
@@ -292,6 +316,11 @@ function(makeasound_add_plugin name)
                     MACOSX_BUNDLE_BUNDLE_NAME "${ARG_OUTPUT_NAME}"
                     EACP_COMPANY_NAME "${ARG_COMPANY}"
                     EACP_APP_VERSION "${ARG_VERSION}")
+
+            # NativeActivity loads lib<target>.so, the name eacp's manifest gives.
+            if (ANDROID)
+                set_target_properties(${target} PROPERTIES OUTPUT_NAME ${target})
+            endif ()
 
             if (APPLE)
                 set_target_properties(${target} PROPERTIES
