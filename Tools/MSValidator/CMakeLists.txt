@@ -1,7 +1,7 @@
 # MSValidator: validates plugins with MakeASoundValidator's tests, each test (or
 # each plugin) in a worker process, which is this binary relaunched. One binary
 # is the command line, its own validation and scan workers, and later the eacp
-# GUI (plan.md, "MSValidator", phase 4).
+# GUI (plan.md, phase 4).
 #
 #   MSValidatorCore   the scheduler, the worker protocol, the command line and
 #                     the external validators (auval, aaxval), for Main.cpp now

@@ -1483,8 +1483,8 @@ auto tJuceOffThread =
         [&] { return host.handler.restartsWith(Vst::kParamValuesChanged) >= 2; }));
 };
 
-// The identity a description names (WP10.19, WP10.20): the class id and every
-// ParamID, MakeASound's unchanged and a JUCE build's for a port.
+// The identity a description names (its IdScheme and class overrides): the class
+// id and every ParamID, MakeASound's unchanged and a JUCE build's for a port.
 
 // JUCE's numbers, as JUCE 8.0.12 printed them (Tests/JuceIdentityTests.cpp).
 constexpr auto juceCutoffMasked = Vst::ParamID {798419949u};
