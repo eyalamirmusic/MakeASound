@@ -8,11 +8,11 @@
 #include "../HostedPlugin.h"
 #include "../../Realtime/SPSCQueue.h"
 #include "VST3HostedParameter.h"
+#include "VST3ParameterChanges.h"
 #include "VST3RunLoop.h"
 
 #include <public.sdk/source/vst/hosting/eventlist.h>
 #include <public.sdk/source/vst/hosting/module.h>
-#include <public.sdk/source/vst/hosting/parameterchanges.h>
 #include <pluginterfaces/vst/ivstaudioprocessor.h>
 #include <pluginterfaces/vst/ivstcomponent.h>
 #include <pluginterfaces/vst/ivsteditcontroller.h>
@@ -146,6 +146,7 @@ private:
 
     void bindAudio(ProcessContext& context, int numSamples) noexcept;
     void drainEdits() noexcept;
+    void pushParameterChanges(const ParameterChanges& changes, int numSamples) noexcept;
     void pushMidi(ProcessContext& context) noexcept;
     void readOutputParameters() noexcept;
     void readOutputEvents(ProcessContext& context) noexcept;
@@ -172,8 +173,9 @@ private:
     // Per controller parameter, its storage index or -1.
     Vector<int> controllerIndices;
 
-    Steinberg::Vst::ParameterChanges inputChanges;
-    Steinberg::Vst::ParameterChanges outputChanges;
+    // Fixed room, reserved in prepare(): a block never grows them.
+    VST3ParameterChanges inputChanges;
+    VST3ParameterChanges outputChanges;
     Steinberg::Vst::EventList inputEvents;
     Steinberg::Vst::EventList outputEvents;
 
@@ -190,7 +192,8 @@ private:
     Steinberg::Vst::ProcessContext vstContext {};
 
     // Message thread to audio thread, drained at the top of each block.
-    SPSCQueue<ParamEdit, 1024> pendingEdits;
+    static constexpr int editQueueCapacity = 1024;
+    SPSCQueue<ParamEdit, editQueueCapacity> pendingEdits;
 
     double sampleRate = 0.0;
     int maxBlockSize = 0;

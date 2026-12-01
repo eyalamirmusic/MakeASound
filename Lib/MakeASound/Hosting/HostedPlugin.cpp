@@ -196,6 +196,17 @@ void HostedPlugin::raiseLatencyChanged() noexcept
     latencyChanged.store(true, std::memory_order_release);
 }
 
+int HostedPlugin::takeDroppedParameterChanges() noexcept
+{
+    return droppedParameterChanges.exchange(0, std::memory_order_acq_rel);
+}
+
+void HostedPlugin::countDroppedParameterChanges(int count) noexcept
+{
+    if (count > 0)
+        droppedParameterChanges.fetch_add(count, std::memory_order_acq_rel);
+}
+
 Playhead HostedPlugin::playheadFor(const Playhead& supplied,
                                    int numSamples,
                                    double sampleRate) noexcept

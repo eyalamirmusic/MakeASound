@@ -79,6 +79,24 @@ auto tEffect = test("Allocations/aHostedEffectsBlockTouchesNothing") = []
     check(count == 0);
 };
 
+// Automation on every parameter, steps and ramps, as queue points beside the
+// audio thread's own values, then the whole busy block.
+auto tAutomation = test("Allocations/aHostedVST3sAutomationTouchesNothing") = []
+{
+    const auto formats = DefaultFormats();
+
+    for (auto name: {"HostFixtureEffect", "HostFixtureInstrument"})
+    {
+        auto plugin = loadFixture(formats, name);
+
+        if (plugin == nullptr)
+            continue;
+
+        check(automationBlocksAllocations(*plugin, blockSize) == 0, name);
+        check(busyBlocksAllocations(*plugin, blockSize) == 0, name);
+    }
+};
+
 auto tInstrument = test("Allocations/aHostedInstrumentsMidiTouchesNothing") = []
 {
     const auto formats = DefaultFormats();

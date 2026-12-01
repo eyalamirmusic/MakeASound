@@ -56,6 +56,19 @@ auto tEffect = test("Allocations/aHostedAudioUnitsBlockTouchesNothing") = []
     check(count == 0);
 };
 
+// Automation on every parameter, steps and ramps, as scheduled events beside
+// the audio thread's own values.
+auto tAutomation = test("Allocations/aHostedAudioUnitsAutomationTouchesNothing") = []
+{
+    for (auto code: {FourCC("Gain"), FourCC("Echo")})
+    {
+        auto unit = loadTestUnit(code);
+
+        if (unit != nullptr)
+            check(automationBlocksAllocations(*unit, blockSize) == 0);
+    }
+};
+
 auto tInstrument = test("Allocations/aHostedAudioUnitsMidiTouchesNothing") = []
 {
     auto unit = loadTestUnit("Echo");

@@ -22,6 +22,12 @@ namespace MakeASound::Hosting
 
 namespace
 {
+// The input list's room for a block's paramChanges: one event per change of a
+// full list, and as many again for the steps a ramp is followed with, which
+// past this room thin out before any change's own value is lost.
+constexpr auto parameterChangeRoom =
+    2 * ProcessContext::defaultParameterChangeCapacity;
+
 // Room in the input list past what a block can carry (one write per parameter
 // from the audio thread, the edit queue, the MIDI), and in the output list past
 // a gesture and a value per parameter plus the MIDI, for a plugin sending more
@@ -1498,7 +1504,8 @@ void CLAPHostedPlugin::sizeBuffers()
     auto midiIn = std::max(1, layout.midiInputs.size()) * midiCapacity;
     auto midiOut = std::max(1, layout.midiOutputs.size()) * midiCapacity;
 
-    inputEvents.reserve(storage.size() + 1024 + midiIn + eventHeadroom);
+    inputEvents.reserve(storage.size() + 1024 + parameterChangeRoom + midiIn
+                        + eventHeadroom);
     outputEvents.reserve(storage.size() * 3 + midiOut + eventHeadroom);
 
     // Emptied: no write of this block's is in it any more.
@@ -1649,9 +1656,12 @@ void CLAPHostedPlugin::process(ProcessContext& context) noexcept
     bindAudio(context, numSamples);
     fillTransport(playheadFor(context.playhead, numSamples, sampleRate));
 
-    // The audio thread's own writes are in already; the message thread's edits
-    // follow them and the MIDI follows both, so at one time a controller lands
-    // after an edit of the same parameter. Sorted stably, that order holds.
+    // The audio thread's own writes are in already; the host's automation
+    // follows them, the message thread's edits follow it and the MIDI follows
+    // all three, so at one time an edit lands after the automation and a
+    // controller after an edit of the same parameter. Sorted stably, that order
+    // holds.
+    pushParameterChanges(context.paramChanges, numSamples);
     drainEdits();
     pushMidi(context, numSamples);
     inputEvents.sortByTime();
@@ -1725,7 +1735,10 @@ bool CLAPHostedPlugin::setParameterFromAudioThread(int index,
 
     if (!inputEvents.add(
             paramEventOf(param.paramId(), param.cookie(), plain, 0).header))
+    {
+        countDroppedParameterChanges(1);
         return false;
+    }
 
     audioWriteStamp[slot] = blockSerial;
     audioWriteSlot[slot] = position;
@@ -1743,6 +1756,67 @@ void CLAPHostedPlugin::drainEdits() noexcept
         if (edit.generation == generation)
             inputEvents.add(
                 paramEventOf(edit.id, edit.cookie, edit.value, 0).header);
+}
+
+// CLAP has no ramps: a step is a value event at its offset, a ramp a value
+// every rampStepSamples along it and at its last sample here (short of its
+// parameter's next change). The automation keeps to parameterChangeRoom, so the
+// edit queue and the MIDI keep theirs; inside it a ramp's middle steps go first,
+// as each later change keeps room for its own last value.
+void CLAPHostedPlugin::pushParameterChanges(const ParameterChanges& changes,
+                                            int numSamples) noexcept
+{
+    if (changes.empty())
+        return;
+
+    auto limit = std::min(inputEvents.capacity(),
+                          inputEvents.size() + parameterChangeRoom);
+    auto dropped = 0;
+
+    auto usable = [this](const ParameterChange& change) noexcept
+    {
+        return change.index >= 0 && change.index < storage.size()
+               && !storage[change.index]->isReadOnly()
+               && std::isfinite(change.value) && std::isfinite(change.previousValue);
+    };
+
+    changes.forEachStep(
+        numSamples,
+        rampStepSamples,
+        [&](int position, int offset, float value, bool isLast) noexcept
+        {
+            const auto& change = changes[position];
+
+            if (!usable(change))
+                return;
+
+            // A middle step only where every change still to come keeps room
+            // for its last value.
+            auto toCome = changes.size() - position;
+
+            if (!isLast && inputEvents.size() + toCome >= limit)
+                return;
+
+            auto& param = *storage[change.index];
+            auto plain = param.plainFromNormalized(
+                static_cast<double>(std::clamp(value, 0.f, 1.f)));
+
+            if (inputEvents.size() >= limit
+                || !inputEvents.add(paramEventOf(param.paramId(),
+                                                 param.cookie(),
+                                                 plain,
+                                                 static_cast<uint32_t>(offset))
+                                        .header))
+            {
+                ++dropped;
+                return;
+            }
+
+            if (isLast)
+                param.store(plain);
+        });
+
+    countDroppedParameterChanges(dropped);
 }
 
 void CLAPHostedPlugin::pushMidi(ProcessContext& context, int numSamples) noexcept

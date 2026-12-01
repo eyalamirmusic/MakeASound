@@ -109,11 +109,39 @@ is the plugin's own). Text goes through the plugin
 `setParameterFromAudioThread` does the same from the audio thread, for a host's
 automation.
 
+**Automation.** `process()` forwards the context's `paramChanges` to the plugin
+at their sample offsets: indices into `parameters()`, normalized values, sorted,
+each change carrying its `previousValue` (as `PluginWrapper` fills them for our
+own plugins; a host building the list by hand fills it too). They go in after
+the block's `setParameterFromAudioThread` values and before the edits queued from
+the message thread, so at one offset an edit wins. A VST3 gets queue points in
+`inputParameterChanges`: VST3 joins a queue's points with lines from the value at
+sample -1, so a step is a point holding the previous value on the sample before
+it (unless a point is there already) and the new value at its offset, and a ramp
+its first and last samples here, cut short of its parameter's next change. An
+Audio Unit gets `AudioUnitScheduleParameters` events in its plain range: a step
+immediate at its offset, a ramp ramped from its own start (negative when it began
+in an earlier block) to its last sample here; a unit that does not schedule
+parameters itself (AUBase without `CanScheduleParameters`) applies them at the
+block's start. CLAP has no ramps, so a step is a `CLAP_EVENT_PARAM_VALUE` at its
+offset and a ramp one every `HostedPlugin::rampStepSamples` (32) along it and at
+its last sample, merged with the MIDI and sorted by time
+(`ParameterChanges::forEachStep`). Each touched parameter's cached value is its
+value at the block's end. The list is read, never cleared. Room is fixed in
+`prepare()` (VST3: `VST3ParameterChanges`, a pool sized for two points a change of
+a full list besides the other sources; AU: one event a parameter plus one a
+change; CLAP: two events a change), and what does not fit is counted in
+`takeDroppedParameterChanges()`, never dropped silently or allocated for; a CLAP
+ramp loses its middle steps before any change loses its final value.
+`ParameterChanges::forEachSegment` splits a block into sub-blocks for a plugin
+that reads its parameters once per sub-block.
+
 What only a host needs is on `HostedPlugin`:
 
 | call | thread | what |
 | --- | --- | --- |
-| `setParameterFromAudioThread(i, v)` | audio | a value for the next block, allocation-free |
+| `setParameterFromAudioThread(i, v)` | audio | a value for the next block at offset 0, allocation-free; a second one replaces the first |
+| `takeDroppedParameterChanges()` | any | automation values the format had no room for since the last call |
 | `syncEditorWithProcessor()` | message (UI timer) | values the processor reported, pushed to the plugin's own GUI; for CLAP, what the plugin asked of the main thread, run now |
 | `refreshParameterValue(i)` | message | re-read a value the plugin's GUI moved without saying (AU) |
 | `takeParameterInfoChanged()` | any | the plugin renamed parameters, already re-read in place |
@@ -191,7 +219,9 @@ keeps its set while uninitialized: neither is a change.
 `syncEditorWithProcessor()` tells the unit's other listeners (its view) about
 values set from the audio thread, never the host's own. The state is
 `kAudioUnitProperty_ClassInfo` as a binary property list. Values from the audio
-thread go out as `AudioUnitScheduleParameters` events at the next render. A unit
+thread go out as `AudioUnitScheduleParameters` events at the next render, one
+event a parameter however often it is set, with the block's automation after
+them; the events are sized in `prepare()` (`scheduledCapacity()`). A unit
 with MIDI out lists its outputs (`kAudioUnitProperty_MIDIOutputCallbackInfo`) as
 `midiOutputs`, and what it sends through `kAudioUnitProperty_MIDIOutputCallback`
 during a render lands in the block's `midiOut`, each packet's time stamp its
@@ -234,7 +264,8 @@ delivers the queued edits and any `request_flush` no block took. An edit the ful
 queue (1024) refuses is kept per parameter and sent at its latest value once
 there is room, and `loadState` discards edits still queued (a generation stamp),
 so none lands on the state just loaded. A block's events are the audio thread's own writes, then the
-queued edits, then the MIDI, sorted stably by time. MIDI goes in as note events
+context's `paramChanges` (see Automation above), then the queued edits, then the
+MIDI, sorted stably by time. MIDI goes in as note events
 (and pressure as a note expression) where the note port prefers the CLAP dialect,
 else as raw MIDI, SysEx as `CLAP_EVENT_MIDI_SYSEX`; the plugin's note, MIDI and
 SysEx events come back into `midiOut`, as many as the list holds (what does not

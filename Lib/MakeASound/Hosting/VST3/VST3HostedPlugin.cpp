@@ -64,17 +64,12 @@ SpeakerArrangement arrangementFor(int numChannels) noexcept
     return numChannels == 64 ? ~SpeakerArrangement {0} : kEmpty;
 }
 
-// The SDK's, not MakeASound's of the same names.
-using VstChanges = Steinberg::Vst::ParameterChanges;
+// The SDK's, not MakeASound's of the same name.
 using VstContext = Steinberg::Vst::ProcessContext;
 
-void addPoint(VstChanges& changes, ParamID id, double value, int offset)
+float unitValue(float value) noexcept
 {
-    auto queueIndex = int32 {};
-    auto pointIndex = int32 {};
-
-    if (auto* queue = changes.addParameterData(id, queueIndex))
-        queue->addPoint(offset, value, pointIndex);
+    return std::clamp(value, 0.f, 1.f);
 }
 
 float from7Bit(int value) noexcept
@@ -623,9 +618,18 @@ void VST3HostedPlugin::prepare(const ProcessSpec& spec)
     silence.assign(static_cast<size_t>(maxBlockSize), 0.f);
     scratch.assign(static_cast<size_t>(maxBlockSize), 0.f);
 
+    // The input's points: one per parameter from the audio thread, two per
+    // change of a full paramChanges, the edit queue and the MIDI mapped to
+    // parameters. The output's: four a parameter, which no plugin we know
+    // exceeds; past them its points are refused, never allocated.
     auto maxParameters = storage.size() + changeQueueHeadroom;
-    inputChanges.setMaxParameters(maxParameters);
-    outputChanges.setMaxParameters(maxParameters);
+    auto midiBuses = std::max(1, layout.midiInputs.size());
+    inputChanges.reserve(maxParameters,
+                         storage.size()
+                             + 2 * ProcessContext::defaultParameterChangeCapacity
+                             + editQueueCapacity
+                             + midiBuses * ProcessContext::defaultMidiCapacity);
+    outputChanges.reserve(maxParameters, 4 * maxParameters);
     inputEvents.setMaxSize(ProcessContext::defaultMidiCapacity);
     outputEvents.setMaxSize(ProcessContext::defaultMidiCapacity);
 
@@ -740,8 +744,11 @@ void VST3HostedPlugin::process(ProcessContext& context) noexcept
     fillProcessContext(playheadFor(context.playhead, numSamples, sampleRate));
     data.processContext = &vstContext;
 
-    // Before the MIDI, so a controller this block lands after a pending edit of
-    // the same parameter.
+    // The audio thread's own values are in already; the host's automation
+    // follows them, the message thread's edits follow it and the MIDI follows
+    // all three, so at one offset an edit replaces the automation and a
+    // controller lands after an edit of the same parameter.
+    pushParameterChanges(context.paramChanges, numSamples);
     drainEdits();
     pushMidi(context);
 
@@ -750,8 +757,10 @@ void VST3HostedPlugin::process(ProcessContext& context) noexcept
     readOutputParameters();
     readOutputEvents(context);
 
-    inputChanges.clearQueue();
-    outputChanges.clearQueue();
+    countDroppedParameterChanges(inputChanges.takeRefused());
+    inputChanges.clear();
+    outputChanges.clear();
+    outputChanges.takeRefused();
     inputEvents.clear();
     outputEvents.clear();
 }
@@ -767,8 +776,9 @@ bool VST3HostedPlugin::setParameterFromAudioThread(int index,
     auto value = std::clamp(normalized, 0.f, 1.f);
 
     // At offset 0 a repeat overwrites the point rather than adding one, so the
-    // queue's reserved points are enough.
-    addPoint(inputChanges, param.paramId(), value, 0);
+    // queue's reserved points are enough; a refusal is counted at the block.
+    if (!inputChanges.addPoint(param.paramId(), 0, value))
+        return false;
 
     param.store(value);
     param.markChangedByProcessor();
@@ -781,7 +791,64 @@ void VST3HostedPlugin::drainEdits() noexcept
     auto edit = ParamEdit();
 
     while (pendingEdits.pop(edit))
-        addPoint(inputChanges, edit.id, edit.normalized, 0);
+        inputChanges.addPoint(edit.id, 0, edit.normalized);
+}
+
+// VST3 joins a queue's points with lines, the first from the value at sample -1
+// (ivstparameterchanges.h). So a step is a point holding the previous value on
+// the sample before it, which a point already there (an earlier change's)
+// overrides, then the new value; a ramp is a point at its first sample and one
+// at its last, both clamped into the block and short of its parameter's next
+// change.
+void VST3HostedPlugin::pushParameterChanges(const MakeASound::ParameterChanges& changes,
+                                            int numSamples) noexcept
+{
+    for (auto position = 0; position < changes.size(); ++position)
+    {
+        const auto& change = changes[position];
+
+        if (change.index < 0 || change.index >= storage.size()
+            || !std::isfinite(change.value) || !std::isfinite(change.previousValue))
+            continue;
+
+        auto first = 0;
+        auto last = 0;
+        changes.spanOf(position, numSamples, first, last);
+
+        if (last < first)
+            continue;
+
+        auto& param = *storage[change.index];
+        auto id = param.paramId();
+        auto end = change.value;
+
+        if (change.rampSamples <= 0)
+        {
+            if (first > 0)
+                inputChanges.addPointIfFree(
+                    id, first - 1, unitValue(change.previousValue));
+
+            inputChanges.addPoint(id, first, unitValue(change.value));
+        }
+        else
+        {
+            auto at = [&change](int sample) noexcept
+            {
+                return unitValue(
+                    change.valueAt(std::max(sample, change.sampleOffset)));
+            };
+
+            inputChanges.addPointIfFree(id, first, at(first));
+            end = at(last);
+
+            if (last > first)
+                inputChanges.addPoint(id, last, end);
+        }
+
+        param.store(unitValue(end));
+        param.markChangedByProcessor();
+        outputDirty.store(true, std::memory_order_release);
+    }
 }
 
 void VST3HostedPlugin::pushMidi(ProcessContext& context) noexcept
@@ -876,7 +943,7 @@ void VST3HostedPlugin::pushMidi(ProcessContext& context) noexcept
                 }
 
                 if (found)
-                    addPoint(inputChanges, id, value, event.sampleOffset);
+                    inputChanges.addPoint(id, event.sampleOffset, value);
             }
         }
     }

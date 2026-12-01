@@ -357,14 +357,15 @@ if (MAKEASOUND_BUILD_PLUGIN)
         # Real VST3 modules to scan: the fixtures, built beside the suite.
         if (TARGET MakeASoundVST3)
             add_subdirectory(HostFixtures)
-            list(APPEND MAKEASOUND_TEST_SOURCES HostingVST3ScanTests.cpp HostedVST3Tests.cpp)
+            list(APPEND MAKEASOUND_TEST_SOURCES HostingVST3ScanTests.cpp HostedVST3Tests.cpp
+                    HostedAutomationTests.cpp)
             set(MAKEASOUND_TEST_HOST_FIXTURES ON)
 
             # The same fixtures as CLAP modules, where the hosting library scans
             # CLAP (the clap headers are there) and the adapter builds them.
             if (TARGET MakeASoundCLAP AND TARGET clap)
                 list(APPEND MAKEASOUND_TEST_SOURCES HostingCLAPScanTests.cpp
-                        HostedCLAPTests.cpp)
+                        HostedCLAPTests.cpp HostedCLAPAutomationTests.cpp)
                 set(MAKEASOUND_TEST_HOST_FIXTURES_CLAP ON)
 
                 # clap.posix-fd-support, which the host offers on Linux only.
@@ -446,6 +447,10 @@ if (MAKEASOUND_BUILD_PLUGIN)
 
             if (TARGET MakeASoundAU)
                 list(APPEND MAKEASOUND_TEST_SOURCES HostedAUTests.cpp)
+
+                if (MAKEASOUND_TEST_HOST_FIXTURES)
+                    list(APPEND MAKEASOUND_TEST_SOURCES HostedAUAutomationTests.cpp)
+                endif ()
             endif ()
 
             # Hosted editors embedded in a plain NSView.
@@ -656,9 +661,15 @@ if (MAKEASOUND_TEST_HOST_FIXTURES)
     target_compile_definitions(MakeASoundTests PRIVATE
             MAKEASOUND_HOST_FIXTURE_VST3_DIR="${MAKEASOUND_HOST_FIXTURE_VST3_DIR}")
 
+    # The automation fixture, in every format it builds as.
+    add_dependencies(MakeASoundTests HostFixtureAutomation-VST3)
+    target_compile_definitions(MakeASoundTests PRIVATE
+            MAKEASOUND_HOST_FIXTURE_AUTOMATION_DIR="${MAKEASOUND_HOST_FIXTURE_AUTOMATION_DIR}")
+
     if (TARGET HostFixtureEffect-AU)
         add_dependencies(MakeASoundTests
-                HostFixtureEffect-AU HostFixtureInstrument-AU)
+                HostFixtureEffect-AU HostFixtureInstrument-AU
+                HostFixtureAutomation-AU)
         target_compile_definitions(MakeASoundTests PRIVATE
                 MAKEASOUND_HOST_FIXTURE_AU_DIR="${MAKEASOUND_HOST_FIXTURE_AU_DIR}")
     endif ()
@@ -667,7 +678,8 @@ endif ()
 if (MAKEASOUND_TEST_HOST_FIXTURES_CLAP)
     add_dependencies(MakeASoundTests
             HostFixtureEffect-CLAP HostFixtureInstrument-CLAP
-            HostFixtureScanCrash-CLAP HostFixtureScanHang-CLAP HostFixturePair-CLAP)
+            HostFixtureScanCrash-CLAP HostFixtureScanHang-CLAP HostFixturePair-CLAP
+            HostFixtureAutomation-CLAP)
     target_compile_definitions(MakeASoundTests PRIVATE
             MAKEASOUND_HOST_FIXTURE_CLAP_DIR="${MAKEASOUND_HOST_FIXTURE_CLAP_DIR}")
 

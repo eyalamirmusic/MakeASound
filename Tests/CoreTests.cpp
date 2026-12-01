@@ -352,6 +352,131 @@ auto parameterChangesCase = test("Core/ParameterChanges") = []
     check(near(changes.valueAt(2, 10, 0.7f), 0.7f));
 };
 
+// The walks a host without ramps and a plugin's own process split a block by: a
+// ramp cut short by its parameter's next change, one ending past the block, and
+// a change past the block's end landing on its last sample.
+MakeASound::ParameterChanges walkedChanges()
+{
+    using MakeASound::ParameterChange;
+
+    auto changes = MakeASound::ParameterChanges {};
+    changes.add(ParameterChange {.index = 0, .sampleOffset = 2, .value = 0.5f});
+    changes.add(ParameterChange {
+        .index = 1, .sampleOffset = 4, .value = 1.f, .rampSamples = 8});
+    changes.add(ParameterChange {
+        .index = 1, .sampleOffset = 8, .value = 0.2f, .previousValue = 0.5f});
+    changes.add(ParameterChange {.index = 0,
+                                 .sampleOffset = 12,
+                                 .value = 0.9f,
+                                 .rampSamples = 8,
+                                 .previousValue = 0.5f});
+    changes.add(ParameterChange {.index = 2, .sampleOffset = 20, .value = 0.3f});
+    return changes;
+}
+
+auto parameterSpansCase = test("Core/ParameterChangesSpans") = []
+{
+    const auto changes = walkedChanges();
+
+    check(changes.nextFor(0) == 3);
+    check(changes.nextFor(1) == 2);
+    check(changes.nextFor(3) == -1);
+    check(changes.nextFor(9) == -1);
+
+    auto first = 0;
+    auto last = 0;
+
+    changes.spanOf(0, 16, first, last);
+    check(first == 2 && last == 2);
+
+    changes.spanOf(1, 16, first, last);
+    check(first == 4 && last == 7);
+
+    changes.spanOf(3, 16, first, last);
+    check(first == 12 && last == 15);
+
+    changes.spanOf(4, 16, first, last);
+    check(first == 15 && last == 15);
+
+    // A later change at the same sample supersedes it.
+    auto same = MakeASound::ParameterChanges {};
+    same.add(MakeASound::ParameterChange {.index = 0, .sampleOffset = 3, .value = 0.1f});
+    same.add(MakeASound::ParameterChange {.index = 0, .sampleOffset = 3, .value = 0.2f});
+    same.spanOf(0, 16, first, last);
+    check(last < first);
+};
+
+auto parameterStepsCase = test("Core/ParameterChangesForEachStep") = []
+{
+    struct Step
+    {
+        int position = 0;
+        int offset = 0;
+        float value = 0.f;
+        bool last = false;
+    };
+
+    const auto changes = walkedChanges();
+    auto steps = std::vector<Step> {};
+
+    changes.forEachStep(16,
+                        2,
+                        [&](int position, int offset, float value, bool last)
+                        { steps.push_back({position, offset, value, last}); });
+
+    const auto expected = std::vector<Step> {{0, 2, 0.5f, true},
+                                             {1, 4, 0.f, false},
+                                             {1, 6, 0.25f, false},
+                                             {1, 7, 0.375f, true},
+                                             {2, 8, 0.2f, true},
+                                             {3, 12, 0.5f, false},
+                                             {3, 14, 0.6f, false},
+                                             {3, 15, 0.65f, true},
+                                             {4, 15, 0.3f, true}};
+
+    check(steps.size() == expected.size());
+
+    auto same = steps.size() == expected.size();
+
+    for (auto i = size_t {0}; same && i < steps.size(); ++i)
+        same = steps[i].position == expected[i].position
+               && steps[i].offset == expected[i].offset
+               && near(steps[i].value, expected[i].value)
+               && steps[i].last == expected[i].last;
+
+    check(same);
+};
+
+auto parameterSegmentsCase = test("Core/ParameterChangesForEachSegment") = []
+{
+    const auto changes = walkedChanges();
+    auto segments = std::vector<std::pair<int, int>> {};
+
+    changes.forEachSegment(
+        16, 2, [&](int start, int length) { segments.emplace_back(start, length); });
+
+    const auto expected = std::vector<std::pair<int, int>> {
+        {0, 2}, {2, 2}, {4, 2}, {6, 2}, {8, 2}, {10, 2}, {12, 2}, {14, 2}};
+    check(segments == expected);
+
+    // Steps alone split only at their offsets.
+    auto stepsOnly = MakeASound::ParameterChanges {};
+    using MakeASound::ParameterChange;
+    stepsOnly.add(ParameterChange {.index = 0, .sampleOffset = 0, .value = 0.1f});
+    stepsOnly.add(ParameterChange {.index = 1, .sampleOffset = 5, .value = 0.2f});
+    stepsOnly.add(ParameterChange {.index = 0, .sampleOffset = 5, .value = 0.3f});
+    segments.clear();
+    stepsOnly.forEachSegment(
+        16, 2, [&](int start, int length) { segments.emplace_back(start, length); });
+    check(segments == (std::vector<std::pair<int, int>> {{0, 5}, {5, 11}}));
+
+    // No changes: the whole block.
+    segments.clear();
+    MakeASound::ParameterChanges {}.forEachSegment(
+        16, 2, [&](int start, int length) { segments.emplace_back(start, length); });
+    check(segments == (std::vector<std::pair<int, int>> {{0, 16}}));
+};
+
 // Sorted runs interleaved, as one queue per parameter arrives: the merge keeps
 // each run's order within an offset, as the insertion sort does.
 auto mergeSortCase = test("Core/stableMergeSort") = []

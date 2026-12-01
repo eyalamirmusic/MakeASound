@@ -39,6 +39,7 @@ add_library(MakeASoundHosting STATIC
         VST3/VST3Format.cpp
         VST3/VST3HostedParameter.cpp
         VST3/VST3HostedPlugin.cpp
+        VST3/VST3ParameterChanges.cpp
         VST3/VST3Strings.cpp
         Workers/WorkerPool.cpp)
 

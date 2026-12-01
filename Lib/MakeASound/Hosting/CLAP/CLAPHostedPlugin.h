@@ -368,6 +368,7 @@ private:
 
     void bindAudio(ProcessContext& context, int numSamples) noexcept;
     void drainEdits() noexcept;
+    void pushParameterChanges(const ParameterChanges& changes, int numSamples) noexcept;
     void pushMidi(ProcessContext& context, int numSamples) noexcept;
     void fillTransport(const Playhead& playhead) noexcept;
     void readOutputEvents(ProcessContext& context, int numSamples) noexcept;

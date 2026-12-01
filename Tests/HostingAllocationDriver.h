@@ -66,10 +66,77 @@ int allocationsOverBlocks(MakeASound::Hosting::HostedPlugin& plugin,
         });
 }
 
+// A block's automation for the first `numParams` parameters, as many as the
+// context's paramChanges holds: per parameter a step at the block's start, one
+// a quarter in and a ramp from half way that runs past the block's end, each
+// with its previous value, sorted as a host hands it over.
+inline void fillAutomation(MakeASound::ProcessContext& context,
+                           int numParams,
+                           int block,
+                           int blockSize)
+{
+    using MakeASound::ParameterChange;
+
+    constexpr auto perParameter = 3;
+    auto& changes = context.paramChanges;
+    changes.clear();
+
+    auto count = std::min(numParams, changes.capacity() / perParameter);
+
+    for (auto i = 0; i < count; ++i)
+    {
+        auto low = static_cast<float>((block + i) % 8) / 8.f;
+        auto high = 1.f - low;
+
+        changes.add(ParameterChange {
+            .index = i, .sampleOffset = 0, .value = low, .previousValue = high});
+        changes.add(ParameterChange {.index = i,
+                                     .sampleOffset = blockSize / 4,
+                                     .value = high,
+                                     .previousValue = low});
+        changes.add(ParameterChange {.index = i,
+                                     .sampleOffset = blockSize / 2,
+                                     .value = low,
+                                     .rampSamples = blockSize,
+                                     .previousValue = high});
+    }
+
+    changes.sortByOffset();
+}
+
+// Host automation into the plugin in every measured block: steps and ramps on
+// as many parameters as a full paramChanges holds, beside audio-thread writes to
+// the first two, so each format's conversion (VST3 queue points, Audio Unit
+// scheduled events, CLAP value events) runs at its fullest.
+inline int automationBlocksAllocations(MakeASound::Hosting::HostedPlugin& plugin,
+                                       int blockSize)
+{
+    auto context = contextFor(plugin, blockSize);
+    warmUp(plugin, context);
+
+    auto numParams = plugin.parameters().size();
+    auto written = std::min(2, numParams);
+
+    auto count = allocationsOverBlocks(
+        plugin,
+        context,
+        [&](int block)
+        {
+            for (auto i = 0; i < written; ++i)
+                plugin.setParameterFromAudioThread(i, (block % 8) / 8.f);
+
+            fillAutomation(context, numParams, block, blockSize);
+        });
+
+    context.paramChanges.clear();
+    return count;
+}
+
 // Everything a busy host block carries, for any plugin: a playing fallback
 // playhead, edits to every parameter queued from the message thread and drained
 // inside the measured blocks, audio-thread writes to the first two parameters,
-// and where the plugin takes MIDI a note on, a controller and a note off.
+// automation on every parameter (fillAutomation), and where the plugin takes
+// MIDI a note on, a controller and a note off.
 inline int busyBlocksAllocations(MakeASound::Hosting::HostedPlugin& plugin,
                                  int blockSize)
 {
@@ -95,6 +162,8 @@ inline int busyBlocksAllocations(MakeASound::Hosting::HostedPlugin& plugin,
         {
             for (auto i = 0; i < written; ++i)
                 plugin.setParameterFromAudioThread(i, (block % 8) / 8.f);
+
+            fillAutomation(context, params.size(), block, blockSize);
 
             if (takesMidi)
             {

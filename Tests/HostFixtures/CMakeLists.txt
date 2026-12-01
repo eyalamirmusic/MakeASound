@@ -87,6 +87,34 @@ if (TARGET MakeASoundValidator)
             PARENT_SCOPE)
 endif ()
 
+# A fixture that plays its automation back as audio, for the sample-accurate
+# automation cases: VST3, and AU and CLAP where those formats build, in
+# <build>/HostFixtures/Automation/<format>, apart so the other suites' fixture
+# folders and counts stand.
+#
+#   HostFixtureAutomation  its left channel is parameter A's value at every
+#                          sample, its right channel B's
+set(automation_fixture_formats VST3)
+
+if (TARGET MakeASoundAU)
+    list(APPEND automation_fixture_formats AU)
+endif ()
+
+if (TARGET MakeASoundCLAP)
+    list(APPEND automation_fixture_formats CLAP)
+endif ()
+
+makeasound_add_plugin(HostFixtureAutomation
+        FORMATS ${automation_fixture_formats}
+        OUTPUT_NAME "HostFixtureAutomation"
+        BUNDLE_DIRECTORY "${host_fixture_dir}/Automation"
+        NO_INSTALL
+        FOLDER Tests/HostFixtures
+        SOURCES Automation.cpp)
+
+set(MAKEASOUND_HOST_FIXTURE_AUTOMATION_DIR "${host_fixture_dir}/Automation"
+        PARENT_SCOPE)
+
 set(MAKEASOUND_HOST_FIXTURE_VST3_DIR "${host_fixture_dir}/VST3" PARENT_SCOPE)
 set(MAKEASOUND_HOST_FIXTURE_AU_DIR "${host_fixture_dir}/AU" PARENT_SCOPE)
 

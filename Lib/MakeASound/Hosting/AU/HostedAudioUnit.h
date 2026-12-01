@@ -124,8 +124,15 @@ public:
     // or past the end.
     int indexForControllerIndex(int32_t controllerIndex) const noexcept override;
 
-    // At most this many audio-thread values per block; past it, false.
-    static constexpr int scheduledCapacity = 256;
+    // The AudioUnitScheduleParameters events one block holds, sized in
+    // prepare(): one per parameter for the audio thread's values (a second
+    // value replaces the first) and one per change of a full paramChanges
+    // (ProcessContext::defaultParameterChangeCapacity). Past it a value is
+    // refused and counted (takeDroppedParameterChanges()).
+    int scheduledCapacity() const noexcept
+    {
+        return static_cast<int>(scheduledEvents.size());
+    }
 
     AudioUnit audioUnit() const noexcept { return instance; }
     const AudioComponentDescription& component() const noexcept { return described; }
@@ -164,6 +171,8 @@ private:
     void parameterEvent(const AudioUnitEvent& event, AudioUnitParameterValue value);
 
     void pushMidi(const ProcessContext& context) noexcept;
+    void scheduleParameterChanges(const ParameterChanges& changes,
+                                  int numSamples) noexcept;
     void scheduleParameters() noexcept;
     OSStatus supplyInput(int bus, UInt32 numFrames, AudioBufferList* data) noexcept;
     float* inputScratchFor(int bus, int channel) noexcept;
@@ -272,8 +281,13 @@ private:
     ProcessContext* currentContext = nullptr;
     Playhead blockPlayhead;
 
-    std::array<AudioUnitParameterEvent, scheduledCapacity> scheduledEvents {};
+    // Sized in prepare() (scheduledCapacity()). Per parameter, the block whose
+    // audio-thread value is at writeSlot, so a second one replaces it.
+    std::vector<AudioUnitParameterEvent> scheduledEvents;
     int scheduledCount = 0;
+    std::vector<uint32_t> writeStamp;
+    std::vector<int> writeSlot;
+    uint32_t blockSerial = 1;
     std::atomic<bool> anyScheduled {false};
 
     // Set by prepare() on the message thread, and read on the unit's own thread

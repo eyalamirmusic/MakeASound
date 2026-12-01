@@ -2192,7 +2192,11 @@ auto tMidiFull = test("HostedCLAP/midiPastTheListsRoomIsDroppedWhole") = []
     block.run();
     stub.received.clear();
 
-    for (auto i = 0; i < ProcessContext::defaultMidiCapacity * 3; ++i)
+    // Past the whole list, the room it keeps for automation included.
+    constexpr auto sent = ProcessContext::defaultMidiCapacity * 6;
+    block.context.midiIn[0].reserveAtLeast(sent);
+
+    for (auto i = 0; i < sent; ++i)
         block.context.midiIn[0].add(MIDI::Event::noteOn(0, 60, 0.5f, i % blockSize));
 
     block.run();
@@ -2201,8 +2205,7 @@ auto tMidiFull = test("HostedCLAP/midiPastTheListsRoomIsDroppedWhole") = []
     // As many as fit, every one a whole note.
     check(static_cast<int>(stub.received.size())
           >= ProcessContext::defaultMidiCapacity);
-    check(static_cast<int>(stub.received.size())
-          < ProcessContext::defaultMidiCapacity * 3);
+    check(static_cast<int>(stub.received.size()) < sent);
 
     for (const auto& event: stub.received)
         check(event.header.type == CLAP_EVENT_NOTE_ON && event.note.key == 60);

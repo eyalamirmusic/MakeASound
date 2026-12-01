@@ -69,6 +69,21 @@ auto tInstrument =
         check(busyBlocksAllocations(*plugin, blockSize) == 0);
 };
 
+// Automation on every parameter, steps and ramps (each ramp a run of steps),
+// as value events beside the audio thread's own values.
+auto tAutomation = test("Allocations/aHostedCLAPsAutomationTouchesNothing") = []
+{
+    const auto formats = DefaultFormats();
+
+    for (auto name: {"HostFixtureEffect", "HostFixtureInstrument"})
+    {
+        auto plugin = loadFixture(formats, name);
+
+        if (plugin != nullptr)
+            check(automationBlocksAllocations(*plugin, blockSize) == 0, name);
+    }
+};
+
 auto tFirstBlock =
     test("Allocations/aHostedCLAPsFirstBlockStartsProcessingClean") = []
 {

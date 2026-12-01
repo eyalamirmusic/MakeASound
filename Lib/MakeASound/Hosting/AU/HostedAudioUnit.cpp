@@ -1020,8 +1020,16 @@ void HostedAudioUnit::prepare(const ProcessSpec& spec)
     renderSampleTime = 0;
     rewindFallbackPlayhead();
 
-    // Everything process() touches, sized here: the input pull's own memory
-    // for a unit that hands none, one block a channel per input bus.
+    // Everything process() touches, sized here: the scheduled events (see
+    // scheduledCapacity()), and the input pull's own memory for a unit that
+    // hands none, one block a channel per input bus.
+    auto numParams = static_cast<size_t>(storage.size());
+    scheduledEvents.assign(
+        numParams + ProcessContext::defaultParameterChangeCapacity,
+        AudioUnitParameterEvent {});
+    scheduledCount = 0;
+    writeStamp.assign(numParams, 0u);
+    writeSlot.assign(numParams, -1);
     scratch.assign(static_cast<size_t>(maxBlockSize), 0.f);
     inputScratch.resize(static_cast<size_t>(layout.inputs.size()));
 
@@ -1119,6 +1127,10 @@ void HostedAudioUnit::process(ProcessContext& context) noexcept
     blockPlayhead = playheadFor(context.playhead, numSamples, sampleRate.load());
 
     pushMidi(context);
+
+    // After the audio thread's own values, so at one offset the automation is
+    // the later event.
+    scheduleParameterChanges(context.paramChanges, numSamples);
     scheduleParameters();
 
     auto time = AudioTimeStamp();
@@ -1173,6 +1185,7 @@ void HostedAudioUnit::process(ProcessContext& context) noexcept
         anyScheduled.store(true, std::memory_order_release);
 
     scheduledCount = 0;
+    ++blockSerial;
     renderSampleTime += numSamples;
     currentContext = nullptr;
 }
@@ -1181,11 +1194,31 @@ bool HostedAudioUnit::setParameterFromAudioThread(int index,
                                                   float normalized) noexcept
 {
     if (index < 0 || index >= storage.size() || !std::isfinite(normalized)
-        || scheduledCount >= scheduledCapacity || !initialized)
+        || !initialized)
         return false;
 
     auto& param = *storage[index];
     auto plain = param.toPlain(std::clamp(normalized, 0.f, 1.f));
+    auto slot = static_cast<size_t>(index);
+
+    // A second value this block replaces the first, so one event per parameter
+    // is all the audio thread's values take.
+    if (writeStamp[slot] == blockSerial)
+    {
+        auto& event = scheduledEvents[static_cast<size_t>(writeSlot[slot])];
+        event.eventValues.immediate.value = plain;
+        param.store(plain);
+        return true;
+    }
+
+    if (scheduledCount >= scheduledCapacity())
+    {
+        countDroppedParameterChanges(1);
+        return false;
+    }
+
+    writeStamp[slot] = blockSerial;
+    writeSlot[slot] = scheduledCount;
 
     auto& event = scheduledEvents[static_cast<size_t>(scheduledCount++)];
     event.scope = kAudioUnitScope_Global;
@@ -1197,6 +1230,72 @@ bool HostedAudioUnit::setParameterFromAudioThread(int index,
 
     param.store(plain);
     return true;
+}
+
+// A step as an immediate event at its offset, a ramp as a ramped one from its
+// own start (negative when it began before the block, as the API allows) to its
+// last sample here, short of its parameter's next change; values in the unit's
+// plain range.
+void HostedAudioUnit::scheduleParameterChanges(const ParameterChanges& changes,
+                                               int numSamples) noexcept
+{
+    auto dropped = 0;
+
+    for (auto position = 0; position < changes.size(); ++position)
+    {
+        const auto& change = changes[position];
+
+        if (change.index < 0 || change.index >= storage.size()
+            || !std::isfinite(change.value) || !std::isfinite(change.previousValue))
+            continue;
+
+        auto first = 0;
+        auto last = 0;
+        changes.spanOf(position, numSamples, first, last);
+
+        if (last < first)
+            continue;
+
+        if (scheduledCount >= scheduledCapacity())
+        {
+            ++dropped;
+            continue;
+        }
+
+        auto& param = *storage[change.index];
+        auto plainOf = [&param](float normalized) noexcept
+        { return param.toPlain(std::clamp(normalized, 0.f, 1.f)); };
+
+        auto end = change.value;
+        auto& event = scheduledEvents[static_cast<size_t>(scheduledCount++)];
+        event.scope = kAudioUnitScope_Global;
+        event.element = 0;
+        event.parameter = param.parameterId();
+
+        if (change.rampSamples > 0)
+            end = change.valueAt(std::max(last, change.sampleOffset));
+
+        auto start = std::min(change.sampleOffset, first);
+
+        if (change.rampSamples <= 0 || last <= start)
+        {
+            event.eventType = kParameterEvent_Immediate;
+            event.eventValues.immediate.bufferOffset = static_cast<UInt32>(first);
+            event.eventValues.immediate.value = plainOf(end);
+        }
+        else
+        {
+            event.eventType = kParameterEvent_Ramped;
+            event.eventValues.ramp.startBufferOffset = static_cast<SInt32>(start);
+            event.eventValues.ramp.durationInFrames = static_cast<UInt32>(last - start);
+            event.eventValues.ramp.startValue = plainOf(change.previousValue);
+            event.eventValues.ramp.endValue = plainOf(end);
+        }
+
+        param.store(plainOf(end));
+    }
+
+    countDroppedParameterChanges(dropped);
 }
 
 void HostedAudioUnit::scheduleParameters() noexcept

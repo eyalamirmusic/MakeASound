@@ -1,6 +1,8 @@
 #include "ParameterChanges.h"
 #include "../Common/Algorithms.h"
 
+#include <cstdint>
+
 namespace MakeASound
 {
 
@@ -41,6 +43,41 @@ float ParameterChanges::valueAt(int index, int sample, float fallback) const noe
     }
 
     return current != nullptr ? current->valueAt(sample) : fallback;
+}
+
+int ParameterChanges::nextFor(int position) const noexcept
+{
+    if (position < 0 || position >= size())
+        return -1;
+
+    auto index = (*this)[position].index;
+
+    for (auto i = position + 1; i < size(); ++i)
+        if ((*this)[i].index == index)
+            return i;
+
+    return -1;
+}
+
+void ParameterChanges::spanOf(int position,
+                              int numSamples,
+                              int& first,
+                              int& last) const noexcept
+{
+    auto blockEnd = std::max(0, numSamples - 1);
+    const auto& change = (*this)[position];
+    first = std::clamp(change.sampleOffset, 0, blockEnd);
+    last = first;
+
+    // A ramp that ended before the block lands its end value at its first.
+    if (change.rampSamples > 0)
+    {
+        auto end = static_cast<int64_t>(change.sampleOffset) + change.rampSamples;
+        last = static_cast<int>(std::clamp<int64_t>(end, first, blockEnd));
+    }
+
+    if (auto next = nextFor(position); next >= 0)
+        last = std::min(last, std::clamp((*this)[next].sampleOffset, 0, blockEnd) - 1);
 }
 
 } // namespace MakeASound

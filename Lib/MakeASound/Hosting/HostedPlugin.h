@@ -63,6 +63,17 @@ struct HostInfo
 // one. For a VST3 and a CLAP plugin, ask acceptsLayout() while released: their
 // specs allow the question only while the plugin is inactive.
 //
+// process() forwards the context's paramChanges (indices into parameters(),
+// normalized, sorted, each change carrying its previousValue) to the plugin at
+// their sample offsets, after this block's setParameterFromAudioThread values
+// and before the edits queued from the message thread: VST3 as queue points
+// (a step as a point at its offset after one holding the previous value, a ramp
+// as its two ends), an Audio Unit as AudioUnitScheduleParameters events
+// (immediate or ramped), CLAP as CLAP_EVENT_PARAM_VALUE events (a ramp as a step
+// every rampStepSamples). The list is read, never cleared: it is the caller's.
+// What a format has no room for is counted, never dropped silently
+// (takeDroppedParameterChanges()).
+//
 // The rest is here: the hooks only a host needs.
 class HostedPlugin : public Plugin
 {
@@ -120,8 +131,9 @@ public:
     void setEditorFactory(HostedEditorFactory factoryToUse);
 
     // Audio thread, lock-free and allocation-free: a value for the next block,
-    // as a host's automation. False when the index is out of range or the plugin
-    // is not prepared.
+    // as a host's automation, at offset 0. False when the index is out of range,
+    // the plugin is not prepared, or (counted) the format has no room left in
+    // this block; a second value for one parameter replaces the first.
     virtual bool setParameterFromAudioThread(int index,
                                              float normalized) noexcept = 0;
 
@@ -171,6 +183,15 @@ public:
 
     bool takeLatencyChanged() noexcept override;
 
+    // A format with no ramps (CLAP) follows a ramp in paramChanges with a step
+    // this many samples apart, as pluginval's automation sub-blocks are long.
+    static constexpr int rampStepSamples = 32;
+
+    // How many automation values (paramChanges, setParameterFromAudioThread)
+    // the format had no room for since the last call, then zero. Any thread.
+    // A step past the room is lost; a ramp past it loses its middle first.
+    int takeDroppedParameterChanges() noexcept;
+
     // The transport the plugin sees in a block whose ProcessContext has no valid
     // playhead (an app with no transport). Defaults to stopped at 120 BPM in 4/4;
     // its sample position advances only while it says it is playing. Set it while
@@ -183,6 +204,9 @@ protected:
     void raiseParameterInfoChanged() noexcept;
     void raiseIoChanged() noexcept;
     void raiseLatencyChanged() noexcept;
+
+    // Audio thread: values the format could not deliver this block.
+    void countDroppedParameterChanges(int count) noexcept;
 
     // The playhead for a block: the context's when valid, else the fallback at
     // its own position, the musical one derived from the samples at its tempo,
@@ -203,6 +227,7 @@ private:
     std::atomic<bool> parameterInfoChanged {false};
     std::atomic<bool> ioChanged {false};
     std::atomic<bool> latencyChanged {false};
+    std::atomic<int> droppedParameterChanges {0};
 };
 
 // What loading a plugin produced: the plugin, or why there is none.
