@@ -84,6 +84,24 @@ auto tAutomation = test("Allocations/aHostedCLAPsAutomationTouchesNothing") = []
     }
 };
 
+// Released and prepared again (deactivated, re-laid out, activated): automation,
+// a long dump and reset() between blocks, all in the room the prepares reserved.
+auto tLifecycle = test("Allocations/aReleasedAndPreparedCLAPTouchesNothing") = []
+{
+    const auto formats = DefaultFormats();
+
+    for (auto name: {"HostFixtureEffect", "HostFixtureInstrument"})
+    {
+        auto plugin = loadFixture(formats, name);
+
+        if (plugin == nullptr)
+            continue;
+
+        check(lifecycleBlocksAllocations(*plugin, blockSize) == 0, name);
+        check(plugin->isPrepared(), name);
+    }
+};
+
 auto tFirstBlock =
     test("Allocations/aHostedCLAPsFirstBlockStartsProcessingClean") = []
 {

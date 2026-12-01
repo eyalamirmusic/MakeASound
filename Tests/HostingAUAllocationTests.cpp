@@ -69,6 +69,23 @@ auto tAutomation = test("Allocations/aHostedAudioUnitsAutomationTouchesNothing")
     }
 };
 
+// Uninitialized and initialized again: automation, a long dump and
+// AudioUnitReset between blocks, all in the room the prepares reserved.
+auto tLifecycle =
+    test("Allocations/aReleasedAndPreparedAudioUnitTouchesNothing") = []
+{
+    for (auto code: {FourCC("Gain"), FourCC("Echo")})
+    {
+        auto unit = loadTestUnit(code);
+
+        if (unit == nullptr)
+            continue;
+
+        check(lifecycleBlocksAllocations(*unit, blockSize) == 0);
+        check(unit->isPrepared());
+    }
+};
+
 auto tInstrument = test("Allocations/aHostedAudioUnitsMidiTouchesNothing") = []
 {
     auto unit = loadTestUnit("Echo");

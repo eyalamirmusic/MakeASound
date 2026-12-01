@@ -219,4 +219,52 @@ inline int longSysExBlocksAllocations(MakeASound::Hosting::HostedPlugin& plugin,
     return count;
 }
 
+// After release() and a second prepare(), the room the first one reserved
+// (automation, the SysEx arenas, the event lists) still holds a busy block:
+// automation on every parameter, audio-thread writes to the first two, a long
+// dump where the plugin takes MIDI, and reset() on the audio thread every eighth
+// block, which is the audio thread's too.
+inline int lifecycleBlocksAllocations(MakeASound::Hosting::HostedPlugin& plugin,
+                                      int blockSize)
+{
+    auto context = contextFor(plugin, blockSize);
+    warmUp(plugin, context);
+
+    plugin.release();
+    plugin.prepare({.sampleRate = 48000,
+                    .maxBlockSize = blockSize,
+                    .layout = plugin.getBusLayout()});
+    warmUp(plugin, context);
+
+    constexpr auto dumpBytes = 4000;
+    auto dump = MakeASound::Vector<std::uint8_t>(dumpBytes);
+    std::fill(dump.begin(), dump.end(), std::uint8_t {0x22});
+    dump.front() = 0xf0;
+    dump.back() = 0xf7;
+
+    auto numParams = plugin.parameters().size();
+    auto written = std::min(2, numParams);
+
+    auto count = allocationsOverBlocks(
+        plugin,
+        context,
+        [&](int block)
+        {
+            if (block % 8 == 7)
+                plugin.reset();
+
+            for (auto i = 0; i < written; ++i)
+                plugin.setParameterFromAudioThread(i, (block % 8) / 8.f);
+
+            fillAutomation(context, numParams, block, blockSize);
+            context.clearMidi();
+
+            if (!context.midiIn.empty())
+                context.midiIn[0].addSysEx(dump.data(), dumpBytes, 4);
+        });
+
+    context.paramChanges.clear();
+    return count;
+}
+
 } // namespace HostingAllocation
