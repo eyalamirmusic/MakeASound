@@ -5,14 +5,13 @@
 namespace MakeASound::Validator
 {
 
-// pluginval's editor tests (BasicTests.cpp and EditorTests.cpp at 286684f),
-// under its names and levels, which coreTests() puts where pluginval's order
-// has them. Each needs a GUI, so Options::skipGuiTests leaves it out, as
-// pluginval's --skip-gui-tests does. They open editors through the run's
-// EditorSupport (TestContext::hasEditor, showEditor); without one, as for a
-// plugin with no editor, the ones that only open an editor pass having opened
-// nothing, and Editor Automation and Background thread state run their
-// parameter and state work with no editor open, as pluginval's do.
+// The editor tests, which coreTests() spreads through its catalogue. Each needs
+// a GUI, so Options::skipGuiTests (--skip-gui-tests) leaves it out. They open
+// editors through the run's EditorSupport (TestContext::hasEditor,
+// showEditor); without one, as for a plugin with no editor, the ones that only
+// open an editor pass having opened nothing, and Editor Automation and
+// Background thread state run their parameter and state work with no editor
+// open.
 //
 //   Editor                         2  the editor opened twice, cold and warm,
 //                                     each expected

@@ -133,14 +133,12 @@ Vector<std::string> parseDisabledTests(std::string_view text)
 
 std::optional<ExternalSelection> parseExternals(std::string_view text)
 {
-    auto selection = ExternalSelection {.auval = false, .aaxval = false};
+    auto selection = ExternalSelection {.auval = false};
 
     for (const auto& item: splitList(text))
     {
         if (Strings::equalsCaseInsensitive(item, "auval"))
             selection.auval = true;
-        else if (Strings::equalsCaseInsensitive(item, "aaxval"))
-            selection.aaxval = true;
         else if (!Strings::equalsCaseInsensitive(item, "none"))
             return std::nullopt;
     }
@@ -156,7 +154,6 @@ Vector<std::string> validTestNames()
         names.add(test.name);
 
     names.add(std::string(auvalTestName));
-    names.add(std::string(aaxvalTestName));
     return names;
 }
 

@@ -1,9 +1,9 @@
 set(CMAKE_FOLDER Lib/Validator)
 
-# MakeASoundValidator: validating plugins through MakeASoundHosting, pluginval's
-# tests and more, for Tools/Stressor and any other validation tool. A test
-# runs as one job in this process (Runner), reporting a stream of events a worker
-# process can serialise; reports are pluginval-compatible JSON and JUnit.
+# MakeASoundValidator: validating plugins through MakeASoundHosting, for
+# Tools/Stressor and any other validation tool. A test runs as one job in this
+# process (Runner), reporting a stream of events a worker process can serialise;
+# reports are JSON and JUnit.
 #
 # The one library that links ScopedMemoryAllocations, for "Allocations during
 # process". INTERFACE, so its interposers compile into the executable that links
@@ -36,9 +36,9 @@ add_library(MakeASoundValidator STATIC
 
 add_library(MakeASound::Validator ALIAS MakeASoundValidator)
 
-# pluginval's "Editor DPI Awareness" exists on Windows alone, with the thread
-# DPI calls it makes; out of unity there, since windows.h defines min, max,
-# near and far for every file after it in a batch.
+# "Editor DPI Awareness" exists on Windows alone, with the thread DPI calls it
+# makes; out of unity there, since windows.h defines min, max, near and far for
+# every file after it in a batch.
 if (WIN32)
     target_sources(MakeASoundValidator PRIVATE DpiAwareness-Windows.cpp)
     set_source_files_properties(DpiAwareness-Windows.cpp PROPERTIES

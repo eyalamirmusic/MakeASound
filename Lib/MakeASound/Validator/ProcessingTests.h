@@ -5,8 +5,7 @@
 namespace MakeASound::Validator
 {
 
-// More of pluginval's tests, under its names and levels, which coreTests() puts
-// in its catalogue where pluginval's order has them:
+// More of the core tests, which coreTests() spreads through its catalogue:
 //
 //   Audio processing                 3  every rate with every block size, a
 //                                       release before each prepare: no NaN,

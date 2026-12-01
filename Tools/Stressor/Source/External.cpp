@@ -2,8 +2,6 @@
 
 #include <eacp/Core/Utils/Strings.h>
 
-#include <filesystem>
-
 namespace MakeASound::Stressor
 {
 
@@ -104,31 +102,6 @@ Validator::TestResult
                         "FAILED: auval exited with code "
                             + std::to_string(result.exitCode)
                             + " without AU VALIDATION SUCCEEDED");
-}
-
-bool isAAXBundle(std::string_view path)
-{
-    auto bundle = std::filesystem::path(path);
-
-    if (!bundle.has_filename())
-        bundle = bundle.parent_path();
-
-    return bundle.extension() == ".aaxplugin";
-}
-
-Hosting::PluginDescription describeAAXBundle(const std::string& bundle)
-{
-    auto path = std::filesystem::path(bundle);
-
-    if (!path.has_filename())
-        path = path.parent_path();
-
-    auto description = Hosting::PluginDescription();
-    description.format = PluginFormat::AAX;
-    description.path = bundle;
-    description.classId = bundle;
-    description.name = path.stem().string();
-    return description;
 }
 
 } // namespace MakeASound::Stressor

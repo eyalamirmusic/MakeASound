@@ -62,7 +62,7 @@ std::string_view formatLabel(PluginFormat format) noexcept;
 // "850 ms", "12.3 s", "2 min 05 s".
 std::string durationText(std::int64_t ms);
 
-// A seed as pluginval prints one: "0x2026".
+// A seed as hex: "0x2026".
 std::string seedText(std::int64_t seed);
 
 // Whether every word of `filter` is in `plugin`'s name, vendor, format or

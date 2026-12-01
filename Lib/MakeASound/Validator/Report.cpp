@@ -238,7 +238,7 @@ std::string toJUnitXml(const RunReport& report)
         for (const auto& result: plugin.results)
         {
             xml += "    <testcase" + attribute("name", result.test)
-                   + attribute("classname", "pluginval.validate")
+                   + attribute("classname", "stressor.validate")
                    + attribute("time", secondsText(result.durationMs)) + ">\n";
 
             const auto log = escapeXml(joined(result.messages));
@@ -281,7 +281,7 @@ std::string toJUnitXml(const RunReport& report)
     return xml;
 }
 
-std::string toPluginvalJson(const RunReport& report, int pluginIndex)
+std::string toJsonReport(const RunReport& report, int pluginIndex)
 {
     using Miro::Json::Value;
 
@@ -329,7 +329,7 @@ std::string toPluginvalJson(const RunReport& report, int pluginIndex)
     }
 
     auto root = Miro::Json::Object();
-    root["pluginval_version"] = Value(std::string(validatorVersion));
+    root["stressor_version"] =Value(std::string(validatorVersion));
     root["command"] = Value(report.command);
     root["target"] = Value(plugin.plugin.path);
     root["start_time"] = Value(report.startTime);

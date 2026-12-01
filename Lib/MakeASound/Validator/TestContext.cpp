@@ -236,8 +236,7 @@ OwningPointer<EditorWindow> TestContext::showEditor()
 
     auto window = editorSupport.windows(std::move(editor), described.name);
 
-    // pluginval pumps for 200 ms for the window to initialise itself (but on
-    // Linux, where its loop blocks); here on every platform.
+    // 200 ms of pumping for the window to initialise itself, on every platform.
     if (window != nullptr)
         pumpFor(200);
 

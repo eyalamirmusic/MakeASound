@@ -5,29 +5,31 @@ request into `develop`; `main` takes `develop` alone.
 
 ## Goal
 
-Run every test pluginval runs, plus formats it does not (CLAP; AAX through
-aaxval), faster (parallel child processes), with a fully native eacp UI. auval and
-aaxval run alongside our own tests as jobs. A new tool, `Tools/Stressor`, beside
-`Tools/PluginValidator` (which keeps wrapping pluginval, auval and aaxval through
-`MakeASoundPluginval`, unchanged).
+A native plugin validator for every format MakeASound hosts (VST3, AU, CLAP),
+fast (parallel child processes), with a fully native eacp UI. auval runs
+alongside our own tests as a job. Validating AAX bundles is out of scope for now
+(the aaxval job was removed; see phase 5). The tool is
+`Tools/Stressor`, over the `MakeASoundValidator` library, and CI runs it on
+every desktop lane.
 
-## What we match: pluginval v2.0.0 (@286684f)
+## Tests and reports
 
-About 30 tests over strictness 1 to 10 (pluginval's default 5, CI usually 10;
-Stressor's default is 10), under the same
-names and levels, so a `--disabled-tests` list carries over. JUnit and JSON reports
-in its schema: JUnit `<testsuites name=…>` with `classname="pluginval.validate"`
-testcases; JSON `pluginval_version`, `command`, `target`, `start_time`,
-`duration_ms`, `properties`, `summary {tests, passed, failed, errors}`, `tests
-[{name, status, duration_ms, messages}]`.
+About 30 tests over strictness 1 to 10 (Stressor's default is 10;
+`Validator::Options`' own default is 5), each with a name and a level, selected
+by `--tests` and left out by `--disabled-tests`. JUnit and JSON reports: JUnit
+`<testsuites name=…>` with `classname="stressor.validate"` testcases; JSON
+(`Validator::toJsonReport`) `stressor_version`, `command`, `target`,
+`start_time`, `duration_ms`, `properties`, `summary {tests, passed, failed,
+errors}`, `tests [{name, status, duration_ms, messages}]`.
 
-## What we fix in it
+## Design
 
-It runs serially; all tests share one warm instance, so results depend on order;
-its CLI validates in process, so a crash or timeout ends the run; it waits with
-fixed sleeps; Automation's subnormal check calls `countInfs`; every test gets the
-same random sequence (`UnitTest::getRandom` returns a copy); its noise is unseeded;
-no CLAP or AAX.
+Tests run in parallel; every test gets a fresh instance, so results do not
+depend on order; validation runs out of process, so a crash or timeout is pinned
+on one test and the run goes on; waits are event-driven, never fixed sleeps;
+Automation's subnormal check counts subnormals; every test gets its own seeded
+random sequence, derived from the run seed, its name and the repeat, and its
+noise is seeded too; CLAP is covered.
 
 ## Architecture
 
@@ -37,12 +39,13 @@ no CLAP or AAX.
   test, a seeded `Random` derived from (run seed, test name, repeat),
   `expect`/`log`, the deadline and the spec; `Runner` runs one job (test × plugin
   × seed × repeat) in this process into an event stream; a `Scheduler` takes jobs
-  to a worker pool and aggregates; `Report` writes JUnit, pluginval JSON and a
-  text log; `External/` wraps auval and aaxval as jobs (Steinberg's VST3
-  validator was one too, until removed at the user's request), reusing `MakeASoundPluginval`'s runners.
+  to a worker pool and aggregates; `Report` writes JUnit, JSON
+  (`toJsonReport`) and a text log.
 - `Tools/Stressor`: one binary that is the GUI, the CLI and its own worker
   (`--makeasound-validate …`), the worker streaming `MAKEASOUND_VALIDATE:` JSON
-  lines, so a crash keeps the partial log and is pinned on one test.
+  lines, so a crash keeps the partial log and is pinned on one test. auval
+  (`Source/External-macOS.cpp`) runs as a job (aaxval and Steinberg's VST3
+  validator were jobs too, until removed at the user's request).
 - A generic `WorkerPool` lifted out of `ScanCoordinator`. The scan protocol stays
   in `Apps/ScanProtocol` and the validation protocol in the tool: no worker
   protocol in `Lib/`.
@@ -57,10 +60,10 @@ plugins that hate parallel instances.
 ## Performance
 
 Jobs in parallel across plugins and tests; the external validators as concurrent
-jobs (one aaxval `dsh` at a time); longest first, from recorded durations;
-event-driven waits rather than sleeps; `--fail-fast` per plugin. Benchmarked
-against pluginval 286684f on a few real plugins in phase 1 (below); the default
-mode is still open.
+jobs; longest first, from recorded durations;
+event-driven waits rather than sleeps; `--fail-fast` per plugin. The run modes
+were benchmarked on a few real plugins in phase 1 (below); the default mode is
+still open.
 
 ## Hosting gaps to close (phase 2)
 
@@ -102,8 +105,8 @@ mode is still open.
   timeout, run mode, workers). No realtime check: nothing backs it. The
   in-process run mode is hidden in the GUI, since it would stall the UI.
 - "Copy repro command" copies a CLI command that reruns exactly one test:
-  `--tests <names>` (new, not pluginval's; selects tests by name) with the run's
-  seed and strictness.
+  `--tests <names>` (selects tests by name) with the run's seed and
+  strictness.
 - Stop calls `Scheduler::cancel(reason)`; tests that never ran are reported
   skipped ("cancelled").
 - eacp: the progress bar (and any grouped rows) is built locally in Stressor
@@ -145,8 +148,8 @@ on Linux.
    `WorkerPool`, the tool's CLI with workers, the benchmark.
    - Done (1a): `MAKEASOUND_BUILD_VALIDATOR`; `MakeASoundValidator` with
      `Options`, `Random`/`seedFor`, `Test`/`Catalogue`, `TestContext`,
-     `Runner`/`planJobs`, `Event`/`ResultBuilder`, `Report` (JUnit, pluginval
-     JSON, text) and `AllocationCheck`; the core tests "Open plugin (cold)",
+     `Runner`/`planJobs`, `Event`/`ResultBuilder`, `Report` (JUnit, JSON,
+     text) and `AllocationCheck`; the core tests "Open plugin (cold)",
      "Open plugin (warm)", "Plugin info", "Plugin state", "Automatable
      Parameters", "Audio processing", "Fuzz parameters", "Plugin state
      restoration" (byte-identical from 8) and "Allocations during process" (9);
@@ -159,75 +162,66 @@ on Linux.
      protocol, the CLI, discovery and the external validators) under a thin
      `Main.cpp`, where the GUI will be a third branch (`gui`). One binary is the CLI,
      its validation worker (`--makeasound-validate <base64 JSON | @file>`, a
-     list of jobs, one flushed `MAKEASOUND_VALIDATE:` line per `Event`), its
-     aaxval worker and its scan worker (Apps/ScanProtocol, so discovery's
-     scans run plugin code out of process too). pluginval's CLI where it fits
-     (`--strictness-level`, `--timeout-ms`, `--repeat`, `--randomise`,
-     `--random-seed` hex or decimal, `--sample-rates`, `--block-sizes`,
-     `--skip-gui-tests`, `--disabled-tests` file or list, `--verbose`,
-     `--output-dir`, `--junit-xml`, `--json-results`, `--validate`) plus
-     `--jobs`, `--run-mode per-test|per-plugin|in-process`, `--max-per-plugin`,
-     `--fail-fast`, `--no-external`/`--external`, `--aax-tools`, and
-     `list-tests`. The `Scheduler` folds each worker's events with
+     list of jobs, one flushed `MAKEASOUND_VALIDATE:` line per `Event`) and
+     its scan worker (Apps/ScanProtocol, so discovery's
+     scans run plugin code out of process too). The CLI: `--strictness-level`,
+     `--timeout-ms`, `--repeat`, `--randomise`, `--random-seed` hex or decimal,
+     `--sample-rates`, `--block-sizes`, `--skip-gui-tests`, `--disabled-tests`
+     file or list, `--verbose`, `--output-dir`, `--junit-xml`,
+     `--json-results`, `--jobs`, `--run-mode per-test|per-plugin|in-process`,
+     `--max-per-plugin`, `--fail-fast`, `--no-external`/`--external`, and
+     `list-tests` (`--validate <plugin>` is still taken, as
+     an undocumented alias). The `Scheduler` folds each worker's events with
      `ResultBuilder`; a worker that dies pins an error on the test it had
      started (or its first), with how it died and its stderr tail, and in
      per-plugin mode the rest go on in a new worker; the scheduler's own
      watchdog kills a test past `--timeout-ms` plus 3 s of grace;
      `expectedDurationMs` is the hook for longest-first. auval runs as a job
      of its own (`/usr/bin/auval -strict` over a registered Audio Unit, never
-     installing one), aaxval through the tool's aaxval worker over
-     `MakeASoundPluginval::validateAAX`, one at a time; both report as tests
-     named "auval" and "aaxval". The executable exports only the operator
+     installing one), reported as a test named "auval". The executable exports only the operator
      new/delete family (`makeasound_enable_hosting(... EXPORT_ALLOCATORS)`,
      `CMake/AllocatorExports.txt`), so "Allocations during process" is live in
      every run mode and catches `HostFixtureBrokenAllocates` through the tool.
      Fixtures `HostFixtureBrokenCrash` (a null write in process) and
      `HostFixtureBrokenHang` (process never returns); `StressorToolTests`
      drive the binary.
-   - Benchmark (MacBook M5 Max, 18 cores, Release; wall ms, the lower of two
-     runs; pluginval 286684f with `--skip-gui-tests`; Stressor
-     `--no-external`; both with seed 0x2a, rates 44100, 48000, 96000 and
-     blocks 64 to 1024; one plugin per run):
+   - Benchmark of the run modes (MacBook M5 Max, 18 cores, Release; wall ms,
+     the lower of two runs; `--skip-gui-tests --no-external`, seed 0x2a,
+     rates 44100, 48000, 96000 and blocks 64 to 1024; one plugin per run):
 
-     | plugin (strictness) | pluginval | in-process | per-plugin 1 | per-test 1 | per-test 8 | per-plugin 8 |
-     | --- | --- | --- | --- | --- | --- | --- |
-     | Gain (5) | 797 | 83 | 164 | 417 | 232 | 167 |
-     | Gain (10) | 795 | 84 | 165 | 599 | 297 | 166 |
-     | Synth (5) | 1134 | 80 | 167 | 415 | 231 | 167 |
-     | Synth (10) | 1454 | 96 | 167 | 598 | 299 | 164 |
-     | Pro-Q 3 (5) | 1116 | 184 | 289 | 566 | 283 | 281 |
-     | Pro-Q 3 (10) | 1892 | 270 | 346 | 832 | 382 | 348 |
-     | Pro-C 2 (5) | 1011 | 200 | 299 | 598 | 283 | 303 |
-     | Pro-C 2 (10) | 1037 | 249 | 337 | 828 | 382 | 335 |
-     | Serum 2, two classes (5) | 3750 | 467 | 683 | 1549 | 550 | 465 |
-     | Serum 2, two classes (10) | 23194 | 11412 | 11489 | 12947 | 5917 | 6505 |
+     | plugin (strictness) | in-process | per-plugin 1 | per-test 1 | per-test 8 | per-plugin 8 |
+     | --- | --- | --- | --- | --- | --- |
+     | Gain (5) | 83 | 164 | 417 | 232 | 167 |
+     | Gain (10) | 84 | 165 | 599 | 297 | 166 |
+     | Synth (5) | 80 | 167 | 415 | 231 | 167 |
+     | Synth (10) | 96 | 167 | 598 | 299 | 164 |
+     | Pro-Q 3 (5) | 184 | 289 | 566 | 283 | 281 |
+     | Pro-Q 3 (10) | 270 | 346 | 832 | 382 | 348 |
+     | Pro-C 2 (5) | 200 | 299 | 598 | 283 | 303 |
+     | Pro-C 2 (10) | 249 | 337 | 828 | 382 | 335 |
+     | Serum 2, two classes (5) | 467 | 683 | 1549 | 550 | 465 |
+     | Serum 2, two classes (10) | 11412 | 11489 | 12947 | 5917 | 6505 |
 
      All five in one Stressor run, 8 workers: 1015 (per-test) and 552
-     (per-plugin) at 5, against 7808 for pluginval's five runs; 6673 and 6610
-     at 10, against 28372. pluginval runs 16 tests per class at 5 and 24 at
-     10 (with "auval" and "vst3 validator"), we run 6 and 9. The first run
-     (pluginval 1.0.4) had our in-process Gain at 1428 ms at 10, almost all of
-     it `onAudioThread` waiting on the event loop's ~25 ms tick; waking the
-     loop when the audio work ends took "Audio processing" from 390 to 2 ms
-     and "Fuzz parameters" from 830 to 1 ms. Our tests now take milliseconds,
-     so a job is mostly its spawn and module load, about 55 ms ((per-test 1 -
-     in-process) / jobs), 70 to 110 ms per per-plugin worker. Serum 2 at 10
-     is "Plugin state restoration" (about 5 s per class: one `setState` per
-     parameter, as pluginval does it), the critical path in every parallel
-     mode. Verdicts: pluginval fails Pro-Q 3 and Pro-C 2 at 5 and 10 (its
-     "vst3 validator": "Scan Programs", "Programlist 000 (id=0): No name"; on
-     Pro-C 2 at 10 in one run of two) and at 10 also on "Discrete parameter
-     state restoration" (Pro-Q 3 and Pro-C 2 "MIDI CC", Serum 2 "Bank"), so
-     Serum 2 passes at 5 only; it passes Gain and Synth. Stressor passes
-     all five at both levels. Decision so far: per-test is the default run
-     mode, with jobs = cores (clamped to 8), for its isolation; with the
-     tests this fast, per-plugin now ties or beats it (552 against 1015 for
-     the five at 5), so the default is open again (below).
+     (per-plugin) at 5; 6673 and 6610 at 10. We ran 6 tests per class at 5
+     and 9 at 10. The first run had our in-process Gain at 1428 ms at 10,
+     almost all of it `onAudioThread` waiting on the event loop's ~25 ms
+     tick; waking the loop when the audio work ends took "Audio processing"
+     from 390 to 2 ms and "Fuzz parameters" from 830 to 1 ms. Our tests now
+     take milliseconds, so a job is mostly its spawn and module load, about
+     55 ms ((per-test 1 - in-process) / jobs), 70 to 110 ms per per-plugin
+     worker. Serum 2 at 10 is "Plugin state restoration" (about 5 s per
+     class: one `setState` per parameter), the critical path in every
+     parallel mode. Stressor passes all five at both levels. Decision so
+     far: per-test is the default run mode, with jobs = cores (clamped to
+     8), for its isolation; with the tests this fast, per-plugin now ties or
+     beats it (552 against 1015 for the five at 5), so the default is open
+     again (below).
 
    **Findings and open issues after phase 1.**
 
-   Every pluginval test no hosting gap blocks is done, "Basic bus" and "Bus
-   layout processing" included (blocked by buses until phase 2's layout
+   Every planned test that no hosting gap blocks is done, "Basic bus" and
+   "Bus layout processing" included (blocked by buses until phase 2's layout
    queries, below; done in phase 3), the editor tests and the locale check's
    editor half (blocked by the editor/GUI until phase 3's editor support,
    below), and "Plugin programs" (blocked by programs until phase 2's program
@@ -250,7 +244,6 @@ on Linux.
      upstreamed to eacp afterwards (no longer waiting on eacp).
 
    Blocked on the user:
-   - The AAX tools, for aaxval (never run; never in CI).
    - The default run mode (the open decision below).
 
    Still unverified: third-party plugins' bus layouts; this build's Gain and
@@ -258,40 +251,39 @@ on Linux.
    installing); a unity build of this tree on macOS (Linux's builds since
    phase 3's combined programs and editor tree, Windows' passes, below).
 
-   - Done: "Discrete parameter state restoration" (8), pluginval's
-     `DiscreteParameterStateTest`: per discrete parameter (`stepCount > 0`;
-     automatable, not the bypass) a value in 0.1 to 0.9, the state saved and
-     restored, the value read; a value 0.4 away, the same state restored, the
-     read again equal within 0.0001. pluginval's sequence restarts, so the
-     n-th discrete parameter takes "Plugin state"'s n-th draw, and on the
-     shared instance a parameter the state does not hold keeps "Plugin
-     state"'s value, which we replay. All three state tests set values
-     unsnapped (`setUnsnapped`, JUCE's `setValue`). Fixture
-     `HostFixtureBrokenDiscrete` (a load that writes a step only when it sees
-     it change); fails it, passes the clean ones. Matches pluginval on all
-     three plugins: Pro-Q 3 and Pro-C 2 fail on "MIDI CC", Serum 2 on "Bank".
+   - Done: "Discrete parameter state restoration" (8): per discrete
+     parameter (`stepCount > 0`; automatable, not the bypass) a value in 0.1
+     to 0.9, the state saved and restored, the value read; a value 0.4 away,
+     the same state restored, the read again equal within 0.0001. The test's
+     sequence starts over (a copy of the run's generator), so the n-th
+     discrete parameter takes "Plugin state"'s n-th draw, and a parameter the
+     state does not hold keeps "Plugin state"'s value, which we replay. All
+     three state tests set values unsnapped (`setUnsnapped`, JUCE's
+     `setValue`). Fixture `HostFixtureBrokenDiscrete` (a load that writes a
+     step only when it sees it change); fails it, passes the clean ones. On
+     the three third-party plugins, Pro-Q 3 and Pro-C 2 fail on "MIDI CC",
+     Serum 2 on "Bank".
    - Done: the replay caveat. "Plugin state"'s values are replayed only when
-     pluginval would have run it before (`pluginvalRanBefore`: at this
-     strictness, not in `--disabled-tests`).
+     "Plugin state" runs before it in the run (at this strictness, not in
+     `--disabled-tests`).
    - Done: "vst3 validator", Steinberg's validator as an external job.
      `Tools/Stressor/VST3Validator.cmake` CPM-fetches the vst3sdk umbrella
      at the vendored tag (v3.8.1_build_84) with only its `public.sdk`
      submodule, and builds `vst3validator` beside Stressor over the
-     vendored `vst3sdk-hosting` (its own executable, as pluginval builds it).
-     pluginval's rules: VST3 only, strictness 5 and up, `-e` above 5, `-q`
-     unless `--verbose`, passed iff it exits 0; once per class, as pluginval.
-     `--external` takes `vst3validator`. Verdicts as pluginval's: Pro-Q 3
-     fails ("Scan Programs": "Programlist 000 (id=0): No name"); Pro-C 2
-     fails the same way in about one run of four, flaky inside Steinberg's
-     validator itself; Serum 2, Gain and Synth pass.
+     vendored `vst3sdk-hosting` (its own executable). The rules: VST3 only,
+     strictness 5 and up, `-e` above 5, `-q` unless `--verbose`, passed iff
+     it exits 0; once per class. `--external` takes `vst3validator`.
+     Verdicts: Pro-Q 3 fails ("Scan Programs": "Programlist 000 (id=0): No
+     name"); Pro-C 2 fails the same way in about one run of four, flaky
+     inside Steinberg's validator itself; Serum 2, Gain and Synth pass.
      (Removed since, at the user's request: see phase 4.) Before the
      removal it was checked against Steinberg's own `validator` target built
      from the full vst3sdk at the same tag (identical verdicts and timings):
      most JUCE plugins failed it genuinely ("Scan Programs": one program
-     with no name; often "Parameter Bypass persistence"), as under pluginval
-     at 5 and up, and the slow ones were slow inside the plugin (Beat
-     Scholar spent 19 of its 26 s in "Process Format", in setActive at
-     384 kHz and 1.23 MHz; 86 s with `-e`).
+     with no name; often "Parameter Bypass persistence"), and the slow ones
+     were slow inside the plugin (Beat Scholar spent 19 of its 26 s in
+     "Process Format", in setActive at 384 kHz and 1.23 MHz; 86 s with
+     `-e`).
    - Done: the CLI's "to repeat this run" line and the reports' `command`
      quote each argument (`quoteArgument`).
    - Done: `WorkerPool::waitForActivity(timeoutMs)` blocks until a whole
@@ -325,84 +317,70 @@ on Linux.
      but the audio one, posts the stop that ends the pump at once, rather than
      at `runEventLoopUntil`'s next ~20 ms slice; a missed wake costs one
      slice, never the wait. About 1.3 s off every plugin's run at 10.
-   - Done: "Plugin state" and "Plugin state restoration" match pluginval
-     286684f exactly: non-bypass automatable parameters only; a VST3 state is
-     both the component and the controller chunk, in JUCE's order; one
-     synchronous `setState` of the saved state first, then per parameter a
-     random value, a restore and the value back within 0.1; the state saved
-     after must be byte-identical from strictness 8. JUCE's
-     `UnitTest::getRandom` hands every test a copy of the same generator, so
-     restoration sets the very values "Plugin state" set before it, which is
-     why pluginval passes parameters a plugin does not persist (Pro-C 2 "MIDI
-     CC"); we replay "Plugin state"'s values to match. Fixtures
+   - Done: "Plugin state" and "Plugin state restoration": non-bypass
+     automatable parameters only; a VST3 state is both the component and the
+     controller chunk, in JUCE's order; one synchronous `setState` of the
+     saved state first, then per parameter a random value, a restore and the
+     value back within 0.1; the state saved after must be byte-identical from
+     strictness 8. Restoration sets the very values "Plugin state" set before
+     it rather than fresh ones (we replay "Plugin state"'s sequence), so a
+     parameter a plugin does not persist (Pro-C 2 "MIDI CC") passes; a
+     stricter mode is an open decision below. Fixtures
      `HostFixtureDependentState` (a dependent parameter; passes) and
      `HostFixtureBrokenState` (its load swaps Low and High Cut; fails from
      8). Pro-Q 3, Pro-C 2 and Serum 2 now pass at 10 over four seeds. At 6 a
      load that ignores a parameter cannot be caught (only the bytes from 8
      do).
-   - Done: the benchmark against pluginval 2.0.0 (286684f), above.
    - Done: "Automation" (3), "Parameters" (7) and "Parameter thread safety"
-     (7), pluginval's (BasicTests.cpp), in `Validator/ParameterTests.{h,cpp}`.
-     Automation follows pluginval's order: a prepare per rate and block size,
-     a note channel and number drawn (a note only for an instrument),
-     32-sample sub-blocks each after up to min(10, n) random values; no NaN
-     or infinity in the block's output. From 6 subnormals fail it, where
-     pluginval's check counts infinities (the fix in "What we fix"). Values
-     reach the plugin through `setParameterFromAudioThread` at offset 0, as
-     JUCE's hosted `setValue` from the test thread does; sample-accurate
-     automation stays a hosting gap. Parameters reads every non-bypass
-     automatable parameter's info and accessors and checks nothing, as
-     pluginval. Parameter thread safety runs 500 rounds of values from the
-     message thread (`callAsync`, its own copy of the sequence) while the
-     audio thread sets every parameter and processes 500 blocks of 32 at
-     44100 Hz, and checks nothing. It always overlaps the two threads, where
-     pluginval's VST3 path finishes the message-thread loop before it
-     prepares. Fixture `HostFixtureBrokenAutomation` (NaN once its Drive
+     (7), in `Validator/ParameterTests.{h,cpp}`. Automation: a prepare per
+     rate and block size, a note channel and number drawn (a note only for
+     an instrument), 32-sample sub-blocks each after up to min(10, n) random
+     values; no NaN or infinity in the block's output. From 6 subnormals
+     fail it. Values reach the plugin through `setParameterFromAudioThread`
+     at offset 0, as JUCE's hosted `setValue` from the test thread does.
+     Parameters reads every non-bypass automatable parameter's info and
+     accessors and checks nothing. Parameter thread safety runs 500 rounds
+     of values from the message thread (`callAsync`, its own copy of the
+     sequence) while the audio thread sets every parameter and processes 500
+     blocks of 32 at 44100 Hz, and checks nothing. It always overlaps the
+     two threads. Fixture `HostFixtureBrokenAutomation` (NaN once its Drive
      passes 0.5): Automation fails it, every other test passes it.
    - Done: "Non-releasing audio processing" (6), "Ensuring that the locale
      does not change during execution" (1, without the editor) and "Process
      called with a larger than prepared block size" (8), in
-     `Validator/ProcessingTests.{h,cpp}`. Catalogue order as pluginval runs
-     them: Non-releasing right after "Audio processing"; the parameter tests
-     (BasicTests.cpp) then the locale test (LocaleTest.cpp) after "Discrete
-     parameter state restoration"; the larger block test after "Allocations
-     during process" (ExtremeTests.cpp). (Our "Automatable Parameters" and
-     "Fuzz parameters" still sit earlier than pluginval runs them.)
-     Non-releasing is pluginval's `runAudioProcessingTest(…, false)`: one
-     prepare at the first spec, then a prepare per spec with no release, a
-     note (channel, then number) drawn per spec, 10 blocks, and for an
-     instrument a note on at min(10, block) and off in the last block,
-     velocity 0.5. It skips a VST3 prepare at the spec the plugin already
-     has, as JUCE's VST3 host does. There is no release to leave out (hosting
-     gap): every `prepare()` already stops the plugin, as JUCE's does when
-     called twice, so "Audio processing" (whose note details also differ
-     from pluginval's) is this test without that skip. The larger block test
-     logs pluginval's "INFO: Skipping test for plugin format" and passes for
-     every format, CLAP included: `activate`'s `max_frames_count` bounds
-     every block, as VST3, AU, AUv3 and AAX bound theirs. The locale check
-     reads `setlocale(LC_ALL, nullptr)` after a load, a prepare and 4 blocks
-     and compares it against the value just before its own load, then sets
-     that one back; it still logs pluginval's startup (read at static init)
-     and shutdown INFO lines, and a locale already changed before the load is
-     an INFO, not a failure. pluginval compares against startup alone, which
-     holds for its one plugin per process; here a process may load several, so
-     `runJob` and Stressor's in-process discovery set the C locale back
-     after every job and scan (`Validator/Locale.h`, `ScopedLocaleRestore`),
-     and one plugin's change no longer fails the next plugin's locale test
-     nor turns the tool's own output into "3,5 s" (found on Linux in an
-     in-process run of BrokenLocale beside Gain). A plugin that changes the
-     locale once per process (at module load) is caught only where this
-     test's load is the first, as per-test workers are. It needs no GUI, so
-     it runs under `--skip-gui-tests`, which pluginval's does not; the editor
-     half waits for the GUI tests. Fixture `HostFixtureBrokenLocale`: the
-     locale test fails it, every other test passes it, in every run mode and
-     beside a clean plugin in one process.
+     `Validator/ProcessingTests.{h,cpp}`. Catalogue order: Non-releasing
+     right after "Audio processing"; the parameter tests then the locale
+     test after "Discrete parameter state restoration"; the larger block
+     test after "Allocations during process".
+     Non-releasing: one prepare at the first spec, then a prepare per spec
+     with no release, a note (channel, then number) drawn per spec, 10
+     blocks, and for an instrument a note on at min(10, block) and off in
+     the last block, velocity 0.5. It skips a VST3 prepare at the spec the
+     plugin already has, as JUCE's VST3 host does. There is no release to
+     leave out (hosting gap): every `prepare()` already stops the plugin, as
+     JUCE's does when called twice, so "Audio processing" is this test
+     without that skip. The larger block test logs "INFO: Skipping test for
+     plugin format" and passes for every format, CLAP included:
+     `activate`'s `max_frames_count` bounds every block, as VST3, AU, AUv3
+     and AAX bound theirs. The locale check reads `setlocale(LC_ALL,
+     nullptr)` after a load, a prepare and 4 blocks and compares it against
+     the value just before its own load, then sets that one back; it logs
+     the locale at startup (read at static init) and at shutdown as INFO
+     lines, and a locale already changed before the load is an INFO, not a
+     failure. Comparing against the startup locale alone would hold only for
+     one plugin per process; here a process may load several, so `runJob`
+     and Stressor's in-process discovery set the C locale back after every
+     job and scan (`Validator/Locale.h`, `ScopedLocaleRestore`), and one
+     plugin's change no longer fails the next plugin's locale test nor turns
+     the tool's own output into "3,5 s" (found on Linux in an in-process run
+     of BrokenLocale beside Gain). A plugin that changes the locale once per
+     process (at module load) is caught only where this test's load is the
+     first, as per-test workers are. It needs no GUI, so it runs under
+     `--skip-gui-tests`; the editor half waits for the GUI tests. Fixture
+     `HostFixtureBrokenLocale`: the locale test fails it, every other test
+     passes it, in every run mode and beside a clean plugin in one process.
      Verdicts (MacBook, strictness 10, seed 0x2a): all six pass Gain, Synth,
-     Pro-Q 3, Pro-C 2 and Serum 2, matching pluginval 286684f for the three
-     processing tests and the locale check, and pluginval 1.0.4 for the
-     three parameter tests (whose versions differ from 286684f only in the
-     two-state value rule); pluginval 286684f fails `HostFixtureBrokenLocale`
-     on the locale test with the same message.
+     Pro-Q 3, Pro-C 2 and Serum 2.
      Also verified, before the locale fix above, on Windows (x64, MSVC
      14.52, Release, normal and unity trees: validator and tool suites 52/52
      three times, full ctest 1206/1208 with only the two known
@@ -417,33 +395,31 @@ on Linux.
      `eacp-webkit-helper` process (`WebKitHelper-Linux.cpp`: "so GTK never
      enters the process that shows it"), never in a host; the WebView is
      also off by default here.
-   - Done (phase 3): "Audio processing" matches pluginval's note details:
-     it is Non-releasing's body (`runAudioProcessing` in
-     `ProcessingTests.cpp`) with a `release()` before every prepare, so a
-     drawn channel and note, a note only for an instrument, on at min(10,
-     block size), velocity 0.5, and every spec logged as pluginval logs it.
+   - Done (phase 3): "Audio processing" is Non-releasing's body
+     (`runAudioProcessing` in `ProcessingTests.cpp`) with a `release()`
+     before every prepare, so a drawn channel and note, a note only for an
+     instrument, on at min(10, block size), velocity 0.5, and every spec
+     logged.
    - Done: the AU path of Parameter thread safety no longer drops past 256
      audio-thread values a block: the scheduled events are sized from the
      parameter count at prepare, a second value of one parameter replaces its
      event, and an overflow is counted (`takeDroppedParameterChanges()`).
    - "Automation" keeps setting values at offset 0 before each 32-sample
-     sub-block, now that hosted plugins take sample-accurate changes:
-     pluginval 286684f's AutomationTest does the same (`setValue` on each
-     parameter, then `processBlock` on a 32-sample sub-buffer), so this is
-     parity, not a gap.
-   - The benchmark paragraphs' test counts ("we run 6 and 9", "11 tests per
-     class") predate the six tests above and phase 3's bus, programs and
-     editor tests; `list-tests` now gives 14 core tests per class at 5 and 24
-     at 10 (15 and 25 on Windows, with "Editor DPI Awareness"), one more for
-     a VST3 with "vst3 validator"; 11 and 19 with `--skip-gui-tests`
-     (pluginval: 16 and 24, auval and the vst3 validator included). The
-     benchmarks above ran with `--skip-gui-tests` on both sides.
-   - Open decision: an optional mode stricter than pluginval for state
-     restoration, with fresh random values and non-persisted automatable
-     parameters flagged rather than passed by the shared sequence.
+     sub-block (a value on each parameter, then a process of the
+     sub-block), now that hosted plugins take sample-accurate changes: by
+     design, not a gap.
+   - The benchmark paragraphs' test counts ("We ran 6 tests per class at 5
+     and 9 at 10", "11 tests per class") predate the six tests above and
+     phase 3's bus, programs and editor tests; `list-tests` now gives 14 core
+     tests per class at 5 and 24 at 10 (15 and 25 on Windows, with "Editor
+     DPI Awareness"), one more for a VST3 with "vst3 validator"; 11 and 19
+     with `--skip-gui-tests`. The benchmarks above ran with
+     `--skip-gui-tests`.
+   - Open decision: an optional stricter mode for state restoration, with
+     fresh random values and non-persisted automatable parameters flagged
+     rather than passed by the replayed values.
    - Open decision: the state tests set unsnapped values (between steps),
-     as JUCE's hosted `setValue` does; kept for parity, though a host
-     would snap them.
+     as JUCE's hosted `setValue` does; kept, though a host would snap them.
    - Closed: how often the vst3 validator runs per module. It was removed
      at the user's request (phase 4).
    - Open decision: the default run mode. With the tests in milliseconds,
@@ -458,7 +434,7 @@ on Linux.
      line, plus "N warning(s)" after the summary; the exit code stays the
      tests'. JSON: a top-level `"warnings"` array of text, always written
      (empty for a clean run), beside an unchanged `summary`, as the other
-     additions are: pluginval readers ignore a key they do not know. JUnit:
+     additions are: a reader that does not know a key ignores it. JUnit:
      the plugin's `<testsuite>` gets a `<system-err>` after its testcases
      (Ant's schema), only when there are warnings: no testcase, so no count
      a CI compares moves. The text log: "Warning: ..." lines. Fixture
@@ -496,9 +472,7 @@ on Linux.
      a second is ample to close a port or flush a file, and small beside a
      test's timeout plus 3 s. The scheduler settles the job at once and
      drops the stopped worker's later lines and end; its slot stays taken
-     until it goes. An aaxval worker is still killed and waited for at once
-     (one DigiShell on the fixed port), and the destructor still kills at
-     once. Windows cannot send the request (see the `WorkerPool` entry), so
+     until it goes. The destructor still kills at once. Windows cannot send the request (see the `WorkerPool` entry), so
      there nothing changes.
    - Verified, these three (MacBook, macOS, default build type, CLAP on):
      full ctest 1689/1689, `MakeASoundCoreTests` 16/16, and the Scheduler
@@ -546,8 +520,7 @@ on Linux.
      its text-mode stdout wrote "\r\n" for "\n" there (and "\r\r\n" for
      "\r\n"); fixed since (binary stdout, above). Still unverified: Windows crash classification (NTSTATUS;
      `abort()` reads as exit 3) and `killDescendants` through job objects
-     beyond the suites; third-party plugins off macOS. aaxval has never run
-     (no AAX tools here; never in CI).
+     beyond the suites; third-party plugins off macOS.
    - `WorkerPool` gaps left: eacp's `Process` still buffers a child's whole
      output (`WorkerResult::output`), so the line cap bounds only the line
      buffer; per-group caps and priorities (one shared cap today); POSIX
@@ -607,14 +580,14 @@ on Linux.
      HostedAURobustness 10, full ctest 1612/1612 (MacBook, macOS, default
      build type, CLAP on).
      "Basic bus" and "Bus layout processing" are no longer blocked.
-   - Open: pluginval lists named layouts (5.1 against 6.0); here a layout is
-     channel counts, and a VST3 is asked one arrangement per count
+   - Open: a layout here is channel counts, not named layouts (5.1 and 6.0
+     are one), and a VST3 is asked one arrangement per count
      (`arrangementFor`), so "Basic bus" can list only discrete counts.
    - Open: VST3 and CLAP allow layout questions only while inactive.
      `acceptsLayout()` on an active VST3 still calls `setBusArrangements`
      (as before, for a layout other than the current one); an active CLAP
      plugin answers from its configurations alone. The validator's bus
-     tests `release()` first, as pluginval does (phase 3).
+     tests `release()` first (phase 3).
    - Open: AU aux elements can be neither reshaped nor switched off; a unit
      with no `SupportedNumChannels` takes only what it has, though an
      `AUEffectBase` unit without it takes any count in equal to out.
@@ -624,8 +597,8 @@ on Linux.
      `clap.configurable-audio-ports` nor `clap.audio-ports-config`, so a
      MakeASound plugin hosted as CLAP shows only its declared layout (the VST3
      and AU builds show every layout `acceptsLayout` takes).
-   - Done (phase 3): the validator calls `release()` where pluginval does
-     and its comments no longer describe the old workaround.
+   - Done (phase 3): the validator's tests call `release()` (phase 3's first
+     entry) and its comments no longer describe the old workaround.
    - Windows and Linux: the hosting suites pass there in the combined tree's
      full ctest (phase 1's findings; the AU parts are macOS-only by nature).
      Unverified: third-party plugins' layouts.
@@ -782,99 +755,90 @@ on Linux.
      processor before a selection can still land after it.
    - Open: MakeASound's AUv3 still answers an empty `factoryPresets`, and
      AAX and the standalone publish no programs.
-3. Full parity: buses, programs, editor tests, thread safety, the external
+3. Full coverage: buses, programs, editor tests, thread safety, the external
    validators as jobs, the remaining broken fixtures.
-   - Done: `release()` where pluginval calls `releaseResources()`.
-     "Audio processing" releases before every prepare (Non-releasing never
-     does, and still skips a VST3 prepare at the spec it has); "Automation"
-     before its first prepare and every spec's; "Parameter thread safety"
-     before its prepare. On a test's fresh instance the first release is a
-     no-op, as pluginval's is on an unprepared one. "Automation" now logs
-     every spec as pluginval does ("Testing with sample rate 44100 and
-     block size 64 and sub-block size 32"), not only in a verbose run.
+   - Done: `release()` in the processing tests. "Audio processing" releases
+     before every prepare (Non-releasing never does, and still skips a VST3
+     prepare at the spec it has); "Automation" before its first prepare and
+     every spec's; "Parameter thread safety" before its prepare. On a test's
+     fresh instance the first release is a no-op. "Automation" now logs
+     every spec ("Testing with sample rate 44100 and block size 64 and
+     sub-block size 32"), not only in a verbose run.
    - Done: "Audio processing" and Non-releasing share one body
      (`runAudioProcessing`, `ProcessingTests.cpp`); see phase 1's findings.
-   - Done: "Basic bus" (4) and "Bus layout processing" (4), pluginval's
-     BusTests.cpp, in `Validator/BusTests.{h,cpp}`, catalogued after the
-     locale test as pluginval registers BusTests.cpp after LocaleTest.cpp.
-     Both start as pluginval's shared instance does: prepared at the first
-     spec, then released (its `ScopedPluginDeinitialiser`), and end prepared
-     at that spec again. Basic bus logs pluginval's lines ("Inputs:",
-     "\tNamed layouts: …", "\tDiscrete layouts: …", "Main bus num input
-     channels: N" and output), enables every bus and disables the non-main
-     ones, each refusal only pluginval's "!!! WARNING: … failed", and
-     expects the starting layout back ("Unable to restore default layout").
-     Its lists come from `supportedChannelCounts(isInput, bus, 32)`: a named
-     layout is JUCE's name for a count from 1 to 8 ("Mono" … "7.1
-     Surround"), a discrete one "Discrete #n" for every count; JUCE asks a
-     named and a discrete set of one count apart (and a VST3 here is asked
-     `arrangementFor(n)`, its 6.1 and 7.1 Music at 7 and 8), the phase 2
-     limit. JUCE's `setBusesLayout` on a released instance is
-     `acceptsLayout()` and, taken, a `prepare()` in that layout and a
-     `release()`, since the hosting library applies a layout only through
-     `prepare()`; enableAllBuses sets every aux bus active, and a bus with
-     no channels keeps none (no last layout to return to).
-     Bus layout processing is pluginval's exactly: the starting layout and
-     every combination of off, mono and stereo over up to 6 buses (inputs
-     as the low digits; none with the main output off, nor an effect's main
-     input), each tried at the first rate and block size with a release,
-     the question (`acceptsLayout()`), and when taken a prepare in it and,
-     with a channel on, 4 blocks of noise; "Total candidate layouts to
-     test", the verbose "Trying layout: in […] out […]" and "setBusesLayout()
-     rejected the layout", and "Layouts tested: N, accepted by
-     setBusesLayout: M" as pluginval logs them, and nothing expected of the
-     output. An aux bus is "Disabled" in a description while it is off
-     (`activeByDefault` false, as a VST3 sidechain ships), and a candidate
-     with channels turns it on. A layout `prepare()` does not apply is
-     processed in the one it keeps and logged (verbose). `TestContext`
-     gained `prepareToProcess(plugin, rate, block, layout)`, whose context
-     is the layout the plugin is in afterwards. Over the fixtures:
-     `HostFixtureEffect` as VST3 lists mono and stereo on all three buses,
-     enables and disables its sidechain, and takes 7 of 13 layouts; as an
-     AU (sidechain fixed at mono) its sidechain cannot be disabled (the
-     warning) and it takes 3; as CLAP (no port configurations in our own
-     adapter) it lists only stereo mains and a mono sidechain, cannot
-     disable it, and takes 2 (its own counts twice). `HostFixtureInstrument`
-     takes stereo only (2 of 3). Suites: Validator 24, ValidatorCLAP 4,
-     ValidatorAU 3; full ctest 1675/1675 and MakeASoundCoreTests 16/16
-     (MacBook, macOS, default build type, CLAP on). Stressor at 5 and 10
-     passes Gain and Synth as VST3 and CLAP (10 and 18 tests per class) and
-     Apple's AUDelay and DLSMusicDevice, auval included. Windows and Linux:
-     the suites pass there too; the combined tree's full ctest is 1695/1695
-     (macOS), 1397/1397 (Linux) and 1281/1281 (Windows) (see phase 1's
-     findings for the runs). Deviation from pluginval: layouts here are
-     channel counts only (phase 2's open list), so a named layout is a
+   - Done: "Basic bus" (4) and "Bus layout processing" (4), in
+     `Validator/BusTests.{h,cpp}`, catalogued after the locale test.
+     Both start prepared at the first spec, then released, and end prepared
+     at that spec again. Basic bus logs "Inputs:", "\tNamed layouts: …",
+     "\tDiscrete layouts: …", "Main bus num input channels: N" and output,
+     enables every bus and disables the non-main ones, each refusal only a
+     "!!! WARNING: … failed" line, and expects the starting layout back
+     ("Unable to restore default layout"). Its lists come from
+     `supportedChannelCounts(isInput, bus, 32)`: a named layout is JUCE's
+     name for a count from 1 to 8 ("Mono" … "7.1 Surround"), a discrete one
+     "Discrete #n" for every count; JUCE asks a named and a discrete set of
+     one count apart (and a VST3 here is asked `arrangementFor(n)`, its 6.1
+     and 7.1 Music at 7 and 8), the phase 2 limit. JUCE's `setBusesLayout`
+     on a released instance is `acceptsLayout()` and, taken, a `prepare()`
+     in that layout and a `release()`, since the hosting library applies a
+     layout only through `prepare()`; enableAllBuses sets every aux bus
+     active, and a bus with no channels keeps none (no last layout to return
+     to). Bus layout processing: the starting layout and every combination
+     of off, mono and stereo over up to 6 buses (inputs as the low digits;
+     none with the main output off, nor an effect's main input), each tried
+     at the first rate and block size with a release, the question
+     (`acceptsLayout()`), and when taken a prepare in it and, with a channel
+     on, 4 blocks of noise; it logs "Total candidate layouts to test", the
+     verbose "Trying layout: in […] out […]" and "setBusesLayout() rejected
+     the layout", and "Layouts tested: N, accepted by setBusesLayout: M",
+     and expects nothing of the output. An aux bus is "Disabled" in a
+     description while it is off (`activeByDefault` false, as a VST3
+     sidechain ships), and a candidate with channels turns it on. A layout
+     `prepare()` does not apply is processed in the one it keeps and logged
+     (verbose). `TestContext` gained `prepareToProcess(plugin, rate, block,
+     layout)`, whose context is the layout the plugin is in afterwards. Over
+     the fixtures: `HostFixtureEffect` as VST3 lists mono and stereo on all
+     three buses, enables and disables its sidechain, and takes 7 of 13
+     layouts; as an AU (sidechain fixed at mono) its sidechain cannot be
+     disabled (the warning) and it takes 3; as CLAP (no port configurations
+     in our own adapter) it lists only stereo mains and a mono sidechain,
+     cannot disable it, and takes 2 (its own counts twice).
+     `HostFixtureInstrument` takes stereo only (2 of 3). Suites: Validator
+     24, ValidatorCLAP 4, ValidatorAU 3; full ctest 1675/1675 and
+     MakeASoundCoreTests 16/16 (MacBook, macOS, default build type, CLAP
+     on). Stressor at 5 and 10 passes Gain and Synth as VST3 and CLAP (10
+     and 18 tests per class) and Apple's AUDelay and DLSMusicDevice, auval
+     included. Windows and Linux: the suites pass there too; the combined
+     tree's full ctest is 1695/1695 (macOS), 1397/1397 (Linux) and 1281/1281
+     (Windows) (see phase 1's findings for the runs). Limit: layouts here
+     are channel counts only (phase 2's open list), so a named layout is a
      count's JUCE name and two layouts of one count are one. Unverified:
      third-party plugins' layouts, and our own Gain and Synth as Audio Units
      through the tool (not registered without installing).
    - With these two, `list-tests` gives 10 core tests per class at
      strictness 5 and 18 at 10 (11 and 19 for a VST3, with "vst3
      validator").
-   - Done: "Plugin programs" (2), pluginval's `PluginPrgramsTest`
-     (BasicTests.cpp), catalogued right after "Plugin info" as pluginval
-     registers it, over phase 2's program API: "Num programs: N", in a
-     verbose run "Program i name: …" for each, "All program names checked",
-     then with programs "Changing program", five verbose "Changing program
-     to: n" from the test's own sequence, and "Resetting program to: n", or
-     "!!! WARNING: Current program is -1... Is this correct?" when the
-     plugin answered -1. Nothing is expected (a plugin passes by surviving),
-     as in pluginval; its blank line before "Changing program" is left out,
-     as "Plugin info" leaves its own. It runs on the message thread, where
-     the hosting library wants program changes. Over the fixtures:
-     `HostFixturePrograms` as VST3 and AU names its three programs and resets
-     to 0; as CLAP it starts at -1 and ends with the warning (phase 2's
-     open item); `HostFixtureEffect` logs "Num programs: 0". Every core test
-     passes on the programs fixture in all three formats (its VST3 'prst'
-     parameter moved by the state and parameter tests like any other).
-     Built apart from the editor tests below and verified there first:
-     Validator 27, ValidatorCLAP 5, ValidatorAU 4, StressorTool 27
+   - Done: "Plugin programs" (2), catalogued right after "Plugin info", over
+     phase 2's program API: "Num programs: N", in a verbose run "Program i
+     name: …" for each, "All program names checked", then with programs
+     "Changing program", five verbose "Changing program to: n" from the
+     test's own sequence, and "Resetting program to: n", or "!!! WARNING:
+     Current program is -1... Is this correct?" when the plugin answered -1.
+     Nothing is expected (a plugin passes by surviving). It runs on the
+     message thread, where the hosting library wants program changes. Over
+     the fixtures: `HostFixturePrograms` as VST3 and AU names its three
+     programs and resets to 0; as CLAP it starts at -1 and ends with the
+     warning (phase 2's open item); `HostFixtureEffect` logs "Num programs:
+     0". Every core test passes on the programs fixture in all three formats
+     (its VST3 'prst' parameter moved by the state and parameter tests like
+     any other). Built apart from the editor tests below and verified there
+     first: Validator 27, ValidatorCLAP 5, ValidatorAU 4, StressorTool 27
      (macOS); Stressor at 10 passed the fixture as VST3 (19 core tests and
      "vst3 validator") and CLAP (19). Windows and Linux: the validator and
      hosting suites passed in the full ctest runs of phase 2's entry. The
      combined tree's runs are below the editor tests.
-   - Done: pluginval's editor tests (BasicTests.cpp, EditorTests.cpp and the
-     locale check's editor half, LocaleTest.cpp), in
-     `Validator/EditorTests.{h,cpp}`, under its names, levels and log lines:
+   - Done: the editor tests and the locale check's editor half, in
+     `Validator/EditorTests.{h,cpp}`, with these names, levels and log lines:
      "Editor" (2: opened cold then warm, "Unable to create editor" and "...
      on second attempt", "Time taken to open editor (cold|warm)" verbose),
      "Open editor whilst processing" (4: released, prepared at the first
@@ -884,19 +848,18 @@ on Linux.
      to a random value 100 times 10 ms apart, 1000 above 5), "Editor stress"
      (6: released, "Testing opening Editor with released processing" and
      "... with 0 sample rate and block size", prepared again), "Editor DPI
-     Awareness" (3, Windows only as JUCE builds it: opened inside JUCE's
+     Awareness" (3, Windows only: opened inside JUCE's
      `ScopedDPIAwarenessDisabler`, `Validator/DpiAwareness-Windows.cpp`, a
      per-monitor-aware thread switched to unaware) and "Background thread
      state" (7: editor open, state saved, random values, state restored, 2
      s); the locale check now releases, logs "Opening editor...", opens and
-     closes the editor and prepares again before comparing. Catalogued where
-     pluginval registers them: "Editor" and "Open editor whilst processing"
-     after "Plugin programs", "Editor Automation" after "Automation",
-     "Background thread state" after "Parameters", "Editor stress" and "Editor
-     DPI Awareness" after the bus tests. Each is `needsGui`, so
-     `--skip-gui-tests` leaves them out as pluginval's does (`list-tests`
-     marks them ", GUI"); the locale check still runs then, without its
-     editor half (the phase 1 decision). As pluginval, "Editor", "Open editor
+     closes the editor and prepares again before comparing. Catalogued:
+     "Editor" and "Open editor whilst processing" after "Plugin programs",
+     "Editor Automation" after "Automation", "Background thread state" after
+     "Parameters", "Editor stress" and "Editor DPI Awareness" after the bus
+     tests. Each is `needsGui`, so `--skip-gui-tests` leaves them out
+     (`list-tests` marks them ", GUI"); the locale check still runs then,
+     without its editor half (the phase 1 decision). "Editor", "Open editor
      whilst processing", "Editor stress", "Editor DPI Awareness" and the
      locale half do nothing for a plugin without an editor, and "Editor
      Automation" and "Background thread state" run their values and state
@@ -910,11 +873,10 @@ on Linux.
      whose `hasEditor()` is JUCE's `hasEditor()` for a hosted plugin (an AU
      always, AUGenericView standing in for a unit without a view; a VST3
      whose scan made a view; a CLAP plugin with `clap.gui`), and whose
-     `showEditor()` is pluginval's `ScopedEditorShower`: the editor made,
-     shown and the loop pumped 200 ms (on Linux too, where pluginval skips
-     the pump because its loop blocks there). Without support, `hasEditor()`
-     logs "INFO: No editor is opened: <why>" once per test and answers false:
-     a run that cannot show editors treats every plugin as one with none.
+     `showEditor()` makes the editor, shows it and pumps the loop 200 ms (on
+     Linux too). Without support, `hasEditor()` logs "INFO: No editor is
+     opened: <why>" once per test and answers false: a run that cannot show
+     editors treats every plugin as one with none.
      Stressor supplies it from a new library, `StressorEditors`
      (`Tools/Stressor/Source/EditorWindows*.cpp`, the one part of the tool
      that links `MakeASoundHostedEditor` and eacp graphics; an `-Off.cpp`
@@ -933,10 +895,9 @@ on Linux.
      editor tests open no editor: ..."): Linux headless, without
      `EACP_WINDOW_SYSTEM=x11` or without `DISPLAY`; Windows in session 0
      (`ProcessIdToSessionId`: a service, or the stock sshd, whose missing
-     compositor would fail or hang an editor). Where pluginval's tests run
-     on a background thread (Editor Automation, Background thread state),
-     values and state are set on the message thread here, the hosting
-     library's contract, and pluginval's sleeps are pumps of the event loop
+     compositor would fail or hang an editor). Editor Automation and
+     Background thread state set values and state on the message thread,
+     the hosting library's contract, and wait by pumping the event loop
      (10 ms slices with `syncEditorWithProcessor()`, as a host's UI timer),
      in which the editor draws and the plugin's asynchronous reaction runs.
      Suites: Validator 26 (two new: every editor test passes the VST3
@@ -979,20 +940,20 @@ on Linux.
      passes). "Editor DPI Awareness" switched the worker's thread (it was
      per-monitor aware). Durations: "Editor Automation" about 1.2 s at 5 and
      11 to 13 s above 5 on macOS and Linux, 16 s on Windows (its 10 ms
-     slices round up to the 15.6 ms timer, as pluginval's sleep does);
-     "Background thread state" 2.8 s.
-   - Open (editor tests): pluginval resets its timeout on every round of
-     "Editor Automation"; here the test's whole `--timeout-ms` (and the
-     scheduler's watchdog) applies, so a plugin with very many parameters
-     could time out above 5 where pluginval would not. No broken fixture
-     for the editor tests yet (an editor that fails to open the second time,
-     or one that changes the locale when it opens): the clean fixtures and
-     Gain and Synth pass, nothing proves a failure is caught. "Background
-     thread state" and "Editor Automation" no longer touch the plugin from
-     a background thread, by the hosting library's message-thread contract
-     (a pluginval-only stress). On macOS the windows are visible: a run on
-     a desk machine flashes one per editor test (`EACP_HEADLESS=1` keeps
-     them hidden there and on Windows; on Linux headless means no editor).
+     slices round up to the 15.6 ms timer); "Background thread state"
+     2.8 s.
+   - Open (editor tests): the test's whole `--timeout-ms` (and the
+     scheduler's watchdog) covers every round of "Editor Automation", so a
+     plugin with very many parameters could time out above 5; a timeout per
+     round would not. No broken fixture for the editor tests yet (an editor
+     that fails to open the second time, or one that changes the locale when
+     it opens): the clean fixtures and Gain and Synth pass, nothing proves a
+     failure is caught. "Background thread state" and "Editor Automation"
+     never touch the plugin from a background thread, by the hosting
+     library's message-thread contract, so they do not stress a plugin's
+     thread safety that way. On macOS the windows are visible: a run on a
+     desk machine flashes one per editor test (`EACP_HEADLESS=1` keeps them
+     hidden there and on Windows; on Linux headless means no editor).
      `hasEditor()` for a VST3 trusts the scan's `hasEditor` (JUCE asks
      `createView` on the instance). Unverified: third-party plugins'
      editors, and AU editors of our own fixtures through the validator
@@ -1057,12 +1018,11 @@ on Linux.
      repro command and the reports' `command` quote each argument
      (`quoteArgument`). The vendored `vst3sdk-hosting` is untouched (the
      hosting library and the VST3 suites use it). The test counts above that
-     add one for a VST3 no longer do; Stressor's externals are auval and
-     aaxval.
+     add one for a VST3 no longer do; Stressor's one external is auval.
    - Stressor's default strictness is 10 (`defaultStrictness` in
      `ToolOptions.h`): the command line, `list-tests` and the window's
      popup, so the repro command and `argumentsFor` write
-     `--strictness-level` only when it is not 10. pluginval's 5 stays
+     `--strictness-level` only when it is not 10. 5 stays
      `Validator::Options`' own default. A plain run now adds the ten tests
      above 5: "Non-releasing audio processing", "Fuzz parameters", "Plugin
      state restoration" and "Editor stress" (6), "Parameters", "Parameter
@@ -1075,4 +1035,18 @@ on Linux.
      the state saved after a restore byte-identical (from 8).
    - R6: verification on macOS, Linux and Windows.
    - Afterwards: upstream the progress bar to eacp.
-5. CI adoption, next to pluginval until the results agree.
+5. CI adoption.
+   - Done: CI runs Stressor on every desktop lane: macOS (with auval),
+     Windows, and Linux (with `--skip-gui-tests`).
+   - Done: the old wrapper tool around third-party validators and its
+     library are deleted. Stressor's auval job is its own
+     (`Tools/Stressor/Source/External-macOS.cpp`).
+   - Done: AAX validation is out of scope for now. The aaxval job, its worker
+     mode, `--aax-tools`/`MAKEASOUND_AAX_TOOLS` and the DigiShell driver are
+     removed, and an .aaxplugin is no longer a Stressor target. The AAX plugin
+     format itself (building, its cases and allocation suites) is unchanged.
+   - Done: the reports keep their format under neutral names: the JSON key
+     `stressor_version`, the JUnit classname `stressor.validate`, and
+     `Validator::toJsonReport`. `--validate <plugin>` stays only as an
+     undocumented alias; the tests' names and strictness levels are
+     unchanged.

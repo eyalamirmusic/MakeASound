@@ -51,7 +51,7 @@ ToolOptions quickOptions(const Vector<std::string>& paths, RunMode mode)
     options.paths = paths;
     options.mode = mode;
     options.jobs = 2;
-    options.externals = {.auval = false, .aaxval = false};
+    options.externals = {.auval = false};
     options.validation.strictness = 5;
     options.validation.seed = 0x2026;
     options.validation.skipGuiTests = true;
@@ -414,6 +414,26 @@ auto tScanner = test("StressorSession/thePollableScannerListsThePlugins") = []
     check(result.plugins.size() == 2 && result.plugins[0].path == instrument());
     check(result.plugins.size() == 2 && result.plugins[1].path == effect());
     check(result.failures.size() == 1);
+};
+
+// No host format loads AAX, and Stressor runs no AAX validator: an .aaxplugin
+// named on the command line is an unknown target, and one in a folder is not
+// looked into.
+auto tAAXBundle = test("StressorSession/anAAXBundleIsAnUnknownTarget") = []
+{
+    auto formats = Hosting::FormatManager();
+    formats.addDefaultFormats();
+
+    const auto folder = caseFolder("session-aaxplugin");
+    const auto bundle = folder / "Effect.aaxplugin";
+    fs::create_directories(bundle / "Contents");
+
+    const auto named = expandTargets(formats, {bundle.string()});
+    check(named.hostable.empty());
+    check(named.unknown.size() == 1 && named.unknown[0] == bundle.string());
+
+    const auto inFolder = expandTargets(formats, {folder.string()});
+    check(inFolder.hostable.empty() && inFolder.unknown.empty());
 };
 
 } // namespace StressorSessionTests

@@ -700,11 +700,6 @@ struct GuiModel::Impl
             say("Nothing to validate at " + unknown
                 + ": no plugin format claims it, or nothing is there");
 
-        for (const auto& bundle: targets.aaxBundles)
-            say("Skipped " + bundle
-                + ": an AAX plugin is validated by aaxval, from the command line "
-                  "with --aax-tools");
-
         return targets.hostable;
     }
 

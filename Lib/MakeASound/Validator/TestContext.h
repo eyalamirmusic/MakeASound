@@ -107,8 +107,8 @@ public:
     void fillNoise(ProcessContext& context) noexcept;
 
     // A normalised value for `parameter` from this test's sequence. Below
-    // strictness 8 a two-state parameter gets only 0 or 1, as pluginval does,
-    // since many plugins misbehave between their two states.
+    // strictness 8 a two-state parameter gets only 0 or 1, since many plugins
+    // misbehave between their two states.
     float randomNormalised(const Parameter& parameter) noexcept;
 
     // Every automatable parameter of `plugin` to a randomNormalised() value.
@@ -118,20 +118,19 @@ public:
     // Whether the plugin takes notes: an instrument, or one with a MIDI input.
     bool takesNotes() const noexcept;
 
-    // pluginval's instance.hasEditor(), for the editor tests: whether this run
-    // can show editors (EditorSupport::available) and the plugin has one, as
-    // JUCE's hosts answer for a hosted plugin: an Audio Unit always (a unit
-    // with no view of its own gets AUGenericView), a VST3 that made a view
-    // when scanned, a CLAP plugin that offers clap.gui. Without editor support
-    // it logs why, once per test, and answers false, so a run that cannot show
-    // editors treats every plugin as one without. With editor support, loads
-    // the plugin. Message thread.
+    // For the editor tests: whether this run can show editors
+    // (EditorSupport::available) and the plugin has one, as JUCE's hosts answer
+    // for a hosted plugin: an Audio Unit always (a unit with no view of its own
+    // gets AUGenericView), a VST3 that made a view when scanned, a CLAP plugin
+    // that offers clap.gui. Without editor support it logs why, once per test,
+    // and answers false, so a run that cannot show editors treats every plugin
+    // as one without. With editor support, loads the plugin. Message thread.
     bool hasEditor();
 
-    // pluginval's ScopedEditorShower: the plugin's editor made and shown in a
-    // window of its own, then the event loop pumped for 200 ms for it to
-    // settle; destroying the result closes it. Null when hasEditor() is false
-    // or the plugin made no editor. Message thread.
+    // The plugin's editor made and shown in a window of its own, then the event
+    // loop pumped for 200 ms for it to settle; destroying the result closes it.
+    // Null when hasEditor() is false or the plugin made no editor. Message
+    // thread.
     OwningPointer<EditorWindow> showEditor();
 
     // Pumps the event loop for `milliseconds`, as a fixed sleep that keeps the

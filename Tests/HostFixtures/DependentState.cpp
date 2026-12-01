@@ -1,7 +1,7 @@
 // HostFixtureDependentState: a stereo effect whose state is correct but not a
 // plain copy of its values, for the validator's self-tests. Its parameters are
-// the kinds that Pro-Q 3, Pro-C 2 and Serum 2 have, which pluginval passes and a
-// stricter state test would not:
+// the kinds that Pro-Q 3, Pro-C 2 and Serum 2 have, which a correct state test
+// must pass and an over-strict one would not:
 //
 //   Gain         an ordinary parameter, saved and restored
 //   Linked Gain  follows Gain on every load, whatever the state held (a value
@@ -10,9 +10,9 @@
 //   Macro        never persisted: a load leaves it at whatever it was (a
 //                MIDI-learn or controller-proxy parameter outside the state)
 //
-// "Plugin state restoration" must pass on it at every strictness, as pluginval
-// does: Macro only because pluginval sets each parameter to the value its
-// "Plugin state" test left there (see CoreTests.cpp).
+// "Plugin state restoration" must pass on it at every strictness: Macro only
+// because the test sets each parameter to the value the "Plugin state" test
+// left there (see CoreTests.cpp).
 
 #include <MakeASound/Plugin/MakeASoundPlugin.h>
 

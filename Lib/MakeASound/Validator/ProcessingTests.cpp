@@ -52,8 +52,7 @@ struct BadSamples
     int subnormals = 0;
 };
 
-// pluginval's AudioProcessingTest::runAudioProcessingTest (BasicTests.cpp), the
-// body of both "Audio processing" (releaseBeforePrepare true) and
+// The body of both "Audio processing" (releaseBeforePrepare true) and
 // "Non-releasing audio processing" (false): prepared once at the first rate and
 // block size, then for every rate with every block size a prepare, after a
 // release() or not, a note drawn from the test's sequence (a channel, then a
@@ -69,9 +68,9 @@ struct BadSamples
 // already has, so the first spec runs on from the first prepare without a
 // reset; after a release the plugin is inactive and nothing is skipped. Its
 // Audio Unit host never skips one, and a CLAP plugin, which JUCE does not host,
-// is deactivated and activated again as the CLAP host must. Unlike pluginval,
-// the noise is the test's seeded sequence, and the buffers are the plugin's own
-// buses rather than one shared in place.
+// is deactivated and activated again as the CLAP host must. The noise is the
+// test's seeded sequence, and the buffers are the plugin's own buses rather
+// than one shared in place.
 void runAudioProcessing(TestContext& test, bool releaseBeforePrepare)
 {
     auto& plugin = test.plugin();
@@ -113,7 +112,7 @@ void runAudioProcessing(TestContext& test, bool releaseBeforePrepare)
                 preparedSize = blockSize;
             }
 
-            // pluginval's 1 to 16, as a 0-based channel.
+            // MIDI channels 1 to 16, as a 0-based channel.
             const auto noteChannel = test.random().nextInt(16);
             const auto noteNumber = test.random().nextInt(128);
 
@@ -170,21 +169,16 @@ void nonReleasingAudioProcessing(TestContext& test)
     runAudioProcessing(test, false);
 }
 
-// pluginval's (LocaleTest.cpp): the C locale, as setlocale(LC_ALL, nullptr)
-// names it, must not change. pluginval asks on the instance every test shares,
-// already loaded and, from strictness 3, prepared and processed by the tests
-// before it, then, when the plugin has an editor, releases it (its
-// ScopedPluginDeinitialiser), opens and closes the editor ("Opening
-// editor...") and prepares it again; here the test's own instance is loaded,
-// prepared and processed for a few blocks, then the editor half follows the
-// same way through the run's EditorSupport (TestContext::hasEditor). pluginval
-// needs a GUI for the whole test and leaves it out with --skip-gui-tests; this
-// one still runs then, without the editor half, since the rest opens nothing.
+// The C locale, as setlocale(LC_ALL, nullptr) names it, must not change. The
+// test's own instance is loaded, prepared and processed for a few blocks; then,
+// when the plugin has an editor (TestContext::hasEditor, through the run's
+// EditorSupport), it is released, the editor opened and closed ("Opening
+// editor...") and the plugin prepared again. With --skip-gui-tests the test
+// still runs, without the editor half, since the rest opens nothing.
 //
-// Where this differs from pluginval: pluginval compares against the locale read
-// at static init, which is right for it, since it runs one plugin per process.
-// Here a process may load several (per-plugin and in-process runs, discovery in
-// process), so the locale just before this test's own load is compared: a
+// A process may load several plugins (per-plugin and in-process runs,
+// discovery in process), so rather than the locale read at static init, the
+// locale just before this test's own load is compared: a
 // change another plugin made, or this one made in an earlier load, must not
 // fail this one. runJob and in-process discovery set the locale back after each
 // job and scan (ScopedLocaleRestore), so that one is normally the startup
@@ -253,16 +247,13 @@ void localeStability(TestContext& test)
     }
 }
 
-// pluginval's (ExtremeTests.cpp, LargerThanPreparedBlockSizeTest): it processes
-// blocks twice the prepared size only for a format that is neither an Audio
-// Unit nor a VST, so LV2 and LADSPA, and logs that it skips the rest, passing.
-// No format the hosting library loads allows a larger block either: a VST3's
-// setupProcessing maxSamplesPerBlock, an Audio Unit's MaximumFramesPerSlice and
-// a CLAP plugin's activate max_frames_count each bound every block (an AUv3's
+// Logged as skipped, passing, for every format. No format the hosting library
+// loads allows a block larger than prepared: a VST3's setupProcessing
+// maxSamplesPerBlock, an Audio Unit's MaximumFramesPerSlice and a CLAP plugin's
+// activate max_frames_count each bound every block (an AUv3's
 // maximumFramesToRender and AAX's maximum the same), and the hosted adapters
-// size their own buffers to the prepared block. So every plugin here takes
-// pluginval's skip, a CLAP one too; the larger block for a format where it is
-// legal is in plan.md's "New tests beyond pluginval".
+// size their own buffers to the prepared block. The larger block for a format
+// where it is legal is in plan.md.
 void largerThanPreparedBlockSize(TestContext& test)
 {
     test.log("INFO: Skipping test for plugin format");
@@ -307,9 +298,7 @@ Test localeTest()
             .description =
                 "Loads the plugin, prepares it, processes a few blocks and, "
                 "unless GUI tests are skipped, opens and closes its editor; the C "
-                "locale must still be the one it was before the load (pluginval: "
-                "the one the process started with, in its one plugin per "
-                "process).",
+                "locale must still be the one it was before the load.",
             .run = Processing::localeStability};
 }
 
@@ -318,10 +307,8 @@ Test largerThanPreparedBlockSizeTest()
     return {.name = "Process called with a larger than prepared block size",
             .level = 8,
             .description =
-                "pluginval processes blocks twice the prepared size for LV2 and "
-                "LADSPA only and skips every other format; every format here "
-                "(VST3, AU, CLAP) bounds its blocks by the prepared size, so it "
-                "is skipped, logged and passed.",
+                "Every format here (VST3, AU, CLAP) bounds its blocks by the "
+                "prepared size, so it is skipped, logged and passed.",
             .run = Processing::largerThanPreparedBlockSize};
 }
 

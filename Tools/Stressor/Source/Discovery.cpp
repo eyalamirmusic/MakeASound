@@ -1,5 +1,4 @@
 #include "Discovery.h"
-#include "External.h"
 
 #include <MakeASound/Hosting/Scan/ScanCoordinator.h>
 #include <MakeASound/Validator/Locale.h>
@@ -26,7 +25,8 @@ void addOnce(Vector<std::string>& list, const std::string& item)
 }
 
 // A folder to look into, as opposed to a bundle, which is a folder too on
-// macOS.
+// macOS. An .aaxplugin is a bundle no host format loads, so naming one is an
+// unknown target rather than a folder searched for plugins.
 bool isPlainFolder(const std::string& path)
 {
     auto folder = fs::path(path);
@@ -42,20 +42,6 @@ bool isPlainFolder(const std::string& path)
 
     return extension != ".vst3" && extension != ".component" && extension != ".clap"
            && extension != ".aaxplugin";
-}
-
-// The .aaxplugin bundles directly inside `folder`, sorted.
-Vector<std::string> aaxBundlesIn(const std::string& folder)
-{
-    auto bundles = Vector<std::string>();
-    auto error = std::error_code();
-
-    for (const auto& entry: fs::directory_iterator(folder, error))
-        if (isAAXBundle(entry.path().string()))
-            bundles.add(entry.path().string());
-
-    std::sort(bundles.begin(), bundles.end());
-    return bundles;
 }
 
 // Every target the file-based formats find under `folder`. An Audio Unit lives
@@ -93,15 +79,6 @@ Targets expandTargets(const Hosting::FormatManager& formats,
             for (const auto& target: targetsIn(formats, path))
                 addOnce(targets.hostable, target);
 
-            for (const auto& bundle: aaxBundlesIn(path))
-                addOnce(targets.aaxBundles, bundle);
-
-            continue;
-        }
-
-        if (isAAXBundle(path))
-        {
-            addOnce(targets.aaxBundles, path);
             continue;
         }
 

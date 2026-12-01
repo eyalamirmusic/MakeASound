@@ -47,7 +47,7 @@ jobs:
             cache_key: macos-universal
             osx_archs: "arm64;x86_64"
             deployment_target: "11.0"
-            pluginval: true
+            validate: true
             # Fetches the AAX SDK (the audiosdk/aax fork) and builds both
             # .aaxplugin bundles and the AAX/ cases. Never validated or signed
             # here: aaxval and PACE's tools are the user's NDA copies.
@@ -59,7 +59,7 @@ jobs:
             cc: cl
             cxx: cl
             msvc_arch: x64
-            pluginval: true
+            validate: true
             # The AAX bundles and cases on Windows, x64 only: the SDK has no
             # Windows ARM64 build. Neither validated nor signed here either.
             aax: true
@@ -70,7 +70,7 @@ jobs:
             cc: clang-cl
             cxx: clang-cl
             msvc_arch: x64
-            pluginval: true
+            validate: true
             aax: true
 
           # Native ARM64 runners, so the tests below run on real hardware
@@ -81,6 +81,7 @@ jobs:
             cc: cl
             cxx: cl
             msvc_arch: arm64
+            validate: true
 
           - name: Windows Clang (ARM64)
             os: windows-11-arm
@@ -88,19 +89,21 @@ jobs:
             cc: clang-cl
             cxx: clang-cl
             msvc_arch: arm64
+            validate: true
 
           - name: Linux GCC
             os: ubuntu-latest
             cache_key: linux-gcc
             cc: gcc
             cxx: g++
-            pluginval: true
+            validate: true
 
           - name: Linux Clang
             os: ubuntu-latest
             cache_key: linux-clang
             cc: clang
             cxx: clang++
+            validate: true
 
     steps:
       - uses: actions/checkout@v4
@@ -128,13 +131,13 @@ jobs:
       # The plugin core links eacp, whose Linux graphics tier links Wayland,
       # xkbcommon, libdecor, xcb, FreeType, HarfBuzz and fontconfig and generates
       # its protocol bindings with wayland-scanner: eacp's own CI list. libcurl
-      # is eacp-network's transport, which PluginValidator fetches with, and xvfb
-      # is for pluginval, whose JUCE host wants an X server even headless.
+      # is eacp-network's transport: nothing here uses it, but eacp always
+      # configures that library and requires the package to do so.
       - name: Install Linux dev packages
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libasound2-dev libcurl4-openssl-dev xvfb \
+          sudo apt-get install -y libasound2-dev libcurl4-openssl-dev \
             libwayland-dev wayland-protocols libwayland-bin libxkbcommon-dev \
             libdecor-0-dev pkg-config \
             libxcb1-dev libxcb-xkb-dev libxkbcommon-x11-dev \
@@ -305,41 +308,35 @@ jobs:
           echo "$count MIDI cases measured against the ALSA sequencer"
           [ "$count" -gt 0 ] || { echo "ERROR: no MIDI case measured anything"; exit 1; }
 
-      # Both example bundles at strictness 10, built by the default target above
-      # and handed over as the folder they land in, every editor opened.
-      # PluginValidator downloads pluginval on its first run and exits with the
-      # number of failures. Linux skips the editor tests: the runner has no
-      # display and no Vulkan device for them.
-      - name: pluginval
-        if: matrix.pluginval
+      # Both example plugins through Stressor at its default strictness (10),
+      # as the VST3 and CLAP folders the default target above builds them into,
+      # every editor opened. On macOS both Audio Units are validated too, with
+      # auval beside the tests: the build installed them into
+      # ~/Library/Audio/Plug-Ins/Components (MAKEASOUND_INSTALL_PLUGINS defaults
+      # on), where the component registry finds them. No `auval -a` warm-up: it
+      # loads every installed component and can hang on one. Linux skips the
+      # editor tests (the runner has no display). Stressor exits 1 if any test
+      # failed or errored.
+      - name: Stressor
+        if: matrix.validate
         shell: bash
         run: |
           set -euo pipefail
-          validator=build/Tools/PluginValidator/PluginValidator
-          args=(--logs build/pluginval/logs build/VST3)
-          if [ "$RUNNER_OS" = "Linux" ]; then
-            xvfb-run -a "$validator" --skip-gui-tests "${args[@]}"
-          else
-            "$validator" "${args[@]}"
-          fi
+          args=(--jobs 4 --output-dir build/stressor/logs
+                --junit-xml build/stressor/junit.xml build/VST3 build/CLAP)
+          case "$RUNNER_OS" in
+            macOS) args+=(--external auval aufx:Gain:MkAS aumu:Synt:MkAS) ;;
+            Linux) args+=(--skip-gui-tests --no-external) ;;
+            *)     args+=(--no-external) ;;
+          esac
+          build/Tools/Stressor/Stressor "${args[@]}"
 
-      # Both example components through auval -strict, Gain's bypass property
-      # answered: PluginValidator installs each into the runner's
-      # ~/Library/Audio/Plug-Ins/Components first. Its logs land beside
-      # pluginval's, so the upload below covers them.
-      - name: auval
-        if: matrix.pluginval && runner.os == 'macOS'
-        shell: bash
-        run: |
-          build/Tools/PluginValidator/PluginValidator \
-            --logs build/pluginval/logs build/AU
-
-      - name: Upload pluginval logs
-        if: failure() && matrix.pluginval
+      - name: Upload Stressor logs
+        if: failure() && matrix.validate
         uses: actions/upload-artifact@v4
         with:
-          name: pluginval-logs-${{ matrix.name }}
-          path: build/pluginval/logs/
+          name: stressor-logs-${{ matrix.name }}
+          path: build/stressor/
           if-no-files-found: ignore
 
       # What a host checks before it loads one: every slice of the universal

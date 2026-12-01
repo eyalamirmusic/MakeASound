@@ -2,8 +2,8 @@
 // validator's self-tests: creating it switches the process's numeric C locale
 // to another one (a German one where it exists, so "0,5" for one half), as a
 // plugin or the GUI framework inside it may, which breaks every float its host
-// prints or parses after. pluginval's "Ensuring that the locale does not change
-// during execution" must fail on it.
+// prints or parses after. "Ensuring that the locale does not change during
+// execution" must fail on it.
 //
 // The names are tried in turn until one is installed and differs from the
 // locale already in force; between them they cover macOS, Linux (C.UTF-8 is

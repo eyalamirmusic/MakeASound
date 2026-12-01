@@ -9,8 +9,8 @@ namespace MakeASound::Validator
 // names none.
 std::string currentLocale();
 
-// The C locale this process started with, read during static initialisation as
-// pluginval reads it: before main, before any plugin is loaded.
+// The C locale this process started with, read during static initialisation:
+// before main, before any plugin is loaded.
 const std::string& startupLocale() noexcept;
 
 // Remembers the C locale when made and sets it back when destroyed, if it has

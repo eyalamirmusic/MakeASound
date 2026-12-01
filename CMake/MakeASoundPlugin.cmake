@@ -545,7 +545,7 @@ function(_makeasound_add_vst3 name)
             MakeASoundVST3Entry MakeASoundVST3 ${name})
     set_target_properties(${target} PROPERTIES INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE)
 
-    # Every bundle in one folder, to hand PluginValidator as a whole.
+    # Every bundle in one folder, to hand a validator such as Stressor as a whole.
     set(bundle_dir "${ARG_BUNDLE_DIRECTORY}/VST3")
     set(bundle "${bundle_dir}/${ARG_OUTPUT_NAME}.vst3")
 

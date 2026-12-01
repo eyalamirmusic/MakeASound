@@ -3,8 +3,8 @@
 // sends it (0.3 stays 0.3) and saves only its step, and whose load writes the
 // step only when it differs from the one the value reads as, keeping the raw
 // value otherwise. That is JUCE's AudioParameterBool assigned its own saved
-// state (https://forum.juce.com/t/50971), the bug pluginval's "Discrete
-// parameter state restoration" exists for: restored from 0.3 the switch reads
+// state (https://forum.juce.com/t/50971), the bug "Discrete parameter state
+// restoration" exists for: restored from 0.3 the switch reads
 // 0.3, restored from 0.7 it reads 0, though both restored the same state.
 //
 //   Mode        a choice, ordinary
@@ -12,9 +12,8 @@
 //   Raw Switch  the bug
 //
 // "Discrete parameter state restoration" must fail on it, naming Raw Switch
-// alone. "Plugin state restoration" passes, as under pluginval: there the
-// switch is set to the value "Plugin state" left it at, so both restores start
-// from the same value.
+// alone. "Plugin state restoration" passes: there the switch is set to the
+// value "Plugin state" left it at, so both restores start from the same value.
 
 #include <MakeASound/Plugin/MakeASoundPlugin.h>
 

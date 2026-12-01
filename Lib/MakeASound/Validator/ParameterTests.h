@@ -5,8 +5,7 @@
 namespace MakeASound::Validator
 {
 
-// pluginval's parameter tests (BasicTests.cpp at 286684f), under its names and
-// levels, which coreTests() lists among the core tests:
+// The parameter tests, which coreTests() lists among the core tests:
 //
 //   Automation                    3  32-sample sub-blocks at every rate and
 //                                    block size, up to 10 random values before

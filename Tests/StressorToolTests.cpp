@@ -133,6 +133,7 @@ auto tHelp = test("StressorTool/helpListsTheOptionsAndModes") = []
     check(contains(run.output(), "--run-mode"));
     check(contains(run.output(), "--strictness-level"));
     check(contains(run.output(), "--makeasound-validate"));
+    check(!contains(run.output(), "aaxval"), run.output());
 };
 
 auto tBadArguments = test("StressorTool/badArgumentsExitWithTwo") = []
@@ -146,8 +147,10 @@ auto tBadArguments = test("StressorTool/badArgumentsExitWithTwo") = []
     check(runTool({"--run-mode", "sideways", effect()}).exitCode() == 2);
     check(runTool({"--random-seed", "0xZZ", effect()}).exitCode() == 2);
     check(runTool({"--strictness-level", "11", effect()}).exitCode() == 2);
-    check(runTool({"--external", "pluginval", effect()}).exitCode() == 2);
+    check(runTool({"--external", "bogus", effect()}).exitCode() == 2);
     check(runTool({"--external", "vst3validator", effect()}).exitCode() == 2);
+    check(runTool({"--external", "aaxval", effect()}).exitCode() == 2);
+    check(runTool({"--aax-tools", "/tools", effect()}).exitCode() == 2);
     check(runTool({"--makeasound-validate", "not a request"}).exitCode() == 2);
 };
 
@@ -177,7 +180,7 @@ auto tListTests = test("StressorTool/listTestsShowsTheCatalogue") = []
     check(contains(run.output(), ", GUI"));
     check(contains(run.output(), "not at this strictness"));
     check(contains(run.output(), "auval"));
-    check(contains(run.output(), "aaxval"));
+    check(!contains(run.output(), "aaxval"));
 
     // Strictness 10 by default, where every test runs.
     const auto byDefault = runTool({"list-tests"});
@@ -601,14 +604,14 @@ auto tReports = test("StressorTool/theReportsAreWrittenAndParse") = []
 
     const auto report = readJson(json);
     check(report.isObject());
-    check(report["pluginval_version"].asString().starts_with("Stressor"));
+    check(report["stressor_version"].asString().starts_with("Stressor"));
     check(report["properties"]["seed"].asInteger() == 0x2026);
     check(report["properties"]["strictness_level"].asInteger() == 10);
 
     const auto xml = eacp::Files::readFile(eacp::FilePath(junit));
     check(xml.starts_with("<?xml"));
     check(contains(xml, "<testsuites"));
-    check(contains(xml, "classname=\"pluginval.validate\""));
+    check(contains(xml, "classname=\"stressor.validate\""));
 
     auto testcases = 0;
 

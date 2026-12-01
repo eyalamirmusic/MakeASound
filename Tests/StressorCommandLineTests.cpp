@@ -59,9 +59,7 @@ void checkSame(const ToolOptions& a, const ToolOptions& b)
     check(a.maxPerPlugin == b.maxPerPlugin, "max per plugin");
     check(a.failFast == b.failFast, "fail fast");
     check(a.externals.auval == b.externals.auval, "auval");
-    check(a.externals.aaxval == b.externals.aaxval, "aaxval");
     check(a.tests == b.tests, "tests");
-    check(a.aaxTools == b.aaxTools, "aax tools");
     check(a.outputDir == b.outputDir, "output dir");
     check(a.junitXml == b.junitXml, "junit");
     check(a.jsonResults == b.jsonResults, "json");
@@ -96,9 +94,8 @@ auto tRoundTrip = test("StressorCommandLine/everyOptionRoundTrips") = []
     options.jobs = Hosting::defaultWorkerJobCount() + 3;
     options.maxPerPlugin = 2;
     options.failFast = true;
-    options.externals = {.auval = true, .aaxval = false};
+    options.externals = {.auval = true};
     options.tests = {"auval", "Plugin info"};
-    options.aaxTools = "/tools/aax validator";
     options.outputDir = "/out dir";
     options.junitXml = "/out dir/junit.xml";
     options.jsonResults = "/out dir/report.json";
@@ -106,7 +103,7 @@ auto tRoundTrip = test("StressorCommandLine/everyOptionRoundTrips") = []
     checkSame(options, parsed(argumentsFor(options)));
 
     // None of the externals is --no-external.
-    options.externals = {.auval = false, .aaxval = false};
+    options.externals = {.auval = false};
     const auto none = argumentsFor(options);
     check(contains(none, "--no-external"));
     checkSame(options, parsed(none));
@@ -118,7 +115,7 @@ auto tDefaults = test("StressorCommandLine/theDefaultsWriteOnlyThePlugins") = []
     options.jobs = Hosting::defaultWorkerJobCount();
     options.paths = {"a.vst3"};
 
-    // Stressor's strictness is 10 unless given, not pluginval's 5.
+    // Stressor's strictness is 10 unless given, not Validator::Options' 5.
     check(options.validation.strictness == 10);
     check(parsed({"a.vst3"}).validation.strictness == 10);
 
@@ -141,8 +138,22 @@ auto tTestsFlag = test("StressorCommandLine/testsTakesTestNamesInAnyCase") = []
 
     const auto valid = validTestNames();
     check(contains(valid, "Audio processing"));
-    check(contains(valid, "auval") && contains(valid, "aaxval"));
+    check(contains(valid, "auval"));
+    check(valid.back() == "auval", "auval comes after the core tests");
+    check(!contains(valid, "aaxval"));
     check(!contains(valid, "vst3 validator"));
+};
+
+auto tExternals = test("StressorCommandLine/externalTakesAuvalOrNone") = []
+{
+    check(parsed({"--external", "AUVAL", "a.vst3"}).externals.auval);
+    check(!parsed({"--external", "none", "a.vst3"}).externals.auval);
+    check(parsed({"a.vst3"}).externals.auval, "auval runs by default");
+
+    const auto result = parseToolOptions({"--external", "aaxval", "a.vst3"});
+    check(!result.options.has_value());
+    check(contains(result.problem, "'aaxval'"), result.problem);
+    check(contains(result.problem, "auval or none"), result.problem);
 };
 
 auto tUnknownTest = test("StressorCommandLine/anUnknownTestListsTheValidNames") = []
@@ -153,7 +164,7 @@ auto tUnknownTest = test("StressorCommandLine/anUnknownTestListsTheValidNames") 
     check(!result.options.has_value());
     check(contains(result.problem, "'No such'"), result.problem);
     check(contains(result.problem, "Open plugin (cold)"), result.problem);
-    check(contains(result.problem, "aaxval"), result.problem);
+    check(contains(result.problem, "auval"), result.problem);
 };
 
 auto tQuoting = test("StressorCommandLine/plainArgumentsAreNotQuoted") = []

@@ -1,7 +1,7 @@
 // The validator library over the CLAP fixture plugins (Tests/HostFixtures): every
 // core test passes on the effect and the instrument at strictness 10, the
-// larger than prepared block test skips a CLAP plugin as pluginval skips a VST3,
-// and the bus tests see the one layout the effect declares.
+// larger than prepared block test skips a CLAP plugin as it skips a VST3, and
+// the bus tests see the one layout the effect declares.
 
 #include "ValidatorTestHelpers.h"
 
@@ -65,7 +65,7 @@ auto tInstrument = test("ValidatorCLAP/everyCoreTestPassesOnTheCLAPInstrument") 
 };
 
 // CLAP bounds every block by activate's max_frames_count, so the larger than
-// prepared block test takes pluginval's skip for a CLAP plugin too, and logs it.
+// prepared block test takes its skip for a CLAP plugin too, and logs it.
 auto tLargerBlock =
     test("ValidatorCLAP/theLargerThanPreparedBlockTestSkipsCLAP") = []
 {
@@ -134,8 +134,8 @@ auto tBuses = test("ValidatorCLAP/theBusTestsSeeOnlyTheDeclaredLayout") = []
 // PLUGIN are the programs, named and loaded five times. CLAP cannot ask which
 // preset a fresh instance is on (a host knows only what it loaded, or what the
 // plugin reported loading), so the starting program is -1 and the test ends
-// with pluginval's warning rather than a reset, as pluginval would log it for a
-// plugin answering -1. Every core test passes on it.
+// with the warning for a plugin answering -1 rather than a reset. Every core
+// test passes on it.
 auto tPrograms = test("ValidatorCLAP/pluginProgramsLoadsEachPreset") = []
 {
     const auto formats = DefaultFormats();

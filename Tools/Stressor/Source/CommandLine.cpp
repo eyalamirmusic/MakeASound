@@ -46,19 +46,6 @@ std::string listText(const Vector<Number>& numbers)
     return Strings::join(items, ",");
 }
 
-std::string externalsText(const ExternalSelection& externals)
-{
-    auto items = Vector<std::string>();
-
-    if (externals.auval)
-        items.add("auval");
-
-    if (externals.aaxval)
-        items.add("aaxval");
-
-    return Strings::join(items, ",");
-}
-
 void addOption(Vector<std::string>& arguments,
                std::string_view name,
                std::string value)
@@ -103,8 +90,7 @@ void declareOptions(eacp::Args::Parser& cli, CommandLineInput& line)
         .hint("<file|list>");
     cli.option("--tests",
                line.tests,
-               "run only these tests, comma-separated (not a pluginval option; "
-               "list-tests names them)")
+               "run only these tests, comma-separated (list-tests names them)")
         .hint("<list>")
         .defaultText("every test");
     cli.flag("--verbose", options.verbose, "stream every test's log");
@@ -114,9 +100,9 @@ void declareOptions(eacp::Args::Parser& cli, CommandLineInput& line)
         .hint("<file>");
     cli.option("--json-results",
                tool.jsonResults,
-               "write pluginval's JSON report (an array for several plugins)")
+               "write a JSON report (an array for several plugins)")
         .hint("<file>");
-    cli.option("--validate", line.validatePaths, "pluginval's way to name one")
+    cli.option("--validate", line.validatePaths, "another way to name a plugin")
         .hint("<plugin>");
     cli.option("--jobs", tool.jobs, "worker processes at once").atLeast(1);
     cli.option("--run-mode", line.runMode, "a worker per test, per plugin, or none")
@@ -128,15 +114,10 @@ void declareOptions(eacp::Args::Parser& cli, CommandLineInput& line)
     cli.flag("--fail-fast", tool.failFast, "skip the rest after a failure");
     cli.flag("--no-external",
              line.noExternal,
-             "run no external validator (auval, aaxval)");
+             "run no external validator (auval)");
     cli.option("--external", line.externals, "the external validators to run")
-        .hint("<auval,aaxval>")
-        .defaultText("auval,aaxval");
-    cli.option("--aax-tools",
-               tool.aaxTools,
-               "your unpacked AAX Validator folder, holding CommandLineTools/dsh")
-        .hint("<dir>")
-        .fromEnv("MAKEASOUND_AAX_TOOLS");
+        .hint("<auval>")
+        .defaultText("auval");
     cli.positional(tool.paths,
                    "plugin",
                    "a bundle, a folder of them, or an AU type:subtype:manufacturer");
@@ -193,14 +174,14 @@ std::string finishOptions(CommandLineInput& line)
         return problem;
 
     if (line.noExternal)
-        tool.externals = {.auval = false, .aaxval = false};
+        tool.externals = {.auval = false};
     else if (!line.externals.empty())
     {
         const auto externals = parseExternals(line.externals);
 
         if (!externals.has_value())
-            return "--external must list auval and/or aaxval, not '"
-                   + line.externals + "'";
+            return "--external must be auval or none, not '" + line.externals
+                   + "'";
 
         tool.externals = *externals;
     }
@@ -295,15 +276,8 @@ Vector<std::string> argumentsFor(const ToolOptions& options)
     if (options.failFast)
         arguments.add("--fail-fast");
 
-    const auto& externals = options.externals;
-
-    if (!externals.auval && !externals.aaxval)
+    if (!options.externals.auval)
         arguments.add("--no-external");
-    else if (!externals.auval || !externals.aaxval)
-        addOption(arguments, "--external", externalsText(externals));
-
-    if (!options.aaxTools.empty())
-        addOption(arguments, "--aax-tools", options.aaxTools);
 
     for (const auto& path: options.paths)
         arguments.add(path);
@@ -338,10 +312,6 @@ ToolOptions reproOptionsFor(const ToolOptions& run,
     repro.tests = {std::string(test)};
     repro.mode = run.mode;
     repro.jobs = Hosting::defaultWorkerJobCount();
-
-    if (test == aaxvalTestName)
-        repro.aaxTools = run.aaxTools;
-
     return repro;
 }
 

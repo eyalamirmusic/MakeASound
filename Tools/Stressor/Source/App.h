@@ -12,7 +12,6 @@ namespace MakeASound::Stressor
 //   Stressor gui [<plugin>]                        the window (Main.cpp,
 //                                                     UI/Gui.h), not this
 //   Stressor --makeasound-validate <request>       a validation worker
-//   Stressor --makeasound-aaxval <bundle> ...      an aaxval worker
 //   Stressor --makeasound-scan <target>            a scan worker
 //
 // Workers first: their command lines are the protocols', not the tool's. Call

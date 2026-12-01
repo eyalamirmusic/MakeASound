@@ -17,10 +17,7 @@ struct Targets
     // everything those formats find in a folder.
     Vector<std::string> hostable;
 
-    // .aaxplugin bundles, which only aaxval validates.
-    Vector<std::string> aaxBundles;
-
-    // What nothing claims, nor exists.
+    // What nothing claims, nor exists (an .aaxplugin among them).
     Vector<std::string> unknown;
 };
 

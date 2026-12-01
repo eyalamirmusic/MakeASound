@@ -1,6 +1,6 @@
 // The validator library's parts that need no plugin: its random sequences, the
 // sample counters, job planning, events as JSON, and the reports' shapes
-// (pluginval's JSON keys, JUnit's elements and escaping).
+// (the JSON keys, JUnit's elements and escaping).
 
 #include <MakeASound/Validator/MakeASoundValidator.h>
 
@@ -228,14 +228,14 @@ auto tCrash = test("ValidatorReport/aJobThatNeverFinishedIsAnError") = []
     check(builder.result().messages.back() == "the worker crashed");
 };
 
-auto tPluginvalJson = test("ValidatorReport/theJsonReportHasPluginvalsShape") = []
+auto tJsonReport = test("ValidatorReport/theJsonReportHasItsShape") = []
 {
     const auto report = sampleReport();
-    const auto json = Miro::Json::parse(toPluginvalJson(report, 0));
+    const auto json = Miro::Json::parse(toJsonReport(report, 0));
 
     check(json.isObject());
 
-    for (auto key: {"pluginval_version",
+    for (auto key: {"stressor_version",
                     "command",
                     "target",
                     "start_time",
@@ -266,10 +266,10 @@ auto tPluginvalJson = test("ValidatorReport/theJsonReportHasPluginvalsShape") = 
     check(tests[1]["messages"].isArray());
     check(tests[3]["status"].asString() == "skipped");
 
-    check(toPluginvalJson(report, 1).empty());
+    check(toJsonReport(report, 1).empty());
 };
 
-auto tJUnit = test("ValidatorReport/theJUnitReportHasPluginvalsShape") = []
+auto tJUnit = test("ValidatorReport/theJUnitReportHasItsShape") = []
 {
     const auto xml = toJUnitXml(sampleReport());
 
@@ -278,10 +278,10 @@ auto tJUnit = test("ValidatorReport/theJUnitReportHasPluginvalsShape") = []
                    "<testsuites name=\"Stressor\" tests=\"4\" failures=\"1\" "
                    "errors=\"1\" skipped=\"1\""));
     check(contains(xml, "<testsuite name=\"Fake &amp; &lt;Co&gt;\""));
-    check(contains(xml, "classname=\"pluginval.validate\""));
+    check(contains(xml, "classname=\"stressor.validate\""));
     check(contains(xml,
                    "<testcase name=\"Audio processing\" "
-                   "classname=\"pluginval.validate\" time=\"0.012\">"));
+                   "classname=\"stressor.validate\" time=\"0.012\">"));
     check(contains(xml, "<failure message=\"FAILED: 3 NaN samples out"));
     check(contains(xml, "<error message=\"could not load\""));
     check(contains(xml, "<skipped message=\"skipped: no interposer\"/>"));
@@ -297,7 +297,7 @@ auto tWarnings = test("ValidatorReport/warningsAreReportedOutsideTheTests") = []
     auto report = sampleReport();
     report.plugins[0].warnings.add("the worker crashed (signal 11) <at exit>");
 
-    const auto json = Miro::Json::parse(toPluginvalJson(report, 0));
+    const auto json = Miro::Json::parse(toJsonReport(report, 0));
     check(json["warnings"].isArray());
     check(json["warnings"].asArray().size() == 1);
     check(json["warnings"][0].asString() == "the worker crashed (signal 11) <at exit>");
@@ -318,7 +318,7 @@ auto tWarnings = test("ValidatorReport/warningsAreReportedOutsideTheTests") = []
                    "Warning: the worker crashed (signal 11) <at exit>\n"));
 
     const auto clean = sampleReport();
-    const auto cleanJson = Miro::Json::parse(toPluginvalJson(clean, 0));
+    const auto cleanJson = Miro::Json::parse(toJsonReport(clean, 0));
     check(cleanJson["warnings"].isArray());
     check(cleanJson["warnings"].asArray().empty());
     check(!contains(toJUnitXml(clean), "system-err"));

@@ -445,8 +445,8 @@ auto tUnity = test("VST3/aBlockAtUnityPassesTheInput") = []
     }
 };
 
-// A JUCE host (pluginval among them) hands an inactive bus its channel count with
-// every channel pointer null (juce_VST3PluginFormat_test.cpp). The plugin sees
+// A JUCE host hands an inactive bus its channel count with every channel
+// pointer null (juce_VST3PluginFormat_test.cpp). The plugin sees
 // silent scratch there, the active buses are untouched, and nothing is written
 // to the host through a null pointer.
 auto tNullChannels =

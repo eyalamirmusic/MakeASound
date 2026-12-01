@@ -3,7 +3,7 @@
 namespace MakeASound::Validator
 {
 
-// Whether this platform has pluginval's "Editor DPI Awareness" test: Windows
+// Whether this platform has the "Editor DPI Awareness" test: Windows
 // only, where JUCE (JUCE_WIN_PER_MONITOR_DPI_AWARE, on by default) builds it.
 // DpiAwareness-Windows.cpp, DpiAwareness-Default.cpp.
 bool hasDpiAwarenessTest() noexcept;

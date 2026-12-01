@@ -99,7 +99,7 @@ inline Miro::Json::Value readJson(const fs::path& path)
     }
 }
 
-// The test named `name` in a pluginval JSON report, or null.
+// The test named `name` in a JSON report, or null.
 inline const Miro::Json::Value* testIn(const Miro::Json::Value& report,
                                        std::string_view name)
 {

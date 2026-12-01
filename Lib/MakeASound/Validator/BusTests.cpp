@@ -12,13 +12,13 @@ namespace MakeASound::Validator
 // whose helpers share some of these names.
 namespace BusTestsDetail
 {
-// pluginval's discrete layouts run to 32 channels; JUCE's named sets, one per
-// channel count, to 8.
+// Discrete layouts run to 32 channels; JUCE's named sets, one per channel
+// count, to 8.
 constexpr auto maxDiscreteChannels = 32;
 constexpr auto maxNamedChannels = 8;
 
 // Above this many audio buses "Bus layout processing" tries the starting layout
-// alone, as pluginval does (3 ^ 6 = 729 combinations already).
+// alone (3 ^ 6 = 729 combinations already).
 constexpr auto maxEnumeratedBuses = 6;
 
 // What "Bus layout processing" sets each bus to: off, mono or stereo.
@@ -105,17 +105,16 @@ std::string joined(const Vector<Bus>& buses)
     return list;
 }
 
-// pluginval's describeLayout.
 std::string describeLayout(const BusLayout& layout)
 {
     return "in [" + joined(layout.inputs) + "] out [" + joined(layout.outputs) + "]";
 }
 
-// pluginval's listBuses: every bus of one side, what it takes as named layouts
-// and as discrete ones, in one list per kind. Here both come from the channel
-// counts the bus takes (supportedChannelCounts, each count asked of
-// acceptsLayout() with the rest of the layout as it is): a named layout is the
-// name of a count from 1 to 8, a discrete one every count from 1 to 32.
+// Every bus of one side, what it takes as named layouts and as discrete ones,
+// in one list per kind. Both come from the channel counts the bus takes
+// (supportedChannelCounts, each count asked of acceptsLayout() with the rest of
+// the layout as it is): a named layout is the name of a count from 1 to 8, a
+// discrete one every count from 1 to 32.
 void listBuses(TestContext& test, const Hosting::HostedPlugin& plugin, bool isInput)
 {
     const auto layout = plugin.getBusLayout();
@@ -198,20 +197,19 @@ BusLayout withNonMainBusesDisabled(BusLayout layout)
     return layout;
 }
 
-// pluginval's "Basic bus" (BusTests.cpp, BasicBusTest), in its order: the
-// plugin released (ScopedPluginDeinitialiser), its layout kept; every bus's
-// layouts listed and the main buses' channel counts logged; every bus enabled
-// and then the non-main ones disabled, each only a warning when refused; the
-// kept layout restored, which must succeed; the main buses logged again; and
-// the plugin prepared again at the spec it had.
+// "Basic bus": the plugin released, its layout kept; every bus's layouts listed
+// and the main buses' channel counts logged; every bus enabled and then the
+// non-main ones disabled, each only a warning when refused; the kept layout
+// restored, which must succeed; the main buses logged again; and the plugin
+// prepared again at the spec it had.
 //
-// pluginval's instance comes prepared by the tests before it, which is why its
-// deinitialiser releases first; this one is prepared at the first spec for the
-// same start. A layout is channel counts here, so the named layouts are the
-// names of the counts a bus takes (a VST3 is asked the arrangement it has for
-// each count, so 7 and 8 are its 6.1 and 7.1 Music), and the discrete ones the
-// same counts: JUCE asks a discrete set of each count apart. Setting a layout
-// prepares and releases the plugin (setBusesLayout above).
+// The plugin is prepared at the first spec before that release, so the test
+// starts from a prepared instance. A layout is channel counts here, so the
+// named layouts are the names of the counts a bus takes (a VST3 is asked the
+// arrangement it has for each count, so 7 and 8 are its 6.1 and 7.1 Music), and
+// the discrete ones the same counts: JUCE asks a discrete set of each count
+// apart. Setting a layout prepares and releases the plugin (setBusesLayout
+// above).
 void basicBus(TestContext& test)
 {
     auto& plugin = test.plugin();
@@ -246,9 +244,9 @@ void basicBus(TestContext& test)
     test.prepareToProcess(plugin, sampleRate, blockSize);
 }
 
-// pluginval's enumerateLayouts: every combination of the candidates over the
-// buses, inputs first as the lowest digits, leaving out those that turn off the
-// main output or, for an effect, the main input; none above maxEnumeratedBuses.
+// Every combination of the candidates over the buses, inputs first as the
+// lowest digits, leaving out those that turn off the main output or, for an
+// effect, the main input; none above maxEnumeratedBuses.
 void enumerateLayouts(const BusLayout& base,
                       bool isInstrument,
                       Vector<BusLayout>& layouts)
@@ -298,20 +296,18 @@ void enumerateLayouts(const BusLayout& base,
     }
 }
 
-// pluginval's "Bus layout processing" (BusTests.cpp, BusLayoutProcessingTest),
-// in its order: the plugin released (ScopedPluginDeinitialiser), the starting
-// layout and every enumerated one tried at the first rate and block size: the
-// plugin released, the layout asked (setBusesLayout), and when taken the plugin
-// prepared in it and, with any channel on, 4 blocks of noise processed. The
+// "Bus layout processing": the plugin released, the starting layout and every
+// enumerated one tried at the first rate and block size: the plugin released,
+// the layout asked (setBusesLayout), and when taken the plugin prepared in it
+// and, with any channel on, 4 blocks of noise processed. The
 // counts are logged; then the plugin is released, the starting layout set back
 // and the plugin prepared again. It expects nothing: a plugin passes by
-// surviving every layout it takes, as under pluginval.
+// surviving every layout it takes.
 //
 // As in "Basic bus", the plugin is prepared at the first spec before the
-// release, for pluginval's prepared start, and a layout is applied by the
-// prepare that follows its question. Unlike pluginval, the buffers are the
-// plugin's own buses rather than one shared in place, and the noise is the
-// test's seeded sequence.
+// release, for a prepared start, and a layout is applied by the prepare that
+// follows its question. The buffers are the plugin's own buses rather than one
+// shared in place, and the noise is the test's seeded sequence.
 void busLayoutProcessing(TestContext& test)
 {
     auto& plugin = test.plugin();

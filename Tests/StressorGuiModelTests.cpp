@@ -285,7 +285,7 @@ auto tOptions = test("StressorGuiModel/runSettingsBecomeToolOptions") = []
     check(defaults.validation.strictness == ToolOptions().validation.strictness);
     check(defaults.validation.seed == 0);
     check(defaults.jobs == Hosting::defaultWorkerJobCount());
-    check(defaults.externals.auval && defaults.externals.aaxval);
+    check(defaults.externals.auval);
 };
 
 auto tText = test("StressorGuiModel/durationsAndSeedsAsShown") = []
