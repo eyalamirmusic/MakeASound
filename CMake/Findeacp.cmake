@@ -15,4 +15,4 @@ endif ()
 #Fetching eacp from git
 #IF you want to instead point it to a local version, you can invoke CMake with
 #-D CPM_eacp_SOURCE="Path_To_eacp"
-CPMAddPackage("gh:eyalamirmusic/eacp#feature/cf-helpers")
+CPMAddPackage("gh:eyalamirmusic/eacp#develop")
