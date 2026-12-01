@@ -64,29 +64,22 @@ mode is still open.
 
 ## Hosting gaps to close (phase 2)
 
-- A public release/unprepare (today a second `prepare()` is the closest) and
-  `reset()` forwarding.
-- Supported bus-layout enumeration (VST3 arrangements, AU channel info, CLAP
-  audio-ports-config).
+- Done (see phase 2 below): a public release/unprepare and `reset()`
+  forwarding.
+- Done (see phase 2 below): supported bus-layout enumeration (VST3
+  arrangements, AU channel info, CLAP audio-ports-config and
+  configurable-audio-ports).
 - Programs and presets (VST3 `IUnitInfo` program lists, AU factory presets, CLAP
   preset-load). MakeASound's own formats publish none either (the AUv3 answers an
   empty `factoryPresets`, the VST3 `'prst'` program id is reserved but unused), so
   Gain and Synth cannot exercise these tests until a plugin-side factory-preset
   API exists.
-- Sample-accurate automation into hosted plugins. Every plugin format adapter
-  already fills `ProcessContext::paramChanges` (VST3 queue points, AU v2
-  `ScheduleParameter`, AUv3 parameter and ramp events, AAX at offset 0), and
-  `PluginWrapper` applies it, but no `HostedPlugin` forwards it to the plugin it
-  hosts (VST3 `inputParameterChanges`, AU `AudioUnitScheduleParameters`, CLAP
-  param events). A block-splitting utility that walks the list would serve both
-  a hosted plugin without ramps and a plugin's own process.
-- SysEx is capped at `MIDI::SysEx::maxBytes` (32) through the hosting
-  conversions: `VST3HostedPlugin` and `HostedAudioUnit` drop a longer dump the
-  hosted plugin sends out, and nothing longer can be sent in. A "MIDI out well
-  formed" test must not read a dropped dump as the plugin's fault. Lifting the
-  cap means an out-of-line arena per `MIDI::Buffer` (inline payload kept, longer
-  dumps in a preallocated byte arena) rather than a larger fixed cap, which would
-  grow every event.
+- Done (see phase 2 below): SysEx of any length through the hosting
+  conversions and the plugin adapters (an out-of-line arena per
+  `MIDI::Buffer`).
+- Done (see phase 2 below): sample-accurate automation into hosted plugins
+  (VST3 `inputParameterChanges`, AU `AudioUnitScheduleParameters`, CLAP param
+  events), with the block-splitting walks in `ParameterChanges`.
 
 Beyond parity: double precision (`kSample64`, `process_64`) and offline
 (`kOffline`, AU `OfflineRender`, `clap.render`).
@@ -226,8 +219,9 @@ on Linux.
    Next (not started): every pluginval test no hosting gap blocks is done.
    Blocked: by the editor/GUI, the locale check's editor half, "Editor",
    "Editor DPI Awareness", "Open editor whilst processing", "Editor
-   Automation", "Editor stress", "Background thread state"; by buses, "Basic
-   bus" and "Bus layout processing"; by programs, "Plugin programs".
+   Automation", "Editor stress", "Background thread state"; by programs,
+   "Plugin programs". "Basic bus" and "Bus layout processing" were blocked by
+   buses until phase 2's layout queries (below).
 
    - Done: "Discrete parameter state restoration" (8), pluginval's
      `DiscreteParameterStateTest`: per discrete parameter (`stepCount > 0`;
@@ -381,10 +375,18 @@ on Linux.
    - "Audio processing" does not match pluginval's note details (we send
      note 60 at offset 0, and notes also to effects with a MIDI input):
      bring it in line with Non-releasing's.
-   - The AU path of Parameter thread safety schedules at most 256
-     audio-thread parameter events per block
-     (`HostedAudioUnit::scheduledCapacity`), so a plugin with more
-     parameters silently drops the rest each block.
+   - Done: the AU path of Parameter thread safety no longer drops past 256
+     audio-thread values a block: the scheduled events are sized from the
+     parameter count at prepare, a second value of one parameter replaces its
+     event, and an overflow is counted (`takeDroppedParameterChanges()`).
+   - "Automation" keeps setting values at offset 0 before each 32-sample
+     sub-block, now that hosted plugins take sample-accurate changes:
+     pluginval 286684f's AutomationTest does the same (`setValue` on each
+     parameter, then `processBlock` on a 32-sample sub-buffer), so this is
+     parity, not a gap. A sample-accurate automation test (changes at random
+     offsets and ramps inside one block, through `paramChanges`) belongs with
+     the tests beyond pluginval (phase 5); it should check
+     `takeDroppedParameterChanges()` stays zero.
    - The benchmark paragraphs' test counts ("we run 6 and 9", "11 tests per
      class") predate the six tests above; `list-tests` now gives 8 core
      tests per class at 5 and 16 at 10, 9 and 17 for a VST3 with "vst3
@@ -432,6 +434,165 @@ on Linux.
    - Longest-first scheduling from recorded per-test durations
      (`expectedDurationMs` is the hook).
 2. The hosting gaps above.
+   - Done: release and reset on every hosted format. `HostedPlugin::release()`
+     (message thread, never beside `process()`, JUCE's `releaseResources()`)
+     and `isPrepared()`; `reset()` is `Processor`'s own (audio thread, between
+     blocks), now forwarded. VST3: release is `setProcessing(false)`,
+     `setActive(false)`, every audio and event bus off; reset is
+     `setProcessing(false)` then `(true)`, the flush the spec allows on that
+     thread (`setActive` is the message thread's). AU: release is
+     `AudioUnitUninitialize`; reset `AudioUnitReset` on the global scope, from
+     the audio thread. CLAP: release holds blocks off, `stop_processing()`
+     (as the audio thread) and `deactivate()`, then flushes queued edits;
+     reset is `clap_plugin::reset()` inside the audio-thread scope while
+     active, guarded like `process()`. Released, `process()` renders nothing
+     (CLAP clears the outputs, VST3 and AU leave them, as before the first
+     prepare) and `setParameterFromAudioThread` refuses. Release is on
+     `HostedPlugin` only: `Processor`/`Plugin` have no release, so nothing
+     calls one on MakeASound's own plugins.
+   - Done: bus layouts on every hosted format, over the existing
+     `acceptsLayout()` + `prepare(spec.layout)`. A hosted plugin's
+     `getBusLayout()` is now the layout it is in; in a layout handed to
+     `prepare()` a bus of 0 channels is off and a VST3 aux bus it ships off is
+     switched on by setting `activeByDefault`. `supportedChannelCounts(isInput,
+     bus, maxChannels = 8)` (0 to max, each asked of `acceptsLayout()` with
+     that bus changed, and for a main bus turned down alone again with the
+     other side's main bus at the same count, as JUCE's
+     `Bus::isLayoutSupported`) and `virtual supportedLayouts(maxChannels = 8)`
+     (the current layout first, then every combination of the per-bus counts
+     `acceptsLayout()` takes, at most `maxLayoutProbes` = 4096 asked). VST3:
+     `setBusArrangements` probing (a layout equal to the current one is taken
+     without asking; counts past 8 asked as that many speakers rather than
+     `kEmpty`), `activateBus` per the layout. AU:
+     `kAudioUnitProperty_SupportedNumChannels`, now read as Apple documents
+     it (`{-1, -1}` in equal to out, `-2` independent, below -2 a maximum, 0
+     only where an entry says 0), main buses only. CLAP: the host now asks
+     `clap.configurable-audio-ports` (`can_apply_configuration`, every port
+     requested, mono and stereo typed) and `clap.audio-ports-config` (+
+     `-config-info`, whose entries `supportedLayouts()` adds and may change
+     the port count); `prepare()` applies a different layout inactive
+     (`apply_configuration`, else `select`) and reads the ports back; it
+     offers the host side `clap.audio-ports-config` (a no-op `rescan`).
+     `HostFixtureEffect` now takes mono main buses and a stereo or no
+     sidechain, and `HostFixtureInstrument` lets its notes go on `reset()`;
+     the CLAP stub offers both port extensions on request and checks `reset`
+     is [audio-thread & active]; a VST3 stub component records the lifecycle
+     and bus calls. Suites: HostedVST3 30, HostedAU 38, HostedCLAP 52,
+     HostedAURobustness 10, full ctest 1612/1612 (MacBook, macOS, default
+     build type, CLAP on).
+     "Basic bus" and "Bus layout processing" are no longer blocked.
+   - Open: pluginval lists named layouts (5.1 against 6.0); here a layout is
+     channel counts, and a VST3 is asked one arrangement per count
+     (`arrangementFor`), so "Basic bus" can list only discrete counts.
+   - Open: VST3 and CLAP allow layout questions only while inactive.
+     `acceptsLayout()` on an active VST3 still calls `setBusArrangements`
+     (as before, for a layout other than the current one); an active CLAP
+     plugin answers from its configurations alone. The validator tests must
+     `release()` first, as pluginval does for VST3.
+   - Open: AU aux elements can be neither reshaped nor switched off; a unit
+     with no `SupportedNumChannels` takes only what it has, though an
+     `AUEffectBase` unit without it takes any count in equal to out.
+   - Open: CLAP ports cannot be switched off (no `clap.audio-ports-activation`
+     on the host); surround and ambisonic `port_details` are never sent.
+   - Open: MakeASound's own CLAP adapter offers neither
+     `clap.configurable-audio-ports` nor `clap.audio-ports-config`, so a
+     MakeASound plugin hosted as CLAP shows only its declared layout (the VST3
+     and AU builds show every layout `acceptsLayout` takes).
+   - Open: the validator's comments on the missing release
+     (`ParameterTests.cpp`, `ProcessingTests.cpp`, "Non-releasing audio
+     processing") still describe the old workaround; the tests can now call
+     `release()` where pluginval does.
+   - Unverified: Windows and Linux (the AU parts are macOS-only by nature),
+     and third-party plugins' layouts.
+   - Done: SysEx of any length through the hosting conversions and the plugin
+     adapters, by an out-of-line arena per `MIDI::Buffer`. `SysEx` keeps 32
+     bytes inline (`SysEx::inlineBytes`; `maxBytes` stays as its old name); a
+     longer one keeps the address of its bytes in that same inline array, so
+     `sizeof(Event)` does not change, and is read through
+     `SysEx::bytes()`/`begin()`/`end()`. The buffer's arena is sized by
+     `reserveSysEx()` (`ProcessContext::prepare` gives each declared MIDI bus
+     `defaultSysExCapacity`, 64 KiB, in and out); `Buffer::add`/`addSysEx`/
+     `addFrom` copy a long dump into it, and when it is full drop it and count
+     it in `sysExDropped()` (reset by `clear()`), never allocate. Copies of a
+     buffer rebase their events onto their own arena; moves keep the storage.
+     `Event::sysExReferring` lets an adapter hand a host's dump to
+     `pushMidiIn`, which copies it. `MIDI::wireBytes` gives any event's bytes
+     (a SysEx whole), and `toBytes` refuses a long SysEx rather than truncate
+     it. Wired: `VST3HostedPlugin` (`kDataEvent` both ways), `HostedAudioUnit`
+     (`MusicDeviceSysEx` in, the MIDI output callback out), `CLAPHostedPlugin`
+     (`clap_event_midi_sysex` both ways, referring to the arena, so a long
+     dump takes one slot of the input list like any event), the VST3, AU v2
+     (`HandleSysEx`, staged through its own arena; MIDI out list grown to
+     65 KiB), AUv3 and CLAP adapters, and `MidiManager::sendMessage(Event)`.
+     Covered by the `Core/MIDI/*SysEx*` cases, `{VST3,AU,AUv3}/aLongSysEx...`,
+     `CLAP/aSysExRoundTripsAtAnyLength`,
+     `Hosted{VST3,CLAP,AU}/aLongSysExGoesInAndComesBackOut` (over
+     `HostFixtureInstrument`, which echoes; VST3 and CLAP also check an output
+     arena overflow), and the allocation suites
+     (`Allocations/aLongSysExGoesThroughTheArenaOffTheHeap`,
+     `pluginWrapperLongSysExBlockIsOffTheHeap`, and
+     `longSysExBlocksAllocations` in `HostingAllocationDriver.h` for hosted
+     VST3, CLAP and AU). Still open:
+     - A "MIDI out well formed" test should read the output buses'
+       `sysExDropped()` so a dump the host's arena dropped is not the
+       plugin's fault.
+     - AAX is unchanged: its parser assembles into the 32-byte `sysExBuffer`
+       and its output carries no SysEx (Pro Tools routes none to plugins).
+     - The device queues and the standalone's `MidiSender` carry inline SysEx
+       only (a long one from a block's arena would not outlive the block);
+       `MidiSender::push` refuses a long one. A long dump from a port still
+       needs callback mode.
+     - `HostedAudioUnit` reads a dump only whole within one `MIDIPacket`; one
+       a unit splits across packets is lost. AU output caps a dump at a
+       packet's 65535 bytes.
+     - Vector members other than `add`/`push_back` (`insert`, `create`,
+       `assign`, ...) copy a long SysEx's address, not its bytes.
+     - Windows and Linux are unverified for this change (the code is shared;
+       only the AU/AUv3 paths are macOS-only).
+   - Done: sample-accurate automation into hosted plugins. Every
+     `HostedPlugin` forwards the context's `paramChanges` at their offsets,
+     after the block's `setParameterFromAudioThread` values and before the
+     message thread's edits: VST3 as points in `inputParameterChanges` (a step
+     as a point holding the previous value on the sample before it, unless one
+     is there, then the new value; a ramp as its first and last samples, cut
+     short of its parameter's next change), through `VST3ParameterChanges`, a
+     fixed-room `IParameterChanges` that replaces the SDK's (which grew a queue
+     past five points on the audio thread) for the input and the output; AU as
+     `AudioUnitScheduleParameters` events (immediate, or ramped from the
+     ramp's own start, negative when it began earlier); CLAP as
+     `CLAP_EVENT_PARAM_VALUE` events, a ramp as a step every
+     `HostedPlugin::rampStepSamples` (32), merged with the MIDI and sorted. The
+     block-splitting walks are `ParameterChanges::forEachStep` (what the CLAP
+     host uses) and `forEachSegment` (sub-blocks for a plugin's own process),
+     with `nextFor` and `spanOf`, in the core. Room is fixed in `prepare()`
+     (and kept across `release()`, which frees nothing; the next `prepare()`
+     sizes it again for the layout it applies), and what has none is counted
+     in `HostedPlugin::takeDroppedParameterChanges()`, never dropped silently
+     (a CLAP ramp loses its middle steps first). The AU's `scheduledCapacity`
+     (256, silently dropping the rest) is now `scheduledCapacity()`, one event
+     per parameter plus `ProcessContext::defaultParameterChangeCapacity`, sized
+     at prepare, and an audio-thread value set twice in a block replaces its
+     event. Fixture `HostFixtureAutomation` (VST3, AU, CLAP, in
+     `HostFixtures/Automation`) plays parameter A and B's value at every sample
+     as its two channels; `HostedAutomationChecks.h` drives steps, ramps (one
+     past the block's end), a ramp cut short by a step and the audio-thread
+     order through each format, and the hosting allocation suites run
+     automation on every parameter (`automationBlocksAllocations`, and inside
+     `busyBlocksAllocations`). Left: an AU that does not schedule parameters
+     itself (AUBase without `CanScheduleParameters`, which AUBase applies at
+     once) sees every value at the block's start; a step reaches VST3 as two
+     points, which a plugin reading only the last point per queue takes as one
+     value; nothing checks the previousValue a hand-built list carries (a
+     wrong one bends a VST3 step's approach); an AUv3 hosted through the v2
+     bridge is untested here.
+   - Verified together (release and layouts, long SysEx and automation
+     combined): `lifecycleBlocksAllocations` in `HostingAllocationDriver.h`
+     releases and prepares a plugin again, then runs automation on every
+     parameter, a long dump and `reset()` between blocks, all off the heap
+     (`Allocations/aReleasedAndPrepared{VST3,CLAP,AudioUnit}TouchesNothing`).
+     Full ctest 1654/1654 (MacBook, macOS, default build type, CLAP on), and a
+     unity build (`MAKEASOUND_UNITY_BUILD` and `_UNITY_BUILD_TESTS`) builds;
+     Windows and Linux still unverified for all three.
 3. Full parity: buses, programs, editor tests, thread safety, the external
    validators as jobs, the remaining broken fixtures.
 4. The eacp UI.
