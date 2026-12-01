@@ -33,6 +33,12 @@ struct PluginReport
     Hosting::PluginDescription plugin;
     Vector<TestResult> results;
 
+    // What went wrong outside any test, as lines of text: a worker that
+    // finished every test it was given and then crashed, exited badly or hung
+    // on its way out (at exit, or unloading the plugin). Not a failure: no
+    // summary counts them and they change no exit code.
+    Vector<std::string> warnings;
+
     // Wall clock from its first job's start to its last one's end, which with
     // parallel jobs is less than the sum of their durations.
     std::int64_t durationMs = 0;
@@ -63,14 +69,17 @@ std::string currentTimestamp();
 
 // JUnit XML over every plugin: one <testsuite> per plugin under one
 // <testsuites>, one <testcase> per result with classname "pluginval.validate"
-// as pluginval writes it, so a CI that reads pluginval's reads this.
+// as pluginval writes it, so a CI that reads pluginval's reads this. A plugin's
+// warnings go in its <testsuite>'s own <system-err>, one per line, after its
+// testcases: no testcase, so no count a CI compares moves.
 std::string toJUnitXml(const RunReport& report);
 
 // pluginval's JSON report for one plugin: pluginval_version, command, target,
 // start_time, duration_ms, properties, summary {tests, passed, failed, errors}
 // and tests [{name, status, duration_ms, messages}]. Additions it does not
-// have: summary.skipped, each test's seed and repeat, and skipped tests listed
-// with status "skipped" (outside summary.tests).
+// have: summary.skipped, each test's seed and repeat, skipped tests listed with
+// status "skipped" (outside summary.tests), and a top-level "warnings" array of
+// text (PluginReport::warnings; empty for a clean run).
 std::string toPluginvalJson(const RunReport& report, int pluginIndex);
 
 // A human-readable log of the whole run, pluginval's console output in spirit.

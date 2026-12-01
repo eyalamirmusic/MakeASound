@@ -31,6 +31,18 @@ struct SchedulerSettings
     int timeoutMs = 30000;
     int graceMs = 3000;
 
+    // How long a worker the scheduler gives up on (past its timeout, or the
+    // rest of a plugin's jobs dropped by --fail-fast) has to go once asked
+    // (SIGTERM) before it is killed; WorkerPool::setStopGraceMs, so the
+    // external validators' own timeouts get it too. SIGTERM's default action
+    // ends a process at once, so only one that handles it waits at all: a
+    // plugin or DigiShell given time to close a port or flush a file. A second
+    // is ample for that, and next to a test's timeout plus `graceMs` it keeps
+    // the slot of a worker that ignores the request barely longer. Zero kills
+    // at once. Windows cannot send the request to a windowless worker, so
+    // there the kill is always at once.
+    int stopGraceMs = 1000;
+
     // How long auval and aaxval may run.
     int externalTimeoutMs = 10 * 60 * 1000;
 
@@ -58,8 +70,12 @@ struct SchedulerSettings
 // it had started and not finished (or, having started none, its first) becomes
 // an error saying how it died, with the end of its stderr; in per-plugin mode
 // the jobs it never got to go on in a new worker. A job that runs past its
-// timeout has its worker killed the same way. Each death settles at least one
-// job, so a plugin that crashes every test still finishes.
+// timeout has its worker stopped the same way (asked, then killed after
+// SchedulerSettings::stopGraceMs). Each death settles at least one job, so a
+// plugin that crashes every test still finishes. A worker that settled every
+// job it had and then ends badly (crashes or exits non-zero at exit or while
+// unloading the plugin, or hangs there past the timeout) costs no test: it is
+// reported through onWarning.
 //
 // auval jobs run /usr/bin/auval directly, vst3 validator jobs Steinberg's
 // validator directly, and aaxval jobs this binary in its aaxval worker mode,
@@ -118,6 +134,13 @@ public:
     // A worker's stdout lines that are not events: what the plugin printed.
     std::function<void(const Hosting::PluginDescription&, std::string_view)>
         onWorkerOutput;
+
+    // Something wrong with a plugin outside its tests, as one line of text
+    // (with the end of the worker's stderr): today a worker that had settled
+    // every job it was given, then crashed, exited non-zero or hung on its way
+    // out. Not a result: every job of that worker has already reported.
+    std::function<void(const Hosting::PluginDescription&, const std::string&)>
+        onWarning;
 
 private:
     struct Impl;

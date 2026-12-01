@@ -269,6 +269,11 @@ std::string toJUnitXml(const RunReport& report)
             xml += "    </testcase>\n";
         }
 
+        // Ant's schema puts a suite's own output after its testcases.
+        if (!plugin.warnings.empty())
+            xml += "    <system-err>" + escapeXml(joined(plugin.warnings))
+                   + "</system-err>\n";
+
         xml += "  </testsuite>\n";
     }
 
@@ -332,6 +337,7 @@ std::string toPluginvalJson(const RunReport& report, int pluginIndex)
     root["properties"] = Value(std::move(properties));
     root["summary"] = Value(std::move(counts));
     root["tests"] = Value(std::move(tests));
+    root["warnings"] = textsOf(plugin.warnings);
 
     return Miro::Json::print(Value(std::move(root)), 2);
 }
@@ -366,6 +372,9 @@ std::string toTextLog(const RunReport& report)
             for (const auto& line: result.messages)
                 text += "   " + line + "\n";
         }
+
+        for (const auto& warning: plugin.warnings)
+            text += "Warning: " + warning + "\n";
 
         const auto summary = summarise(plugin.results);
         text += "Summary: " + std::to_string(summary.passed) + " passed, "

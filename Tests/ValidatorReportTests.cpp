@@ -288,6 +288,42 @@ auto tJUnit = test("ValidatorReport/theJUnitReportHasPluginvalsShape") = []
     check(contains(xml, "</testsuites>"));
 };
 
+// A plugin's warnings (a worker that crashed after its last test) count as no
+// test: the JSON lists them in "warnings" beside an unchanged summary, JUnit in
+// the suite's own system-err after its testcases, the text log on lines of
+// their own. With none, the JSON's array is empty and JUnit has no system-err.
+auto tWarnings = test("ValidatorReport/warningsAreReportedOutsideTheTests") = []
+{
+    auto report = sampleReport();
+    report.plugins[0].warnings.add("the worker crashed (signal 11) <at exit>");
+
+    const auto json = Miro::Json::parse(toPluginvalJson(report, 0));
+    check(json["warnings"].isArray());
+    check(json["warnings"].asArray().size() == 1);
+    check(json["warnings"][0].asString() == "the worker crashed (signal 11) <at exit>");
+    check(json["summary"]["tests"].asInteger() == 3);
+    check(json["summary"]["errors"].asInteger() == 1);
+
+    const auto xml = toJUnitXml(report);
+    check(contains(xml,
+                   "<testsuites name=\"MSValidator\" tests=\"4\" failures=\"1\" "
+                   "errors=\"1\" skipped=\"1\""));
+    check(contains(xml,
+                   "    </testcase>\n"
+                   "    <system-err>the worker crashed (signal 11) &lt;at "
+                   "exit&gt;\n</system-err>\n"
+                   "  </testsuite>\n"));
+
+    check(contains(toTextLog(report),
+                   "Warning: the worker crashed (signal 11) <at exit>\n"));
+
+    const auto clean = sampleReport();
+    const auto cleanJson = Miro::Json::parse(toPluginvalJson(clean, 0));
+    check(cleanJson["warnings"].isArray());
+    check(cleanJson["warnings"].asArray().empty());
+    check(!contains(toJUnitXml(clean), "system-err"));
+};
+
 auto tTimestamp = test("ValidatorReport/timestampsAreIso8601Utc") = []
 {
     const auto stamp = currentTimestamp();

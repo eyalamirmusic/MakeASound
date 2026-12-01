@@ -596,6 +596,18 @@ int validate(const Vector<std::string>& arguments)
         printResult(plugin, result, options.repeats);
     };
 
+    // Not a result: the exit code stays the tests' alone.
+    auto warnings = 0;
+
+    scheduler.onWarning =
+        [&](const Hosting::PluginDescription& plugin, const std::string& warning)
+    {
+        ++warnings;
+        report.reportFor(plugin).warnings.add(warning);
+        Console::print("WARN  " + pluginLabel(plugin));
+        Console::print("      " + warning);
+    };
+
     if (options.verbose)
     {
         scheduler.onEvent = [](const Hosting::PluginDescription& plugin,
@@ -650,6 +662,12 @@ int validate(const Vector<std::string>& arguments)
                   scheduler.workersLaunched(),
                   scheduler.peakWorkers());
     Console::print(text);
+
+    if (warnings > 0)
+        Console::print(Strings::concat("MSValidator: ",
+                                       warnings,
+                                       " warning(s), outside any test (WARN "
+                                       "above); they fail nothing"));
 
     if (summary.failed > 0 || summary.errors > 0)
     {

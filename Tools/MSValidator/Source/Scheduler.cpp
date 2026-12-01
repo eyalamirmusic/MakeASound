@@ -71,6 +71,9 @@ struct Worker
     // The job that has started and not finished, or -1.
     int current = -1;
 
+    // The job whose `finished` event came last, or -1.
+    int lastFinished = -1;
+
     // When the worker launched (0 while queued), and when it last moved on: a
     // launch, a test's start or a test's end. The watchdog times from there.
     std::int64_t startedAtMs = 0;
@@ -140,6 +143,44 @@ std::string deathReason(const Hosting::WorkerResult& result,
 
     return "ERROR: the worker ended without finishing this test" + tail;
 }
+
+// How a worker that had settled every job reads when it then ended badly: at
+// exit, or unloading the plugin, after `lastTest`. Empty when it ended well.
+std::string exitWarning(const Hosting::WorkerResult& result,
+                        const std::string& lastTest,
+                        int limitMs)
+{
+    const auto after = " after its last test, \"" + lastTest + "\"";
+    const auto tail = Hosting::stderrTail(result.errorOutput);
+
+    switch (result.end)
+    {
+        case Hosting::WorkerEnd::notLaunched:
+            return {};
+
+        case Hosting::WorkerEnd::timedOut:
+            return "the worker did not exit within " + std::to_string(limitMs)
+                   + " ms" + after + ", so it was stopped" + tail;
+
+        case Hosting::WorkerEnd::crashed:
+            if (result.signal != 0)
+                return "the worker crashed (signal " + std::to_string(result.signal)
+                       + ")" + after + ", at exit or unloading the plugin" + tail;
+
+            return "the worker crashed (exit code "
+                   + std::to_string(result.exitCode) + ")" + after
+                   + ", at exit or unloading the plugin" + tail;
+
+        case Hosting::WorkerEnd::exited:
+            break;
+    }
+
+    if (result.exitCode != 0)
+        return "the worker exited with code " + std::to_string(result.exitCode)
+               + after + tail;
+
+    return {};
+}
 } // namespace
 
 std::string pluginKey(const Hosting::PluginDescription& plugin)
@@ -165,6 +206,7 @@ struct Scheduler::Impl
         // The validation workers' watchdog is this class's, per test; the pool's
         // times only the external validators, through their own timeouts.
         pool.setTimeoutMs(0);
+        pool.setStopGraceMs(settings.stopGraceMs);
 
         pool.onJobStarted = [this](Hosting::WorkerJobId id) { workerStarted(id); };
         pool.onJobFinished =
@@ -172,7 +214,8 @@ struct Scheduler::Impl
         { workerFinished(id, result); };
     }
 
-    // Cancels before requestFolder, a member, removes the request files.
+    // Cancels before requestFolder, a member, removes the request files. Kills
+    // at once, with no stop grace: a destructor has no poll to wait in.
     ~Impl() { pool.cancelAll(); }
 
     void addJobs(const Vector<Validator::Job>& jobs)
@@ -429,6 +472,7 @@ struct Scheduler::Impl
             // Settling may cancel this worker (--fail-fast), so nothing of it
             // is touched after.
             worker.progressAtMs = nowMs();
+            worker.lastFinished = index;
             settle(worker, index);
         }
     }
@@ -520,7 +564,7 @@ struct Scheduler::Impl
         for (auto id: toCancel)
         {
             auto worker = takeWorker(id);
-            pool.cancel(id);
+            endWorker(id, worker.unit.kind);
             skipRemaining(worker, reason);
 
             if (worker.unit.kind == UnitKind::aaxval)
@@ -542,6 +586,19 @@ struct Scheduler::Impl
             aaxQueue.erase(aaxQueue.begin() + i);
             skipRemaining(worker, reason);
         }
+    }
+
+    // Ends the pool job of a worker already taken (takeWorker), whose lines
+    // and end then reach no one. A queued one is dropped. A running one is
+    // asked to stop and killed after the stop grace (WorkerPool::stop), so its
+    // slot stays taken until it goes. An aaxval worker is killed and waited
+    // for at once, so the next one never meets its DigiShell on the fixed port.
+    void endWorker(Hosting::WorkerJobId id, UnitKind kind)
+    {
+        if (kind == UnitKind::aaxval || !pool.isRunning(id))
+            pool.cancel(id);
+        else
+            pool.stop(id);
     }
 
     // Removes a worker's record, and its request file.
@@ -594,7 +651,8 @@ struct Scheduler::Impl
 
     // A worker ended (or was killed) with jobs unsettled: the one it was in, or
     // its first, is an error saying how it died; in per-plugin mode the rest go
-    // on in a new worker.
+    // on in a new worker. One that had settled them all and still ended badly
+    // is a warning on its plugin.
     void settleDeadWorker(Worker& worker,
                           const Hosting::WorkerResult& result,
                           int limitMs)
@@ -606,7 +664,10 @@ struct Scheduler::Impl
                 unsettled.add(i);
 
         if (unsettled.empty())
+        {
+            warnOfExit(worker, result, limitMs);
             return;
+        }
 
         const auto inTest =
             worker.current >= 0 && worker.reported[worker.current] == 0;
@@ -641,8 +702,22 @@ struct Scheduler::Impl
             launch(std::move(rest));
     }
 
-    // Kills a validation worker whose current test has outlived its timeout,
-    // and settles it as a worker that timed out.
+    void warnOfExit(const Worker& worker,
+                    const Hosting::WorkerResult& result,
+                    int limitMs)
+    {
+        const auto last = worker.lastFinished >= 0 ? worker.lastFinished
+                                                   : worker.unit.jobs.size() - 1;
+        const auto warning =
+            exitWarning(result, worker.unit.jobs[last].test, limitMs);
+
+        if (!warning.empty() && owner.onWarning)
+            owner.onWarning(worker.unit.plugin, warning);
+    }
+
+    // Stops a validation worker whose current test has outlived its timeout
+    // (or that has not exited that long after its last), and settles it as a
+    // worker that timed out.
     void killOverdue()
     {
         const auto limit = settings.timeoutMs + settings.graceMs;
@@ -660,7 +735,7 @@ struct Scheduler::Impl
                 continue;
 
             auto worker = takeWorker(id);
-            pool.cancel(id);
+            endWorker(id, worker.unit.kind);
 
             auto result = Hosting::WorkerResult();
             result.end = Hosting::WorkerEnd::timedOut;

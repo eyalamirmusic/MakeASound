@@ -111,8 +111,9 @@ all three platforms. Done: NaN out (`HostFixtureBrokenNaN`), allocates
 with `HostFixtureDependentState` as its clean twin), discrete state not
 restored (`HostFixtureBrokenDiscrete`), a crash (`HostFixtureBrokenCrash`), a
 hang (`HostFixtureBrokenHang`), a locale change (`HostFixtureBrokenLocale`,
-whose creation switches `LC_NUMERIC`) and NaN once a parameter moves
-(`HostFixtureBrokenAutomation`, caught by "Automation" only).
+whose creation switches `LC_NUMERIC`), NaN once a parameter moves
+(`HostFixtureBrokenAutomation`, caught by "Automation" only) and a crash at
+process exit (`HostFixtureBrokenExitCrash`, a warning, not a failure).
 
 ## Build
 
@@ -216,12 +217,38 @@ on Linux.
 
    **Findings and open issues after phase 1.**
 
-   Next (not started): every pluginval test no hosting gap blocks is done.
-   Blocked: by the editor/GUI, the locale check's editor half, "Editor",
-   "Editor DPI Awareness", "Open editor whilst processing", "Editor
-   Automation", "Editor stress", "Background thread state"; by programs,
-   "Plugin programs". "Basic bus" and "Bus layout processing" were blocked by
-   buses until phase 2's layout queries (below).
+   Every pluginval test no hosting gap blocks is done, "Basic bus" and "Bus
+   layout processing" included (blocked by buses until phase 2's layout
+   queries, below; done in phase 3). Blocked: by the editor/GUI, the locale
+   check's editor half, "Editor", "Editor DPI Awareness", "Open editor whilst
+   processing", "Editor Automation", "Editor stress", "Background thread
+   state"; by programs, "Plugin programs".
+
+   Next (not started):
+   - Longest-first scheduling from recorded per-test durations (the
+     `Scheduler` already orders by `expectedDurationMs`; nothing records
+     them yet).
+   - `clap.configurable-audio-ports` (and `clap.audio-ports-config`) in
+     MakeASound's own CLAP adapter, so a MakeASound plugin hosted as CLAP
+     shows every layout it takes (phase 2's open list).
+   - `clap.audio-ports-activation` on the CLAP host, so a CLAP port can be
+     switched off.
+   - The AU aux-bus gaps: aux elements neither reshaped nor switched off
+     (phase 2's open list).
+   - A user-facing `Scheduler::cancel()` (today a run ends only by finishing,
+     a timeout or `--fail-fast`).
+
+   Blocked on the user:
+   - A plugin-side factory-preset API, for "Plugin programs" (see the hosting
+     gaps above).
+   - The AAX tools, for aaxval (never run; never in CI).
+   - The eacp UI pieces (a progress bar, tree/grouped rows) for phase 4.
+   - The default run mode (the open decision below).
+
+   Still unverified: third-party plugins' bus layouts; this build's Gain and
+   Synth as Audio Units through MSValidator (not registered without
+   installing); unity builds of this tree (the eacp adoption, the bus tests
+   and the Scheduler work) on macOS and Linux (Windows' passes, below).
 
    - Done: "Discrete parameter state restoration" (8), pluginval's
      `DiscreteParameterStateTest`: per discrete parameter (`stepCount > 0`;
@@ -361,7 +388,7 @@ on Linux.
      Also verified, before the locale fix above, on Windows (x64, MSVC
      14.52, Release, normal and unity trees: validator and tool suites 52/52
      three times, full ctest 1206/1208 with only the two known
-     `HostingWorkerPool` "\r\n" failures; BrokenLocale switches to
+     `HostingWorkerPool` "\r\n" failures, since fixed (below); BrokenLocale switches to
      de_DE.UTF-8 under the UCRT; "Allocations during process" skipped as
      designed) and on Linux (gcc 16, Release, normal and unity: 55/55 three
      times, full ctest 1315/1315, all three run modes, the allocation check
@@ -372,9 +399,11 @@ on Linux.
      `eacp-webkit-helper` process (`WebKitHelper-Linux.cpp`: "so GTK never
      enters the process that shows it"), never in a host; the WebView is
      also off by default here.
-   - "Audio processing" does not match pluginval's note details (we send
-     note 60 at offset 0, and notes also to effects with a MIDI input):
-     bring it in line with Non-releasing's.
+   - Done (phase 3): "Audio processing" matches pluginval's note details:
+     it is Non-releasing's body (`runAudioProcessing` in
+     `ProcessingTests.cpp`) with a `release()` before every prepare, so a
+     drawn channel and note, a note only for an instrument, on at min(10,
+     block size), velocity 0.5, and every spec logged as pluginval logs it.
    - Done: the AU path of Parameter thread safety no longer drops past 256
      audio-thread values a block: the scheduled events are sized from the
      parameter count at prepare, a second value of one parameter replaces its
@@ -388,9 +417,9 @@ on Linux.
      the tests beyond pluginval (phase 5); it should check
      `takeDroppedParameterChanges()` stays zero.
    - The benchmark paragraphs' test counts ("we run 6 and 9", "11 tests per
-     class") predate the six tests above; `list-tests` now gives 8 core
-     tests per class at 5 and 16 at 10, 9 and 17 for a VST3 with "vst3
-     validator" (pluginval: 16 and 24).
+     class") predate the six tests above and phase 3's two bus tests;
+     `list-tests` now gives 10 core tests per class at 5 and 18 at 10, 11
+     and 19 for a VST3 with "vst3 validator" (pluginval: 16 and 24).
    - Open decision: an optional mode stricter than pluginval for state
      restoration, with fresh random values and non-persisted automatable
      parameters flagged rather than passed by the shared sequence.
@@ -403,10 +432,90 @@ on Linux.
    - Open decision: the default run mode. With the tests in milliseconds,
      per-plugin ties or beats per-test in every row but Serum 2 at 10;
      per-test keeps the crash isolation.
-   - A worker that finishes all its tests and then crashes at exit is
-     ignored: report it as a warning on that plugin, not a test failure.
-   - `MSValidatorCore`'s scheduler and CLI are tested only through the built
-     binary: add direct `Scheduler` unit tests (phase 3).
+   - Done: a worker that settled every job it had and then ends badly (a
+     crash or a non-zero exit at exit or unloading the plugin, or no exit
+     within the timeout plus grace after its last test, when it is stopped)
+     is a warning on its plugin, never a test result: `Scheduler::onWarning`
+     (one line naming the worker's last test, with its stderr tail), and
+     `PluginReport::warnings`. The console prints `WARN  <plugin>` and the
+     line, plus "N warning(s)" after the summary; the exit code stays the
+     tests'. JSON: a top-level `"warnings"` array of text, always written
+     (empty for a clean run), beside an unchanged `summary`, as the other
+     additions are: pluginval readers ignore a key they do not know. JUnit:
+     the plugin's `<testsuite>` gets a `<system-err>` after its testcases
+     (Ant's schema), only when there are warnings: no testcase, so no count
+     a CI compares moves. The text log: "Warning: ..." lines. Fixture
+     `HostFixtureBrokenExitCrash` (passes every test; once prepared, it pins
+     its module, `RTLD_NODELETE` or `GET_MODULE_HANDLE_EX_FLAG_PIN`, so a
+     static destructor faults at process exit on every platform, not in
+     the host's unload; a scan never prepares, so discovery stays clean).
+     Per plugin it is one warning; per test one per worker that prepared it.
+     A worker that dies between two jobs with jobs left still charges the
+     next one ("crashed in this test"): `started` comes before the load, so
+     that can only be the previous job's teardown after its `finished`,
+     which `Runner` puts inside the job (`unloadPlugin()` before
+     `finished`); only process exit is outside every job.
+   - Done: direct `Scheduler` unit tests (`Tests/SchedulerTests.cpp`, gated
+     on `MSValidatorCore`, which `MakeASoundTests` now links), over
+     `Tests/FakeValidateWorker.cpp`, a stand-in worker launched exactly as
+     the real one (`SchedulerSettings::executable` is the seam; no other was
+     needed): each job's name picks pass, fail, crash, die, hang, stubborn
+     or `slow:<ms>`, the plugin's classId how the worker exits (exit-crash,
+     exit-code, exit-hang), and it prints the jobs it got as a plain line,
+     which `onWorkerOutput` hands the suite. Cases: workers per test and per
+     plugin, longest-first order and ties, a crash per test and per plugin
+     (the rest requeued), a death before a job's `started`, a worker that
+     cannot launch, a timeout, the watchdog timing each test rather than the
+     worker, the stop grace (a SIGTERM the worker answers, one it ignores),
+     `--fail-fast` per plugin (the running worker stopped) and per test (the
+     queued dropped), the three exit warnings, and in-process mode. The CLI
+     (`App.cpp`) is still tested only through the binary.
+   - Done: the `Scheduler` sets a stop grace, `SchedulerSettings::stopGraceMs`
+     = 1000 ms, on its pool (`setStopGraceMs`): a worker past its timeout,
+     or a per-plugin worker whose plugin `--fail-fast` stopped, is now
+     `WorkerPool::stop`ped (SIGTERM, then the kill) instead of cancelled, and
+     the external validators' pool timeouts get the same. SIGTERM's default
+     action ends a process at once, so only a worker that handles it waits:
+     a second is ample to close a port or flush a file, and small beside a
+     test's timeout plus 3 s. The scheduler settles the job at once and
+     drops the stopped worker's later lines and end; its slot stays taken
+     until it goes. An aaxval worker is still killed and waited for at once
+     (one DigiShell on the fixed port), and the destructor still kills at
+     once. Windows cannot send the request (see the `WorkerPool` entry), so
+     there nothing changes.
+   - Verified, these three (MacBook, macOS, default build type, CLAP on):
+     full ctest 1689/1689, `MakeASoundCoreTests` 16/16, and the Scheduler
+     and MSValidatorTool suites (44 cases) five times over with
+     `--repeat until-fail:5`. Then with phase 3's bus tests, on all three
+     (macOS on the MacBook, default build type; Windows x64 MSVC Release,
+     tests in the desktop session; Linux Fedora aarch64 gcc 16 Release; CLAP
+     on): full ctest 1695/1695, 1281/1281 and 1397/1397,
+     `MakeASoundCoreTests` 16/16, and the Scheduler, MSValidatorTool and
+     Validator suites three times over (`--repeat until-fail:3`); Windows
+     also as a unity build (`MAKEASOUND_CI_BUILD`), whole ctest passing. The
+     fixture's pin holds on both (`GET_MODULE_HANDLE_EX_FLAG_PIN`;
+     `RTLD_NODELETE` on glibc), and Windows reads the fault in the DLL's
+     static destructor at process exit as a crash, so the warning says
+     "crashed" there too.
+   - Done: the validator, the `WorkerPool`, MSValidator and their tests use
+     eacp's threads, locks, strings, files and environment helpers instead
+     of hand-rolled ones, as `develop` does elsewhere (commit acb9d76).
+     Verified on its own: macOS 1763/1763, Linux 1372/1372, Windows all but
+     the two `HostingWorkerPool` "\r\n" failures below, since fixed.
+   - Done: gcc's `-Wmissing-field-initializers` no longer fires on the
+     catalogue's designated initializers: every `Test` member an entry may
+     leave out has a default member initializer, `{}` included (`Test.h`).
+   - Done: the two Windows `HostingWorkerPool` failures
+     (`linesStreamBeforeTheJobEnds`, `aCrashKeepsWhatTheJobWrote`): the fake
+     scan worker puts its stdout in binary mode before `main()`
+     (`Tests/BinaryStdout-Windows.cpp`), so the pool sees the bytes it
+     prints; real workers keep text mode, which the pool and the decoders
+     take.
+   - Verified, the combined tree (the eacp adoption, phase 3's bus tests and
+     the Scheduler work above; CLAP on): full ctest macOS 1695/1695, Linux
+     1397/1397, Windows 1281/1281, `MakeASoundCoreTests` 16/16 on all three,
+     and a Windows unity build (`MAKEASOUND_CI_BUILD`) passing. No known
+     failures remain on any platform.
    - Verified on Windows (x64 MSVC, Release; tests in the desktop session)
      and Linux (Fedora aarch64, gcc, Release): everything builds, the
      `vst3validator` target included, and the whole ctest passes twice
@@ -414,11 +523,11 @@ on Linux.
      tool suites five more times each; MSValidator at 10 passes Gain and
      Synth on both, "vst3 validator" and "Discrete parameter state
      restoration" included, "Allocations during process" skipped on
-     Windows as designed. The two Windows failures are older than this
+     Windows as designed. The two Windows failures were older than this
      work: `HostingWorkerPool/linesStreamBeforeTheJobEnds` and
      `aCrashKeepsWhatTheJobWrote` expect the fake worker's exact bytes, but
-     its text-mode stdout writes "\r\n" for "\n" there (and "\r\r\n" for
-     "\r\n"). Still unverified: Windows crash classification (NTSTATUS;
+     its text-mode stdout wrote "\r\n" for "\n" there (and "\r\r\n" for
+     "\r\n"); fixed since (binary stdout, above). Still unverified: Windows crash classification (NTSTATUS;
      `abort()` reads as exit 3) and `killDescendants` through job objects
      beyond the suites; third-party plugins off macOS. aaxval has never run
      (no AAX tools here; never in CI).
@@ -426,13 +535,13 @@ on Linux.
      output (`WorkerResult::output`), so the line cap bounds only the line
      buffer; per-group caps and priorities (one shared cap today); POSIX
      `killDescendants` misses descendants that change process group;
-     `Apps/PluginScanner` still polls with a 5 ms sleep; nothing sets a stop
-     grace yet (the `Scheduler` kills at once).
+     `Apps/PluginScanner` still polls with a 5 ms sleep. (The `Scheduler`
+     now sets a stop grace, above.)
    - auval sees only installed or registered components, so it cannot
      validate the AU test fixture without installing it; the tool tests use
      Apple's `aufx:dely:appl` instead.
-   - Longest-first scheduling from recorded per-test durations
-     (`expectedDurationMs` is the hook).
+   - Open: longest-first scheduling from recorded per-test durations
+     (`expectedDurationMs` is the hook; see Next above).
 2. The hosting gaps above.
    - Done: release and reset on every hosted format. `HostedPlugin::release()`
      (message thread, never beside `process()`, JUCE's `releaseResources()`)
@@ -487,8 +596,8 @@ on Linux.
    - Open: VST3 and CLAP allow layout questions only while inactive.
      `acceptsLayout()` on an active VST3 still calls `setBusArrangements`
      (as before, for a layout other than the current one); an active CLAP
-     plugin answers from its configurations alone. The validator tests must
-     `release()` first, as pluginval does for VST3.
+     plugin answers from its configurations alone. The validator's bus
+     tests `release()` first, as pluginval does (phase 3).
    - Open: AU aux elements can be neither reshaped nor switched off; a unit
      with no `SupportedNumChannels` takes only what it has, though an
      `AUEffectBase` unit without it takes any count in equal to out.
@@ -498,12 +607,11 @@ on Linux.
      `clap.configurable-audio-ports` nor `clap.audio-ports-config`, so a
      MakeASound plugin hosted as CLAP shows only its declared layout (the VST3
      and AU builds show every layout `acceptsLayout` takes).
-   - Open: the validator's comments on the missing release
-     (`ParameterTests.cpp`, `ProcessingTests.cpp`, "Non-releasing audio
-     processing") still describe the old workaround; the tests can now call
-     `release()` where pluginval does.
-   - Unverified: Windows and Linux (the AU parts are macOS-only by nature),
-     and third-party plugins' layouts.
+   - Done (phase 3): the validator calls `release()` where pluginval does
+     and its comments no longer describe the old workaround.
+   - Windows and Linux: the hosting suites pass there in the combined tree's
+     full ctest (phase 1's findings; the AU parts are macOS-only by nature).
+     Unverified: third-party plugins' layouts.
    - Done: SysEx of any length through the hosting conversions and the plugin
      adapters, by an out-of-line arena per `MIDI::Buffer`. `SysEx` keeps 32
      bytes inline (`SysEx::inlineBytes`; `maxBytes` stays as its old name); a
@@ -547,8 +655,8 @@ on Linux.
        packet's 65535 bytes.
      - Vector members other than `add`/`push_back` (`insert`, `create`,
        `assign`, ...) copy a long SysEx's address, not its bytes.
-     - Windows and Linux are unverified for this change (the code is shared;
-       only the AU/AUv3 paths are macOS-only).
+     - Windows and Linux: its suites pass there in the combined tree's full
+       ctest (phase 1's findings; only the AU/AUv3 paths are macOS-only).
    - Done: sample-accurate automation into hosted plugins. Every
      `HostedPlugin` forwards the context's `paramChanges` at their offsets,
      after the block's `setParameterFromAudioThread` values and before the
@@ -591,10 +699,77 @@ on Linux.
      parameter, a long dump and `reset()` between blocks, all off the heap
      (`Allocations/aReleasedAndPrepared{VST3,CLAP,AudioUnit}TouchesNothing`).
      Full ctest 1654/1654 (MacBook, macOS, default build type, CLAP on), and a
-     unity build (`MAKEASOUND_UNITY_BUILD` and `_UNITY_BUILD_TESTS`) builds;
-     Windows and Linux still unverified for all three.
+     unity build (`MAKEASOUND_UNITY_BUILD` and `_UNITY_BUILD_TESTS`) builds.
+     Windows and Linux: the full ctest passes there with the later combined
+     tree (phase 1's findings), these suites included.
 3. Full parity: buses, programs, editor tests, thread safety, the external
    validators as jobs, the remaining broken fixtures.
+   - Done: `release()` where pluginval calls `releaseResources()`.
+     "Audio processing" releases before every prepare (Non-releasing never
+     does, and still skips a VST3 prepare at the spec it has); "Automation"
+     before its first prepare and every spec's; "Parameter thread safety"
+     before its prepare. On a test's fresh instance the first release is a
+     no-op, as pluginval's is on an unprepared one. "Automation" now logs
+     every spec as pluginval does ("Testing with sample rate 44100 and
+     block size 64 and sub-block size 32"), not only in a verbose run.
+   - Done: "Audio processing" and Non-releasing share one body
+     (`runAudioProcessing`, `ProcessingTests.cpp`); see phase 1's findings.
+   - Done: "Basic bus" (4) and "Bus layout processing" (4), pluginval's
+     BusTests.cpp, in `Validator/BusTests.{h,cpp}`, catalogued after the
+     locale test as pluginval registers BusTests.cpp after LocaleTest.cpp.
+     Both start as pluginval's shared instance does: prepared at the first
+     spec, then released (its `ScopedPluginDeinitialiser`), and end prepared
+     at that spec again. Basic bus logs pluginval's lines ("Inputs:",
+     "\tNamed layouts: …", "\tDiscrete layouts: …", "Main bus num input
+     channels: N" and output), enables every bus and disables the non-main
+     ones, each refusal only pluginval's "!!! WARNING: … failed", and
+     expects the starting layout back ("Unable to restore default layout").
+     Its lists come from `supportedChannelCounts(isInput, bus, 32)`: a named
+     layout is JUCE's name for a count from 1 to 8 ("Mono" … "7.1
+     Surround"), a discrete one "Discrete #n" for every count; JUCE asks a
+     named and a discrete set of one count apart (and a VST3 here is asked
+     `arrangementFor(n)`, its 6.1 and 7.1 Music at 7 and 8), the phase 2
+     limit. JUCE's `setBusesLayout` on a released instance is
+     `acceptsLayout()` and, taken, a `prepare()` in that layout and a
+     `release()`, since the hosting library applies a layout only through
+     `prepare()`; enableAllBuses sets every aux bus active, and a bus with
+     no channels keeps none (no last layout to return to).
+     Bus layout processing is pluginval's exactly: the starting layout and
+     every combination of off, mono and stereo over up to 6 buses (inputs
+     as the low digits; none with the main output off, nor an effect's main
+     input), each tried at the first rate and block size with a release,
+     the question (`acceptsLayout()`), and when taken a prepare in it and,
+     with a channel on, 4 blocks of noise; "Total candidate layouts to
+     test", the verbose "Trying layout: in […] out […]" and "setBusesLayout()
+     rejected the layout", and "Layouts tested: N, accepted by
+     setBusesLayout: M" as pluginval logs them, and nothing expected of the
+     output. An aux bus is "Disabled" in a description while it is off
+     (`activeByDefault` false, as a VST3 sidechain ships), and a candidate
+     with channels turns it on. A layout `prepare()` does not apply is
+     processed in the one it keeps and logged (verbose). `TestContext`
+     gained `prepareToProcess(plugin, rate, block, layout)`, whose context
+     is the layout the plugin is in afterwards. Over the fixtures:
+     `HostFixtureEffect` as VST3 lists mono and stereo on all three buses,
+     enables and disables its sidechain, and takes 7 of 13 layouts; as an
+     AU (sidechain fixed at mono) its sidechain cannot be disabled (the
+     warning) and it takes 3; as CLAP (no port configurations in our own
+     adapter) it lists only stereo mains and a mono sidechain, cannot
+     disable it, and takes 2 (its own counts twice). `HostFixtureInstrument`
+     takes stereo only (2 of 3). Suites: Validator 24, ValidatorCLAP 4,
+     ValidatorAU 3; full ctest 1675/1675 and MakeASoundCoreTests 16/16
+     (MacBook, macOS, default build type, CLAP on). MSValidator at 5 and 10
+     passes Gain and Synth as VST3 and CLAP (10 and 18 tests per class) and
+     Apple's AUDelay and DLSMusicDevice, auval included. Windows and Linux:
+     the suites pass there too; the combined tree's full ctest is 1695/1695
+     (macOS), 1397/1397 (Linux) and 1281/1281 (Windows) (see phase 1's
+     findings for the runs). Deviation from pluginval: layouts here are
+     channel counts only (phase 2's open list), so a named layout is a
+     count's JUCE name and two layouts of one count are one. Unverified:
+     third-party plugins' layouts, and our own Gain and Synth as Audio Units
+     through the tool (not registered without installing).
+   - With these two, `list-tests` gives 10 core tests per class at
+     strictness 5 and 18 at 10 (11 and 19 for a VST3, with "vst3
+     validator").
 4. The eacp UI.
 5. Beyond pluginval: the CLAP-specific tests, double and offline, realtime.
 6. CI adoption, next to pluginval until the results agree.

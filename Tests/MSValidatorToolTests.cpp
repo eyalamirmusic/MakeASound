@@ -104,6 +104,8 @@ void checkCleanRun(const std::string& mode)
     check(report["summary"]["errors"].asInteger() == 0);
     check(report["summary"]["tests"].asInteger() >= 8);
     check(statusOf(report, "Audio processing") == "passed");
+    check(report["warnings"].isArray() && report["warnings"].asArray().empty());
+    check(!contains(run.output(), "WARN "), run.output());
 
     const auto allocations = statusOf(report, "Allocations during process");
 
@@ -459,6 +461,78 @@ auto tCrashPerPlugin = test("MSValidatorTool/aCrashRequeuesTheRestPerPlugin") = 
     check(testIn(report, "Plugin state restoration") != nullptr);
     check(testIn(report, "Allocations during process") != nullptr);
     check(numberBefore(run.output(), " worker process") > 1, run.output());
+};
+
+// A plugin that passes everything and then crashes the process at exit: every
+// test passes and the run exits 0, but the crash is a warning on the plugin, on
+// the console, in the JSON's "warnings" and in the JUnit suite's system-err.
+// Per plugin, one worker prepares it, so exactly one warning.
+auto tExitCrashPerPlugin =
+    test("MSValidatorTool/aCrashAtExitIsAWarningPerPlugin") = []
+{
+    const auto folder = caseFolder("exit-crash-per-plugin");
+    const auto json = folder / "report.json";
+    const auto junit = folder / "report.xml";
+    const auto run = quickRun("per-plugin",
+                              json,
+                              broken("HostFixtureBrokenExitCrash"),
+                              {"--junit-xml", junit.string()});
+    const auto report = readJson(json);
+
+    if (run.exitCode() != 0)
+        printRun(run);
+
+    check(run.exitCode() == 0);
+    check(report["summary"]["failed"].asInteger() == 0);
+    check(report["summary"]["errors"].asInteger() == 0);
+    check(statusOf(report, "Audio processing") == "passed");
+    check(report["warnings"].isArray());
+
+    if (!report["warnings"].isArray())
+        return;
+
+    const auto& warnings = report["warnings"].asArray();
+    check(warnings.size() == 1, run.output());
+
+    if (warnings.size() == 1)
+        check(contains(warnings[0].asString(), "crashed"), warnings[0].asString());
+
+    check(contains(run.output(), "WARN  HostFixtureBrokenExitCrash"), run.output());
+    check(contains(run.output(), "1 warning(s)"), run.output());
+
+    const auto xml = eacp::Files::readFile(eacp::FilePath(junit));
+    check(contains(xml, "<system-err>the worker crashed"), xml);
+    check(!contains(xml, "<failure") && !contains(xml, "<error"), xml);
+};
+
+// Per test, each worker that prepared it warns; the ones that never did, and
+// every test, are clean.
+auto tExitCrashPerTest = test("MSValidatorTool/aCrashAtExitIsAWarningPerTest") = []
+{
+    const auto json = caseFolder("exit-crash-per-test") / "report.json";
+    const auto run =
+        quickRun("per-test", json, broken("HostFixtureBrokenExitCrash"));
+    const auto report = readJson(json);
+
+    if (run.exitCode() != 0)
+        printRun(run);
+
+    check(run.exitCode() == 0);
+    check(report["summary"]["failed"].asInteger() == 0);
+    check(report["summary"]["errors"].asInteger() == 0);
+    check(report["warnings"].isArray());
+
+    if (!report["warnings"].isArray())
+        return;
+
+    const auto& warnings = report["warnings"].asArray();
+    const auto tests = static_cast<int>(report["tests"].asArray().size());
+    check(!warnings.empty(), run.output());
+    check(static_cast<int>(warnings.size()) < tests, run.output());
+
+    for (const auto& warning: warnings)
+        check(contains(warning.asString(), "after its last test"),
+              warning.asString());
 };
 
 auto tHang = test("MSValidatorTool/aHangIsKilledAtItsTimeout") = []

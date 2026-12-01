@@ -63,6 +63,8 @@ endif ()
 #                                through a load of the same step
 #   HostFixtureBrokenAutomation  outputs NaN once a parameter passes 0.5
 #   HostFixtureBrokenLocale      creating it changes the process's C locale
+#   HostFixtureBrokenExitCrash   passes every test, then a process that
+#                                prepared it crashes at exit
 #
 # Beside them, one that is not broken but must not be taken for it:
 #
@@ -70,7 +72,8 @@ endif ()
 #                                one never persisted, which pluginval's state
 #                                restoration passes
 #
-# The crash and hang fixtures run only out of process, through MSValidator.
+# The crash, exit crash and hang fixtures run only out of process, through
+# MSValidator.
 if (TARGET MakeASoundValidator)
     foreach (fixture BrokenNaN BrokenAllocates BrokenCrash BrokenHang BrokenState
              BrokenDiscrete BrokenAutomation BrokenLocale DependentState)
@@ -82,6 +85,25 @@ if (TARGET MakeASoundValidator)
                 FOLDER Tests/HostFixtures
                 SOURCES ${fixture}.cpp)
     endforeach ()
+
+    # Its module pinned per platform, so the crash is at exit everywhere.
+    if (WIN32)
+        set(exit_crash_pin BrokenExitCrash-Windows.cpp)
+    else ()
+        set(exit_crash_pin BrokenExitCrash-Default.cpp)
+    endif ()
+
+    makeasound_add_plugin(HostFixtureBrokenExitCrash
+            FORMATS VST3
+            OUTPUT_NAME "HostFixtureBrokenExitCrash"
+            BUNDLE_DIRECTORY "${host_fixture_dir}/Broken"
+            NO_INSTALL
+            FOLDER Tests/HostFixtures
+            SOURCES BrokenExitCrash.cpp ${exit_crash_pin})
+
+    if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        target_link_libraries(HostFixtureBrokenExitCrash PRIVATE ${CMAKE_DL_LIBS})
+    endif ()
 
     set(MAKEASOUND_HOST_FIXTURE_BROKEN_DIR "${host_fixture_dir}/Broken/VST3"
             PARENT_SCOPE)

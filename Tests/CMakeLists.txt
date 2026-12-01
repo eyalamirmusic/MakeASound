@@ -347,9 +347,11 @@ if (MAKEASOUND_BUILD_PLUGIN)
         target_link_libraries(FakeScanWorker PRIVATE MakeASoundScanProtocol eacp-core)
 
         # Its abort, and the crash fixture's, must end the process rather than
-        # open a dialog no CI runner dismisses.
+        # open a dialog no CI runner dismisses; and its stdout is binary, so the
+        # pool suite sees the bytes it prints.
         if (WIN32)
-            target_sources(FakeScanWorker PRIVATE AssertReporting-Windows.cpp)
+            target_sources(FakeScanWorker PRIVATE AssertReporting-Windows.cpp
+                    BinaryStdout-Windows.cpp)
         endif ()
         set_makeasound_target_settings(FakeScanWorker)
         _makeasound_test_unity(FakeScanWorker)
@@ -471,6 +473,25 @@ if (MAKEASOUND_BUILD_PLUGIN)
     if (TARGET MakeASoundValidator)
         list(APPEND MAKEASOUND_TEST_SOURCES ValidatorReportTests.cpp)
         list(APPEND MAKEASOUND_TEST_TARGETS MakeASoundValidator)
+
+        # MSValidator's Scheduler driven directly, over a stand-in worker that
+        # passes, fails, crashes, hangs or dies at exit as each job's name says:
+        # no plugin, so no fixtures needed.
+        if (TARGET MSValidatorCore)
+            list(APPEND MAKEASOUND_TEST_SOURCES SchedulerTests.cpp)
+            list(APPEND MAKEASOUND_TEST_TARGETS MSValidatorCore)
+
+            add_executable(FakeValidateWorker FakeValidateWorker.cpp)
+            target_link_libraries(FakeValidateWorker PRIVATE MakeASoundHosting eacp-core)
+
+            # Its fault must end the process rather than open a dialog.
+            if (WIN32)
+                target_sources(FakeValidateWorker PRIVATE AssertReporting-Windows.cpp)
+            endif ()
+            set_makeasound_target_settings(FakeValidateWorker)
+            _makeasound_test_unity(FakeValidateWorker)
+            set(MAKEASOUND_TEST_SCHEDULER ON)
+        endif ()
 
         if (MAKEASOUND_TEST_HOST_FIXTURES)
             list(APPEND MAKEASOUND_TEST_SOURCES ValidatorTests.cpp)
@@ -721,9 +742,16 @@ if (MAKEASOUND_TEST_VALIDATOR_FIXTURES)
             MAKEASOUND_HOST_FIXTURE_BROKEN_DIR="${MAKEASOUND_HOST_FIXTURE_BROKEN_DIR}")
 endif ()
 
+if (MAKEASOUND_TEST_SCHEDULER)
+    add_dependencies(MakeASoundTests FakeValidateWorker)
+    target_compile_definitions(MakeASoundTests PRIVATE
+            MAKEASOUND_FAKE_VALIDATE_WORKER="$<TARGET_FILE:FakeValidateWorker>")
+endif ()
+
 if (MAKEASOUND_TEST_MSVALIDATOR)
     add_dependencies(MakeASoundTests MSValidator
-            HostFixtureBrokenCrash-VST3 HostFixtureBrokenHang-VST3)
+            HostFixtureBrokenCrash-VST3 HostFixtureBrokenHang-VST3
+            HostFixtureBrokenExitCrash-VST3)
     target_compile_definitions(MakeASoundTests PRIVATE
             MAKEASOUND_MSVALIDATOR="$<TARGET_FILE:MSValidator>")
 endif ()
