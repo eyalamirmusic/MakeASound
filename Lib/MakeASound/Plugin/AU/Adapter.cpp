@@ -1860,9 +1860,9 @@ void Adapter::postMovedParameters() noexcept
 
 // Only the values the host does not have: a plugin reports a load the host made
 // off the message thread once the rest of it has run here, by when the host has
-// read the values and may have written newer ones (pluginval writes, restores and
-// reads back, parameter by parameter). The next render takes Globals() as a host
-// write of the same values.
+// read the values and may have written newer ones (a validator writes, restores
+// and reads back, parameter by parameter). The next render takes Globals() as a
+// host write of the same values.
 void Adapter::parameterValuesChanged() noexcept
 {
     postUntoldValues();

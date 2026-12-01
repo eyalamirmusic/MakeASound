@@ -46,13 +46,6 @@ TestResult setupError(std::string_view test, std::string message)
     return result;
 }
 
-TestResult setupSkip(std::string_view test, std::string reason)
-{
-    auto result = setupError(test, std::move(reason));
-    result.status = Status::skipped;
-    return result;
-}
-
 TestResult unknownTargetError()
 {
     return setupError("Scan",
@@ -168,13 +161,13 @@ void writeReports(const Validator::RunReport& report, const ToolOptions& tool)
         auto json = std::string();
 
         if (report.plugins.size() == 1)
-            json = Validator::toPluginvalJson(report, 0);
+            json = Validator::toJsonReport(report, 0);
         else
         {
             json = "[\n";
 
             for (auto i = 0; i < report.plugins.size(); ++i)
-                json += (i > 0 ? ",\n" : "") + Validator::toPluginvalJson(report, i);
+                json += (i > 0 ? ",\n" : "") + Validator::toJsonReport(report, i);
 
             json += "\n]\n";
         }
@@ -194,7 +187,7 @@ void writeReports(const Validator::RunReport& report, const ToolOptions& tool)
             fs::path(tool.outputDir) / fileStem(report.plugins[i].plugin);
 
         writeText(stem.string() + ".txt", Validator::toTextLog(single));
-        writeText(stem.string() + ".json", Validator::toPluginvalJson(report, i));
+        writeText(stem.string() + ".json", Validator::toJsonReport(report, i));
     }
 }
 
@@ -387,7 +380,6 @@ struct Session::Impl
         settings.timeoutMs = options.timeoutMs;
         settings.executable =
             executable.empty() ? Hosting::currentExecutablePath() : executable;
-        settings.aaxTools = tool.aaxTools;
         settings.editors = editors;
 
         scheduler = EA::makeOwned<Scheduler>(formats, catalogue, settings);
@@ -406,26 +398,6 @@ struct Session::Impl
                     if (auvalJob(plugin, settings.externalTimeoutMs).has_value())
                         expect(plugin, auvalTestName, 0);
                 }
-            }
-        }
-
-        for (const auto& bundle: targets.aaxBundles)
-        {
-            const auto plugin = describeAAXBundle(bundle);
-            auto& aaxReport = report.reportFor(plugin);
-
-            if (!tool.externals.aaxval || !isSelected(tool, aaxvalTestName))
-                aaxReport.results.add(
-                    setupSkip(aaxvalTestName, "skipped: aaxval is not selected"));
-            else if (tool.aaxTools.empty())
-                aaxReport.results.add(setupSkip(
-                    aaxvalTestName,
-                    "skipped: aaxval needs your AAX Validator folder (--aax-tools)"));
-            else
-            {
-                scheduler->addAAXVal(plugin, options.seed);
-                ++externalJobCount;
-                expect(plugin, aaxvalTestName, 0);
             }
         }
 

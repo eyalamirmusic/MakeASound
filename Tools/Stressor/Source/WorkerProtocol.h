@@ -35,10 +35,6 @@ namespace MakeASound::Stressor
 
 inline constexpr auto validateArgument = std::string_view("--makeasound-validate");
 
-// Stressor --makeasound-aaxval <bundle> --aax-tools <folder>: aaxval over one
-// .aaxplugin in DigiShell, reported as one job named "aaxval" in the same events.
-inline constexpr auto aaxvalArgument = std::string_view("--makeasound-aaxval");
-
 // Starts every event line. Plugins print, so the marker is looked for anywhere
 // in a line, after whatever a plugin left without a newline.
 inline constexpr auto eventPrefix = std::string_view("MAKEASOUND_VALIDATE:");

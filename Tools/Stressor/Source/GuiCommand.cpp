@@ -17,8 +17,7 @@ namespace
 // Every argument a worker's command line is recognised by, anywhere in it.
 bool isWorkerArgument(const std::string& argument)
 {
-    return argument == ScanProtocol::scanArgument || argument == validateArgument
-           || argument == aaxvalArgument;
+    return argument == ScanProtocol::scanArgument || argument == validateArgument;
 }
 
 Vector<std::string> storedArguments()

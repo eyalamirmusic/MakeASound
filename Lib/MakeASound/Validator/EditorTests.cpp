@@ -39,7 +39,7 @@ int firstBlockSize(const TestContext& test)
     return sizes.empty() ? 512 : sizes[0];
 }
 
-// pluginval's getNonBypassAutomatableParameters, as CoreTests.cpp has it.
+// The automatable parameters but the bypass, as CoreTests.cpp has it.
 Vector<int> nonBypassAutomatable(const Plugin& plugin)
 {
     auto indices = Vector<int>();
@@ -52,7 +52,7 @@ Vector<int> nonBypassAutomatable(const Plugin& plugin)
     return indices;
 }
 
-// pluginval's getRandomParameterValue (ParameterTests.cpp's randomValue): below
+// A random value for a parameter, as ParameterTests.cpp's randomValue: below
 // strictness 8 a two-state parameter gets only 0 or 1.
 float randomValue(Random& random, const Parameter& parameter, int strictness) noexcept
 {
@@ -110,8 +110,8 @@ void pumpWithEditorSync(TestContext& test,
     }
 }
 
-// pluginval's EditorTest: when the plugin has an editor, it is opened twice,
-// cold then warm, each expected to be made and each time logged (verbose).
+// When the plugin has an editor, it is opened twice, cold then warm, each
+// expected to be made and each time logged (verbose).
 void editor(TestContext& test)
 {
     if (!test.hasEditor())
@@ -136,13 +136,11 @@ void editor(TestContext& test)
     }
 }
 
-// pluginval's EditorWhilstProcessingTest: when the plugin has an editor, it is
-// released and prepared at the first rate and block size, a thread processes
-// blocks of noise without a pause, and once its first block is done the editor
-// is opened on the message thread and expected; the thread stops before the
-// editor closes, and is joined after. pluginval prepares a VST3 on the message
-// thread and other formats on its test thread, which is the message thread
-// for this test anyway: here every format is prepared there.
+// When the plugin has an editor, it is released and prepared at the first rate
+// and block size, a thread processes blocks of noise without a pause, and once
+// its first block is done the editor is opened on the message thread and
+// expected; the thread stops before the editor closes, and is joined after.
+// Every format is prepared on the message thread.
 void editorWhilstProcessing(TestContext& test)
 {
     if (!test.hasEditor())
@@ -196,7 +194,7 @@ void editorWhilstProcessing(TestContext& test)
         const auto shown = test.showEditor();
         test.expect(shown != nullptr, "Unable to create editor");
 
-        // Before the editor closes, as pluginval stops its thread.
+        // The thread stops before the editor closes.
         shouldProcess = false;
     }
 
@@ -213,14 +211,13 @@ void editorWhilstProcessing(TestContext& test)
         std::rethrow_exception(failure);
 }
 
-// pluginval's EditorAutomationTest, which opens the editor whether or not the
-// plugin has one (a plugin without simply has none open) and then, 100 times
-// (1000 above strictness 5), sets every parameter, the bypass and those not
-// automatable included, to a random value and sleeps 10 ms. pluginval sets
-// them from a background thread; the hosting library takes a host-side value
-// on the message thread only, so here they are set there and the 10 ms are a
-// pump of the event loop, in which the editor draws and is told what the
-// processor reported. It expects nothing: a plugin passes by surviving.
+// Opens the editor whether or not the plugin has one (a plugin without simply
+// has none open) and then, 100 times (1000 above strictness 5), sets every
+// parameter, the bypass and those not automatable included, to a random value
+// and waits 10 ms. The hosting library takes a host-side value on the message
+// thread only, so they are set there and the 10 ms are a pump of the event
+// loop, in which the editor draws and is told what the processor reported. It
+// expects nothing: a plugin passes by surviving.
 void editorAutomation(TestContext& test)
 {
     const auto shown = test.showEditor();
@@ -246,16 +243,13 @@ void editorAutomation(TestContext& test)
                 "editor open");
 }
 
-// pluginval's EditorStressTest: when the plugin has an editor, the plugin is
-// released (its ScopedPluginDeinitialiser) and the editor opened, then opened
-// again after JUCE's setRateAndBufferSizeDetails (0, 0), and the plugin is
-// prepared again as it was. pluginval's instance is the one every test shares,
-// prepared by the tests before it; this test's own is prepared at the first
-// rate and block size first, so the release has something to release. JUCE's
-// setRateAndBufferSizeDetails only stores the two numbers in the host's
+// When the plugin has an editor, the plugin is released and the editor opened,
+// then opened again after JUCE's setRateAndBufferSizeDetails (0, 0), and the
+// plugin is prepared again as it was. The test's instance is prepared at the
+// first rate and block size first, so the release has something to release.
+// JUCE's setRateAndBufferSizeDetails only stores the two numbers in the host's
 // AudioProcessor and tells the plugin nothing, so the second opening is the
-// first again here. It expects nothing of either: a plugin passes by
-// surviving.
+// first again here. It expects nothing of either: a plugin passes by surviving.
 void editorStress(TestContext& test)
 {
     if (!test.hasEditor())
@@ -282,10 +276,9 @@ void editorStress(TestContext& test)
     test.expect(true, "the plugin survives its editor opening while released");
 }
 
-// pluginval's EditorDPITest, which JUCE builds on Windows alone: when the
-// plugin has an editor, it is opened and closed with the thread's DPI
-// awareness disabled, as in a host that is not per-monitor aware. It expects
-// nothing: a plugin passes by surviving.
+// Built on Windows alone (DpiAwareness.h): when the plugin has an editor, it is
+// opened and closed with the thread's DPI awareness disabled, as in a host that
+// is not per-monitor aware. It expects nothing: a plugin passes by surviving.
 void editorDpiAwareness(TestContext& test)
 {
     if (!test.hasEditor())
@@ -305,15 +298,13 @@ void editorDpiAwareness(TestContext& test)
     test.expect(true, "the plugin survives its editor opening DPI unaware");
 }
 
-// pluginval's BackgroundThreadStateTest, which opens the editor whether or not
-// the plugin has one, then from its test thread saves the state, sets every
-// automatable parameter but the bypass to a random value and restores the
-// state (a VST3's state calls on the message thread), and sleeps 2 s for the
-// plugin's asynchronous reaction. The hosting library takes state and
-// host-side values on the message thread only, so here all of it runs there,
-// with the editor open, and the 2 s are a pump of the event loop, in which
-// that reaction runs and the editor is told what the processor reported. It
-// expects nothing: a plugin passes by surviving.
+// Opens the editor whether or not the plugin has one, then saves the state,
+// sets every automatable parameter but the bypass to a random value, restores
+// the state, and waits 2 s for the plugin's asynchronous reaction. The hosting
+// library takes state and host-side values on the message thread only, so all
+// of it runs there, with the editor open, and the 2 s are a pump of the event
+// loop, in which that reaction runs and the editor is told what the processor
+// reported. It expects nothing: a plugin passes by surviving.
 void backgroundThreadState(TestContext& test)
 {
     auto& r = test.random();

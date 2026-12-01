@@ -1,6 +1,6 @@
 // Stressor: validates audio plugins with MakeASoundValidator's tests, each
 // test (or each plugin) in a worker process that is this binary relaunched, with
-// auval and aaxval as jobs beside them. See App.h for the modes, and --help.
+// auval as jobs beside them. See App.h for the modes, and --help.
 //
 // Two branches. `Stressor gui [<plugin>]` is the window (StressorUI), an
 // eacp app, and so is `Stressor` with no arguments where a window can show

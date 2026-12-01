@@ -33,9 +33,8 @@ private:
 };
 
 // The seed of one test's sequence: the run's seed mixed with the test's name and
-// the repeat, so every test gets a sequence of its own (pluginval hands every test
-// the same one), and a test's sequence does not move when another test is added,
-// removed or reordered.
+// the repeat, so every test gets a sequence of its own, and a test's sequence
+// does not move when another test is added, removed or reordered.
 std::uint64_t
     seedFor(std::int64_t runSeed, std::string_view testName, int repeat) noexcept;
 

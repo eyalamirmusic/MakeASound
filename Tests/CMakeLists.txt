@@ -475,7 +475,6 @@ if (MAKEASOUND_BUILD_PLUGIN)
     if (TARGET MakeASoundValidator)
         list(APPEND MAKEASOUND_TEST_SOURCES ValidatorReportTests.cpp)
         list(APPEND MAKEASOUND_TEST_TARGETS MakeASoundValidator)
-
         # Stressor's Scheduler driven directly, over a stand-in worker that
         # passes, fails, crashes, hangs or dies at exit as each job's name says:
         # no plugin, so no fixtures needed.
@@ -561,14 +560,6 @@ if (MAKEASOUND_BUILD_PLUGIN)
                 endif ()
             endif ()
         endif ()
-    endif ()
-
-    # pluginval and auval over the example bundles, run only when MAKEASOUND_PLUGINVAL
-    # is set.
-    if (TARGET MakeASoundPluginval AND TARGET MakeASoundVST3)
-        list(APPEND MAKEASOUND_TEST_SOURCES PluginvalTests.cpp)
-        list(APPEND MAKEASOUND_TEST_TARGETS MakeASoundPluginval)
-        set(MAKEASOUND_TEST_PLUGINVAL ON)
     endif ()
 
     # makeasound_add_plugin's bundle identifiers: CMake-level cases, and on macOS
@@ -828,14 +819,4 @@ endif ()
 if (MAKEASOUND_TEST_IDENTITY)
     target_compile_definitions(MakeASoundTests PRIVATE
             MAKEASOUND_TEST_IDENTITY_DIR="${CMAKE_CURRENT_SOURCE_DIR}/Identity")
-endif ()
-
-if (MAKEASOUND_TEST_PLUGINVAL)
-    target_compile_definitions(MakeASoundTests PRIVATE
-            MAKEASOUND_VST3_DIR="${CMAKE_BINARY_DIR}/VST3")
-
-    if (TARGET MakeASoundAU)
-        target_compile_definitions(MakeASoundTests PRIVATE
-                MAKEASOUND_AU_DIR="${CMAKE_BINARY_DIR}/AU")
-    endif ()
 endif ()

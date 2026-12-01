@@ -54,12 +54,10 @@ auto tWorkers = test("StressorGui/aWorkerIsNeverTheWindow") = []
         Arguments {"gui", std::string(ScanProtocol::scanArgument), "x.vst3"}));
     check(!isGuiCommandLine(
         Arguments {"gui", std::string(validateArgument), "request"}));
-    check(!isGuiCommandLine(Arguments {"gui", std::string(aaxvalArgument), "x"}));
 
     check(!isGuiCommandLine(
         Arguments {std::string(ScanProtocol::scanArgument), "x.vst3"}));
     check(!isGuiCommandLine(Arguments {std::string(validateArgument), "request"}));
-    check(!isGuiCommandLine(Arguments {std::string(aaxvalArgument), "x"}));
 };
 
 auto tPath = test("StressorGui/thePluginIsKept") = []

@@ -5,7 +5,7 @@
 #
 #   StressorCore   the session (one run, from options to reports), the
 #                     scheduler, the worker protocol, the command line, the
-#                     external validators (auval, aaxval) and the GUI's
+#                     external validator (auval) and the GUI's
 #                     graphics-free model (GuiModel), for Main.cpp and the window
 #   StressorEditors the editor tests' windows, with eacp graphics
 #   StressorUI     the window of `Stressor gui`, the one part with eacp's UI
@@ -48,14 +48,6 @@ if (APPLE)
     target_sources(StressorCore PRIVATE Source/External-macOS.cpp)
 else ()
     target_sources(StressorCore PRIVATE Source/External-Default.cpp)
-endif ()
-
-# aaxval runs through MakeASoundPluginval's driver, where that library is built.
-if (TARGET MakeASoundPluginval)
-    target_sources(StressorCore PRIVATE Source/AAXWorker-On.cpp)
-    target_link_libraries(StressorCore PRIVATE MakeASoundPluginval)
-else ()
-    target_sources(StressorCore PRIVATE Source/AAXWorker-Off.cpp)
 endif ()
 
 target_include_directories(StressorCore PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/Source)

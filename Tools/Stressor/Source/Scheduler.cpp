@@ -30,8 +30,7 @@ std::int64_t nowMs()
 enum class UnitKind
 {
     validate, // our tests, in a worker of ours
-    auval, // /usr/bin/auval itself
-    aaxval // our aaxval worker mode
+    auval // /usr/bin/auval itself
 };
 
 std::string_view externalName(UnitKind kind) noexcept
@@ -40,8 +39,6 @@ std::string_view externalName(UnitKind kind) noexcept
     {
         case UnitKind::auval:
             return auvalTestName;
-        case UnitKind::aaxval:
-            return aaxvalTestName;
         case UnitKind::validate:
             break;
     }
@@ -279,10 +276,8 @@ struct Scheduler::Impl
 
         for (auto& unit: pending)
         {
-            if (unit.kind == UnitKind::aaxval)
-                aaxQueue.add(std::move(unit));
-            else if (unit.kind == UnitKind::validate
-                     && settings.mode == RunMode::inProcess)
+            if (unit.kind == UnitKind::validate
+                && settings.mode == RunMode::inProcess)
                 for (const auto& job: unit.jobs)
                     inProcessJobs.add(job);
             else
@@ -290,7 +285,6 @@ struct Scheduler::Impl
         }
 
         pending = Vector<Unit>();
-        launchNextAAX();
     }
 
     // Counts the calls of poll() and cancel() on the stack while it lives.
@@ -322,7 +316,6 @@ struct Scheduler::Impl
             const auto scope = BusyScope(busy);
             pool.poll();
             killOverdue();
-            launchNextAAX();
             runNextInProcess();
         }
 
@@ -373,7 +366,6 @@ struct Scheduler::Impl
             toEnd.add(entry.first);
 
         endWorkers(toEnd, reason);
-        skipQueuedAAX([](const Unit&) { return true; }, reason);
 
         while (nextInProcess < inProcessJobs.size())
             skipJob(inProcessJobs[nextInProcess++], reason);
@@ -381,12 +373,10 @@ struct Scheduler::Impl
 
     // Sleeps until poll() has something to do, at most `capMs`: a worker's
     // line or end, a pool deadline, or a validation worker's watchdog (the
-    // limit killOverdue() applies) coming due. In-process jobs and a free
-    // aaxval slot are work now.
+    // limit killOverdue() applies) coming due. In-process jobs are work now.
     void waitForActivity(int capMs)
     {
-        if (!started || nextInProcess < inProcessJobs.size()
-            || (!aaxRunning && !aaxQueue.empty()))
+        if (!started || nextInProcess < inProcessJobs.size())
             return;
 
         const auto limit = settings.timeoutMs + settings.graceMs;
@@ -402,8 +392,8 @@ struct Scheduler::Impl
 
     bool isFinished() const
     {
-        return started && pool.isIdle() && workers.empty() && aaxQueue.empty()
-               && !aaxRunning && nextInProcess >= inProcessJobs.size();
+        return started && pool.isIdle() && workers.empty()
+               && nextInProcess >= inProcessJobs.size();
     }
 
     // Queues a unit's worker in the pool.
@@ -436,15 +426,6 @@ struct Scheduler::Impl
             case UnitKind::auval:
                 job = auvalJob(unit.plugin, settings.externalTimeoutMs)
                           .value_or(Hosting::WorkerJob());
-                break;
-
-            case UnitKind::aaxval:
-                job.executable = settings.executable;
-                job.arguments = {std::string(aaxvalArgument),
-                                 unit.plugin.path,
-                                 "--aax-tools",
-                                 settings.aaxTools};
-                job.timeoutMs = settings.externalTimeoutMs;
                 break;
 
             case UnitKind::validate:
@@ -635,30 +616,8 @@ struct Scheduler::Impl
                 continue;
 
             auto worker = takeWorker(id);
-            endWorker(id, worker.unit.kind);
+            endWorker(id);
             skipRemaining(worker, reason);
-
-            if (worker.unit.kind == UnitKind::aaxval)
-                aaxRunning = false;
-        }
-    }
-
-    // Removes the queued aaxval units `matches` picks, settling them as
-    // skipped for `reason`.
-    template <typename Matches>
-    void skipQueuedAAX(const Matches& matches, const std::string& reason)
-    {
-        for (auto i = 0; i < aaxQueue.size();)
-        {
-            if (!matches(aaxQueue[i]))
-            {
-                ++i;
-                continue;
-            }
-
-            auto unit = std::move(aaxQueue[i]);
-            aaxQueue.erase(aaxQueue.begin() + i);
-            skipUnit(std::move(unit), reason);
         }
     }
 
@@ -684,9 +643,6 @@ struct Scheduler::Impl
                 toEnd.add(id);
 
         endWorkers(toEnd, reason);
-        skipQueuedAAX([&key](const Unit& unit)
-                      { return pluginKey(unit.plugin) == key; },
-                      reason);
     }
 
     void failFast(const Hosting::PluginDescription& plugin, const std::string& test)
@@ -699,11 +655,10 @@ struct Scheduler::Impl
     // Ends the pool job of a worker already taken (takeWorker), whose lines
     // and end then reach no one. A queued one is dropped. A running one is
     // asked to stop and killed after the stop grace (WorkerPool::stop), so its
-    // slot stays taken until it goes. An aaxval worker is killed and waited
-    // for at once, so the next one never meets its DigiShell on the fixed port.
-    void endWorker(Hosting::WorkerJobId id, UnitKind kind)
+    // slot stays taken until it goes.
+    void endWorker(Hosting::WorkerJobId id)
     {
-        if (kind == UnitKind::aaxval || !pool.isRunning(id))
+        if (!pool.isRunning(id))
             pool.cancel(id);
         else
             pool.stop(id);
@@ -736,11 +691,6 @@ struct Scheduler::Impl
                        judgeAuval(result,
                                   worker.unit.jobs[0].seed,
                                   settings.externalTimeoutMs));
-                return;
-
-            case UnitKind::aaxval:
-                aaxRunning = false;
-                settleDeadWorker(worker, result, settings.externalTimeoutMs);
                 return;
 
             case UnitKind::validate:
@@ -836,24 +786,12 @@ struct Scheduler::Impl
                 continue;
 
             auto worker = takeWorker(id);
-            endWorker(id, worker.unit.kind);
+            endWorker(id);
 
             auto result = Hosting::WorkerResult();
             result.end = Hosting::WorkerEnd::timedOut;
             settleDeadWorker(worker, result, limit);
         }
-    }
-
-    // One aaxval at a time: DigiShell listens on a fixed port.
-    void launchNextAAX()
-    {
-        if (!started || aaxRunning || aaxQueue.empty())
-            return;
-
-        auto unit = std::move(aaxQueue[0]);
-        aaxQueue.erase(aaxQueue.begin());
-        aaxRunning = true;
-        launch(std::move(unit));
     }
 
     // In-process mode: one job per poll, on this thread.
@@ -912,9 +850,6 @@ struct Scheduler::Impl
     bool cancelled = false;
     std::optional<std::string> deferredCancel;
 
-    Vector<Unit> aaxQueue;
-    bool aaxRunning = false;
-
     Vector<Validator::Job> inProcessJobs;
     int nextInProcess = 0;
 
@@ -941,12 +876,6 @@ void Scheduler::addAuval(const Hosting::PluginDescription& plugin, std::int64_t 
 {
     if (auvalJob(plugin, impl->settings.externalTimeoutMs).has_value())
         impl->addExternal(UnitKind::auval, plugin, seed);
-}
-
-void Scheduler::addAAXVal(const Hosting::PluginDescription& plugin,
-                          std::int64_t seed)
-{
-    impl->addExternal(UnitKind::aaxval, plugin, seed);
 }
 
 void Scheduler::start()

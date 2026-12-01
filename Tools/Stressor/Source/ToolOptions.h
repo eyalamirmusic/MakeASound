@@ -13,8 +13,8 @@ namespace MakeASound::Stressor
 {
 
 // Stressor's strictness when none is given (the command line, list-tests and
-// the window): 10, every test at its most thorough, not pluginval's 5, which
-// stays Validator::Options' own default.
+// the window): 10, every test at its most thorough, not the 5 that stays
+// Validator::Options' own default.
 inline constexpr auto defaultStrictness = 10;
 
 // Validator::Options as Stressor defaults them: defaultStrictness, and the
@@ -44,8 +44,8 @@ std::optional<RunMode> runModeNamed(std::string_view name);
 // Everything a validate command line says.
 struct ToolOptions
 {
-    // pluginval's options, under its meanings, at defaultStrictness unless
-    // given; the seed resolved by the caller.
+    // The validator's options, at defaultStrictness unless given; the seed
+    // resolved by the caller.
     Validator::Options validation = defaultValidationOptions();
 
     // Bundles, folders and Audio Unit identifiers.
@@ -65,13 +65,10 @@ struct ToolOptions
     ExternalSelection externals;
 
     // The only tests to run, by name (validTestNames()); empty runs every test.
-    // Not a pluginval option. A test named here still runs only where its
-    // level, the plugin and the disabled tests allow it, and an external
-    // validator only where it is selected.
+    // A test named here still runs only where its level, the plugin and the
+    // disabled tests allow it, and an external validator only where it is
+    // selected.
     Vector<std::string> tests;
-
-    // The user's unpacked AAX Validator folder, holding CommandLineTools/dsh.
-    std::string aaxTools;
 
     // Where each plugin's text log and JSON report go; empty for none.
     std::string outputDir;
@@ -79,14 +76,14 @@ struct ToolOptions
     // A JUnit XML report of the whole run; empty for none.
     std::string junitXml;
 
-    // pluginval's JSON report: one plugin's object, or an array of them.
+    // The JSON report: one plugin's object, or an array of them.
     std::string jsonResults;
 
     // The command line, for the reports and a repro line.
     std::string command;
 };
 
-// A seed as pluginval prints one ("0x7b2f", hex) or as a decimal number.
+// A seed as hex ("0x7b2f") or as a decimal number.
 std::optional<std::int64_t> parseSeed(std::string_view text);
 
 // "44100,48000" and the like; nullopt when any item does not parse or none is
@@ -94,18 +91,18 @@ std::optional<std::int64_t> parseSeed(std::string_view text);
 std::optional<Vector<double>> parseNumberList(std::string_view text);
 std::optional<Vector<int>> parseWholeNumberList(std::string_view text);
 
-// pluginval's --disabled-tests names a file of test names, one per line; a
+// --disabled-tests names a file of test names, one per line; a
 // comma-separated list of names is accepted too. Blank lines and lines starting
 // with '#' are ignored.
 Vector<std::string> parseDisabledTests(std::string_view text);
 
-// "auval,aaxval", "none" or "" (none).
+// "auval", "none" or "" (none).
 std::optional<ExternalSelection> parseExternals(std::string_view text);
 
 // Every item of a comma-separated list, trimmed, empty ones dropped.
 Vector<std::string> splitList(std::string_view text, char separator = ',');
 
-// What --tests may name: every core test, then auval and aaxval, in that order.
+// What --tests may name: every core test, then auval, in that order.
 Vector<std::string> validTestNames();
 
 // Spells each of `names` as validTestNames() does (a name matches in any case),

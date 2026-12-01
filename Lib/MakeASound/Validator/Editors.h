@@ -29,8 +29,8 @@ using EditorWindowFactory = std::function<OwningPointer<EditorWindow>(
 // halves, the factory every plugin is loaded with (HostInfo::editors, which
 // makes its editor: hostedEditors()) and the windows to show one in. Without
 // both, as on a machine with no display, every plugin is treated as one with no
-// editor, which is how pluginval treats a plugin that has none: the tests that
-// only open an editor pass having opened nothing, and the rest run without one.
+// editor: the tests that only open an editor pass having opened nothing, and
+// the rest run without one.
 struct EditorSupport
 {
     Hosting::HostedEditorFactory editors = {};

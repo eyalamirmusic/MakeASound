@@ -12,11 +12,10 @@ namespace MakeASound::Validator
 
 class TestContext;
 
-// Where a test's process calls run. pluginval runs some tests on a background
-// thread; here the test body always runs on the message thread, where the
-// hosting library wants everything but process(), and a `background` test's
-// TestContext::onAudioThread runs its blocks on a thread of their own while the
-// message thread keeps pumping the event loop.
+// Where a test's process calls run. The test body always runs on the message
+// thread, where the hosting library wants everything but process(), and a
+// `background` test's TestContext::onAudioThread runs its blocks on a thread of
+// their own while the message thread keeps pumping the event loop.
 enum class TestThread
 {
     message,
@@ -30,14 +29,14 @@ struct LevelNote
     std::string text;
 };
 
-// One validation test: pluginval's name and level, so a --disabled-tests list
-// and a strictness carry over, what it needs, and its body. Every member a
+// One validation test: its name and level, which a --disabled-tests list and a
+// strictness select by, what it needs, and its body. Every member a
 // catalogue entry may leave out has a default member initializer, `{}` included:
 // gcc's -Wmissing-field-initializers flags a designated initializer that omits
 // a member without one.
 struct Test
 {
-    // pluginval's name where pluginval has the test.
+    // What --disabled-tests lists name it by: never rename one.
     std::string name;
 
     // The lowest strictness it runs at, 1 to 10.

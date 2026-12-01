@@ -1,6 +1,5 @@
 #include "App.h"
 #include "CommandLine.h"
-#include "External.h"
 #include "Session.h"
 #include "ToolOptions.h"
 #include "WorkerProtocol.h"
@@ -157,7 +156,6 @@ int listTests(const Vector<std::string>& arguments)
     }
 
     Console::print("auval      external: every Audio Unit, on macOS");
-    Console::print("aaxval     external: every .aaxplugin, with --aax-tools");
     return exitAllPassed;
 }
 
@@ -316,9 +314,6 @@ int runFromCommandLine(const Validator::EditorSupport& editors)
     const auto catalogue = Validator::coreTests();
 
     if (const auto code = runValidateWorkerIfRequested(formats, catalogue, editors))
-        return *code;
-
-    if (const auto code = runAAXWorkerIfRequested())
         return *code;
 
     auto arguments = storedArguments();

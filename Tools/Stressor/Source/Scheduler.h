@@ -36,21 +36,18 @@ struct SchedulerSettings
     // (SIGTERM) before it is killed; WorkerPool::setStopGraceMs, so the
     // external validators' own timeouts get it too. SIGTERM's default action
     // ends a process at once, so only one that handles it waits at all: a
-    // plugin or DigiShell given time to close a port or flush a file. A second
+    // plugin given time to close a port or flush a file. A second
     // is ample for that, and next to a test's timeout plus `graceMs` it keeps
     // the slot of a worker that ignores the request barely longer. Zero kills
     // at once. Windows cannot send the request to a windowless worker, so
     // there the kill is always at once.
     int stopGraceMs = 1000;
 
-    // How long auval and aaxval may run.
+    // How long auval may run.
     int externalTimeoutMs = 10 * 60 * 1000;
 
     // The worker: this binary.
     std::string executable;
-
-    // The AAX Validator folder aaxval jobs pass on.
-    std::string aaxTools;
 
     // What the editor tests open editors with in in-process mode; a worker
     // gets its own (runValidateWorkerIfRequested).
@@ -79,9 +76,8 @@ inline constexpr std::string_view cancelledReason = "skipped: cancelled";
 // unloading the plugin, or hangs there past the timeout) costs no test: it is
 // reported through onWarning.
 //
-// auval jobs run /usr/bin/auval directly, and aaxval jobs this binary in its
-// aaxval worker mode, one at a time (dsh listens on a fixed port); both run
-// beside the plugin tests and report as tests named "auval" and "aaxval".
+// auval jobs run /usr/bin/auval directly, beside the plugin tests, and report
+// as tests named "auval".
 //
 // In-process mode runs the jobs here, one per poll(), while external jobs
 // still run in their processes.
@@ -103,7 +99,6 @@ public:
     // and the external validators for one plugin.
     void addJobs(const Vector<Validator::Job>& jobs);
     void addAuval(const Hosting::PluginDescription& plugin, std::int64_t seed);
-    void addAAXVal(const Hosting::PluginDescription& plugin, std::int64_t seed);
 
     // Ordering hook, for longest-first scheduling from recorded durations:
     // when set, start() launches the queued workers in descending order of the
@@ -123,14 +118,14 @@ public:
 
     // Stops the whole run: queued workers are dropped, running ones (the
     // external validators' too) are asked to stop and killed after the stop
-    // grace, and the aaxval queue and in-process jobs not yet begun are
-    // cleared. Every job not yet reported is reported as skipped, with
-    // `reason` as its text; a worker it stops reports nothing more, neither an
-    // error nor an exit warning. isFinished() turns true once the stopped
-    // workers are gone: the next poll() for a worker that obeys the request,
-    // the stop grace at most (and at once on Windows, where workers are always
-    // killed). Before start() it reports every queued job and finishes the run
-    // at once. Idempotent, and a no-op once the run has finished.
+    // grace, and in-process jobs not yet begun are cleared. Every job not yet
+    // reported is reported as skipped, with `reason` as its text; a worker it
+    // stops reports nothing more, neither an error nor an exit warning.
+    // isFinished() turns true once the stopped workers are gone: the next
+    // poll() for a worker that obeys the request, the stop grace at most (and
+    // at once on Windows, where workers are always killed). Before start() it
+    // reports every queued job and finishes the run at once. Idempotent, and a
+    // no-op once the run has finished.
     //
     // Called from inside poll() (from a callback, or from an in-process job
     // that pumps the event loop), it takes effect when that poll() returns:
@@ -142,15 +137,15 @@ public:
 
     // Sleeps until poll() has something to do, at most `capMs`: a worker's
     // line or end, a pool deadline, or a test's timeout coming due. Returns at
-    // once before start(), and while in-process jobs or a free aaxval slot
-    // mean there is work now. For a caller that drives poll() itself.
+    // once before start(), and while in-process jobs mean there is work now.
+    // For a caller that drives poll() itself.
     void waitForActivity(int capMs);
 
     // start(), then poll() until finished, sleeping between polls until a
     // worker writes, ends or comes due (waitForActivity).
     void run();
 
-    // Worker processes launched so far (validation, aaxval and auval), and the
+    // Worker processes launched so far (validation and auval), and the
     // most that ran at once.
     int workersLaunched() const;
     int peakWorkers() const;

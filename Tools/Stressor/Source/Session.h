@@ -64,8 +64,8 @@ public:
     Session(const Session&) = delete;
     Session& operator=(const Session&) = delete;
 
-    // Before start(): the executable relaunched as validation and aaxval
-    // workers (this one by default), and the scan worker
+    // Before start(): the executable relaunched as validation workers (this
+    // one by default), and the scan worker
     // (ScanProtocol::defaultWorkerCommand() by default).
     void setWorkerExecutable(std::string executable);
     void setScanWorkerCommand(Hosting::WorkerCommand command);

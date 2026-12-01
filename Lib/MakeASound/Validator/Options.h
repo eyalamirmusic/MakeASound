@@ -11,10 +11,9 @@
 namespace MakeASound::Validator
 {
 
-// How strictly, and over what, a run validates. The fields are pluginval's
-// options under the same meanings, so a pluginval command line carries over: a
-// strictness of 1 to 10 (5 by default, 10 in most CIs) picks which tests run, and
-// `disabledTests` names them as pluginval does.
+// How strictly, and over what, a run validates: a strictness of 1 to 10 (5 by
+// default, 10 in most CIs) picks which tests run, and `disabledTests` names
+// tests to leave out.
 //
 // Reflected, so a worker process is handed the run's options as they are.
 struct Options

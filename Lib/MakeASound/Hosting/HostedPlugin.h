@@ -193,7 +193,8 @@ public:
     bool takeLatencyChanged() noexcept override;
 
     // A format with no ramps (CLAP) follows a ramp in paramChanges with a step
-    // this many samples apart, as pluginval's automation sub-blocks are long.
+    // this many samples apart, the length of the validator's automation
+    // sub-blocks.
     static constexpr int rampStepSamples = 32;
 
     // How many automation values (paramChanges, setParameterFromAudioThread)

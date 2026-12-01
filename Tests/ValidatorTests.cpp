@@ -116,8 +116,8 @@ auto tNaN = test("Validator/audioProcessingFailsOnAPluginThatOutputsNaN") = []
           == Status::passed);
 };
 
-// pluginval's semantics: a parameter that follows another on a load, or one
-// never persisted, is back where it was after a restore, and passes.
+// A parameter that follows another on a load, or one never persisted, is back
+// where it was after a restore, and passes.
 auto tDependentState =
     test("Validator/stateRestorationPassesAPluginWithDependentParameters") = []
 {
@@ -147,9 +147,8 @@ auto tDependentState =
 };
 
 // A load that swaps two values fails from strictness 8, where the state saved
-// after a restore must match the one restored; below 8 it passes, as under
-// pluginval, whose per-parameter check any load that depends only on the
-// state passes.
+// after a restore must match the one restored; below 8 it passes, since the
+// per-parameter check passes any load that depends only on the state.
 auto tBrokenState =
     test("Validator/stateRestorationFailsAPluginWhoseLoadSwapsValues") = []
 {
@@ -179,16 +178,15 @@ auto tBrokenState =
     lenient.options.strictness = 6;
     check(runJob(lenient, catalogue, formats).status == Status::passed);
 
-    // The plain state test expects nothing of the values, as pluginval's.
+    // The plain state test expects nothing of the values.
     check(runJob(jobFor("Plugin state", plugin), catalogue, formats).status
           == Status::passed);
 };
 
-// pluginval's "Discrete parameter state restoration" on a switch that keeps a
-// value between its steps through a load of the same step: it fails, naming the
-// switch alone (the fixture's choice and bool pass), from strictness 8, with
-// or without the earlier state tests' replay. "Plugin state restoration"
-// passes it, as pluginval does.
+// "Discrete parameter state restoration" on a switch that keeps a value between
+// its steps through a load of the same step: it fails, naming the switch alone
+// (the fixture's choice and bool pass), from strictness 8, with or without the
+// earlier state tests' replay. "Plugin state restoration" passes it.
 auto tBrokenDiscrete =
     test("Validator/discreteStateRestorationFailsASwitchKeepingRawValues") = []
 {
@@ -264,12 +262,12 @@ auto tCleanDiscrete =
 };
 
 // "Plugin state restoration" replays "Plugin state"'s values only when "Plugin
-// state" is part of the run. Disabled, pluginval's instance never held them, so
-// a parameter the state does not hold and a load leaves alone (DependentState's
+// state" is part of the run. Disabled, the instance never held them, so a
+// parameter the state does not hold and a load leaves alone (DependentState's
 // Macro) reads its default before the restore and the value set after: it
-// fails, as under pluginval (unless the value set is within 0.1 of the
-// default). Run, it passes. At 6, so the byte comparison (which the state
-// saved with Macro moved fails as well) stays out of the count.
+// fails (unless the value set is within 0.1 of the default). Run, it passes.
+// At 6, so the byte comparison (which the state saved with Macro moved fails as
+// well) stays out of the count.
 auto tReplayOnlyWhenRun =
     test("Validator/stateRestorationReplaysPluginStateOnlyWhenItRuns") = []
 {
@@ -300,10 +298,10 @@ auto tReplayOnlyWhenRun =
     check(failedSeeds > 0);
 };
 
-// pluginval's parameter tests are in the catalogue under its names and levels,
-// after the state tests and before the allocation check.
+// The parameter tests are in the catalogue under their names and levels, after
+// the state tests and before the allocation check.
 auto tParameterCatalogue =
-    test("Validator/theParameterTestsAreCataloguedAtPluginvalsLevels") = []
+    test("Validator/theParameterTestsAreCataloguedAtTheirLevels") = []
 {
     const auto catalogue = coreTests();
     const auto* automation = findTest(catalogue, "Automation");
@@ -327,12 +325,10 @@ auto tParameterCatalogue =
     check(runJob(low, catalogue, formats).status == Status::skipped);
 };
 
-// The catalogue's order. The tests added beside pluginval's sit where pluginval
-// 286684f runs them (BasicTests.cpp's in registration order, then
-// LocaleTest.cpp's, BusTests.cpp's, EditorTests.cpp's, then ExtremeTests.cpp's);
-// pluginval runs "Automatable Parameters" after "Automation" and "Fuzz
-// parameters" last, which this order does not yet follow. "Editor DPI
-// Awareness" exists on Windows alone, as JUCE builds it.
+// The catalogue's order: the basic tests in registration order, then the
+// locale, bus, editor and extreme tests. "Automatable Parameters" belongs after
+// "Automation" and "Fuzz parameters" last, which this order does not yet
+// follow. "Editor DPI Awareness" exists on Windows alone, as JUCE builds it.
 auto tCatalogueOrder = test("Validator/theCoreTestsKeepTheirOrder") = []
 {
     auto expected = Vector<std::string> {
@@ -472,7 +468,7 @@ auto tCleanParameterTests =
     }
 };
 
-// pluginval's "Non-releasing audio processing": a prepare at every spec with no
+// "Non-releasing audio processing": a prepare at every spec with no
 // release between them, which the NaN fixture fails and the clean ones pass
 // (every core test does, above); below strictness 6 it does not run.
 auto tNonReleasing =
@@ -509,9 +505,9 @@ auto tNonReleasing =
     check(runJob(low, catalogue, formats).status == Status::skipped);
 };
 
-// pluginval runs "Process called with a larger than prepared block size" only
-// for LV2 and LADSPA and logs that it skips a VST3 or an Audio Unit, passing;
-// every format here takes the skip.
+// "Process called with a larger than prepared block size": every format here
+// bounds its blocks by the prepared size, so the test logs that it skips and
+// passes.
 auto tLargerBlock =
     test("Validator/theLargerThanPreparedBlockTestSkipsEveryFormatHere") = []
 {
@@ -535,7 +531,7 @@ auto tLargerBlock =
     check(runJob(low, catalogue, formats).status == Status::skipped);
 };
 
-// pluginval's "Audio processing" releases the plugin before every prepare and
+// "Audio processing" releases the plugin before every prepare and
 // logs every spec, the first included; the NaN fixture fails it at each one.
 auto tAudioProcessingSpecs =
     test("Validator/audioProcessingLogsEverySpecItPreparesAfterARelease") = []
@@ -567,9 +563,9 @@ auto tAudioProcessingSpecs =
     check(mentions(broken, "NaN samples out at 96000 Hz, 512 samples"));
 };
 
-// pluginval's bus tests are in the catalogue under its names and level, after
-// the locale test and before the allocation check, and do not run below 4.
-auto tBusCatalogue = test("Validator/theBusTestsAreCataloguedAtPluginvalsLevel") = []
+// The bus tests are in the catalogue under their names and level, after the
+// locale test and before the allocation check, and do not run below 4.
+auto tBusCatalogue = test("Validator/theBusTestsAreCataloguedAtTheirLevel") = []
 {
     const auto catalogue = coreTests();
     const auto* basic = findTest(catalogue, "Basic bus");
@@ -649,7 +645,7 @@ auto tBasicBus = test("Validator/basicBusListsTheLayoutsTheBusesTake") = []
 // takes its own and the 6 with the main buses equal; the instrument's one
 // output gives its own and mono and stereo, of which it takes stereo twice.
 // Each layout taken is processed; the plugin passes by surviving them, the
-// NaN fixture too, as under pluginval, which checks no sample.
+// NaN fixture too, since the test checks no sample.
 auto tBusLayoutProcessing =
     test("Validator/busLayoutProcessingTriesEveryMonoStereoOrOffCombination") = []
 {
@@ -692,7 +688,7 @@ auto tBusLayoutProcessing =
     check(broken.status == Status::passed);
 };
 
-// pluginval's locale check, without the editor: a plugin whose creation changes
+// The locale check, without the editor: a plugin whose creation changes
 // the C locale fails it, every time (each job loads its own instance), and the
 // test sets the locale back after; the fixture's other tests have nothing to
 // find. Its scan here changes the locale too, and is set back (describe).
@@ -910,10 +906,10 @@ auto tReport = test("Validator/aRunOverTheFixturesReportsEveryResult") = []
     check(toTextLog(report).find("Audio processing: failed") != std::string::npos);
 };
 
-// pluginval's "Plugin programs" is in the catalogue under its name and level,
-// right after "Plugin info", and does not run below 2.
+// "Plugin programs" is in the catalogue under its name and level, right after
+// "Plugin info", and does not run below 2.
 auto tProgramsCatalogue =
-    test("Validator/pluginProgramsIsCataloguedAtPluginvalsLevel") = []
+    test("Validator/pluginProgramsIsCataloguedAtItsLevel") = []
 {
     const auto catalogue = coreTests();
     const auto* programs = findTest(catalogue, "Plugin programs");
@@ -930,7 +926,7 @@ auto tProgramsCatalogue =
 };
 
 // "Plugin programs" over the VST3 programs fixture, verbose: three programs
-// named, five changes and the starting one back, as pluginval logs them; over
+// named, five changes and the starting one back, each logged; over
 // the effect, which has none, only the count and the names line.
 auto tPrograms = test("Validator/pluginProgramsNamesAndChangesEveryProgram") = []
 {
@@ -991,8 +987,8 @@ auto tProgramsAll = test("Validator/everyCoreTestPassesOnTheVST3Programs") = []
 };
 
 // A run that cannot show editors (no EditorSupport, as on a machine with no
-// display) treats every plugin as one with no editor, as pluginval treats a
-// plugin that has none: every editor test passes and says why it opened
+// display) treats every plugin as one with no editor: every editor test passes
+// and says why it opened
 // nothing, and "Editor Automation" and "Background thread state" still set
 // their values and restore their state.
 auto tNoEditorSupport =
@@ -1023,7 +1019,7 @@ auto tNoEditorSupport =
     }
 };
 
-// --skip-gui-tests leaves every editor test out of a run, as pluginval's does;
+// --skip-gui-tests leaves every editor test out of a run;
 // one asked for anyway is skipped with the reason. The locale test still runs
 // then, without its editor half.
 auto tSkipGuiTests = test("Validator/skipGuiTestsLeavesOutEveryEditorTest") = []

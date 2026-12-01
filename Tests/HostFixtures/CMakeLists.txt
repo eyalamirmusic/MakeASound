@@ -69,8 +69,8 @@ endif ()
 # Beside them, one that is not broken but must not be taken for it:
 #
 #   HostFixtureDependentState    a parameter that follows another on a load and
-#                                one never persisted, which pluginval's state
-#                                restoration passes
+#                                one never persisted, which the state
+#                                restoration test passes
 #
 # The crash, exit crash and hang fixtures run only out of process, through
 # Stressor.

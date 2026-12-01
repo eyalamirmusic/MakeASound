@@ -5,12 +5,11 @@
 namespace MakeASound::Validator
 {
 
-// pluginval's BusTests.cpp, under its names and levels, in its order; coreTests()
-// puts them after the locale test, where pluginval registers them:
+// The bus tests; coreTests() puts them after the locale test:
 //
 //   Basic bus                4  the channel counts each bus takes listed (as
-//                              pluginval's named and discrete layouts), every
-//                              bus enabled, the non-main ones disabled, and
+//                              named and discrete layouts), every bus
+//                              enabled, the non-main ones disabled, and
 //                              the layout the plugin started in restored
 //   Bus layout processing    4  every combination of off, mono and stereo on
 //                              up to 6 buses (the main output never off, nor

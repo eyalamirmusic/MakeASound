@@ -3,7 +3,7 @@
 // state keeps High Cut and the other way round, so every save and restore
 // swaps the two. "Plugin state restoration" must fail on it from strictness 8,
 // where the state saved after a restore must match the one restored. Below 8
-// it passes, as under pluginval: there a parameter's value is read after one
+// it passes: there a parameter's value is read after one
 // restore and compared with the value after another of the same state, which
 // any load that depends on nothing but the state passes.
 

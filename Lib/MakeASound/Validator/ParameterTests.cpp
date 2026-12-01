@@ -23,8 +23,8 @@ std::string describeSpec(double sampleRate, int blockSize)
            + std::to_string(blockSize) + " samples";
 }
 
-// pluginval's getNonBypassAutomatableParameters, as CoreTests.cpp has it: the
-// indices of the automatable parameters but the bypass, in the plugin's order.
+// As CoreTests.cpp has it: the indices of the automatable parameters but the
+// bypass, in the plugin's order.
 Vector<int> nonBypassAutomatable(const Plugin& plugin)
 {
     auto indices = Vector<int>();
@@ -37,7 +37,7 @@ Vector<int> nonBypassAutomatable(const Plugin& plugin)
     return indices;
 }
 
-// pluginval's getRandomParameterValue over a sequence of the test's own,
+// A random value from a sequence of the test's own, by
 // TestContext::randomNormalised's rule: below strictness 8 a two-state parameter
 // gets only 0 or 1. Hosted parameters count their steps as VST3 does, so two
 // states are one step (JUCE's getNumSteps() == 2).
@@ -62,10 +62,9 @@ void setUnsnapped(Parameter& parameter, float normalised) noexcept
     parameter.setValue(low + std::clamp(normalised, 0.f, 1.f) * (high - low));
 }
 
-// pluginval's `auto r = ut.getRandom()`: a copy of the generator from where the
-// test starts. Its noise is an unseeded juce::Random apart from r; ours is
-// seeded (one of the bugs plan.md fixes) by a generator of its own, made from
-// the test's sequence after r was copied, so r's draws keep pluginval's order.
+// `r` is a copy of the generator from where the test starts. The noise is
+// seeded by a generator of its own, made from the test's sequence after r was
+// copied, so drawing noise never moves r's draws.
 struct Sequences
 {
     explicit Sequences(TestContext& test)
@@ -78,8 +77,7 @@ struct Sequences
     Random noise;
 };
 
-// pluginval's Automation (BasicTests.cpp, AutomationTest), in its order: the
-// plugin released and prepared at the first rate and block size, then for
+// The plugin released and prepared at the first rate and block size, then for
 // every rate with every block size, released and prepared again, a note
 // channel and number drawn (always; a note on and off only for an instrument),
 // and the block processed in sub-blocks of 32 samples, each after up to 10
@@ -88,16 +86,11 @@ struct Sequences
 // checked: no NaN, no infinity, and above strictness 5 no subnormal (below, a
 // warning).
 //
-// Fixed, as plan.md says: pluginval's subnormal check above 5 calls countInfs,
-// so it never fails on subnormals; this one counts them.
-//
-// The releases are pluginval's (release(), JUCE's releaseResources()), the
-// first a no-op on this test's fresh instance. Divergences the hosting library
-// forces: pluginval's setValue from its test thread reaches a hosted VST3 at
-// offset 0 of the next block, which is setParameterFromAudioThread here (an
-// Audio Unit's is an immediate scheduled event, a CLAP's a param event at 0),
-// called on the thread that processes, as pluginval's. pluginval's buffer is
-// in place; here the inputs take the noise and the outputs are checked.
+// The first release is a no-op on this test's fresh instance. A value lands at
+// offset 0 of the next block through setParameterFromAudioThread (a VST3's
+// parameter change at 0, an Audio Unit's an immediate scheduled event, a
+// CLAP's a param event at 0), called on the thread that processes. The inputs
+// take the noise and the outputs are checked.
 void automation(TestContext& test)
 {
     const auto& rates = test.options().sampleRates;
@@ -224,10 +217,10 @@ void automation(TestContext& test)
     }
 }
 
-// pluginval's testParameterInfo, verbose: what JUCE's AudioProcessorParameter
-// says of a parameter, as far as a MakeASound parameter says it (it has no
-// category, orientation or meta flag), with every value's text for a discrete
-// one, as getAllValueStrings() reads them (each step's text from the plugin).
+// Verbose: what JUCE's AudioProcessorParameter says of a parameter, as far as a
+// MakeASound parameter says it (it has no category, orientation or meta flag),
+// with every value's text for a discrete one, as getAllValueStrings() reads
+// them (each step's text from the plugin).
 void logParameterInfo(TestContext& test, int index, const Parameter& parameter)
 {
     const auto steps = parameter.numSteps();
@@ -255,11 +248,10 @@ void logParameterInfo(TestContext& test, int index, const Parameter& parameter)
         + ", all value strings - " + valueStrings);
 }
 
-// pluginval's "Parameters" (AllParametersTest), the same body as its
-// "Automatable Parameters": for each automatable parameter but the bypass, its
-// info logged and its accessors called (the value, its text, the value for
-// that text, the current value's text). It expects nothing: a plugin passes by
-// surviving, as under pluginval.
+// "Parameters", the same body as "Automatable Parameters": for each automatable
+// parameter but the bypass, its info logged and its accessors called (the
+// value, its text, the value for that text, the current value's text). It
+// expects nothing: a plugin passes by surviving.
 void parameters(TestContext& test)
 {
     auto& plugin = test.plugin();
@@ -280,7 +272,7 @@ void parameters(TestContext& test)
         test.logVerbose("Testing accessors");
 
         // getValue(), getText (value), getValueForText (text) and
-        // getCurrentValueAsText(), read and dropped as pluginval drops them.
+        // getCurrentValueAsText(), read and dropped.
         const auto value = parameter.getNormalized();
         const auto text = parameter.valueToText(parameter.toPlain(value));
         const auto valueForText = parameter.textToValue(text);
@@ -293,8 +285,8 @@ void parameters(TestContext& test)
     test.logVerbose(std::to_string(indices.size()) + " parameters read");
 }
 
-// What pluginval's two WaitableEvents carry between the message thread's loop
-// and the audio thread.
+// The two signals, started and ended, between the message thread's loop and
+// the audio thread.
 struct Handshake
 {
     void signal(bool& flag)
@@ -319,25 +311,21 @@ struct Handshake
     bool ended = false;
 };
 
-// pluginval's "Parameter thread safety" (ParameterThreadSafetyTest), in its
-// order: r copied, and a copy of r handed to a call on the message thread that,
-// as the plugin's own UI would, sets every automatable parameter but the bypass
-// to a random value 500 times (setValueNotifyingHost: a host-side setValue on
-// the message thread here, which a hosted VST3 sends to its controller and its
-// processor); the plugin released and prepared at 44100 Hz for 32 samples; a
-// note channel and number drawn from r; once that call has started, 500 blocks
-// of 32, each after every parameter takes a value from r on the audio thread
-// (setParameterFromAudioThread), a note on in the first and off in the last
-// for an instrument; then a wait for the message thread's loop to end. It
-// expects nothing: a plugin passes by surviving, as under pluginval.
+// "Parameter thread safety": r copied, and a copy of r handed to a call on the
+// message thread that, as the plugin's own UI would, sets every automatable
+// parameter but the bypass to a random value 500 times (setValueNotifyingHost:
+// a host-side setValue on the message thread here, which a hosted VST3 sends to
+// its controller and its processor); the plugin released and prepared at 44100
+// Hz for 32 samples; a note channel and number drawn from r; once that call has
+// started, 500 blocks of 32, each after every parameter takes a value from r on
+// the audio thread (setParameterFromAudioThread), a note on in the first and
+// off in the last for an instrument; then a wait for the message thread's loop
+// to end. It expects nothing: a plugin passes by surviving.
 //
-// One difference of order: pluginval posts the call before it prepares, and
-// prepares a VST3 on the message thread, so for a VST3 the whole loop runs
-// before the prepare and nothing actually overlaps (an AU and a CLAP it
-// prepares on its own thread, concurrently). Here the body is on the message
-// thread, so the prepare comes first and the loop always runs while the audio
-// thread processes, which is what the test means to exercise. The release
-// before the prepare is pluginval's (a no-op on this test's fresh instance).
+// The body is on the message thread, so the prepare comes before the call runs
+// and the loop always runs while the audio thread processes, which is what the
+// test means to exercise. The release before the prepare is a no-op on this
+// test's fresh instance.
 void parameterThreadSafety(TestContext& test)
 {
     auto& plugin = test.plugin();
@@ -429,8 +417,7 @@ Catalogue parameterTests()
                                .text = "Subnormal samples are logged as warnings "
                                        "below strictness 6."},
                               {.fromLevel = 6,
-                               .text = "From 6 they fail it (pluginval means "
-                                       "to, but its check counts infinities)."}},
+                               .text = "From 6 they fail it."}},
                .run = ParameterTestsDetail::automation});
 
     tests.add({.name = "Parameters",

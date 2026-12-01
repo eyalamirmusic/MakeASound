@@ -2548,7 +2548,7 @@ std::optional<float> lastValueOf(const GestureLog& log, AudioUnitParameterID id)
     return value;
 }
 
-// JUCE's AU hosting (pluginval's) restores ClassInfo from its own thread, reads
+// JUCE's AU hosting restores ClassInfo from its own thread, reads
 // the values back, and keeps whatever value events land later: those must carry
 // the restored values, posted for each parameter the restore changed.
 auto tRestorePosted =

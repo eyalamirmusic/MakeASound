@@ -60,7 +60,7 @@ struct BadSamples
     int subnormals = 0;
 };
 
-// One block as pluginval drives it: fresh noise in, and for a plugin that takes
+// One block of a processing test: fresh noise in, and for a plugin that takes
 // notes a note on in the first block and its note off in the last.
 void runBlock(TestContext& test,
               Plugin& plugin,
@@ -144,11 +144,9 @@ void pluginInfo(TestContext& test)
     test.expect(tail >= 0, "the tail is not negative");
 }
 
-// pluginval's PluginPrgramsTest: every program's name, then five random program
-// changes and the starting one back, logged as it logs them (its leading blank
-// line before "Changing program" left out, as "Plugin info" leaves its own).
-// Nothing is expected: a plugin passes by surviving it. The changes come from
-// this test's own sequence.
+// Every program's name, then five random program changes and the starting one
+// back, each logged. Nothing is expected: a plugin passes by surviving it. The
+// changes come from this test's own sequence.
 void pluginPrograms(TestContext& test)
 {
     auto& plugin = test.plugin();
@@ -186,8 +184,8 @@ void pluginPrograms(TestContext& test)
     }
 }
 
-// A hosted plugin's whole state as JUCE's host keeps it, so as pluginval saves,
-// restores and compares it: the component's chunk and, for a VST3, the
+// A hosted plugin's whole state as JUCE's host keeps it, as the state tests
+// save, restore and compare it: the component's chunk and, for a VST3, the
 // controller's (getStateInformation writes both, setStateInformation gives the
 // component's to the component and the controller, then the controller's own).
 struct HostState
@@ -216,8 +214,7 @@ void loadHostState(Hosting::HostedPlugin& plugin, const HostState& state)
     plugin.loadControllerState(state.controller);
 }
 
-// The parameters pluginval's state tests touch: the automatable ones but the
-// bypass (getNonBypassAutomatableParameters).
+// The parameters the state tests touch: the automatable ones but the bypass.
 Vector<int> nonBypassAutomatable(const Plugin& plugin)
 {
     auto indices = Vector<int>();
@@ -231,8 +228,8 @@ Vector<int> nonBypassAutomatable(const Plugin& plugin)
 }
 
 // A normalised value set as JUCE's hosted parameters set it (setValue): linear
-// over the plain range and never snapped to a step. pluginval's state tests
-// depend on a plugin seeing values between its steps; setNormalized would round
+// over the plain range and never snapped to a step. The state tests depend on
+// a plugin seeing values between its steps; setNormalized would round
 // them onto the grid first.
 void setUnsnapped(Parameter& parameter, float normalised) noexcept
 {
@@ -249,26 +246,28 @@ bool isDiscreteAsHosted(const Parameter& parameter) noexcept
     return parameter.numSteps() > 0;
 }
 
-// The state tests whose effects on pluginval's shared instance later tests
-// inherit, under their names and levels, so the catalogue and the replays agree.
+// The state tests whose effects on an instance shared by every test later tests
+// would inherit, under their names and levels, so the catalogue and the replays
+// agree.
 constexpr auto pluginStateName = std::string_view("Plugin state");
 constexpr auto pluginStateLevel = 2;
 constexpr auto restorationName = std::string_view("Plugin state restoration");
 constexpr auto restorationLevel = 6;
 
-// Whether pluginval's run would have run the test named `name` before this one
-// on the instance every test shares: at this strictness and not disabled. A
-// --randomise run's order is not pluginval's anyway (its shuffle is JUCE's
-// generator), so the catalogue's is assumed.
-bool pluginvalRanBefore(const TestContext& test, std::string_view name, int level)
+// Whether a run sharing one instance across every test would have run the test
+// named `name` before this one: at this strictness and not disabled. The
+// catalogue's order is assumed, even for a --randomise run.
+bool ranBeforeOnSharedInstance(const TestContext& test,
+                               std::string_view name,
+                               int level)
 {
     return test.strictness() >= level && !isDisabled(test.options(), name);
 }
 
-// "Plugin state" as pluginval's run leaves the shared instance: the state saved,
-// `values` set on the parameters at `indices`, the state restored. What the
-// state does not hold (a MIDI-learn or controller-proxy parameter, a macro
-// outside it) keeps its value from `values`.
+// "Plugin state" as it leaves a shared instance: the state saved, `values` set
+// on the parameters at `indices`, the state restored. What the state does not
+// hold (a MIDI-learn or controller-proxy parameter, a macro outside it) keeps
+// its value from `values`.
 void replayPluginState(Hosting::HostedPlugin& plugin,
                        const Vector<int>& indices,
                        const Vector<float>& values)
@@ -282,8 +281,8 @@ void replayPluginState(Hosting::HostedPlugin& plugin,
     loadHostState(plugin, saved);
 }
 
-// pluginval's: save, randomise, restore, and nothing expected of the values; a
-// plugin passes by surviving it. Values a restore left outside [0, 1] are noted.
+// Save, randomise, restore, and nothing expected of the values; a plugin passes
+// by surviving it. Values a restore left outside [0, 1] are noted.
 void pluginState(TestContext& test)
 {
     auto& plugin = test.plugin();
@@ -388,7 +387,7 @@ void fuzzParameters(TestContext& test)
             });
     }
 
-    // pluginval asks only that the plugin survive; what came out is logged.
+    // Only survival is asked of the plugin; what came out is logged.
     test.expect(true, "the plugin survives random parameter values");
 
     if (bad.nans + bad.infs > 0)
@@ -397,29 +396,28 @@ void fuzzParameters(TestContext& test)
                  + " infinite samples came out under random parameter values");
 }
 
-// pluginval's (BasicTests.cpp, PluginStateTestRestoration): the plugin's own
-// state saved and restored once, so every value reads what the plugin holds;
-// then one parameter at a time, the automatable ones but the bypass, its value
-// read, a random one set, that state restored, and the value read again within
-// 0.1 of the first. Nothing is processed in between, so nothing the processor
-// writes moves a value, and a parameter another one sets on a load passes as
-// long as the restore puts it back where it was.
+// The plugin's own state saved and restored once, so every value reads what the
+// plugin holds; then one parameter at a time, the automatable ones but the
+// bypass, its value read, a random one set, that state restored, and the value
+// read again within 0.1 of the first. Nothing is processed in between, so
+// nothing the processor writes moves a value, and a parameter another one sets
+// on a load passes as long as the restore puts it back where it was.
 //
-// What pluginval actually sets is not fresh: JUCE's UnitTest::getRandom() gives
-// every test of a run the same sequence, and its "Plugin state" runs on the
-// same instance just before, randomising the same parameters in the same order
-// and restoring. So each parameter is set to the value it already holds when
-// the state does not (a MIDI-learn or controller-proxy parameter, a macro
-// outside the state), and that passes. This test plays "Plugin state" first
-// with the values it then sets, to judge every plugin as pluginval does; when
-// "Plugin state" is disabled or below the strictness, pluginval's instance never
-// held those values, and neither does this one.
+// The values set are not fresh: in a run where every test shares one instance
+// and one random sequence, "Plugin state" runs on the same instance just
+// before, randomising the same parameters in the same order and restoring. So
+// each parameter is set to the value it already holds when the state does not
+// (a MIDI-learn or controller-proxy parameter, a macro outside the state), and
+// that passes. This test plays "Plugin state" first with the values it then
+// sets, so every plugin is judged as in such a run; when "Plugin state" is
+// disabled or below the strictness, a shared instance would never have held
+// those values, and neither does this one.
 void pluginStateRestoration(TestContext& test)
 {
     auto& plugin = test.plugin();
 
-    // pluginval's instance is prepared by the processing tests run before it;
-    // this one is too, but processes nothing.
+    // A shared instance would be prepared by the processing tests run before
+    // it; this one is too, but processes nothing.
     test.prepareToProcess(plugin, firstRate(test), firstBlockSize(test));
 
     const auto& list = plugin.parameters();
@@ -429,7 +427,7 @@ void pluginStateRestoration(TestContext& test)
     for (auto index: indices)
         values.add(test.randomNormalised(list[index]));
 
-    if (pluginvalRanBefore(test, pluginStateName, pluginStateLevel))
+    if (ranBeforeOnSharedInstance(test, pluginStateName, pluginStateLevel))
         replayPluginState(plugin, indices, values);
 
     const auto original = saveHostState(plugin);
@@ -467,23 +465,23 @@ void pluginStateRestoration(TestContext& test)
     }
 }
 
-// pluginval's (BasicTests.cpp, DiscreteParameterStateTest): for each discrete
-// parameter of the automatable ones but the bypass, a value unlikely to be on a
-// step (0.1 + 0.8 r) set, the state saved and restored at once, the value read;
-// then a value 0.4 away set, the same state restored, the value read again, and
-// the two reads within 0.0001. It catches a load that only writes a step it
-// sees as changed (JUCE's AudioParameterBool assigned its own state), keeping
-// the raw value otherwise, and a discrete parameter the state does not hold.
+// For each discrete parameter of the automatable ones but the bypass, a value
+// unlikely to be on a step (0.1 + 0.8 r) set, the state saved and restored at
+// once, the value read; then a value 0.4 away set, the same state restored, the
+// value read again, and the two reads within 0.0001. It catches a load that
+// only writes a step it sees as changed (JUCE's AudioParameterBool assigned its
+// own state), keeping the raw value otherwise, and a discrete parameter the
+// state does not hold.
 //
-// pluginval's sequence is a fresh copy of the run's generator, so the n-th
-// discrete parameter takes the n-th draw: the draw "Plugin state" gave the n-th
+// The sequence is a fresh copy of the run's generator, so the n-th discrete
+// parameter takes the n-th draw: the draw "Plugin state" gave the n-th
 // parameter of the same list. The values cannot cross the run's earlier tests,
-// but the instance does: after "Plugin state" and "Plugin state restoration"
-// (both run before it at 8 unless disabled), a parameter the state does not
-// hold keeps the value "Plugin state" set it to, which this test replays. 0.4
-// apart from 0.1 to 0.9, the two values are always on different steps of a
-// parameter of two or more, so the verdict on a plugin without that bug never
-// depends on the draws.
+// but a shared instance would: after "Plugin state" and "Plugin state
+// restoration" (both run before it at 8 unless disabled), a parameter the state
+// does not hold keeps the value "Plugin state" set it to, which this test
+// replays. 0.4 apart from 0.1 to 0.9, the two values are always on different
+// steps of a parameter of two or more, so the verdict on a plugin without that
+// bug never depends on the draws.
 void discreteParameterStateRestoration(TestContext& test)
 {
     auto& plugin = test.plugin();
@@ -492,11 +490,11 @@ void discreteParameterStateRestoration(TestContext& test)
     const auto& list = plugin.parameters();
     const auto indices = nonBypassAutomatable(plugin);
 
-    // Copied before anything draws: pluginval's test starts the sequence over.
+    // Copied before anything draws: this test starts the sequence over.
     auto sequence = test.random();
 
-    if (pluginvalRanBefore(test, pluginStateName, pluginStateLevel)
-        || pluginvalRanBefore(test, restorationName, restorationLevel))
+    if (ranBeforeOnSharedInstance(test, pluginStateName, pluginStateLevel)
+        || ranBeforeOnSharedInstance(test, restorationName, restorationLevel))
     {
         auto values = Vector<float>();
 
@@ -617,8 +615,8 @@ Catalogue coreTests()
                               "random and the starting one again.",
                .run = pluginPrograms});
 
-    // "Editor" and "Open editor whilst processing", which pluginval's
-    // BasicTests.cpp registers right after "Plugin programs".
+    // "Editor" and "Open editor whilst processing", right after "Plugin
+    // programs".
     tests.add(editorTest());
     tests.add(editorWhilstProcessingTest());
 
@@ -655,10 +653,9 @@ Catalogue coreTests()
                .description = "For each automatable parameter but the bypass: "
                               "reads its value, sets a random one (the one "
                               "\"Plugin state\" set before it when that runs, as "
-                              "pluginval's shared sequence does), restores the "
-                              "plugin's "
-                              "saved state and expects the value back within "
-                              "0.1.",
+                              "a shared random sequence would), restores the "
+                              "plugin's saved state and expects the value back "
+                              "within 0.1.",
                .levelNotes = {{.fromLevel = 8,
                                .text = "The state saved after the restore must be "
                                        "byte-identical to the one restored."}},
@@ -675,9 +672,8 @@ Catalogue coreTests()
                .run = discreteParameterStateRestoration});
 
     // "Automation", "Parameters" and "Parameter thread safety", after the
-    // state tests as in pluginval's BasicTests.cpp, which registers "Editor
-    // Automation" after "Automation" and "Background thread state" after
-    // "Parameters".
+    // state tests, with "Editor Automation" after "Automation" and "Background
+    // thread state" after "Parameters".
     for (auto& test: parameterTests())
     {
         const auto name = test.name;
@@ -689,7 +685,6 @@ Catalogue coreTests()
             tests.add(backgroundThreadStateTest());
     }
 
-    // pluginval's LocaleTest.cpp registers after BasicTests.cpp.
     tests.add(localeTest());
 
     // "Basic bus" and "Bus layout processing": BusTests.cpp registers after

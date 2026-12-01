@@ -69,7 +69,6 @@ else ()
     add_subdirectory(AU)
     add_subdirectory(AUv3)
     add_subdirectory(AAX)
-    add_subdirectory(Validation)
 endif ()
 
 # makeasound_add_plugin(), for this tree's Plugins/ and for a CPM consumer's own,
