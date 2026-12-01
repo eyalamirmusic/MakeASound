@@ -3,8 +3,9 @@
 #include "../../MIDI/MidiManager.h"
 #include "../../Realtime/SPSCQueue.h"
 
+#include <eacp/Core/Threads/Thread.h>
+
 #include <atomic>
-#include <thread>
 
 namespace MakeASound::Standalone
 {
@@ -28,7 +29,7 @@ public:
     // since MidiManager does not guard a send against either.
     void start();
     void stop();
-    bool isRunning() const noexcept { return thread.joinable(); }
+    bool isRunning() const noexcept { return thread.isJoinable(); }
 
 private:
     void run();
@@ -36,7 +37,8 @@ private:
     MidiManager& midi;
     SPSCQueue<MIDI::Event, 1024> queue;
     std::atomic<bool> running {false};
-    std::thread thread;
+    eacp::Threads::Thread thread {
+        eacp::Threads::ThreadOptions {.name = "MidiSender"}};
 };
 
 } // namespace MakeASound::Standalone

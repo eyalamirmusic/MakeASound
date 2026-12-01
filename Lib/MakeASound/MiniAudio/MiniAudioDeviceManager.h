@@ -3,13 +3,13 @@
 #include "MiniAudio-Backend.h"
 #include "../Devices/StreamBackend.h"
 
+#include <eacp/Core/Threads/Mutex.h>
+#include <eacp/Core/Threads/Thread.h>
+
 #include <atomic>
 #include <cstdint>
-#include <condition_variable>
 #include <memory>
-#include <mutex>
 #include <string>
-#include <thread>
 
 namespace MakeASound::MiniAudio
 {
@@ -184,7 +184,7 @@ private:
     std::atomic<Error> lastError {Error::NoError};
 
     // Guards the device and the device cache, both touched by the recovery worker.
-    std::mutex deviceMutex;
+    eacp::Threads::Mutex deviceMutex;
 
     // What the host asked for. Recovery re-opens only while true, so a stop() racing
     // a dying device wins and stays stopped.
@@ -196,7 +196,7 @@ private:
 
     // Delivered to the notification callback on whatever OS thread raised them, and
     // queued here for a host thread that would rather not be that thread.
-    std::mutex notificationMutex;
+    eacp::Threads::Mutex notificationMutex;
     Vector<DeviceNotification> pendingNotifications;
 
     // Guarded by notificationMutex. Shared rather than held by value so notifyHost
@@ -206,9 +206,10 @@ private:
     // replaced while that thread was delivering to it.
     std::shared_ptr<const NotificationCallback> notificationCallback;
 
-    std::thread recoveryThread;
-    std::mutex recoveryMutex;
-    std::condition_variable recoveryCv;
+    eacp::Threads::Thread recoveryThread {
+        eacp::Threads::ThreadOptions {.name = "Audio Recovery"}};
+    eacp::Threads::Mutex recoveryMutex;
+    eacp::Threads::ConditionVariable recoveryCv;
     bool recoveryRequested = false;
     bool recoveryQuit = false;
 };

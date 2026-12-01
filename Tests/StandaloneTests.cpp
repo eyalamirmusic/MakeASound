@@ -11,25 +11,29 @@
 #include <MakeASound/Plugin/Standalone/Settings.h>
 #include <MakeASound/Plugin/Standalone/StandaloneHost.h>
 
+#include <eacp/Core/Utils/Files.h>
+#include <eacp/Core/Utils/StdPath.h>
+#include <eacp/Core/Utils/TemporaryFile.h>
+#include <eacp/Core/Utils/Time.h>
+#include <eacp/Core/Threads/Thread.h>
+#include <eacp/Core/Threads/ThreadUtils.h>
+
 #include <NanoTest/NanoTest.h>
 
 #include <algorithm>
 #include <atomic>
-#include <chrono>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <map>
 #include <optional>
-#include <random>
 #include <string>
-#include <thread>
 #include <vector>
 
 namespace StandaloneTests
 {
 using namespace nano;
 using namespace TestPlugins;
-using namespace std::chrono_literals;
 using namespace MakeASound::Standalone;
 
 // Tests live in an anonymous namespace: NanoTest registers a case by
@@ -339,7 +343,7 @@ auto tHardwareAndInjected =
     stream.run(rig.engine, true);
 
     auto sent = rig.midi.sendMessage(MIDI::Event::noteOn(0, 60, 1.f));
-    std::this_thread::sleep_for(10ms);
+    eacp::Time::sleepMS(10);
     rig.processor.injectMidi(MIDI::Event::controlChange(0, 7, 0.5f, 30));
 
     auto hardware = 0;
@@ -370,7 +374,7 @@ auto tHardwareAndInjected =
             }
         }
 
-        std::this_thread::sleep_for(2ms);
+        eacp::Time::sleepMS(2);
     }
 
     rig.midi.closeOutput();
@@ -425,7 +429,7 @@ auto tMidiOut = test("Standalone/theEchoedMidiOutLeavesThroughTheSender") = []
     stream.run(rig.engine);
 
     for (auto wait = 0; wait < 400 && noteOns == 0; ++wait)
-        std::this_thread::sleep_for(5ms);
+        eacp::Time::sleepMS(5);
 
     rig.sender.stop();
     rig.sender.stop();
@@ -450,7 +454,7 @@ auto tSenderNoOutput = test("Standalone/theSenderDropsWithNoOutputOpen") = []
     for (auto i = 0; i < 10; ++i)
         accepted += sender.push(MIDI::Event::noteOn(0, 60, 1.f)) ? 1 : 0;
 
-    std::this_thread::sleep_for(20ms);
+    eacp::Time::sleepMS(20);
     sender.stop();
 
     check(accepted == 10);
@@ -462,23 +466,10 @@ auto tSenderNoOutput = test("Standalone/theSenderDropsWithNoOutputOpen") = []
 // A folder of its own per instance: ctest runs every case in a process of its
 // own, in parallel under -j, and one shared folder had each case's constructor
 // and destructor delete the files another case was in the middle of reading.
-std::filesystem::path uniqueTempDirectory()
-{
-    static auto counter = std::atomic<unsigned> {0};
-    static auto processTag = std::random_device {}();
-
-    auto name = "MakeASoundStandaloneTests-" + std::to_string(processTag) + "-"
-                + std::to_string(counter++);
-    return std::filesystem::temp_directory_path() / name;
-}
-
 struct TempFile
 {
-    TempFile() { std::filesystem::remove_all(directory); }
-
-    ~TempFile() { std::filesystem::remove_all(directory); }
-
-    std::filesystem::path directory = uniqueTempDirectory();
+    eacp::TemporaryFile folder {"-MakeASoundStandaloneTests"};
+    std::filesystem::path directory = eacp::toStdPath(folder.path());
     std::string path = (directory / "nested" / "settings.json").string();
 };
 
@@ -687,24 +678,11 @@ constexpr auto everyFieldFile = std::string_view {R"json({
 })json"};
 // clang-format on
 
-void writeText(const std::string& path, std::string_view text)
-{
-    std::filesystem::create_directories(std::filesystem::path(path).parent_path());
-    std::ofstream(path, std::ios::binary | std::ios::trunc) << text;
-}
-
-std::string readText(const std::string& path)
-{
-    auto stream = std::ifstream(path, std::ios::binary);
-    return {std::istreambuf_iterator<char>(stream),
-            std::istreambuf_iterator<char>()};
-}
-
 auto tSettingsPinned =
     test("Standalone/settingsAnEarlierBuildSavedLoadAndSaveUnchanged") = []
 {
     auto file = TempFile {};
-    writeText(file.path, everyFieldFile);
+    eacp::Files::writeFile(file.path, everyFieldFile);
 
     auto loaded = loadSettings(file.path);
     check(loaded.has_value());
@@ -724,7 +702,7 @@ auto tSettingsPinned =
     // Saved again, it is the same bytes: same keys, same shape, so the build
     // that wrote it reads it back.
     check(saveSettings(file.path, *loaded));
-    check(readText(file.path) == everyFieldFile);
+    check(eacp::Files::readFile(file.path) == everyFieldFile);
 };
 
 auto tSettingsBadKey =
@@ -761,7 +739,7 @@ auto tSettingsBadKey =
     {
         auto json = Miro::Json::getParsedValue(everyFieldFile);
         json.asObject()[key] = Miro::Json::getParsedValue(bad);
-        writeText(file.path, Miro::Json::print(json, 2));
+        eacp::Files::writeFile(file.path, Miro::Json::print(json, 2));
 
         auto loaded = loadSettings(file.path);
         check(loaded.has_value());
@@ -787,7 +765,7 @@ auto tSettingsLater =
     object["midiClock"] = Miro::Json::getParsedValue(R"({"send": true})");
     object["audio"].asObject()["latencyCompensation"] = 12;
     object["window"].asObject()["display"] = "Studio";
-    writeText(file.path, Miro::Json::print(json, 2));
+    eacp::Files::writeFile(file.path, Miro::Json::print(json, 2));
 
     auto loaded = loadSettings(file.path);
 
@@ -1077,7 +1055,7 @@ bool subscribeTo(MidiManager& receiver,
                                           })
                        == Error::NoError;
 
-        std::this_thread::sleep_for(10ms);
+        eacp::Time::sleepMS(10);
     }
 
     return false;
@@ -1123,7 +1101,7 @@ auto tHostVirtualOut =
         if (!host.engine().isRunning())
             stream.run(host.engine());
 
-        std::this_thread::sleep_for(5ms);
+        eacp::Time::sleepMS(5);
     }
 
     measured();
@@ -1563,7 +1541,7 @@ bool eventually(Done&& done)
         if (done())
             return true;
 
-        std::this_thread::sleep_for(10ms);
+        eacp::Time::sleepMS(10);
     }
 
     return false;
@@ -1693,7 +1671,7 @@ auto tHostReplugOutput =
         if (!host.engine().isRunning())
             stream.run(host.engine());
 
-        std::this_thread::sleep_for(5ms);
+        eacp::Time::sleepMS(5);
     }
 
     check(noteOns == 1);
@@ -1710,11 +1688,11 @@ struct PrepareWatcher : GainPlugin
     void prepare(const ProcessSpec& spec) override
     {
         GainPlugin::prepare(spec);
-        threads.push_back(std::this_thread::get_id());
+        threads.push_back(eacp::Threads::currentThreadId());
         specs.push_back(spec);
     }
 
-    std::vector<std::thread::id> threads;
+    std::vector<std::uint64_t> threads;
     std::vector<ProcessSpec> specs;
 };
 
@@ -1749,9 +1727,12 @@ auto tHostRestart =
     info.maxBlockSize = longer;
     info.dirty = true;
 
-    auto audio = std::thread(
+    auto audioThread = std::uint64_t {};
+    auto audio = eacp::Threads::Thread(
         [&]
         {
+            audioThread = eacp::Threads::currentThreadId();
+
             for (auto i = 0; i < 3; ++i)
             {
                 host.engine().process(info);
@@ -1759,7 +1740,6 @@ auto tHostRestart =
             }
         });
 
-    auto audioThread = audio.get_id();
     audio.join();
 
     check(plugin.specs.size() == 1);
@@ -1771,7 +1751,7 @@ auto tHostRestart =
 
     check(plugin.specs.size() == 2);
     check(plugin.specs[1].maxBlockSize == longer);
-    check(plugin.threads[1] == std::this_thread::get_id());
+    check(plugin.threads[1] == eacp::Threads::currentThreadId());
     check(std::ranges::none_of(plugin.threads,
                                [&](auto id) { return id == audioThread; }));
     check(!host.poll());

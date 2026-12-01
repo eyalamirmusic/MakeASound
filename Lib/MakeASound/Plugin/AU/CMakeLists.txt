@@ -11,7 +11,7 @@ add_library(MakeASoundAUDescribe STATIC
         Plist.cpp
         ViewPlacement.cpp)
 target_link_libraries(MakeASoundAUDescribe PUBLIC MakeASoundPlugin
-        "-framework AudioToolbox" "-framework CoreFoundation")
+        "-framework AudioToolbox" "-framework CoreFoundation" PRIVATE eacp-core)
 set_makeasound_target_settings(MakeASoundAUDescribe)
 
 if (MAKEASOUND_UNITY_BUILD)
@@ -37,7 +37,8 @@ add_library(MakeASoundAU STATIC
         Conversion.cpp
         State.cpp)
 
-target_link_libraries(MakeASoundAU PUBLIC MakeASoundPlugin MakeASoundAUDescribe ausdk)
+target_link_libraries(MakeASoundAU PUBLIC MakeASoundPlugin MakeASoundAUDescribe ausdk
+        PRIVATE eacp-core)
 
 # One source file either way: the view TU or its null twin defines cocoaViewInfo.
 if (TARGET MakeASoundPluginUI AND TARGET eacp-graphics)

@@ -3,6 +3,8 @@
 #include "../Devices/DeviceQueries.h"
 #include "../Devices/VoiceProcessing.h"
 
+#include <eacp/Core/Utils/Time.h>
+
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -23,8 +25,8 @@ constexpr auto kFifoCapacity = 4 * kMaxFramesPerSlice;
 constexpr auto kDefaultBlockSize = 512;
 constexpr auto kFallbackSampleRate = 48000;
 
-constexpr auto kRecoveryRetryInterval = std::chrono::milliseconds(250);
-constexpr auto kWatchdogInterval = std::chrono::milliseconds(250);
+constexpr auto kRecoveryRetryInterval = eacp::Time::MS {250};
+constexpr auto kWatchdogInterval = eacp::Time::MS {250};
 constexpr auto kStarvationTimeoutUs = std::int64_t {1000000};
 
 std::int64_t nowUs()
@@ -198,14 +200,12 @@ DeviceManager::DeviceManager()
 DeviceManager::~DeviceManager()
 {
     {
-        auto lock = std::lock_guard(recoveryMutex);
+        auto lock = eacp::Threads::ScopedLock(recoveryMutex);
         recoveryQuit = true;
     }
 
-    recoveryCv.notify_all();
-
-    if (recoveryThread.joinable())
-        recoveryThread.join();
+    recoveryCv.notifyAll();
+    recoveryThread.join();
 
     stop();
 }
@@ -218,7 +218,7 @@ Error DeviceManager::setError(Error error)
 
 Error DeviceManager::start(const StreamConfig& configToUse)
 {
-    auto lock = std::lock_guard(deviceMutex);
+    auto lock = eacp::Threads::ScopedLock(deviceMutex);
 
     closeLocked();
 
@@ -242,7 +242,7 @@ Error DeviceManager::start(const StreamConfig& configToUse)
 
 void DeviceManager::stop()
 {
-    auto lock = std::lock_guard(deviceMutex);
+    auto lock = eacp::Threads::ScopedLock(deviceMutex);
 
     shouldRun = false;
     closeLocked();
@@ -275,7 +275,7 @@ int DeviceManager::getStreamBlockSize() const
 
 Error DeviceManager::setOptions(const VoiceProcessingOptions& options)
 {
-    auto lock = std::lock_guard(deviceMutex);
+    auto lock = eacp::Threads::ScopedLock(deviceMutex);
 
     config.voiceProcessing = options;
     config.voiceProcessing.enabled = true;
@@ -734,31 +734,31 @@ bool DeviceManager::isStarved() const
 
 void DeviceManager::ensureRecoveryThread()
 {
-    if (recoveryThread.joinable())
+    if (recoveryThread.isJoinable())
         return;
 
-    recoveryThread = std::thread([this] { runRecovery(); });
+    recoveryThread.start([this] { runRecovery(); });
 }
 
 void DeviceManager::requestRecovery()
 {
     {
-        auto lock = std::lock_guard(recoveryMutex);
+        auto lock = eacp::Threads::ScopedLock(recoveryMutex);
         recoveryRequested = true;
     }
 
-    recoveryCv.notify_one();
+    recoveryCv.notifyOne();
 }
 
 void DeviceManager::runRecovery()
 {
-    auto lock = std::unique_lock(recoveryMutex);
+    auto lock = eacp::Threads::ScopedLock(recoveryMutex);
 
     while (true)
     {
-        recoveryCv.wait_for(lock,
-                            kWatchdogInterval,
-                            [this] { return recoveryRequested || recoveryQuit; });
+        recoveryCv.waitFor(lock,
+                           kWatchdogInterval,
+                           [this] { return recoveryRequested || recoveryQuit; });
 
         if (recoveryQuit)
             return;
@@ -788,7 +788,7 @@ void DeviceManager::runRecovery()
             if (recovered)
                 break;
 
-            recoveryCv.wait_for(
+            recoveryCv.waitFor(
                 lock, kRecoveryRetryInterval, [this] { return recoveryQuit; });
         }
     }
@@ -797,7 +797,7 @@ void DeviceManager::runRecovery()
 bool DeviceManager::tryReopen()
 {
     {
-        auto lock = std::lock_guard(deviceMutex);
+        auto lock = eacp::Threads::ScopedLock(deviceMutex);
 
         // The host stopped the stream, or an interruption holds the session; the
         // end of the interruption asks again.

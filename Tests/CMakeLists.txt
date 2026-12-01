@@ -88,8 +88,9 @@ set(MAKEASOUND_TEST_SOURCES
 
 # MiniAudioNotificationTests.cpp (and AllocationTests.cpp, below) drive the miniaudio
 # backend behind DeviceManager's pimpl directly, so they include the backend's header
-# and need miniaudio's.
-set(MAKEASOUND_TEST_TARGETS MakeASound MakeASoundDSP miniaudio)
+# and need miniaudio's. eacp-core, which the device library links privately, for
+# the suites' threads, locks and sleeps, and to pump the message loop.
+set(MAKEASOUND_TEST_TARGETS MakeASound MakeASoundDSP miniaudio eacp-core)
 
 # A Debug assertion on Windows otherwise opens a dialog, which a CI runner never
 # dismisses; this TU routes it to stderr and aborts, so a case fails instead.
@@ -118,9 +119,7 @@ if (MAKEASOUND_BUILD_PLUGIN)
     list(APPEND MAKEASOUND_TEST_SOURCES IdentityManifest.cpp TamberPlugIdentityTests.cpp)
     set(MAKEASOUND_TEST_IDENTITY ON)
 
-    # eacp-core so the swap's and the wrapper's cases can pump the message loop.
     list(APPEND MAKEASOUND_TEST_SOURCES RealtimeSwapTests.cpp)
-    list(APPEND MAKEASOUND_TEST_TARGETS eacp-core)
 
     # The vendored VST3 SDK, plugin and host side, wherever it builds (not on
     # Android): compiled and linked here before any adapter or host needs it.
@@ -344,7 +343,8 @@ if (MAKEASOUND_BUILD_PLUGIN)
         # (crash, abort, hang, garbage, the old marker), for the scan suites.
         add_executable(FakeScanWorker FakeScanWorker.cpp)
         makeasound_enable_hosting(FakeScanWorker)
-        target_link_libraries(FakeScanWorker PRIVATE MakeASoundScanProtocol)
+        target_link_libraries(FakeScanWorker PRIVATE
+                MakeASoundScanProtocol eacp-core)
 
         # Its abort, and the crash fixture's, must end the process rather than
         # open a dialog no CI runner dismisses.

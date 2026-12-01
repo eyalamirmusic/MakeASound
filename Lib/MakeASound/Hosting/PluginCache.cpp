@@ -26,7 +26,7 @@ std::string cachePathIn(eacp::FilePath folder)
     // No application-data root: keep persistence working in the temp folder
     // rather than failing outright.
     if (folder.empty())
-        folder = eacp::FilePath(fs::temp_directory_path());
+        folder = eacp::FilePath::tempDirectory();
 
     return (folder / cacheFileName).str();
 }

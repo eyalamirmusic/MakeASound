@@ -10,16 +10,19 @@
 
 #include <MakeASound/MakeASound.h>
 #include <eacp/Core/Utils/Environment.h>
+#include <eacp/Core/Utils/Time.h>
+#include <eacp/Core/Threads/Mutex.h>
+#include <eacp/Core/Threads/Thread.h>
+#include <eacp/Core/Threads/ThreadUtils.h>
 #include <NanoTest/NanoTest.h>
 
 #include <atomic>
 #include <chrono>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <functional>
-#include <mutex>
 #include <string>
-#include <thread>
 #include <vector>
 
 namespace EngineTests
@@ -59,7 +62,7 @@ struct FakeProcessor : Processor
     void prepare(const ProcessSpec& spec) override
     {
         specs.push_back(spec);
-        prepareThreads.push_back(std::this_thread::get_id());
+        prepareThreads.push_back(eacp::Threads::currentThreadId());
         midiSeen.reserveAtLeast(ProcessContext::defaultMidiCapacity);
     }
 
@@ -97,7 +100,7 @@ struct FakeProcessor : Processor
     std::function<void(ProcessContext&)> onProcess;
 
     std::vector<ProcessSpec> specs;
-    std::vector<std::thread::id> prepareThreads;
+    std::vector<std::uint64_t> prepareThreads;
     int resets = 0;
     int processed = 0;
     bool midiOutWasEmpty = false;
@@ -415,9 +418,12 @@ auto tAudioThread = test("Engine/prepareNeverRunsOnTheAudioThread") = []
 
     rig.engine.prepare(processor, sampleRate, blockSize);
 
-    auto audio = std::thread(
+    auto audioThread = std::uint64_t {};
+    auto audio = eacp::Threads::Thread(
         [&]
         {
+            audioThread = eacp::Threads::currentThreadId();
+
             // Every way a block can miss the spec, dirty and clean.
             auto rate = stream.info(blockSize, true, 44100, blockSize);
             auto device = stream.info(512, true, sampleRate, 512);
@@ -431,7 +437,6 @@ auto tAudioThread = test("Engine/prepareNeverRunsOnTheAudioThread") = []
             }
         });
 
-    auto audioThread = audio.get_id();
     audio.join();
 
     check(rig.engine.takeRestartRequest());
@@ -440,7 +445,7 @@ auto tAudioThread = test("Engine/prepareNeverRunsOnTheAudioThread") = []
         check(id != audioThread);
 
     check(processor.prepareThreads.size() == 1);
-    check(processor.prepareThreads[0] == std::this_thread::get_id());
+    check(processor.prepareThreads[0] == eacp::Threads::currentThreadId());
 };
 
 auto tRestart = test("Engine/restartPreparesForTheShapeTheStreamTurnedUpIn") = []
@@ -456,7 +461,7 @@ auto tRestart = test("Engine/restartPreparesForTheShapeTheStreamTurnedUpIn") = [
     auto shorter = stream.info(300, true, 44100, 300);
     auto longer = stream.info(600, false, 44100, 300);
 
-    auto audio = std::thread(
+    auto audio = eacp::Threads::Thread(
         [&]
         {
             rig.engine.process(shorter);
@@ -471,7 +476,7 @@ auto tRestart = test("Engine/restartPreparesForTheShapeTheStreamTurnedUpIn") = [
     check(processor.specs.size() == 2);
     check(processor.specs[1].sampleRate == 44100);
     check(processor.specs[1].maxBlockSize == 600);
-    check(processor.prepareThreads[1] == std::this_thread::get_id());
+    check(processor.prepareThreads[1] == eacp::Threads::currentThreadId());
     check(!rig.engine.takeRestartRequest());
 
     // The spec now fits what the stream delivers.
@@ -841,12 +846,12 @@ auto tMidiAlignment = test("Engine/loopbackMidiLandsInsideTheBlock") = []
 
     auto sent = rig.midi.sendMessage(Event::noteOn(0, 60, 1.f));
 
-    std::this_thread::sleep_for(10ms);
+    eacp::Time::sleepMS(10);
     stream.run(rig.engine);
 
     for (auto block = 0; block < 200 && noteOns == 0; ++block)
     {
-        std::this_thread::sleep_for(5ms);
+        eacp::Time::sleepMS(5);
         stream.run(rig.engine);
     }
 
@@ -870,8 +875,8 @@ struct DeviceProbe : Processor
 
     void prepare(const ProcessSpec&) override
     {
-        auto lock = std::lock_guard(mutex);
-        prepareThreads.push_back(std::this_thread::get_id());
+        auto lock = eacp::Threads::ScopedLock(mutex);
+        prepareThreads.push_back(eacp::Threads::currentThreadId());
     }
 
     void process(ProcessContext& context) noexcept override
@@ -887,8 +892,8 @@ struct DeviceProbe : Processor
         ++blocks;
     }
 
-    std::mutex mutex;
-    std::vector<std::thread::id> prepareThreads;
+    eacp::Threads::Mutex mutex;
+    std::vector<std::uint64_t> prepareThreads;
     std::atomic<int> blocks {0};
     std::atomic<int> minSamples {1 << 30};
     std::atomic<int> maxSamples {0};
@@ -922,7 +927,7 @@ auto tDevice = test("Engine/aRealDeviceDeliversTheBlockSizeItReports") = []
         auto deadline = std::chrono::steady_clock::now() + 5s;
 
         while (probe.blocks < 4 && std::chrono::steady_clock::now() < deadline)
-            std::this_thread::sleep_for(10ms);
+            eacp::Time::sleepMS(10);
 
         auto reported = rig.devices.getStreamBlockSize();
         auto rate = rig.devices.getStreamSampleRate();
@@ -946,10 +951,10 @@ auto tDevice = test("Engine/aRealDeviceDeliversTheBlockSizeItReports") = []
         check(probe.maxSamples == reported);
         check(rig.engine.getSpec().maxBlockSize == reported);
 
-        auto lock = std::lock_guard(probe.mutex);
+        auto lock = eacp::Threads::ScopedLock(probe.mutex);
 
         for (auto id: probe.prepareThreads)
-            check(id == std::this_thread::get_id());
+            check(id == eacp::Threads::currentThreadId());
     }
 };
 } // namespace

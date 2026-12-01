@@ -13,13 +13,14 @@
 #include <NanoTest/NanoTest.h>
 
 #include <eacp/Core/Threads/EventLoop.h>
+#include <eacp/Core/Threads/Thread.h>
+#include <eacp/Core/Threads/ThreadUtils.h>
 
 #include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
 #include <string>
-#include <thread>
 
 using namespace nano;
 using namespace TestPlugins;
@@ -924,7 +925,8 @@ auto tPlugLoadObserved = test("AUv3/aTamberPlugPortsLoadFromAWorkerReachesTheTre
     auto log = AutomationLog {target.unit.parameterTree};
 
     auto* unit = target.unit;
-    auto loader = std::thread([&] { unit.fullStateForDocument = state; });
+    auto loader =
+        eacp::Threads::Thread([&] { unit.fullStateForDocument = state; });
     loader.join();
 
     check(pumpUntil([&] { return log.countFor(node.address) == 1; }));
@@ -1049,7 +1051,7 @@ auto tSaveOffThread =
     auto* state = static_cast<NSDictionary<NSString*, id>*>(nil);
     auto done = std::atomic<bool> {false};
 
-    auto saver = std::thread(
+    auto saver = eacp::Threads::Thread(
         [&]
         {
             state = unit.fullStateForDocument;
@@ -1059,7 +1061,7 @@ auto tSaveOffThread =
     auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
 
     while (!done && std::chrono::steady_clock::now() < deadline)
-        std::this_thread::yield();
+        eacp::Threads::yieldCurrentThread();
 
     check(done.load());
     saver.join();
@@ -1209,7 +1211,8 @@ auto tJuceOffThread = test("AUv3/aJuceStateFromAWorkerLoadsOnTheMessageThread") 
 
     auto target = UnitHost<FixturePlugin>("Gain");
     auto* unit = target.unit;
-    auto loader = std::thread([&] { unit.fullStateForDocument = juce; });
+    auto loader =
+        eacp::Threads::Thread([&] { unit.fullStateForDocument = juce; });
     loader.join();
 
     check(target.plugin().legacyLoads == 0);
@@ -1731,13 +1734,13 @@ auto tPlugAsNativeOffThread =
     auto target = UnitHost<PlainSVFPort>(description);
     auto& params = target.plugin().params;
     auto* unit = target.unit;
-    std::thread([&] { unit.fullStateForDocument = plug; }).join();
+    eacp::Threads::Thread([&] { unit.fullStateForDocument = plug; }).join();
 
     check(TamberPlugFixtures::holdsSVFValues(params));
     check(near(target.parameterFor(params.highPass.cutoff).value, 0.4f));
 
     auto* saved = static_cast<NSDictionary<NSString*, id>*>(nil);
-    std::thread([&] { saved = unit.fullStateForDocument; }).join();
+    eacp::Threads::Thread([&] { saved = unit.fullStateForDocument; }).join();
     check([saved[@"MakeASoundState"] isKindOfClass:[NSData class]]);
 
     auto again = UnitHost<PlainSVFPort>(description);

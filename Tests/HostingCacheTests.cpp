@@ -3,6 +3,7 @@
 // the search-box filter; and the module walk and stamp the cache keys on.
 
 #include "HostingFixtures.h"
+#include "TestFiles.h"
 
 #include <MakeASound/Hosting/MakeASoundHosting.h>
 
@@ -31,22 +32,9 @@ namespace
 {
 namespace fs = std::filesystem;
 
-// Best effort, never throwing: on Windows a file still open anywhere (an
-// antivirus scan, a handle not yet released) makes remove_all fail, and a
-// teardown must not fail the case it cleans up after.
-void removeFolder(const fs::path& folder)
-{
-    auto ec = std::error_code();
-    fs::remove_all(folder, ec);
-}
-
-// A fresh folder per case: ctest runs cases in parallel processes.
 fs::path freshFolder(const char* name)
 {
-    auto folder = fs::temp_directory_path() / "MakeASoundHostingCacheTests" / name;
-    removeFolder(folder);
-    fs::create_directories(folder);
-    return folder;
+    return TestFiles::freshFolder("MakeASoundHostingCacheTests", name);
 }
 
 // How the module walk spells what it finds: UTF-8 with '/' on every platform.
@@ -193,7 +181,7 @@ auto tPlugFile = test("HostingCache/aPlugDatabaseLoadsAndSavesThroughACache") = 
     }();
     check(written == HostingFixtures::pluginCacheDocument);
 
-    removeFolder(folder);
+    eacp::Files::removeAll(folder);
 };
 
 auto tPlugAudioUnit = test("HostingCache/anAudioUnitEntryPlugWroteDecodes") = []
@@ -251,7 +239,7 @@ auto tRoundTrip = test("HostingCache/aCacheRoundTripsThroughItsFile") = []
     check(plugins[0].isInstrument());
     check(reloaded.modulesNeedingScan({module}).empty());
 
-    removeFolder(folder);
+    eacp::Files::removeAll(folder);
 };
 
 // A cache holds one entry per module (per pathKey, PathText.h). A file an older
@@ -295,7 +283,7 @@ auto tDuplicates = test("HostingCache/aModuleListedTwiceInTheFileLoadsOnce") = [
     check(reloaded.document().modules.size() == 1);
     check(reloaded.plugins().size() == 1);
 
-    removeFolder(folder);
+    eacp::Files::removeAll(folder);
 };
 
 // Of a module's entries, the one that scanned survives, even when a failure came
@@ -333,7 +321,7 @@ auto tDuplicateFailureFirst =
           && entry->classes[0].classId == "T1");
     check(!cache.isBlacklisted(twice));
 
-    removeFolder(folder);
+    eacp::Files::removeAll(folder);
 };
 
 auto tSorted = test("HostingCache/pluginsAreFlattenedAndSorted") = []
@@ -357,7 +345,7 @@ auto tSorted = test("HostingCache/pluginsAreFlattenedAndSorted") = []
     check(plugins[1].name == "Middle");
     check(plugins[2].name == "Zebra");
 
-    removeFolder(folder);
+    eacp::Files::removeAll(folder);
 };
 
 auto tStale = test("HostingCache/onlyNewOrChangedModulesNeedScanning") = []
@@ -381,7 +369,7 @@ auto tStale = test("HostingCache/onlyNewOrChangedModulesNeedScanning") = []
     check(needed.contains(changed));
     check(needed.contains(fresh));
 
-    removeFolder(folder);
+    eacp::Files::removeAll(folder);
 };
 
 auto tBlacklist = test("HostingCache/aFailureIsBlacklistedUntilItsStampChanges") = []
@@ -406,7 +394,7 @@ auto tBlacklist = test("HostingCache/aFailureIsBlacklistedUntilItsStampChanges")
     check(!cache.isBlacklisted(crashed));
     check(cache.modulesNeedingScan({crashed, failed}).size() == 1);
 
-    removeFolder(folder);
+    eacp::Files::removeAll(folder);
 };
 
 auto tBlacklistReload = test("HostingCache/theBlacklistSurvivesASaveAndLoad") = []
@@ -430,7 +418,7 @@ auto tBlacklistReload = test("HostingCache/theBlacklistSurvivesASaveAndLoad") = 
     check(entry != nullptr);
     check(entry->error == "initialize failed");
 
-    removeFolder(folder);
+    eacp::Files::removeAll(folder);
 };
 
 auto tRemoveMissing = test("HostingCache/removeMissingDropsUninstalledModules") = []
@@ -450,7 +438,7 @@ auto tRemoveMissing = test("HostingCache/removeMissingDropsUninstalledModules") 
     check(cache.plugins()[0].name == "Kept");
     check(cache.find(gone) == nullptr);
 
-    removeFolder(folder);
+    eacp::Files::removeAll(folder);
 };
 
 auto tRemoveByFormat = test("HostingCache/removeMissingByFormatSparesOthers") = []
@@ -501,7 +489,7 @@ auto tOnChanged = test("HostingCache/onChangedFiresOnlyForRealChanges") = []
     cache.removeMissing({});
     check(changes == 3);
 
-    removeFolder(folder);
+    eacp::Files::removeAll(folder);
 };
 
 auto tCorrupt = test("HostingCache/aCorruptFileReadsAsEmpty") = []
@@ -523,7 +511,7 @@ auto tCorrupt = test("HostingCache/aCorruptFileReadsAsEmpty") = []
     check(!missing.load());
     check(missing.plugins().empty());
 
-    removeFolder(folder);
+    eacp::Files::removeAll(folder);
 };
 
 auto tClear = test("HostingCache/clearRemovesTheFileAndTheDocument") = []
@@ -549,7 +537,7 @@ auto tClear = test("HostingCache/clearRemovesTheFileAndTheDocument") = []
     check(cache.clear());
     check(changes == 1);
 
-    removeFolder(folder);
+    eacp::Files::removeAll(folder);
 };
 
 auto tStampFunction = test("HostingCache/theStampFunctionDecidesStaleness") = []
@@ -668,7 +656,7 @@ auto tWalkDepth = test("HostingCache/theWalkFindsModulesAtAnyDepthButNotInside")
     check(modules.contains(walkText(root / "Vendor" / "Deep" / "Nested.vst3")));
     check(modules.contains(walkText(root / "Bare.VST3")));
 
-    removeFolder(root);
+    eacp::Files::removeAll(root);
 };
 
 auto tWalkPaths = test("HostingCache/theWalkTakesModulesAndSkipsMissingPaths") = []
@@ -684,7 +672,7 @@ auto tWalkPaths = test("HostingCache/theWalkTakesModulesAndSkipsMissingPaths") =
     check(modules.size() == 1);
     check(modules[0] == walkText(module));
 
-    removeFolder(root);
+    eacp::Files::removeAll(root);
 };
 
 auto tWalkSymlinks = test("HostingCache/theWalkFollowsSymlinksWithoutLooping") = []
@@ -707,7 +695,7 @@ auto tWalkSymlinks = test("HostingCache/theWalkFollowsSymlinksWithoutLooping") =
 
     check(linked == 1);
 
-    removeFolder(root);
+    eacp::Files::removeAll(root);
 };
 
 auto tStamp = test("HostingCache/aBundleStampsFromItsBinary") = []
@@ -730,7 +718,7 @@ auto tStamp = test("HostingCache/aBundleStampsFromItsBinary") = []
     check(moduleStamp((root / "Missing.vst3").string()) == ModuleStamp());
     check(moduleStamp("") == ModuleStamp());
 
-    removeFolder(root);
+    eacp::Files::removeAll(root);
 };
 
 // A folder and a module named outside every ANSI code page: accented Latin,
@@ -774,7 +762,7 @@ auto tNonAscii = test("HostingCache/aNonAsciiPathIsWalkedStampedAndCached") = []
     check(reloaded.clear());
     check(!fs::exists(root / "Plugins.json"));
 
-    removeFolder(base);
+    eacp::Files::removeAll(base);
 };
 } // namespace
 } // namespace HostingCacheTests

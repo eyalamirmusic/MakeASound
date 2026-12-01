@@ -2,6 +2,7 @@
 #include "../PathText.h"
 
 #include <eacp/Core/Utils/Environment.h>
+#include <eacp/Core/Utils/Strings.h>
 
 namespace MakeASound::Hosting::CLAPFolders
 {
@@ -21,20 +22,10 @@ void addIfPresent(Vector<std::string>& folders, const std::filesystem::path& fol
 
 void addSearchPath(Vector<std::string>& folders, char separator)
 {
-    const auto variable = eacp::getEnvValue("CLAP_PATH");
-    auto path = std::string_view(variable);
-
-    while (!path.empty())
-    {
-        const auto end = path.find(separator);
-        const auto entry = path.substr(0, end);
-
+    for (const auto& entry:
+         eacp::Strings::split(eacp::getEnvValue("CLAP_PATH"), separator))
         if (!entry.empty())
             addIfPresent(folders, stdPath(entry));
-
-        path = end == std::string_view::npos ? std::string_view()
-                                             : path.substr(end + 1);
-    }
 }
 
 } // namespace MakeASound::Hosting::CLAPFolders

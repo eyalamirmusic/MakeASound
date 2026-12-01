@@ -5,11 +5,11 @@
 
 #include <AudioToolbox/AudioToolbox.h>
 
+#include <eacp/Core/Threads/Mutex.h>
+#include <eacp/Core/Threads/Thread.h>
+
 #include <atomic>
-#include <condition_variable>
 #include <cstdint>
-#include <mutex>
-#include <thread>
 #include <vector>
 
 namespace MakeASound::VoiceIO
@@ -126,11 +126,12 @@ private:
     std::atomic<Error> lastError {Error::NoError};
     std::atomic<std::int64_t> lastCallbackUs {0};
 
-    std::mutex deviceMutex;
+    eacp::Threads::Mutex deviceMutex;
 
-    std::thread recoveryThread;
-    std::mutex recoveryMutex;
-    std::condition_variable recoveryCv;
+    eacp::Threads::Thread recoveryThread {
+        eacp::Threads::ThreadOptions {.name = "VoiceIO Recovery"}};
+    eacp::Threads::Mutex recoveryMutex;
+    eacp::Threads::ConditionVariable recoveryCv;
     bool recoveryRequested = false;
     bool recoveryQuit = false;
 };

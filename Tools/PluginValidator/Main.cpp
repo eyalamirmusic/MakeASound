@@ -14,8 +14,6 @@
 #include <algorithm>
 #include <exception>
 #include <filesystem>
-#include <fstream>
-#include <sstream>
 #include <string>
 #include <cmath>
 
@@ -35,7 +33,7 @@ std::string helpText(const std::string& name)
 struct Arguments
 {
     Pluginval::Options options;
-    eacp::FilePath logs {std::filesystem::temp_directory_path() / "PluginValidator"};
+    eacp::FilePath logs {eacp::FilePath::tempDirectory() / "PluginValidator"};
     MakeASound::Vector<eacp::FilePath> bundles;
 };
 
@@ -103,8 +101,7 @@ eacp::FilePath writeLog(const Pluginval::Result& result,
     std::replace(name.begin(), name.end(), ' ', '-');
 
     auto path = directory / (name + ".log");
-    auto file = std::ofstream {eacp::toStdPath(path), std::ios::binary};
-    file << result.log;
+    eacp::Files::writeFile(path, result.log);
 
     return path;
 }
@@ -112,10 +109,9 @@ eacp::FilePath writeLog(const Pluginval::Result& result,
 void printTail(const std::string& log, int count)
 {
     auto lines = MakeASound::Vector<std::string> {};
-    auto stream = std::istringstream {log};
 
-    for (auto line = std::string {}; std::getline(stream, line);)
-        if (line.find_first_not_of(" \t\r") != std::string::npos)
+    for (const auto& line: Strings::split(log, '\n'))
+        if (!Strings::trim(line).empty())
             lines.push_back(line);
 
     auto first = std::max(0, lines.size() - count);

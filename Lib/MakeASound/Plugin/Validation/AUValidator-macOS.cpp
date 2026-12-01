@@ -1,5 +1,6 @@
 #include "AUValidator.h"
 
+#include <eacp/Core/Apple/CFStrings.h>
 #include <eacp/Core/Process/Process.h>
 #include <eacp/Core/Utils/StdPath.h>
 
@@ -7,21 +8,11 @@
 
 #include <chrono>
 #include <filesystem>
-#include <memory>
-#include <type_traits>
 
 namespace MakeASound::Pluginval
 {
 namespace
 {
-struct CFReleaser
-{
-    void operator()(CFTypeRef ref) const { CFRelease(ref); }
-};
-
-template <typename T>
-using CFOwned = std::unique_ptr<std::remove_pointer_t<T>, CFReleaser>;
-
 struct Component
 {
     std::string type;
@@ -35,16 +26,7 @@ std::string toString(CFTypeRef value)
     if (value == nullptr || CFGetTypeID(value) != CFStringGetTypeID())
         return {};
 
-    auto string = static_cast<CFStringRef>(value);
-    auto length = CFStringGetLength(string);
-    auto size = CFStringGetMaximumSizeForEncoding(length, kCFStringEncodingUTF8) + 1;
-    auto buffer = std::string(static_cast<size_t>(size), '\0');
-
-    if (!CFStringGetCString(string, buffer.data(), size, kCFStringEncodingUTF8))
-        return {};
-
-    buffer.resize(std::char_traits<char>::length(buffer.c_str()));
-    return buffer;
+    return eacp::Strings::toStdString(static_cast<CFStringRef>(value));
 }
 
 Vector<Component> readComponents(const std::filesystem::path& bundle)
@@ -52,7 +34,7 @@ Vector<Component> readComponents(const std::filesystem::path& bundle)
     auto components = Vector<Component> {};
     auto text = bundle.string();
 
-    auto url = CFOwned<CFURLRef> {CFURLCreateFromFileSystemRepresentation(
+    auto url = eacp::CFRef<CFURLRef> {CFURLCreateFromFileSystemRepresentation(
         nullptr,
         reinterpret_cast<const UInt8*>(text.c_str()),
         static_cast<CFIndex>(text.size()),
@@ -64,7 +46,7 @@ Vector<Component> readComponents(const std::filesystem::path& bundle)
     // Read straight from the URL: CFBundleCreate caches by path, so a bundle
     // rebuilt in place would show the plist of the first one this process saw.
     auto info =
-        CFOwned<CFDictionaryRef> {CFBundleCopyInfoDictionaryForURL(url.get())};
+        eacp::CFRef<CFDictionaryRef> {CFBundleCopyInfoDictionaryForURL(url.get())};
 
     if (!info)
         return components;

@@ -4,9 +4,10 @@
 #include "../Devices/DeviceInfo.h"
 #include "MidiInfo.h"
 
+#include <eacp/Core/Threads/Mutex.h>
+
 #include <cstddef>
 #include <cstdint>
-#include <mutex>
 #include <optional>
 #include <string>
 
@@ -82,7 +83,7 @@ protected:
     bool ignoreActiveSense {true};
 
 private:
-    mutable std::mutex notificationMutex;
+    mutable eacp::Threads::Mutex notificationMutex;
     MidiNotificationCallback notificationCallback;
     Vector<MidiNotification> pendingNotifications;
 };

@@ -2,11 +2,17 @@
 #include "../PathText.h"
 
 #include <eacp/Core/App/AppEnvironment.h>
+#include <eacp/Core/Utils/Files.h>
 
 #include <filesystem>
 
 namespace MakeASound::Hosting
 {
+
+std::string executablePathFromPlatform()
+{
+    return eacp::Files::executablePath().str();
+}
 
 std::string currentExecutablePath()
 {

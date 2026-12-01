@@ -9,8 +9,6 @@
 #include <NanoTest/NanoTest.h>
 
 #include <array>
-#include <chrono>
-#include <thread>
 #include <type_traits>
 
 namespace PluginAllocationTests

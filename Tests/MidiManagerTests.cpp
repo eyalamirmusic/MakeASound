@@ -13,6 +13,9 @@
 
 #include <NanoTest/NanoTest.h>
 
+#include <eacp/Core/Threads/Thread.h>
+#include <eacp/Core/Utils/Time.h>
+
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -82,7 +85,7 @@ int drainUntil(MidiManager& midi, MidiEvents& events, int wanted, Clock::duratio
 
     while (events.size() < wanted && Clock::now() < deadline)
     {
-        std::this_thread::sleep_for(2ms);
+        eacp::Time::sleepMS(2);
         midi.drainMessages(events);
     }
 
@@ -96,7 +99,7 @@ int countNotifications(MidiManager& midi, MidiNotification wanted, Clock::durati
 
     while (seen == 0 && Clock::now() < deadline)
     {
-        std::this_thread::sleep_for(10ms);
+        eacp::Time::sleepMS(10);
 
         for (auto notification: midi.drainNotifications())
             if (notification == wanted)
@@ -191,7 +194,7 @@ auto tBlockSync = test("Midi/blockSyncOffsetsAreMonotonicAndInsideTheBlock") = [
         if (midi.sendMessage(Event::noteOn(0, 60 + (i % 12), 1.f)) == Error::NoError)
             ++sent;
 
-        std::this_thread::sleep_for(1ms);
+        eacp::Time::sleepMS(1);
     }
 
     auto seen = 0;
@@ -276,7 +279,7 @@ auto tSysExRoundTrip = test("Midi/aLongSysExComesBackWholeInCallbackMode") = []
     auto deadline = Clock::now() + 3s;
 
     while (messages.load() == 0 && Clock::now() < deadline)
-        std::this_thread::sleep_for(5ms);
+        eacp::Time::sleepMS(5);
 
     auto arrived = messages.load();
     auto copy = received;
@@ -309,7 +312,7 @@ auto tIgnoredTypes = test("Midi/timingClockIsFilteredUntilItIsAskedFor") = []
     const auto clock = std::uint8_t {0xF8};
 
     midi.sendMessage(&clock, 1);
-    std::this_thread::sleep_for(200ms);
+    eacp::Time::sleepMS(200);
 
     auto whileFiltered = filtered.load();
 
@@ -322,7 +325,7 @@ auto tIgnoredTypes = test("Midi/timingClockIsFilteredUntilItIsAskedFor") = []
     auto deadline = Clock::now() + 2s;
 
     while (filtered.load() == 0 && Clock::now() < deadline)
-        std::this_thread::sleep_for(5ms);
+        eacp::Time::sleepMS(5);
 
     auto whileDelivered = filtered.load();
 
@@ -400,7 +403,7 @@ auto tCallbackSkipsQueue = test("Midi/aCallbackPortLeavesNothingToDrain") = []
     auto deadline = Clock::now() + 3s;
 
     while (calls.load() == 0 && Clock::now() < deadline)
-        std::this_thread::sleep_for(5ms);
+        eacp::Time::sleepMS(5);
 
     auto events = MidiEvents {};
     midi.drainMessages(events);
@@ -447,7 +450,7 @@ auto tCallbackSysExDrop = test("Midi/aDumpPastTheCapIsDroppedAndAnnounced") = []
     auto deadline = Clock::now() + 3s;
 
     while (shortOnes.load() == 0 && Clock::now() < deadline)
-        std::this_thread::sleep_for(5ms);
+        eacp::Time::sleepMS(5);
 
     auto dropped = countNotifications(midi, MidiNotification::SysExDropped, 3s);
 
@@ -562,7 +565,7 @@ auto tActiveSense = test("Midi/activeSensingIsFilteredUntilItIsAskedFor") = []
         auto deadline = Clock::now() + 3s;
 
         while (notes.load() < wanted && Clock::now() < deadline)
-            std::this_thread::sleep_for(5ms);
+            eacp::Time::sleepMS(5);
 
         return notes.load() >= wanted;
     };
@@ -625,7 +628,7 @@ auto tCloseWhileReceiving = test("Midi/closingAnInputMidStreamStopsItsCallback")
 
     auto sending = std::atomic<bool> {true};
 
-    auto pump = std::thread(
+    auto pump = eacp::Threads::Thread(
         [&]
         {
             while (sending.load())
@@ -638,13 +641,13 @@ auto tCloseWhileReceiving = test("Midi/closingAnInputMidStreamStopsItsCallback")
     auto deadline = Clock::now() + 3s;
 
     while (calls.load() < 16 && Clock::now() < deadline)
-        std::this_thread::sleep_for(2ms);
+        eacp::Time::sleepMS(2);
 
     // Closed with the stream still running into it.
     midi.closeAllInputs();
 
     auto afterClose = calls.load();
-    std::this_thread::sleep_for(100ms);
+    eacp::Time::sleepMS(100);
     auto later = calls.load();
 
     sending = false;

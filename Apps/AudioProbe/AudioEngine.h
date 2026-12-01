@@ -5,9 +5,11 @@
 
 #include <MakeASound/MakeASound.h>
 
+#include <eacp/Core/Threads/ThreadUtils.h>
+
 #include <atomic>
+#include <cstdint>
 #include <optional>
-#include <thread>
 
 namespace AudioProbe
 {
@@ -111,7 +113,7 @@ private:
 
     Analyser analyser;
 
-    std::thread::id mainThread = std::this_thread::get_id();
+    std::uint64_t mainThread = eacp::Threads::currentThreadId();
     MS::SPSCQueue<DeviceEvent, 64> events;
 
     std::atomic<int> statSampleRate {0};

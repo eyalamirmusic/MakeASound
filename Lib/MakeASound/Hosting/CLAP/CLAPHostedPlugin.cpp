@@ -15,7 +15,6 @@
 #include <cstring>
 #include <limits>
 #include <set>
-#include <thread>
 
 namespace MakeASound::Hosting
 {
@@ -1065,7 +1064,7 @@ void CLAPHostedPlugin::holdOffAudio() noexcept
     prepared.store(false, std::memory_order_seq_cst);
 
     while (inAudioCall.load(std::memory_order_seq_cst))
-        std::this_thread::yield();
+        eacp::Threads::yieldCurrentThread();
 }
 
 bool CLAPHostedPlugin::activate()

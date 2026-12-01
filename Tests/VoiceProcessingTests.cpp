@@ -8,10 +8,11 @@
 
 #include <NanoTest/NanoTest.h>
 
+#include <eacp/Core/Utils/Time.h>
+
 #include <atomic>
 #include <chrono>
 #include <cstdio>
-#include <thread>
 
 namespace VoiceProcessingTests
 {
@@ -249,7 +250,7 @@ auto tVoiceStream = test("VoiceProcessing/deliversCallbacksFromTheUnit") = []
     auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
 
     while (callbacks.load() < 20 && std::chrono::steady_clock::now() < deadline)
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        eacp::Time::sleepMS(10);
 
     check(callbacks.load() >= 20);
     check(badShape.load() == 0);
