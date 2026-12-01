@@ -1,18 +1,16 @@
 #include "WorkerPool.h"
 
 #include <eacp/Core/Process/Process.h>
+#include <eacp/Core/Threads/Mutex.h>
 #include <eacp/Core/Threads/Thread.h>
 #include <eacp/Core/Threads/Timer.h>
 
 #include <algorithm>
 #include <atomic>
 #include <chrono>
-#include <condition_variable>
 #include <cstdint>
 #include <limits>
 #include <memory>
-#include <mutex>
-#include <thread>
 #include <utility>
 
 namespace MakeASound::Hosting
@@ -52,11 +50,11 @@ struct ActivitySignal
     // it returns: a wake first, since a raise is looked into anyway.
     Outcome waitUntil(std::int64_t deadlineMs)
     {
-        const auto deadline =
-            Clock::time_point(std::chrono::milliseconds(deadlineMs));
+        const auto deadline = eacp::Threads::SteadyDeadline::from(
+            Clock::time_point(std::chrono::milliseconds(deadlineMs)));
 
-        auto guard = std::unique_lock(lock);
-        changed.wait_until(guard, deadline, [this] { return raised || woken; });
+        auto guard = eacp::Threads::ScopedLock(lock);
+        changed.waitUntil(guard, deadline, [this] { return raised || woken; });
 
         if (std::exchange(woken, false))
             return Outcome::woken;
@@ -68,15 +66,15 @@ private:
     void set(bool& flag)
     {
         {
-            auto guard = std::lock_guard(lock);
+            auto guard = eacp::Threads::ScopedLock(lock);
             flag = true;
         }
 
-        changed.notify_all();
+        changed.notifyAll();
     }
 
-    std::mutex lock;
-    std::condition_variable changed;
+    eacp::Threads::Mutex lock;
+    eacp::Threads::ConditionVariable changed;
     bool raised = false;
     bool woken = false;
 };
@@ -95,7 +93,7 @@ struct LineBuffer
     // On eacp's reader thread. Returns whether `chunk` completed a line.
     bool append(std::string_view chunk)
     {
-        auto guard = std::lock_guard(lock);
+        auto guard = eacp::Threads::ScopedLock(lock);
         auto completed = false;
 
         while (!chunk.empty())
@@ -119,17 +117,17 @@ struct LineBuffer
 
     bool hasCompleteLine()
     {
-        auto guard = std::lock_guard(lock);
+        auto guard = eacp::Threads::ScopedLock(lock);
         return hasLine;
     }
 
     int truncated()
     {
-        auto guard = std::lock_guard(lock);
+        auto guard = eacp::Threads::ScopedLock(lock);
         return truncatedLines;
     }
 
-    std::mutex lock;
+    eacp::Threads::Mutex lock;
     std::string pending;
     bool hasLine = false;
 
@@ -169,7 +167,7 @@ Vector<std::string> takeLines(LineBuffer& buffer, bool includePartial)
     auto text = std::string();
 
     {
-        auto guard = std::lock_guard(buffer.lock);
+        auto guard = eacp::Threads::ScopedLock(buffer.lock);
         buffer.hasLine = false;
 
         if (includePartial)
@@ -225,7 +223,8 @@ struct ExitWatch
                   exitCode = process.wait();
                   ended.store(true, std::memory_order_release);
                   signal->raise();
-              })
+              },
+              eacp::Threads::ThreadOptions {.name = "MakeASound Worker Exit"})
     {
     }
 
@@ -236,18 +235,14 @@ struct ExitWatch
 
     bool hasEnded() const { return ended.load(std::memory_order_acquire); }
 
-    void join()
-    {
-        if (thread.joinable())
-            thread.join();
-    }
+    void join() { thread.join(); }
 
     // Written by the thread before `ended`, read after it.
     int exitCode = -1;
     std::atomic<bool> ended {false};
 
     // Last: it starts once the rest exists.
-    std::thread thread;
+    eacp::Threads::Thread thread;
 };
 } // namespace
 

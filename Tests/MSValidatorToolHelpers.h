@@ -4,6 +4,8 @@
 // a temp folder per case (ctest runs cases in parallel processes), the
 // fixtures' bundles, and reading the reports the tool writes.
 
+#include "TestFiles.h"
+
 #include <MakeASound/Common/Common.h>
 
 #include <Miro/JSON/Json.h>
@@ -58,11 +60,7 @@ inline ToolRun runTool(const Vector<std::string>& arguments)
 // A fresh, empty folder of the case's own.
 inline fs::path caseFolder(const std::string& name)
 {
-    const auto folder = fs::temp_directory_path() / ("MSValidatorToolTests-" + name);
-    auto error = std::error_code();
-    fs::remove_all(folder, error);
-    fs::create_directories(folder);
-    return folder;
+    return TestFiles::freshFolder("MSValidatorToolTests", name);
 }
 
 inline std::string bundleIn(const char* folder, const char* name)

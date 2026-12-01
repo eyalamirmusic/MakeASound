@@ -45,9 +45,10 @@
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
-#include <filesystem>
 #include <string>
 
+#include <eacp/Core/Utils/Environment.h>
+#include <eacp/Core/Utils/FilePath.h>
 #include <eacp/Core/Utils/Time.h>
 
 namespace
@@ -61,11 +62,6 @@ std::string argumentAfter(int argc, char** argv, const char* name)
             return argv[i + 1];
 
     return {};
-}
-
-void sleepMs(int ms)
-{
-    eacp::Time::sleepMS(ms);
 }
 
 // A real fault, not a raise(): the pool must tell the OS's verdict apart from
@@ -138,12 +134,12 @@ int main(int argc, char** argv)
         {
             std::printf("half");
             std::fflush(stdout);
-            sleepMs(100);
+            eacp::Time::sleepMS(100);
             fault();
         }
 
         const auto pause = argumentAfter(argc, argv, "--pause");
-        sleepMs(pause.empty() ? 3000 : std::stoi(pause));
+        eacp::Time::sleepMS(pause.empty() ? 3000 : std::stoi(pause));
 
         std::printf("second line\r\nunterminated");
         return 0;
@@ -163,14 +159,14 @@ int main(int argc, char** argv)
 
         std::printf("spawned %ld\n", child.id());
         std::fflush(stdout);
-        sleepMs(60000);
+        eacp::Time::sleepMS(60000);
         return 0;
     }
 
     if (mode == "stamp")
     {
         const auto pause = argumentAfter(argc, argv, "--pause");
-        sleepMs(pause.empty() ? 300 : std::stoi(pause));
+        eacp::Time::sleepMS(pause.empty() ? 300 : std::stoi(pause));
 
         const auto now = std::chrono::steady_clock::now().time_since_epoch();
         const auto ns =
@@ -178,7 +174,7 @@ int main(int argc, char** argv)
 
         std::printf("stamp %lld\n", static_cast<long long>(ns));
         std::fflush(stdout);
-        sleepMs(200);
+        eacp::Time::sleepMS(200);
         return 0;
     }
 
@@ -198,16 +194,16 @@ int main(int argc, char** argv)
         std::signal(SIGTERM, SIG_IGN);
         std::printf("ignoring SIGTERM\n");
         std::fflush(stdout);
-        sleepMs(60000);
+        eacp::Time::sleepMS(60000);
         return 0;
     }
 
     if (mode == "env")
     {
-        const auto* value = std::getenv("MAKEASOUND_WORKER_TEST");
+        const auto value = eacp::getEnvValue("MAKEASOUND_WORKER_TEST");
 
-        std::printf("env=%s\n", value != nullptr ? value : "");
-        std::printf("cwd=%s\n", std::filesystem::current_path().string().c_str());
+        std::printf("env=%s\n", value.c_str());
+        std::printf("cwd=%s\n", eacp::FilePath::currentDirectory().c_str());
         return 0;
     }
 

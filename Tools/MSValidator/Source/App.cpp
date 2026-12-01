@@ -14,6 +14,7 @@
 #include <eacp/Core/App/Args.h>
 #include <eacp/Core/Utils/Console.h>
 #include <eacp/Core/Utils/Files.h>
+#include <eacp/Core/Utils/Format.h>
 #include <eacp/Core/Utils/Strings.h>
 
 #include <ResEmbed/ResEmbed.h>
@@ -58,9 +59,7 @@ std::string helpText(const std::string& name)
 
 std::string seedText(std::int64_t seed)
 {
-    char text[32];
-    std::snprintf(text, sizeof text, "0x%" PRIx64, static_cast<std::uint64_t>(seed));
-    return text;
+    return Strings::format("0x{:x}", static_cast<std::uint64_t>(seed));
 }
 
 std::string_view formatName(PluginFormat format)
@@ -332,11 +331,7 @@ bool writeText(const std::string& path, const std::string& text)
 {
     try
     {
-        const auto parent = fs::path(path).parent_path();
-
-        if (!parent.empty())
-            fs::create_directories(parent);
-
+        // Creates the parent folders too.
         eacp::Files::writeFile(eacp::FilePath(path), text);
         return true;
     }

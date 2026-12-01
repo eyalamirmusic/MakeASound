@@ -3,8 +3,6 @@
 #include <eacp/Core/Utils/Files.h>
 #include <eacp/Core/Utils/Strings.h>
 
-#include <filesystem>
-
 namespace MakeASound::MSValidator
 {
 
@@ -37,21 +35,13 @@ std::optional<RunMode> runModeNamed(std::string_view name)
 Vector<std::string> splitList(std::string_view text, char separator)
 {
     auto items = Vector<std::string>();
-    auto start = std::size_t(0);
 
-    while (start <= text.size())
+    for (const auto& part: Strings::split(text, separator))
     {
-        auto end = text.find(separator, start);
-
-        if (end == std::string_view::npos)
-            end = text.size();
-
-        auto item = Strings::trim(text.substr(start, end - start));
+        auto item = Strings::trim(part);
 
         if (!item.empty())
             items.add(std::move(item));
-
-        start = end + 1;
     }
 
     return items;
@@ -117,14 +107,13 @@ std::optional<Vector<int>> parseWholeNumberList(std::string_view text)
 
 Vector<std::string> parseDisabledTests(std::string_view text)
 {
-    auto error = std::error_code();
-    const auto path = std::filesystem::path(std::string(text));
+    const auto path = eacp::FilePath(text);
 
-    if (text.empty() || !std::filesystem::is_regular_file(path, error))
+    if (text.empty() || !eacp::Files::isFile(path))
         return splitList(text);
 
     auto names = Vector<std::string>();
-    const auto file = eacp::Files::readFile(eacp::FilePath(path));
+    const auto file = eacp::Files::readFile(path);
 
     for (const auto& line: splitList(file, '\n'))
         if (!line.starts_with('#'))

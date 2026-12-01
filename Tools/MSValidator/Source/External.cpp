@@ -2,6 +2,10 @@
 
 #include <MakeASound/Hosting/Scan/ExecutablePath.h>
 
+#include <eacp/Core/Utils/FilePath.h>
+#include <eacp/Core/Utils/Files.h>
+#include <eacp/Core/Utils/Strings.h>
+
 #include <filesystem>
 
 namespace MakeASound::MSValidator
@@ -12,25 +16,13 @@ namespace
 Vector<std::string> linesOf(std::string_view text)
 {
     auto lines = Vector<std::string>();
-    auto start = std::size_t(0);
 
-    while (start < text.size())
-    {
-        auto end = text.find('\n', start);
-
-        if (end == std::string_view::npos)
-            end = text.size();
-
-        auto line = std::string(text.substr(start, end - start));
-
-        if (!line.empty() && line.back() == '\r')
-            line.pop_back();
-
-        if (!line.empty())
-            lines.add(std::move(line));
-
-        start = end + 1;
-    }
+    eacp::Strings::forEachLine(text,
+                               [&](std::string_view line)
+                               {
+                                   if (!line.empty())
+                                       lines.add(std::string(line));
+                               });
 
     return lines;
 }
@@ -126,13 +118,12 @@ std::optional<std::string> vst3ValidatorExecutable()
         return std::nullopt;
 
     const auto path =
-        std::filesystem::path(Hosting::currentExecutablePath()).parent_path() / name;
-    auto error = std::error_code();
+        eacp::FilePath(Hosting::currentExecutablePath()).parentDirectory() / name;
 
-    if (!std::filesystem::is_regular_file(path, error))
+    if (!eacp::Files::isFile(path))
         return std::nullopt;
 
-    return path.string();
+    return path.str();
 }
 
 std::optional<Hosting::WorkerJob>

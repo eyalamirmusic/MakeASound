@@ -6,7 +6,9 @@
 
 #include <eacp/Core/App/AppEnvironment.h>
 #include <eacp/Core/Utils/Base64.h>
+#include <eacp/Core/Utils/Console.h>
 #include <eacp/Core/Utils/Files.h>
+#include <eacp/Core/Utils/Strings.h>
 
 #include <cstdio>
 
@@ -139,10 +141,8 @@ std::optional<int>
 
     if (!request.has_value())
     {
-        std::fprintf(stderr,
-                     "%.*s needs a request: base64 JSON, or @<file>\n",
-                     static_cast<int>(validateArgument.size()),
-                     validateArgument.data());
+        eacp::Console::printError(eacp::Strings::concat(
+            validateArgument, " needs a request: base64 JSON, or @<file>"));
 
         return static_cast<int>(ValidateWorkerExit::badRequest);
     }

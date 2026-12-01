@@ -7,9 +7,7 @@
 #include <ScanProtocol/ScanWorker.h>
 
 #include <algorithm>
-#include <chrono>
 #include <filesystem>
-#include <thread>
 
 namespace MakeASound::MSValidator
 {

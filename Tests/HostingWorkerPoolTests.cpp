@@ -6,15 +6,19 @@
 // suites' own.
 
 #include "HostingTestFormats.h"
+#include "TestFiles.h"
 
 #include <NanoTest/NanoTest.h>
+
+#include <eacp/Core/Threads/Thread.h>
+#include <eacp/Core/Utils/FilePath.h>
+#include <eacp/Core/Utils/Time.h>
 
 #include <chrono>
 #include <csignal>
 #include <filesystem>
 #include <map>
 #include <string>
-#include <thread>
 
 #ifndef MAKEASOUND_FAKE_SCAN_WORKER
 #error "MAKEASOUND_FAKE_SCAN_WORKER must name the FakeScanWorker executable"
@@ -27,7 +31,6 @@ using namespace HostingTestFormats;
 
 namespace
 {
-namespace fs = std::filesystem;
 using Clock = std::chrono::steady_clock;
 
 std::int64_t msSince(Clock::time_point start)
@@ -64,7 +67,7 @@ bool pumpUntilIdle(WorkerPool& pool, int budgetMs = 30000)
     while (!pool.isIdle() && msSince(start) < budgetMs)
     {
         pool.poll();
-        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        eacp::Time::sleepMS(2);
     }
 
     return pool.isIdle();
@@ -184,7 +187,7 @@ auto tExit = test("HostingWorkerPool/aJobReportsItsExitAndOutput") = []
 
     auto missing = WorkerJob();
     missing.executable =
-        (fs::temp_directory_path() / "MakeASoundNoSuchWorker").string();
+        (eacp::FilePath::tempDirectory() / "MakeASoundNoSuchWorker").str();
     const auto unlaunched = runOne(std::move(missing));
     check(unlaunched.end == WorkerEnd::notLaunched
               || (unlaunched.end == WorkerEnd::exited && unlaunched.exitCode != 0),
@@ -321,7 +324,7 @@ auto tStream = test("HostingWorkerPool/linesStreamBeforeTheJobEnds") = []
     while (lines.empty() && msSince(start) < 20000)
     {
         pool.poll();
-        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        eacp::Time::sleepMS(2);
     }
 
     // The first line came while the child was still in its pause.
@@ -356,8 +359,8 @@ auto tStreamCrash = test("HostingWorkerPool/aCrashKeepsWhatTheJobWrote") = []
 
 auto tEnvironment = test("HostingWorkerPool/aJobGetsItsEnvironmentAndFolder") = []
 {
-    const auto folder = fs::temp_directory_path() / "MakeASoundWorkerPoolTests";
-    fs::create_directories(folder);
+    const auto folder =
+        TestFiles::freshFolder("MakeASoundWorkerPoolTests", "environment");
 
     auto job = fakeJob("env");
     job.environment.add(
@@ -563,10 +566,10 @@ auto tWaitTimeout = test("HostingWorkerPool/waitForActivityHonoursItsTimeout") =
     check(pool.waitForActivity(5000));
     check(msSince(start) < 100);
 
-    auto waker = std::thread(
+    auto waker = eacp::Threads::Thread(
         [&pool]
         {
-            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            eacp::Time::sleepMS(100);
             pool.wake();
         });
 

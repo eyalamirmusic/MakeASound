@@ -5,23 +5,21 @@
 #include <MakeASound/Hosting/Scan/Scanner.h>
 
 #include <eacp/Core/Utils/Files.h>
+#include <eacp/Core/Utils/TemporaryFile.h>
 
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
-#include <filesystem>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
-#include <thread>
 
 namespace MakeASound::MSValidator
 {
 
 namespace
 {
-namespace fs = std::filesystem;
-
 std::int64_t nowMs()
 {
     const auto now = std::chrono::steady_clock::now().time_since_epoch();
@@ -174,16 +172,8 @@ struct Scheduler::Impl
         { workerFinished(id, result); };
     }
 
-    ~Impl()
-    {
-        pool.cancelAll();
-
-        if (!requestFolder.empty())
-        {
-            auto error = std::error_code();
-            fs::remove_all(requestFolder, error);
-        }
-    }
+    // Cancels before requestFolder, a member, removes the request files.
+    ~Impl() { pool.cancelAll(); }
 
     void addJobs(const Vector<Validator::Job>& jobs)
     {
@@ -368,21 +358,17 @@ struct Scheduler::Impl
         if (encoded.size() <= longestInlineRequest)
             return encoded;
 
-        if (requestFolder.empty())
+        if (!requestFolder.has_value())
         {
-            const auto unique =
-                std::to_string(nowMs()) + "-"
-                + std::to_string(reinterpret_cast<std::uintptr_t>(this));
-
-            requestFolder = fs::temp_directory_path() / ("MSValidator-" + unique);
-            fs::create_directories(requestFolder);
+            requestFolder.emplace("-MSValidator");
+            eacp::Files::createDirectories(requestFolder->path());
         }
 
-        const auto path =
-            requestFolder / ("request-" + std::to_string(++requestCount) + ".json");
+        const auto path = requestFolder->path()
+                          / ("request-" + std::to_string(++requestCount) + ".json");
 
-        eacp::Files::writeFile(eacp::FilePath(path), requestJson(request));
-        worker.requestFile = path.string();
+        eacp::Files::writeFile(path, requestJson(request));
+        worker.requestFile = path.str();
         return "@" + worker.requestFile;
     }
 
@@ -566,10 +552,7 @@ struct Scheduler::Impl
         workers.erase(found);
 
         if (!worker.requestFile.empty())
-        {
-            auto error = std::error_code();
-            fs::remove(worker.requestFile, error);
-        }
+            eacp::Files::removeFile(eacp::FilePath(worker.requestFile));
 
         return worker;
     }
@@ -752,7 +735,8 @@ struct Scheduler::Impl
     Vector<Validator::Job> inProcessJobs;
     int nextInProcess = 0;
 
-    fs::path requestFolder;
+    // Created by the first request too long for a command line.
+    std::optional<eacp::TemporaryFile> requestFolder;
     int requestCount = 0;
 };
 

@@ -3,10 +3,10 @@
 #include "../Plugin/Realtime/MessageThread.h"
 
 #include <eacp/Core/Threads/EventLoop.h>
+#include <eacp/Core/Threads/Thread.h>
 
 #include <atomic>
 #include <exception>
-#include <thread>
 #include <utility>
 
 namespace MakeASound::Validator
@@ -110,7 +110,7 @@ void TestContext::onAudioThread(const std::function<void()>& blocks)
     auto failure = std::exception_ptr();
     auto wait = MessageThreadWait();
 
-    auto audio = std::thread(
+    auto audio = eacp::Threads::Thread(
         [&]
         {
             try
@@ -124,7 +124,8 @@ void TestContext::onAudioThread(const std::function<void()>& blocks)
 
             done = true;
             wait.wake();
-        });
+        },
+        eacp::Threads::ThreadOptions {.name = "MSValidator Audio"});
 
     // No timeout of its own: a plugin that never returns from process() cannot
     // be stopped from inside its process, which is what a worker's parent is for.

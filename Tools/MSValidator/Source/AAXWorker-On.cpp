@@ -4,9 +4,9 @@
 #include <MakeASound/Hosting/Scan/WorkerProcess.h>
 #include <MakeASound/Plugin/Validation/AAXValidator.h>
 
-#include <cstdio>
-#include <cstdlib>
-#include <sstream>
+#include <eacp/Core/Utils/Console.h>
+#include <eacp/Core/Utils/Environment.h>
+#include <eacp/Core/Utils/Strings.h>
 
 namespace MakeASound::MSValidator
 {
@@ -36,15 +36,12 @@ std::optional<int> runAAXWorkerIfRequested()
     auto tools = storedArgumentAfter("--aax-tools").value_or("");
 
     if (tools.empty())
-        if (const auto* fromEnvironment = std::getenv("MAKEASOUND_AAX_TOOLS"))
-            tools = fromEnvironment;
+        tools = eacp::getEnvValue("MAKEASOUND_AAX_TOOLS");
 
     if (bundle->empty() || tools.empty())
     {
-        std::fprintf(stderr,
-                     "%.*s needs a bundle and --aax-tools <folder>\n",
-                     static_cast<int>(aaxvalArgument.size()),
-                     aaxvalArgument.data());
+        eacp::Console::printError(eacp::Strings::concat(
+            aaxvalArgument, " needs a bundle and --aax-tools <folder>"));
         return static_cast<int>(ValidateWorkerExit::badRequest);
     }
 
@@ -55,9 +52,7 @@ std::optional<int> runAAXWorkerIfRequested()
     options.aaxTools = eacp::FilePath(tools);
 
     const auto result = Pluginval::validateAAX(eacp::FilePath(*bundle), options);
-    auto log = std::istringstream(result.log);
-
-    for (auto line = std::string(); std::getline(log, line);)
+    for (const auto& line: eacp::Strings::split(result.log, '\n'))
     {
         if (line.empty())
             continue;

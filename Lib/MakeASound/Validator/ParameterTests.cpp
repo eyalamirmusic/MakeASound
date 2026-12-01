@@ -3,12 +3,11 @@
 #include "TestContext.h"
 
 #include <eacp/Core/Threads/EventLoop.h>
+#include <eacp/Core/Threads/Mutex.h>
 
 #include <algorithm>
 #include <cmath>
-#include <condition_variable>
 #include <memory>
-#include <mutex>
 #include <string>
 
 namespace MakeASound::Validator
@@ -297,21 +296,21 @@ struct Handshake
     void signal(bool& flag)
     {
         {
-            auto lock = std::lock_guard(mutex);
+            auto lock = eacp::Threads::ScopedLock(mutex);
             flag = true;
         }
 
-        changed.notify_all();
+        changed.notifyAll();
     }
 
     void wait(const bool& flag)
     {
-        auto lock = std::unique_lock(mutex);
+        auto lock = eacp::Threads::ScopedLock(mutex);
         changed.wait(lock, [&] { return flag; });
     }
 
-    std::mutex mutex;
-    std::condition_variable changed;
+    eacp::Threads::Mutex mutex;
+    eacp::Threads::ConditionVariable changed;
     bool started = false;
     bool ended = false;
 };
