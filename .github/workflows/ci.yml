@@ -315,7 +315,9 @@ jobs:
       # ~/Library/Audio/Plug-Ins/Components (MAKEASOUND_INSTALL_PLUGINS defaults
       # on), where the component registry finds them. No `auval -a` warm-up: it
       # loads every installed component and can hang on one. Linux skips the
-      # editor tests (the runner has no display). Stressor exits 1 if any test
+      # editor tests (the runner has no display). The macOS runner pumps an open
+      # editor's event loop slowly, so Editor Automation's 1000 rounds overrun
+      # the default 30 s there: it gets 120 s. Stressor exits 1 if any test
       # failed or errored.
       - name: Stressor
         if: matrix.validate
@@ -325,7 +327,8 @@ jobs:
           args=(--jobs 4 --output-dir build/stressor/logs
                 --junit-xml build/stressor/junit.xml build/VST3 build/CLAP)
           case "$RUNNER_OS" in
-            macOS) args+=(--external auval aufx:Gain:MkAS aumu:Synt:MkAS) ;;
+            macOS) args+=(--timeout-ms 120000
+                          --external auval aufx:Gain:MkAS aumu:Synt:MkAS) ;;
             Linux) args+=(--skip-gui-tests --no-external) ;;
             *)     args+=(--no-external) ;;
           esac
