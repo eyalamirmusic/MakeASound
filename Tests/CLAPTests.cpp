@@ -963,7 +963,7 @@ auto tTrackInfo = test("CLAP/theHostsTrackInfoReachesThePlugin") = []
 
     auto info = clap_track_info {};
     info.flags = CLAP_TRACK_INFO_HAS_TRACK_NAME | CLAP_TRACK_INFO_HAS_TRACK_COLOR;
-    std::strcpy(info.name, "Lead Vocal");
+    std::string_view {"Lead Vocal"}.copy(info.name, sizeof(info.name) - 1);
     info.color = {255, 10, 20, 30};
     host.host.track = info;
 

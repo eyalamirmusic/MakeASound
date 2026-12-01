@@ -45,19 +45,19 @@ void LevelMeter::setLevels(float levelDb, float averageDb)
 void LevelMeter::paint(UI::Graphics& g)
 {
     const auto& theme = getHostTheme();
-    auto bounds = getLocalBounds();
+    auto area = getLocalBounds();
 
     g.setColour(theme.get(UI::ThemeKeys::panel));
-    g.fillRoundedRect(bounds, 4.f);
+    g.fillRoundedRect(area, 4.f);
 
-    auto filled = bounds;
+    auto filled = area;
     filled.w *= toFraction(level);
 
     g.setColour(theme.get(UI::ThemeKeys::accent));
     g.fillRoundedRect(filled, 4.f);
 
-    auto tick = bounds;
-    tick.x += bounds.w * toFraction(average) - 1.f;
+    auto tick = area;
+    tick.x += area.w * toFraction(average) - 1.f;
     tick.w = 2.f;
 
     g.setColour(theme.get(UI::ThemeKeys::text));
