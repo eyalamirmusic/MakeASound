@@ -1,10 +1,13 @@
 #include "CoreMIDIManager.h"
 
+#include <eacp/Core/Apple/CFRef.h>
+#include <eacp/Core/Threads/TaskSemaphore.h>
+#include <eacp/Core/Threads/Thread.h>
+#include <eacp/Core/Utils/Time.h>
+
 #include <mach/mach_time.h>
 
 #include <algorithm>
-#include <chrono>
-#include <future>
 #include <utility>
 
 namespace MakeASound::CoreMIDI
@@ -21,7 +24,7 @@ constexpr auto flagSweepSeconds = 0.1;
 // Relaunching takes under a second, so a client is asked for again for two before
 // the failure stands; a machine with no server at all pays that wait per client.
 constexpr auto clientAttempts = 20;
-constexpr auto clientRetryDelay = std::chrono::milliseconds(100);
+constexpr auto clientRetryDelay = eacp::Time::MS {100};
 
 template <typename Create>
 OSStatus createClient(MIDIClientRef& client, Create&& create)
@@ -30,7 +33,7 @@ OSStatus createClient(MIDIClientRef& client, Create&& create)
 
     for (auto attempt = 1; status != noErr && attempt < clientAttempts; ++attempt)
     {
-        std::this_thread::sleep_for(clientRetryDelay);
+        eacp::Time::sleep(clientRetryDelay);
 
         client = 0;
         status = create(&client);
@@ -43,25 +46,10 @@ OSStatus createClient(MIDIClientRef& client, Create&& create)
 }
 
 // A name Core MIDI can hold, or null for one it cannot encode.
-struct ScopedCFString
+eacp::CFRef<CFStringRef> createName(const std::string& text) noexcept
 {
-    explicit ScopedCFString(const std::string& text)
-        : value(CFStringCreateWithCString(
-              nullptr, text.c_str(), kCFStringEncodingUTF8))
-    {
-    }
-
-    ~ScopedCFString()
-    {
-        if (value != nullptr)
-            CFRelease(value);
-    }
-
-    ScopedCFString(const ScopedCFString&) = delete;
-    ScopedCFString& operator=(const ScopedCFString&) = delete;
-
-    CFStringRef value {};
-};
+    return {CFStringCreateWithCString(nullptr, text.c_str(), kCFStringEncodingUTF8)};
+}
 } // namespace
 
 InputPort::~InputPort()
@@ -95,11 +83,11 @@ NotifyLoop& NotifyLoop::get()
 
 NotifyLoop::NotifyLoop()
 {
-    auto ready = std::promise<void> {};
-    auto started = ready.get_future();
+    auto ready = eacp::Threads::TaskSemaphore {};
     auto* signal = &ready;
 
-    thread = std::thread(
+    // Never returns, so shutdown passes it by as it would a detached thread.
+    eacp::Threads::launch(
         [this, signal]
         {
             loop.store(CFRunLoopGetCurrent());
@@ -125,16 +113,16 @@ NotifyLoop::NotifyLoop()
                                                      out);
                          });
 
-            signal->set_value();
+            signal->signal();
 
             // Anything in the process can CFRunLoopStop this loop, and every
             // later call() would then wait on a loop that had returned.
             while (true)
                 CFRunLoopRun();
-        });
+        },
+        {.name = "Core MIDI Notify", .joinAtShutdown = false});
 
-    started.wait();
-    thread.detach();
+    ready.wait();
 }
 
 void NotifyLoop::call(const std::function<void()>& work)
@@ -147,19 +135,18 @@ void NotifyLoop::call(const std::function<void()>& work)
         return;
     }
 
-    auto done = std::promise<void> {};
-    auto waiting = done.get_future();
+    auto done = eacp::Threads::TaskSemaphore {};
 
     auto* task = &work;
     auto* signal = &done;
 
     CFRunLoopPerformBlock(target, kCFRunLoopDefaultMode, ^{
       (*task)();
-      signal->set_value();
+      signal->signal();
     });
 
     CFRunLoopWakeUp(target);
-    waiting.wait();
+    done.wait();
 }
 
 MidiManager::MidiManager()
@@ -174,7 +161,7 @@ MidiManager::~MidiManager()
     // Closes the gate first, and waits for whatever was already through it: past
     // here the notify block has nothing left to call.
     {
-        auto lock = std::lock_guard(gate->mutex);
+        auto lock = eacp::Threads::ScopedLock(gate->mutex);
         gate->owner = nullptr;
     }
 
@@ -189,7 +176,7 @@ void MidiManager::start()
     auto gateForBlock = gate;
 
     auto notify = ^(const MIDINotification* message) {
-      auto lock = std::lock_guard(gateForBlock->mutex);
+      auto lock = eacp::Threads::ScopedLock(gateForBlock->mutex);
 
       if (gateForBlock->owner != nullptr)
           gateForBlock->owner->handleNotification(message);
@@ -365,9 +352,9 @@ std::optional<int> MidiManager::openVirtualInput(const std::string& name,
         return std::nullopt;
     }
 
-    auto cfName = ScopedCFString {name};
+    auto cfName = createName(name);
 
-    if (cfName.value == nullptr)
+    if (!cfName)
     {
         record(Error::INVALID_PARAMETER);
         return std::nullopt;
@@ -380,7 +367,7 @@ std::optional<int> MidiManager::openVirtualInput(const std::string& name,
     // which is why openVirtualOutput below is the one that makes a source.
     auto endpoint = MIDIEndpointRef {};
     auto status = MIDIDestinationCreateWithBlock(
-        client, cfName.value, &endpoint, ^(const MIDIPacketList* list, void*) {
+        client, cfName, &endpoint, ^(const MIDIPacketList* list, void*) {
           port->receive(list);
         });
 
@@ -421,12 +408,12 @@ Error MidiManager::openVirtualOutput(const std::string& name)
     if (client == 0)
         return record(Error::SYSTEM_ERROR);
 
-    auto cfName = ScopedCFString {name};
+    auto cfName = createName(name);
 
-    if (cfName.value == nullptr)
+    if (!cfName)
         return record(Error::INVALID_PARAMETER);
 
-    auto status = MIDISourceCreate(client, cfName.value, &virtualSource);
+    auto status = MIDISourceCreate(client, cfName, &virtualSource);
 
     if (status != noErr)
     {

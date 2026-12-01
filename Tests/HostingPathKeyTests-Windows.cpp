@@ -9,6 +9,8 @@
 #include <MakeASound/Hosting/MakeASoundHosting.h>
 #include <MakeASound/Hosting/PathText.h>
 
+#include "TestFiles.h"
+
 #include <Miro/Reflection/Serialize.h>
 
 #include <eacp/Core/Utils/FilePath.h>
@@ -34,11 +36,7 @@ namespace fs = std::filesystem;
 
 fs::path freshFolder(const char* name)
 {
-    auto folder = fs::temp_directory_path() / "MakeASoundHostingPathKeyTests" / name;
-    auto ec = std::error_code();
-    fs::remove_all(folder, ec);
-    fs::create_directories(folder);
-    return folder;
+    return TestFiles::freshFolder("MakeASoundHostingPathKeyTests", name);
 }
 
 void makeBundle(const fs::path& path)
@@ -86,12 +84,6 @@ std::string upperCased(std::string text)
             static_cast<char>(std::toupper(static_cast<unsigned char>(character)));
 
     return text;
-}
-
-std::string readFile(const fs::path& path)
-{
-    auto in = std::ifstream(path, std::ios::binary);
-    return std::string(std::istreambuf_iterator<char>(in), {});
 }
 
 int occurrences(const std::string& text, const std::string& part)
@@ -387,7 +379,7 @@ auto tOldDuplicates =
 
     check(cache.save());
 
-    const auto written = readFile(file);
+    const auto written = eacp::Files::readFile(file);
     check(occurrences(written, "Twice.vst3") == 2); // its path, its class's path
     check(occurrences(written, "twice.vst3") == 0);
     check(occurrences(written, "Other.vst3") == 2);

@@ -2,6 +2,7 @@
 #include "../PathText.h"
 
 #include <eacp/Core/Utils/Environment.h>
+#include <eacp/Core/Utils/Strings.h>
 
 #include <filesystem>
 #include <string>
@@ -44,20 +45,10 @@ Vector<std::string> VST3Format::defaultSearchFolders() const
         return stdPath(home + std::string(entry.substr(1)));
     };
 
-    const auto variable = eacp::getEnvValue("VST3_PATH");
-    auto path = std::string_view(variable);
-
-    while (!path.empty())
-    {
-        const auto colon = path.find(':');
-        const auto entry = path.substr(0, colon);
-
+    for (const auto& entry:
+         eacp::Strings::split(eacp::getEnvValue("VST3_PATH"), ':'))
         if (!entry.empty())
             addIfPresent(expanded(entry));
-
-        path = colon == std::string_view::npos ? std::string_view()
-                                               : path.substr(colon + 1);
-    }
 
     if (!home.empty())
         addIfPresent(stdPath(home) / ".vst3");

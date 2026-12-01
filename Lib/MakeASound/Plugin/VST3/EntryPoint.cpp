@@ -1,5 +1,5 @@
-// Compiled into each <Name>-VST3 module by makeasound_add_plugin, never into the
-// static target: the plugin's own TU defines describeModule().
+// Compiled once, as MakeASoundVST3Entry, and linked into each <Name>-VST3 module
+// as objects, never into the archive: the plugin's own TU defines describeModule().
 #include "VST3Common.h"
 #include "Factory.h"
 #include "PlugViewFactory.h"

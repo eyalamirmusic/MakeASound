@@ -3,12 +3,12 @@
 #include "CoreMIDI-Backend.h"
 #include "../MIDI/MidiBackendWithInputs.h"
 
+#include <eacp/Core/Threads/Mutex.h>
+
 #include <atomic>
 #include <functional>
 #include <memory>
-#include <mutex>
 #include <optional>
-#include <thread>
 
 namespace MakeASound::CoreMIDI
 {
@@ -60,7 +60,6 @@ public:
 private:
     NotifyLoop();
 
-    std::thread thread;
     std::atomic<CFRunLoopRef> loop {nullptr};
     MIDIClientRef keepAlive = 0;
 };
@@ -73,7 +72,7 @@ struct MidiManager;
 // and a notification already inside has to finish before that returns.
 struct NotifyGate
 {
-    std::mutex mutex;
+    eacp::Threads::Mutex mutex;
     MidiManager* owner {};
 };
 

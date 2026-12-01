@@ -1,4 +1,7 @@
 #include "DeviceQueries.h"
+#include "CoreAudioDevices-macOS.h"
+
+#include <eacp/Core/Apple/CFStrings.h>
 
 #include <CoreAudio/CoreAudio.h>
 #include <CoreFoundation/CoreFoundation.h>
@@ -62,19 +65,8 @@ std::optional<std::string> coreAudioStringProperty(AudioObjectID id,
     if (err != noErr || value == nullptr)
         return std::nullopt;
 
-    auto length = CFStringGetLength(value);
-    auto maxBytes =
-        CFStringGetMaximumSizeForEncoding(length, kCFStringEncodingUTF8) + 1;
-    auto buffer = std::vector<char>(static_cast<std::size_t>(maxBytes), '\0');
-
-    auto ok =
-        CFStringGetCString(value, buffer.data(), maxBytes, kCFStringEncodingUTF8);
-    CFRelease(value);
-
-    if (!ok)
-        return std::nullopt;
-
-    return std::string {buffer.data()};
+    auto owned = eacp::CFRef<CFStringRef> {value};
+    return eacp::Strings::toStdString(owned);
 }
 
 // AudioObjectIDs are not DeviceInfo::id (a MiniAudio-assigned index), so we match on
@@ -207,6 +199,11 @@ int queryNominalSampleRate(AudioObjectID id)
     return static_cast<int>(rate);
 }
 } // namespace
+
+std::optional<AudioObjectID> findCoreAudioDeviceByName(const std::string& name)
+{
+    return findCoreAudioDevice(name);
+}
 
 Vector<int> getSupportedBlockSizes(const DeviceInfo& device)
 {

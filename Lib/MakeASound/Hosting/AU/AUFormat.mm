@@ -2,6 +2,7 @@
 #include "HostedAudioUnit.h"
 #include "../../Plugin/Realtime/MessageThread.h"
 
+#include <eacp/Core/Apple/CFStrings.h>
 #include <eacp/Core/Threads/EventLoop.h>
 
 #include <AudioToolbox/AudioToolbox.h>
@@ -82,24 +83,6 @@ AudioComponent findComponent(std::string_view identifier)
         return nullptr;
 
     return AudioComponentFindNext(nullptr, &*description);
-}
-
-std::string stringFromCF(CFStringRef text)
-{
-    if (text == nullptr)
-        return {};
-
-    const auto length = CFStringGetLength(text);
-    const auto maxBytes =
-        CFStringGetMaximumSizeForEncoding(length, kCFStringEncodingUTF8) + 1;
-
-    auto buffer = std::string(static_cast<std::size_t>(maxBytes), '\0');
-
-    if (!CFStringGetCString(text, buffer.data(), maxBytes, kCFStringEncodingUTF8))
-        return {};
-
-    buffer.resize(std::char_traits<char>::length(buffer.c_str()));
-    return buffer;
 }
 
 // An OSStatus as a person can read it: the four-character code Core Audio returns
@@ -377,8 +360,9 @@ ModuleScan AUFormat::scan(std::string_view target) const
 
     if (AudioComponentCopyName(component, &name) == noErr && name != nullptr)
     {
-        splitComponentName(stringFromCF(name), plugin.vendor, plugin.name);
-        CFRelease(name);
+        auto owned = eacp::CFRef<CFStringRef> {name};
+        splitComponentName(
+            eacp::Strings::toStdString(owned), plugin.vendor, plugin.name);
     }
 
     auto version = UInt32 {0};

@@ -6,11 +6,12 @@
 
 #include <Miro/Miro.h>
 
+#include <eacp/Core/Threads/TaskSemaphore.h>
+
 #include <algorithm>
 #include <cassert>
 #include <cmath>
 #include <exception>
-#include <future>
 #include <utility>
 
 namespace MakeASound
@@ -300,23 +301,33 @@ std::string PluginWrapper::savePluginState(StateContext stateContext)
         return snapshot;
     }
 
-    // Waits below, so nothing captured by pointer outlives the call.
-    auto document = std::promise<std::string>();
+    // Waits below, so nothing captured by reference outlives the call.
+    auto document = std::string();
+    auto failure = std::exception_ptr();
+    auto done = eacp::Threads::TaskSemaphore();
+
     callOnMessageThread(
-        [this, stateContext, promise = &document]
+        [this, stateContext, &document, &failure, &done]
         {
             try
             {
                 auto quiet = pluginPtr->quietStateChanges();
-                promise->set_value(pluginPtr->saveState(stateContext));
+                document = pluginPtr->saveState(stateContext);
             }
             catch (...)
             {
-                promise->set_exception(std::current_exception());
+                failure = std::current_exception();
             }
+
+            done.signal();
         });
 
-    return document.get_future().get();
+    done.wait();
+
+    if (failure)
+        std::rethrow_exception(failure);
+
+    return document;
 }
 
 void PluginWrapper::loadState(std::string_view document, StateContext stateContext)

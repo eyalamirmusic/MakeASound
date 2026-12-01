@@ -5,10 +5,9 @@
 
 #include <eacp/Core/Platform/Platform.h>
 #include <eacp/Core/Threads/EventLoop.h>
+#include <eacp/Core/Threads/Mutex.h>
 #include <eacp/Core/Threads/ThreadUtils.h>
 #include <eacp/Core/Utils/Singleton.h>
-
-#include <mutex>
 
 namespace MakeASound
 {
@@ -21,7 +20,7 @@ public:
     void add(Reclaimable& reclaimable)
     {
         {
-            auto lock = std::lock_guard(mutex);
+            auto lock = eacp::Threads::ScopedLock(mutex);
             registered.add(&reclaimable);
 
             if (ticking)
@@ -35,7 +34,7 @@ public:
 
     void remove(Reclaimable& reclaimable)
     {
-        auto lock = std::lock_guard(mutex);
+        auto lock = eacp::Threads::ScopedLock(mutex);
         registered.removeAllMatches(&reclaimable);
     }
 
@@ -51,7 +50,7 @@ private:
     Vector<ErasedOwner> takeRetired()
     {
         auto garbage = Vector<ErasedOwner>();
-        auto lock = std::lock_guard(mutex);
+        auto lock = eacp::Threads::ScopedLock(mutex);
 
         for (auto* reclaimable: registered)
             if (auto retired = reclaimable->takeRetired())
@@ -65,7 +64,7 @@ private:
         sweep();
 
         {
-            auto lock = std::lock_guard(mutex);
+            auto lock = eacp::Threads::ScopedLock(mutex);
             ticking = !registered.empty();
 
             if (!ticking)
@@ -84,7 +83,7 @@ private:
 
     static constexpr int tickIntervalMs = 250;
 
-    std::mutex mutex;
+    eacp::Threads::Mutex mutex;
     Vector<Reclaimable*> registered;
     bool ticking = false;
 };

@@ -47,7 +47,8 @@
 #include <cstdlib>
 #include <filesystem>
 #include <string>
-#include <thread>
+
+#include <eacp/Core/Utils/Time.h>
 
 namespace
 {
@@ -64,7 +65,7 @@ std::string argumentAfter(int argc, char** argv, const char* name)
 
 void sleepMs(int ms)
 {
-    std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+    eacp::Time::sleepMS(ms);
 }
 
 // A real fault, not a raise(): the pool must tell the OS's verdict apart from
@@ -91,7 +92,7 @@ int main(int argc, char** argv)
     const auto target = std::string(argv[argc - 1]);
 
     if (!delay.empty())
-        std::this_thread::sleep_for(std::chrono::milliseconds(std::stoi(delay)));
+        eacp::Time::sleepMS(std::stoi(delay));
 
     if (mode == "worker" || mode == "formats")
     {
@@ -112,7 +113,7 @@ int main(int argc, char** argv)
 
     if (mode == "hang")
     {
-        std::this_thread::sleep_for(std::chrono::seconds(60));
+        eacp::Time::sleepMS(60000);
         return 0;
     }
 

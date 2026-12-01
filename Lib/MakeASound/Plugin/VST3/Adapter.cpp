@@ -11,9 +11,11 @@
 #include "pluginterfaces/gui/iplugview.h"
 #include "pluginterfaces/vst/ivsthostapplication.h"
 
+#include <eacp/Core/Utils/Console.h>
+#include <eacp/Core/Utils/Strings.h>
+
 #include <algorithm>
 #include <cassert>
-#include <cstdio>
 #include <cstring>
 #include <string_view>
 
@@ -85,12 +87,13 @@ Adapter::Adapter(OwningPointer<Plugin> plugin,
         if (!decodeShadowId(controllers, entry.hostId, numShadowBuses))
             continue;
 
-        std::fprintf(stderr,
-                     "MakeASound: parameter \"%s\" has host id %u, which a MIDI "
-                     "controller's shadow parameter uses; give one an explicit "
-                     "hostId\n",
-                     entry.id.c_str(),
-                     static_cast<unsigned>(entry.hostId));
+        eacp::Console::printError(
+            eacp::Strings::concat("MakeASound: parameter \"",
+                                  entry.id,
+                                  "\" has host id ",
+                                  entry.hostId,
+                                  ", which a MIDI controller's shadow parameter "
+                                  "uses; give one an explicit hostId"));
         assert(list.identity().paramIds == ParamIdRule::JuceKeyHash
                && "a parameter's host id collides with a shadow parameter");
     }

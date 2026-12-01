@@ -9,13 +9,13 @@
 #include <MakeASound/Hosting/CLAP/CLAPHostedPlugin.h>
 
 #include <eacp/Core/Threads/EventLoop.h>
+#include <eacp/Core/Threads/Thread.h>
 
 #include <NanoTest/NanoTest.h>
 
 #include <cstring>
 #include <functional>
 #include <string>
-#include <thread>
 #include <vector>
 
 #include <unistd.h>
@@ -259,7 +259,7 @@ auto tRefused =
 
     // [main-thread] only.
     auto fromAnother = std::vector<bool>();
-    auto thread = std::thread(
+    auto thread = eacp::Threads::Thread(
         [&]
         {
             fromAnother.push_back(

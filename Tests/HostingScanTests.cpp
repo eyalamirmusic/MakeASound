@@ -4,6 +4,7 @@
 // stubs (HostingTestFormats.h) and misbehaving workers are FakeScanWorker.
 
 #include "HostingTestFormats.h"
+#include "TestFiles.h"
 
 #include <Miro/Reflection/Serialize.h>
 
@@ -11,12 +12,12 @@
 
 #include <eacp/Core/App/AppEnvironment.h>
 #include <eacp/Core/Utils/FilePath.h>
+#include <eacp/Core/Utils/Time.h>
 
 #include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <string>
-#include <thread>
 
 #ifndef MAKEASOUND_FAKE_SCAN_WORKER
 #error "MAKEASOUND_FAKE_SCAN_WORKER must name the FakeScanWorker executable"
@@ -34,10 +35,7 @@ using Clock = std::chrono::steady_clock;
 
 fs::path freshFolder(const char* name)
 {
-    auto folder = fs::temp_directory_path() / "MakeASoundHostingScanTests" / name;
-    fs::remove_all(folder);
-    fs::create_directories(folder);
-    return folder;
+    return TestFiles::freshFolder("MakeASoundHostingScanTests", name);
 }
 
 // The bundle's path as the module walk spells what it finds: UTF-8 with '/'.
@@ -107,7 +105,7 @@ bool pumpUntilFinished(Runner& runner, int budgetMs = 30000)
     while (runner.isRunning() && msSince(start) < budgetMs)
     {
         runner.poll();
-        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        eacp::Time::sleepMS(2);
     }
 
     return !runner.isRunning();

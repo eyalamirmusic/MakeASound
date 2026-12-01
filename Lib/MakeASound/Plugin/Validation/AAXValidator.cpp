@@ -1,25 +1,16 @@
 #include "AAXValidator.h"
 
+#include <eacp/Core/Utils/Strings.h>
+
 #include <algorithm>
 
 namespace MakeASound::Pluginval
 {
 namespace
 {
-std::string_view trimmed(std::string_view text)
+std::string valueAfter(std::string_view line, std::string_view key)
 {
-    auto first = text.find_first_not_of(" \t\r");
-
-    if (first == std::string_view::npos)
-        return {};
-
-    auto last = text.find_last_not_of(" \t\r");
-    return text.substr(first, last - first + 1);
-}
-
-std::string_view valueAfter(std::string_view line, std::string_view key)
-{
-    return trimmed(line.substr(key.size()));
+    return eacp::Strings::trim(line.substr(key.size()));
 }
 
 std::string unquoted(std::string_view value)
@@ -84,7 +75,7 @@ Vector<DshAnswer> parseDshAnswers(std::string_view output)
         }
 
         auto& answer = answers.back();
-        auto text = trimmed(line);
+        auto text = eacp::Strings::trim(line);
 
         if (line.starts_with("message_type:"))
             answer.messageType = valueAfter(line, "message_type:");

@@ -2,6 +2,7 @@
 #include "Scanner.h"
 #include "../Workers/WorkerPool.h"
 
+#include <eacp/Core/Threads/Thread.h>
 #include <eacp/Core/Threads/Timer.h>
 
 #include <algorithm>
@@ -9,7 +10,6 @@
 #include <map>
 #include <memory>
 #include <optional>
-#include <thread>
 
 namespace MakeASound::Hosting
 {
@@ -37,7 +37,7 @@ struct ScanCoordinator::Impl
     {
         std::string target;
         std::shared_ptr<InProcessState> state;
-        std::shared_ptr<std::thread> thread;
+        std::shared_ptr<eacp::Threads::Thread> thread;
     };
 
     Impl(ScanCoordinator& ownerToUse, const FormatManager& formatsToUse)
@@ -186,7 +186,7 @@ struct ScanCoordinator::Impl
         for (auto& job: inProcessJobs)
         {
             // An in-process scan is inside plugin code with no way in.
-            if (job.thread != nullptr && job.thread->joinable())
+            if (job.thread != nullptr && job.thread->isJoinable())
                 job.thread->join();
         }
 
@@ -324,7 +324,7 @@ struct ScanCoordinator::Impl
 
         job.target = target;
         job.state = state;
-        job.thread = std::make_shared<std::thread>(
+        job.thread = std::make_shared<eacp::Threads::Thread>(
             [this, state, target]
             {
                 try
@@ -349,7 +349,8 @@ struct ScanCoordinator::Impl
 
                 state->finished.store(true, std::memory_order_release);
                 pool.wake();
-            });
+            },
+            eacp::Threads::ThreadOptions {.name = "MakeASound Scan"});
     }
 
     ModuleScan crashedHere(const std::string& target, std::string error) const

@@ -19,20 +19,19 @@
 #include <NanoTest/NanoTest.h>
 
 #include <eacp/Core/Threads/EventLoop.h>
+#include <eacp/Core/Threads/Mutex.h>
+#include <eacp/Core/Threads/Thread.h>
 
 #include <algorithm>
 #include <array>
 #include <atomic>
 #include <cmath>
-#include <condition_variable>
 #include <cstdio>
 #include <dlfcn.h>
 #include <filesystem>
 #include <map>
-#include <mutex>
 #include <string>
 #include <string_view>
-#include <thread>
 
 namespace HostedAUTests
 {
@@ -208,27 +207,27 @@ struct Latch
     void open()
     {
         {
-            auto hold = std::scoped_lock(lock);
+            auto hold = eacp::Threads::ScopedLock(lock);
             isSet = true;
         }
 
-        opened.notify_all();
+        opened.notifyAll();
     }
 
     void wait()
     {
-        auto hold = std::unique_lock(lock);
+        auto hold = eacp::Threads::ScopedLock(lock);
         opened.wait(hold, [this] { return isSet; });
     }
 
     bool isOpen()
     {
-        auto hold = std::scoped_lock(lock);
+        auto hold = eacp::Threads::ScopedLock(lock);
         return isSet;
     }
 
-    std::mutex lock;
-    std::condition_variable opened;
+    eacp::Threads::Mutex lock;
+    eacp::Threads::ConditionVariable opened;
     bool isSet = false;
 };
 
@@ -1547,7 +1546,8 @@ auto tLatencyThread =
 
     // A unit may tell its property listeners from its render thread.
     loaded.unit->latencySeconds = 0.01;
-    std::thread([&] { Stub::notify(*loaded.unit, kAudioUnitProperty_Latency); })
+    eacp::Threads::Thread(
+        [&] { Stub::notify(*loaded.unit, kAudioUnitProperty_Latency); })
         .join();
 
     // Never read back on the unit's thread, from inside its notification: the
@@ -1766,7 +1766,7 @@ auto tPendingDies = test("HostedAU/whatIsPendingForTheRunLoopDiesWithTheUnit") =
         // before the main run loop turns.
         loaded.unit->latencySeconds = 0.01;
         loaded.unit->names[0] = "Renamed";
-        std::thread(
+        eacp::Threads::Thread(
             [&]
             {
                 Stub::notify(*loaded.unit, kAudioUnitProperty_Latency);
@@ -1826,7 +1826,7 @@ auto tTeardownWaits =
     loaded.unit->names[0] = "Renamed";
 
     auto* stub = loaded.unit;
-    auto told = std::thread(
+    auto told = eacp::Threads::Thread(
         [stub] { Stub::notify(*stub, kAudioUnitProperty_ParameterInfo); });
     inside->wait();
 
@@ -1885,7 +1885,7 @@ auto tLateCall =
     };
 
     auto* stub = loaded.unit;
-    auto told = std::thread(
+    auto told = eacp::Threads::Thread(
         [stub]
         {
             Stub::notify(*stub, kAudioUnitProperty_ParameterInfo);
@@ -1943,7 +1943,9 @@ auto tLatencyAcrossPrepare =
     check(plugin.latencySamples() == 441);
 
     auto* stub = loaded.unit;
-    std::thread([stub] { Stub::notify(*stub, kAudioUnitProperty_Latency); }).join();
+    eacp::Threads::Thread(
+        [stub] { Stub::notify(*stub, kAudioUnitProperty_Latency); })
+        .join();
 
     prepareAt48k(plugin);
     check(plugin.latencySamples() == 480);
@@ -1972,8 +1974,8 @@ auto tToldOnAdd = test("HostedAU/aRenameToldAsTheHostStartsListeningIsReadBack")
 
         Stub::listenerAdded = nullptr;
         unit.names[0] = "Renamed";
-        std::thread([&unit]
-                    { Stub::notify(unit, kAudioUnitProperty_ParameterInfo, 0); })
+        eacp::Threads::Thread(
+            [&unit] { Stub::notify(unit, kAudioUnitProperty_ParameterInfo, 0); })
             .join();
     };
 

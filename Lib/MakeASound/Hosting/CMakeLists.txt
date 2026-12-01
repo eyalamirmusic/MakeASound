@@ -51,7 +51,6 @@ if (APPLE)
             AU/HostedAudioUnit.cpp
             DefaultFormats-macOS.cpp
             PathText-Default.cpp
-            Scan/ExecutablePath-macOS.cpp
             Scan/StampClock-Default.cpp
             Scan/WorkerProcess-macOS.cpp
             VST3/VST3Folders-macOS.cpp
@@ -67,7 +66,6 @@ elseif (WIN32)
     target_sources(MakeASoundHosting PRIVATE
             DefaultFormats-Default.cpp
             PathText-Windows.cpp
-            Scan/ExecutablePath-Windows.cpp
             Scan/StampClock-Default.cpp
             Scan/WorkerProcess-Windows.cpp
             VST3/VST3Folders-Windows.cpp
@@ -79,7 +77,6 @@ else ()
     target_sources(MakeASoundHosting PRIVATE
             DefaultFormats-Default.cpp
             PathText-Default.cpp
-            Scan/ExecutablePath-Linux.cpp
             Scan/StampClock-Linux.cpp
             Scan/WorkerProcess-Linux.cpp
             VST3/VST3Folders-Linux.cpp

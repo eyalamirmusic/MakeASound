@@ -2,17 +2,18 @@
 #include "../JuceHostCompat.h"
 #include "../../Common/TestPoints.h"
 
+#include <eacp/Core/Apple/CFStrings.h>
+#include <eacp/Core/Threads/Mutex.h>
+
 #include <mach/mach_time.h>
 
 #include <algorithm>
 #include <charconv>
 #include <cmath>
-#include <condition_variable>
 #include <cstdint>
 #include <cstring>
 #include <limits>
 #include <map>
-#include <mutex>
 
 namespace MakeASound::Hosting
 {
@@ -39,7 +40,7 @@ public:
 
     void* open(HostedAudioUnit& unit)
     {
-        auto hold = std::scoped_lock(lock);
+        auto hold = eacp::Threads::ScopedLock(lock);
         auto ticket = ++lastTicket;
         units[ticket] = Entry {&unit, 0};
         return reinterpret_cast<void*>(ticket);
@@ -49,7 +50,7 @@ public:
     // from inside one of its own listeners, which would wait for itself.
     void close(void* ticket)
     {
-        auto hold = std::unique_lock(lock);
+        auto hold = eacp::Threads::ScopedLock(lock);
         auto found = units.find(keyOf(ticket));
 
         if (found == units.end())
@@ -98,7 +99,7 @@ private:
 
     HostedAudioUnit* enter(std::uintptr_t ticket)
     {
-        auto hold = std::scoped_lock(lock);
+        auto hold = eacp::Threads::ScopedLock(lock);
         auto found = units.find(ticket);
 
         if (found == units.end() || found->second.unit == nullptr)
@@ -111,37 +112,20 @@ private:
     void leave(std::uintptr_t ticket)
     {
         {
-            auto hold = std::scoped_lock(lock);
+            auto hold = eacp::Threads::ScopedLock(lock);
 
             if (auto found = units.find(ticket); found != units.end())
                 --found->second.inside;
         }
 
-        left.notify_all();
+        left.notifyAll();
     }
 
-    std::mutex lock;
-    std::condition_variable left;
+    eacp::Threads::Mutex lock;
+    eacp::Threads::ConditionVariable left;
     std::map<std::uintptr_t, Entry> units;
     std::uintptr_t lastTicket = 0;
 };
-
-std::string stringFromCF(CFStringRef text)
-{
-    if (text == nullptr)
-        return {};
-
-    auto length = CFStringGetLength(text);
-    auto maxBytes =
-        CFStringGetMaximumSizeForEncoding(length, kCFStringEncodingUTF8) + 1;
-    auto buffer = std::string(static_cast<size_t>(maxBytes), '\0');
-
-    if (!CFStringGetCString(text, buffer.data(), maxBytes, kCFStringEncodingUTF8))
-        return {};
-
-    buffer.resize(std::char_traits<char>::length(buffer.c_str()));
-    return buffer;
-}
 
 // One SupportedNumChannels entry against the main buses' counts, as Apple's
 // AudioUnitProperties.h reads it: a count is exact; -1 and -2 are any count,
@@ -198,8 +182,8 @@ std::string elementName(AudioUnit unit,
         || name == nullptr)
         return fallback;
 
-    auto text = stringFromCF(name);
-    CFRelease(name);
+    auto owned = eacp::CFRef<CFStringRef> {name};
+    auto text = eacp::Strings::toStdString(owned);
     return text.empty() ? fallback : text;
 }
 
@@ -250,7 +234,7 @@ std::string unitsOf(const AudioUnitParameterInfo& info)
         case kAudioUnitParameterUnit_Beats:
             return "beats";
         case kAudioUnitParameterUnit_CustomUnit:
-            return stringFromCF(info.unitName);
+            return eacp::Strings::toStdString(info.unitName);
         default:
             return {};
     }
@@ -264,7 +248,7 @@ InfoStrings takeStrings(AudioUnit unit,
 
     if ((info.flags & kAudioUnitParameterFlag_HasCFNameString) != 0
         && info.cfNameString != nullptr)
-        strings.name = stringFromCF(info.cfNameString);
+        strings.name = eacp::Strings::toStdString(info.cfNameString);
 
     // The C string may fill its field with no terminator.
     if (strings.name.empty())
@@ -287,7 +271,7 @@ InfoStrings takeStrings(AudioUnit unit,
             && values != nullptr)
         {
             for (auto i = CFIndex {0}; i < CFArrayGetCount(values); ++i)
-                strings.values.push_back(stringFromCF(
+                strings.values.push_back(eacp::Strings::toStdString(
                     static_cast<CFStringRef>(CFArrayGetValueAtIndex(values, i))));
 
             CFRelease(values);
@@ -562,7 +546,7 @@ void HostedAudioUnit::readBusLayout()
     {
         for (auto i = CFIndex {0}; i < CFArrayGetCount(names); ++i)
         {
-            auto name = stringFromCF(
+            auto name = eacp::Strings::toStdString(
                 static_cast<CFStringRef>(CFArrayGetValueAtIndex(names, i)));
             layout.midiOutputs.add({.name = name.empty() ? "MIDI Out" : name});
         }

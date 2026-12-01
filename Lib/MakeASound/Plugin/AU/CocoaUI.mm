@@ -6,14 +6,13 @@
 #include "ViewPlacement.h"
 #include "../UI/GenericEditor.h"
 
+#include <eacp/Core/Utils/Environment.h>
 #include <eacp/Graphics/View/View.h>
 #include <eacp/Graphics/Window/EmbeddedView.h>
 
 #import <AudioToolbox/AUCocoaUIView.h>
 #import <Cocoa/Cocoa.h>
 #import <QuartzCore/QuartzCore.h>
-
-#include <cstdlib>
 
 #define MAKEASOUND_AU_JOIN2(a, b) a##b
 #define MAKEASOUND_AU_JOIN(a, b) MAKEASOUND_AU_JOIN2(a, b)
@@ -72,7 +71,7 @@ bool isHostPluginContainer(NSView* view)
 // hosts worth tracing are sandboxed and read launchd's environment.
 bool isTraceEnabled()
 {
-    static const auto enabled = std::getenv("MAKEASOUND_AU_VIEW_TRACE") != nullptr;
+    static const auto enabled = eacp::getEnv("MAKEASOUND_AU_VIEW_TRACE").has_value();
     return enabled;
 }
 

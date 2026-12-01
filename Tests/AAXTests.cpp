@@ -15,6 +15,8 @@
 
 #include <eacp/Core/Threads/EventLoop.h>
 #include <eacp/Core/Utils/Format.h>
+#include <eacp/Core/Threads/Thread.h>
+#include <eacp/Core/Threads/ThreadUtils.h>
 
 #include <algorithm>
 #include <array>
@@ -23,9 +25,8 @@
 #include <chrono>
 #include <cmath>
 #include <set>
-#include <thread>
 
-// The test binary's bundle id, as EntryPoint.cpp defines a module's. Outside the
+// The test binary's bundle id, as ModuleId.cpp defines a module's. Outside the
 // file's namespace, which does not enclose MakeASound::AAX.
 std::string_view MakeASound::AAX::moduleBundleId() noexcept
 {
@@ -189,10 +190,14 @@ auto tStems = test("AAX/describesOnlyTheStemPairsThePluginAccepts") = []
     check(stemIndicesOf(*collection.effect("com.makeasound.tests.Echo"), "Echo")
           == std::set<int> {4});
 
-    for (auto* component: collection.effect("com.makeasound.tests.Gain")->components)
+    for (auto* id: {"com.makeasound.tests.Gain", "com.makeasound.tests.Echo"})
     {
-        auto input = component->property(AAX_eProperty_InputStemFormat);
-        check(input == component->property(AAX_eProperty_OutputStemFormat));
+        for (auto* component: collection.effect(id)->components)
+        {
+            auto input = component->property(AAX_eProperty_InputStemFormat);
+            check(input == component->property(AAX_eProperty_OutputStemFormat));
+            check(input != AAX_eStemFormat_None);
+        }
     }
 };
 
@@ -409,10 +414,25 @@ auto tInstrument = test("AAX/anInstrumentRendersWithNoInput") = []
     check(near(host.output(1, blockSize - 1), 0.5f));
 };
 
+auto tInstrumentInputStem =
+    test("AAX/anInstrumentIgnoresTheInputStemTheHostReports") = []
+{
+    auto host = AdapterHost<SynthPlugin>(
+        "Echo", AAX_eStemFormat_Stereo, AAX_eStemFormat_Stereo);
+    check(host.context.inputs != nullptr);
+    check(host.wrapper().busLayout().getMainInputChannels() == 0);
+    check(host.wrapper().busLayout().getMainOutputChannels() == 2);
+
+    host.fillInputs(9.f);
+    host.render(blockSize);
+    check(near(host.output(0, 0), 0.5f));
+    check(near(host.output(1, blockSize - 1), 0.5f));
+};
+
 auto tLongBlock = test("AAX/aBlockPastTheMaximumIsRenderedInSlices") = []
 {
     auto host = AdapterHost<SynthPlugin>(
-        "Echo", AAX_eStemFormat_None, AAX_eStemFormat_Stereo);
+        "Echo", AAX_eStemFormat_Stereo, AAX_eStemFormat_Stereo);
 
     host.fillOutputs(9.f);
     host.midiIn.add(1500, {0x90, 60, 100});
@@ -588,7 +608,7 @@ auto tBypass = test("AAX/theMasterBypassIsTheBypassParameter") = []
     }
 
     auto host = AdapterHost<SynthPlugin>(
-        "Echo", AAX_eStemFormat_None, AAX_eStemFormat_Stereo);
+        "Echo", AAX_eStemFormat_Stereo, AAX_eStemFormat_Stereo);
     auto id = AAX_CString("x");
     check(host.adapter->GetMasterBypassParameter(&id) == AAX_SUCCESS);
     check(id.StdString().empty());
@@ -617,7 +637,6 @@ Chunk saveChunk(AdapterHost<P>& host)
 
     auto chunk = Chunk {};
     chunk.storage.resize(sizeof(AAX_SPlugInChunk) + size);
-    chunk.get().fSize = static_cast<int32_t>(size);
     check(host.adapter->GetChunk(id, &chunk.get()) == AAX_SUCCESS);
     check(chunk.get().fSize == static_cast<int32_t>(size));
     check(chunk.get().fChunkID == Format::chunkId);
@@ -658,6 +677,32 @@ auto tState = test("AAX/theChunkRoundTripsTheState") = []
           == AAX_ERROR_INVALID_CHUNK_ID);
 };
 
+auto tStateZeroSize = test("AAX/aChunkWhoseSizeTheHostLeftZeroIsFilledAndSized") = []
+{
+    auto source = AdapterHost<GainPlugin>("Gain");
+    moveEveryParameter(source.plugin().params);
+
+    auto size = uint32_t {};
+    check(source.adapter->GetChunkSize(Format::chunkId, &size) == AAX_SUCCESS);
+    check(size > 0);
+
+    auto chunk = Chunk {};
+    chunk.storage.resize(sizeof(AAX_SPlugInChunk) + size);
+    chunk.get().fSize = 0;
+    check(source.adapter->GetChunk(Format::chunkId, &chunk.get()) == AAX_SUCCESS);
+    check(chunk.get().fSize == static_cast<int32_t>(size));
+    check(chunk.get().fChunkID == Format::chunkId);
+    check(chunk.get().fVersion == 1);
+
+    auto target = AdapterHost<GainPlugin>("Gain");
+    check(target.adapter->SetChunk(Format::chunkId, &chunk.get()) == AAX_SUCCESS);
+
+    const auto& params = target.plugin().params;
+    check(near(params.gain.getValue(), -12.f));
+    check(params.mode.getIndex() == 2);
+    check(params.bypass.isOn());
+};
+
 auto tStateInserted = test("AAX/aParameterInsertedMidListKeepsTheOthers") = []
 {
     auto source = AdapterHost<GainPlugin>("Gain");
@@ -685,7 +730,7 @@ auto tSaveOffThread = test("AAX/aSaveFromAWorkerReturnsWhileTheMainThreadSpins")
     auto result = AAX_Result {AAX_ERROR_UNIMPLEMENTED};
     auto done = std::atomic<bool> {false};
 
-    auto saver = std::thread(
+    auto saver = eacp::Threads::Thread(
         [&]
         {
             auto size = uint32_t {};
@@ -704,7 +749,7 @@ auto tSaveOffThread = test("AAX/aSaveFromAWorkerReturnsWhileTheMainThreadSpins")
     auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
 
     while (!done && std::chrono::steady_clock::now() < deadline)
-        std::this_thread::yield();
+        eacp::Threads::yieldCurrentThread();
 
     check(done.load());
     saver.join();
@@ -750,8 +795,7 @@ Chunk chunkOf(AAX_CTypeID id, std::string_view bytes)
 {
     auto chunk = Chunk {};
     chunk.storage.resize(sizeof(AAX_SPlugInChunk) + bytes.size());
-    chunk.get().fSize = static_cast<int32_t>(bytes.size());
-    check(Format::writeChunk(chunk.get(), bytes));
+    Format::writeChunk(chunk.get(), bytes);
     chunk.get().fChunkID = id;
     return chunk;
 }
@@ -846,7 +890,7 @@ auto tJuceOffThread = test("AAX/aJuceChunkFromAWorkerLoadsOnTheMessageThread") =
     auto chunk = chunkOf(Format::juceChunkId, JuceFixtures::blob());
 
     auto result = AAX_Result {AAX_ERROR_UNIMPLEMENTED};
-    auto loader = std::thread(
+    auto loader = eacp::Threads::Thread(
         [&]
         { result = target.adapter->SetChunk(Format::juceChunkId, &chunk.get()); });
     loader.join();
@@ -862,7 +906,7 @@ auto tJuceOffThread = test("AAX/aJuceChunkFromAWorkerLoadsOnTheMessageThread") =
 auto tMidiIn = test("AAX/notesArriveAtTheirTimestamps") = []
 {
     auto host = AdapterHost<SynthPlugin>(
-        "Echo", AAX_eStemFormat_None, AAX_eStemFormat_Stereo);
+        "Echo", AAX_eStemFormat_Stereo, AAX_eStemFormat_Stereo);
 
     host.midiIn.add(40, {0x80, 60, 0});
     host.midiIn.add(10, {0x91, 60, 127});
@@ -886,7 +930,7 @@ auto tMidiIn = test("AAX/notesArriveAtTheirTimestamps") = []
 auto tSysEx = test("AAX/aSysExSplitAcrossPacketsIsAssembled") = []
 {
     auto host = AdapterHost<SynthPlugin>(
-        "Echo", AAX_eStemFormat_None, AAX_eStemFormat_Stereo);
+        "Echo", AAX_eStemFormat_Stereo, AAX_eStemFormat_Stereo);
 
     host.midiIn.add(5, {0xf0, 0x7e, 0x7f, 0x09});
     host.midiIn.add(5, {0x01, 0xf7});
@@ -907,7 +951,7 @@ auto tSysEx = test("AAX/aSysExSplitAcrossPacketsIsAssembled") = []
 auto tMidiOut = test("AAX/theEchoLeavesThroughTheOutputNode") = []
 {
     auto host = AdapterHost<SynthPlugin>(
-        "Echo", AAX_eStemFormat_None, AAX_eStemFormat_Stereo);
+        "Echo", AAX_eStemFormat_Stereo, AAX_eStemFormat_Stereo);
 
     host.midiIn.add(3, {0x90, 64, 90});
     host.midiIn.add(30, {0xe0, 0, 0x50});
@@ -1284,7 +1328,7 @@ auto tJuceInstrumentBypass =
         check(component->property(AAX_eProperty_CanBypass) == 0);
 
     auto host = AdapterHost<SynthPlugin>(JuceEffect {"com.juce.tests.echo"},
-                                         AAX_eStemFormat_None,
+                                         AAX_eStemFormat_Stereo,
                                          AAX_eStemFormat_Stereo);
     const auto& list = host.plugin().parameters();
     auto ids = registeredIds(*host.adapter);

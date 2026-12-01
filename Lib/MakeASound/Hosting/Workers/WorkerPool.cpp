@@ -1,6 +1,7 @@
 #include "WorkerPool.h"
 
 #include <eacp/Core/Process/Process.h>
+#include <eacp/Core/Threads/Thread.h>
 #include <eacp/Core/Threads/Timer.h>
 
 #include <algorithm>
@@ -252,7 +253,7 @@ struct ExitWatch
 
 int defaultWorkerJobCount()
 {
-    const auto cores = static_cast<int>(std::thread::hardware_concurrency());
+    const auto cores = eacp::Threads::hardwareConcurrency();
 
     return std::clamp(cores, 1, 8);
 }

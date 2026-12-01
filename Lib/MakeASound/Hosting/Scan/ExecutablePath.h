@@ -18,8 +18,8 @@ namespace MakeASound::Hosting
 // PATH lookup.
 std::string currentExecutablePath();
 
-// The platform's own answer, one TU per platform (ExecutablePath-<os>.cpp).
-// Empty when it cannot tell.
+// The platform's own answer (eacp::Files::executablePath), as UTF-8 with '/'
+// separators. Empty when it cannot tell.
 std::string executablePathFromPlatform();
 
 } // namespace MakeASound::Hosting

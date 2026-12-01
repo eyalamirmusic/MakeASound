@@ -20,4 +20,23 @@ std::string getSessionCategoryName(SessionCategory category)
     return {};
 }
 
+std::string getSessionModeName(SessionMode mode)
+{
+    switch (mode)
+    {
+        case SessionMode::Default:
+            return "Default";
+        case SessionMode::VoiceChat:
+            return "VoiceChat";
+        case SessionMode::VideoChat:
+            return "VideoChat";
+        case SessionMode::SpokenAudio:
+            return "SpokenAudio";
+        case SessionMode::Measurement:
+            return "Measurement";
+    }
+
+    return {};
+}
+
 } // namespace MakeASound

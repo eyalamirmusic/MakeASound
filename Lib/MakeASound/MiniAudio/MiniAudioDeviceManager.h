@@ -1,14 +1,15 @@
 #pragma once
 
 #include "MiniAudio-Backend.h"
+#include "../Devices/StreamBackend.h"
+
+#include <eacp/Core/Threads/Mutex.h>
+#include <eacp/Core/Threads/Thread.h>
 
 #include <atomic>
 #include <cstdint>
-#include <condition_variable>
 #include <memory>
-#include <mutex>
 #include <string>
-#include <thread>
 
 namespace MakeASound::MiniAudio
 {
@@ -20,10 +21,10 @@ void audioCallback(ma_device* device,
 
 void deviceNotificationCallback(const ma_device_notification* notification);
 
-struct DeviceManager
+struct DeviceManager final : StreamBackend
 {
     DeviceManager();
-    ~DeviceManager();
+    ~DeviceManager() override;
 
     Vector<DeviceInfo> getDevices();
     DeviceInfo getDefaultInputDevice();
@@ -41,15 +42,15 @@ struct DeviceManager
 
     // On failure the recovery worker keeps retrying in the background, unless the
     // config names no device at all — retrying that would change nothing.
-    Error start(const StreamConfig& configToUse);
-    void stop();
+    Error start(const StreamConfig& configToUse) override;
+    void stop() override;
 
-    bool isRunning() const;
-    Error getLastError() const;
+    bool isRunning() const override;
+    Error getLastError() const override;
 
-    int getStreamLatency() const;
-    int getStreamSampleRate() const;
-    int getStreamBlockSize() const;
+    int getStreamLatency() const override;
+    int getStreamSampleRate() const override;
+    int getStreamBlockSize() const override;
 
     void onCallback(void* output, const void* input, ma_uint32 frameCount);
     void onNotification(ma_device_notification_type type);
@@ -65,14 +66,12 @@ struct DeviceManager
     // Everything queued since the last call, in order, for whatever thread asks.
     Vector<DeviceNotification> takeNotifications();
 
-    Callback callback;
+    // Both delivery paths for one notification. Public so a stream backend running
+    // beside this one (voice processing) reports through the same queue and
+    // callback the host already reads.
+    void notifyHost(DeviceNotification notification);
+
     StreamConfig config;
-
-    // Applied by every open, recovery's included, so an interruption that hands the
-    // session back deactivated cannot leave it configured for someone else.
-    SessionConfig sessionConfig;
-
-    std::atomic<bool> autoRecover {true};
 
 private:
     DeviceInfo buildDeviceInfo(const ma_device_info& enumInfo,
@@ -99,7 +98,9 @@ private:
     // The *Locked variants assume deviceMutex is already held.
     Error startLocked();
     void stopLocked();
-    Error openStreamLocked();
+    // The host's start() may ask the user, recovery doesn't. wantsInput is taken
+    // from the config, whatever the request says.
+    Error openStreamLocked(SessionRequest request);
 
     // Own thread: re-opening from the notification callback deadlocks — on macOS it
     // arrives inside a Core Audio property listener, and tearing the device down
@@ -108,7 +109,6 @@ private:
     void requestRecovery();
     void runRecovery();
     bool tryReopen();
-    void notifyHost(DeviceNotification notification);
 
     // miniaudio's data callback carries no status of its own, and the backends that
     // know about xruns handle them internally, so the clock is what is left.
@@ -184,7 +184,7 @@ private:
     std::atomic<Error> lastError {Error::NoError};
 
     // Guards the device and the device cache, both touched by the recovery worker.
-    std::mutex deviceMutex;
+    eacp::Threads::Mutex deviceMutex;
 
     // What the host asked for. Recovery re-opens only while true, so a stop() racing
     // a dying device wins and stays stopped.
@@ -196,7 +196,7 @@ private:
 
     // Delivered to the notification callback on whatever OS thread raised them, and
     // queued here for a host thread that would rather not be that thread.
-    std::mutex notificationMutex;
+    eacp::Threads::Mutex notificationMutex;
     Vector<DeviceNotification> pendingNotifications;
 
     // Guarded by notificationMutex. Shared rather than held by value so notifyHost
@@ -206,9 +206,10 @@ private:
     // replaced while that thread was delivering to it.
     std::shared_ptr<const NotificationCallback> notificationCallback;
 
-    std::thread recoveryThread;
-    std::mutex recoveryMutex;
-    std::condition_variable recoveryCv;
+    eacp::Threads::Thread recoveryThread {
+        eacp::Threads::ThreadOptions {.name = "Audio Recovery"}};
+    eacp::Threads::Mutex recoveryMutex;
+    eacp::Threads::ConditionVariable recoveryCv;
     bool recoveryRequested = false;
     bool recoveryQuit = false;
 };

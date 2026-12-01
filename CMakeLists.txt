@@ -1,4 +1,9 @@
 cmake_minimum_required(VERSION 3.31)
+
+if (CMAKE_SYSTEM_NAME STREQUAL "Android" AND NOT CMAKE_TOOLCHAIN_FILE)
+    set(CMAKE_TOOLCHAIN_FILE "${CMAKE_CURRENT_SOURCE_DIR}/CMake/AndroidToolchain.cmake")
+endif ()
+
 project(MakeASound)
 
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/CMake")
@@ -44,6 +49,14 @@ endif ()
 # standalone format, the main test suite).
 option(MAKEASOUND_BUILD_DEVICES
        "Build MakeASound, the device library (audio and MIDI I/O; fetches miniaudio)" ON)
+# Which MIDI backend the device library links. Auto takes the platform's own -
+# Core MIDI on macOS and iOS, WinMM on Windows, the ALSA sequencer on Linux - and
+# the null backend (no ports, every open fails) anywhere else, Android and
+# Emscripten included. Null asks for no MIDI on any platform: audio stays, and no
+# MIDI framework or library is linked.
+set(MAKEASOUND_MIDI_BACKEND "Auto" CACHE STRING
+    "The device library's MIDI backend: Auto (the platform's own, or Null where there is none) or Null")
+set_property(CACHE MAKEASOUND_MIDI_BACKEND PROPERTY STRINGS Auto Null)
 # What a top-level build builds beyond the libraries: the apps, the example plugins,
 # the tools and the tests, plus the plugin core and hosting by default. A consumer
 # gets none of it, but a workspace that adds this tree as a subdirectory to build it
@@ -185,8 +198,9 @@ if (PROJECT_IS_TOP_LEVEL)
 endif ()
 
 # The vendored VST3 SDK, the fetched CLAP headers and, on macOS, the fetched
-# AudioUnitSDK; see ThirdParty/README.md.
-if (MAKEASOUND_BUILD_PLUGIN AND NOT MAKEASOUND_DESCRIBE_BUILD)
+# AudioUnitSDK; see ThirdParty/README.md. None of them on Android, where the
+# standalone is the only format.
+if (MAKEASOUND_BUILD_PLUGIN AND NOT MAKEASOUND_DESCRIBE_BUILD AND NOT ANDROID)
     add_subdirectory(ThirdParty)
 endif ()
 

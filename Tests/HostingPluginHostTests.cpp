@@ -8,9 +8,10 @@
 
 #include <NanoTest/NanoTest.h>
 
+#include <eacp/Core/Utils/Time.h>
+
 #include <chrono>
 #include <filesystem>
-#include <thread>
 
 namespace HostingPluginHostTests
 {
@@ -66,7 +67,7 @@ auto tHost = test("HostingPluginHost/theHostScansListsAndLoads") = []
            && std::chrono::steady_clock::now() - start < std::chrono::seconds(60))
     {
         host.poll();
-        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        eacp::Time::sleepMS(2);
     }
 
     check(!host.isScanning());

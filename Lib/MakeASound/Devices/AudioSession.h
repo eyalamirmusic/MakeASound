@@ -31,6 +31,20 @@ enum class SessionCategory
 
 std::string getSessionCategoryName(SessionCategory category);
 
+// What the session tunes the route for, on top of the category. VoiceChat is what
+// voice processing wants (PlayAndRecord only); the others are listed for apps that
+// set one themselves.
+enum class SessionMode
+{
+    Default,
+    VoiceChat,
+    VideoChat,
+    SpokenAudio,
+    Measurement
+};
+
+std::string getSessionModeName(SessionMode mode);
+
 struct SessionOptions
 {
     // Leave other apps playing. Off, opening a stream stops the user's music.
@@ -55,13 +69,19 @@ struct SessionConfig
 
     SessionOptions options;
 
+    // Unset leaves the session's mode alone. A voice-processing stream sets
+    // VoiceChat unless this names another mode (see makeVoiceSessionConfig), and
+    // the session keeps it afterwards: an app that moves from a voice stream to an
+    // ordinary one and wants the Default mode back sets it here.
+    std::optional<SessionMode> mode;
+
     // What to ask the route for. 0 follows the stream — the rate and block size the
     // StreamConfig asked for. The route grants what it can either way, and
     // getSessionState() says what that was.
     int preferredSampleRate = 0;
     int preferredBlockSize = 0;
 
-    MIRO_REFLECT(category, options, preferredSampleRate, preferredBlockSize)
+    MIRO_REFLECT(category, options, mode, preferredSampleRate, preferredBlockSize)
 };
 
 // What the session is doing now, as opposed to what was asked of it.
@@ -71,6 +91,7 @@ struct SessionState
 
     SessionCategory category = SessionCategory::Playback;
     SessionOptions options;
+    SessionMode mode = SessionMode::Default;
 
     int outputChannels = 0;
     int inputChannels = 0;
@@ -84,6 +105,7 @@ struct SessionState
     MIRO_REFLECT(available,
                  category,
                  options,
+                 mode,
                  outputChannels,
                  inputChannels,
                  sampleRate,
@@ -92,11 +114,24 @@ struct SessionState
                  inputLatencySeconds)
 };
 
+// What the stream opening the session needs from it.
+struct SessionRequest
+{
+    // Resolves an unset category: PlayAndRecord with an input, Playback without.
+    bool wantsInput = false;
+
+    // Puts the system's microphone prompt up for an input the user has not allowed
+    // (Android). A host's own open asks, recovery's retries never do: they would
+    // put the prompt back every interval after the user declined it.
+    bool mayAskUser = false;
+};
+
 bool hasAudioSession();
 
-// Resolves an unset category from `wantsInput`, applies the rest and activates.
-// NoError where there is no session to apply it to.
-Error applySessionConfig(const SessionConfig& config, bool wantsInput);
+// Applies the config and activates. NoError where there is no session to apply it
+// to. PERMISSION_DENIED for an input the user has not allowed (Android).
+Error applySessionConfig(const SessionConfig& config,
+                         const SessionRequest& request = {});
 
 Error deactivateSession();
 

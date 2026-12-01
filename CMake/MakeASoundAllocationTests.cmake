@@ -106,15 +106,14 @@ function(makeasound_add_allocation_tests plugin)
     set(au_module "")
 
     if ("AU" IN_LIST formats AND TARGET MakeASoundAU)
-        get_target_property(au_entry MakeASoundAU MAKEASOUND_AU_ENTRY)
         get_target_property(au_view_source MakeASoundAU MAKEASOUND_AU_VIEW_SOURCE)
         get_target_property(au_view_libraries MakeASoundAU MAKEASOUND_AU_VIEW_LIBRARIES)
 
         set(au_module ${target}-AU)
         add_library(${au_module} STATIC
-                "${au_entry}" "${au_view_source}" "${dir}/AUTestPluginAccess.cpp")
+                "${au_view_source}" "${dir}/AUTestPluginAccess.cpp")
         target_link_libraries(${au_module} PRIVATE
-                MakeASoundAU ${plugin} ${au_view_libraries})
+                MakeASoundAUEntry MakeASoundAU ${plugin} ${au_view_libraries})
         target_compile_definitions(${au_module} PRIVATE
                 MAKEASOUND_AU_VIEW_CLASS=MakeASoundAUView_${id}_AllocationTests)
         target_compile_options(${au_module} PRIVATE

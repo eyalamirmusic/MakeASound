@@ -77,17 +77,20 @@ set(MAKEASOUND_TEST_SOURCES
         EngineTests.cpp
         DeviceInfoTests.cpp
         DeviceManagerTests.cpp
+        VoiceProcessingTests.cpp
         MiniAudioNotificationTests.cpp
         MidiParserTests.cpp
         MidiFileTests.cpp
         MidiManagerTests.cpp
+        NullMidiBackendTests.cpp
         RealtimeTests.cpp
         TestSynthTests.cpp)
 
 # MiniAudioNotificationTests.cpp (and AllocationTests.cpp, below) drive the miniaudio
 # backend behind DeviceManager's pimpl directly, so they include the backend's header
-# and need miniaudio's.
-set(MAKEASOUND_TEST_TARGETS MakeASound MakeASoundDSP miniaudio)
+# and need miniaudio's. eacp-core, which the device library links privately, for
+# the suites' threads, locks and sleeps, and to pump the message loop.
+set(MAKEASOUND_TEST_TARGETS MakeASound MakeASoundDSP miniaudio eacp-core)
 
 # A Debug assertion on Windows otherwise opens a dialog, which a CI runner never
 # dismisses; this TU routes it to stderr and aborts, so a case fails instead.
@@ -116,18 +119,18 @@ if (MAKEASOUND_BUILD_PLUGIN)
     list(APPEND MAKEASOUND_TEST_SOURCES IdentityManifest.cpp TamberPlugIdentityTests.cpp)
     set(MAKEASOUND_TEST_IDENTITY ON)
 
-    # eacp-core so the swap's and the wrapper's cases can pump the message loop.
     list(APPEND MAKEASOUND_TEST_SOURCES RealtimeSwapTests.cpp)
-    list(APPEND MAKEASOUND_TEST_TARGETS eacp-core)
 
-    # The vendored VST3 SDK, plugin and host side: compiled and linked here before
-    # any adapter or host needs it.
-    list(APPEND MAKEASOUND_TEST_SOURCES VST3SDKTests.cpp)
-    list(APPEND MAKEASOUND_TEST_TARGETS vst3sdk vst3sdk-hosting)
+    # The vendored VST3 SDK, plugin and host side, wherever it builds (not on
+    # Android): compiled and linked here before any adapter or host needs it.
+    if (TARGET vst3sdk)
+        list(APPEND MAKEASOUND_TEST_SOURCES VST3SDKTests.cpp)
+        list(APPEND MAKEASOUND_TEST_TARGETS vst3sdk vst3sdk-hosting)
 
-    # The module loader, which vst3sdk-hosting has everywhere but iOS.
-    if (NOT IOS)
-        list(APPEND MAKEASOUND_TEST_SOURCES VST3SDKLoaderTests.cpp)
+        # The module loader, which vst3sdk-hosting has everywhere but iOS.
+        if (NOT IOS)
+            list(APPEND MAKEASOUND_TEST_SOURCES VST3SDKLoaderTests.cpp)
+        endif ()
     endif ()
 
     # The generic editor and the resize grip, and the editor every format suite
@@ -175,14 +178,14 @@ if (MAKEASOUND_BUILD_PLUGIN)
     endif ()
 
     # The CLAP adapter hosted in-process through its C API, and the module's entry
-    # compiled in under a bundle id of the tests' own, so clap_entry serves
+    # linked in, its bundle id the tests' own, so clap_entry serves
     # PluginTests.cpp's describeModule(). Out of unity: its definition is its own.
     if (TARGET MakeASoundCLAP)
-        get_target_property(clap_entry MakeASoundCLAP MAKEASOUND_CLAP_ENTRY)
+        get_target_property(clap_module_id MakeASoundCLAP MAKEASOUND_CLAP_MODULE_ID)
         list(APPEND MAKEASOUND_TEST_SOURCES
-                CLAPTests.cpp IdentityManifestCLAP.cpp "${clap_entry}")
-        list(APPEND MAKEASOUND_TEST_TARGETS MakeASoundCLAP)
-        set_source_files_properties("${clap_entry}" PROPERTIES
+                CLAPTests.cpp IdentityManifestCLAP.cpp "${clap_module_id}")
+        list(APPEND MAKEASOUND_TEST_TARGETS MakeASoundCLAPEntry MakeASoundCLAP)
+        set_source_files_properties("${clap_module_id}" PROPERTIES
                 COMPILE_DEFINITIONS MAKEASOUND_CLAP_BUNDLE_ID="com.makeasound.tests"
                 SKIP_UNITY_BUILD_INCLUSION ON)
 
@@ -218,7 +221,6 @@ if (MAKEASOUND_BUILD_PLUGIN)
     # which include the C++23 SDK, build into a test-only archive that links the
     # format privately, so its standard does not reach the suites.
     if (TARGET MakeASoundAU)
-        get_target_property(au_entry MakeASoundAU MAKEASOUND_AU_ENTRY)
         get_target_property(au_view_source MakeASoundAU MAKEASOUND_AU_VIEW_SOURCE)
         get_target_property(au_view_libraries MakeASoundAU MAKEASOUND_AU_VIEW_LIBRARIES)
 
@@ -227,10 +229,9 @@ if (MAKEASOUND_BUILD_PLUGIN)
         # the tests' own. AUTestPluginAccess.cpp: the plugin behind a unit, asked
         # of its adapter.
         add_library(MakeASoundAUTestModule STATIC
-                "${au_entry}" "${au_view_source}" AUTestPortFactory.cpp
-                AUTestPluginAccess.cpp)
+                "${au_view_source}" AUTestPortFactory.cpp AUTestPluginAccess.cpp)
         target_link_libraries(MakeASoundAUTestModule PRIVATE
-                MakeASoundAU ${au_view_libraries})
+                MakeASoundAUEntry MakeASoundAU ${au_view_libraries})
         target_compile_definitions(MakeASoundAUTestModule PRIVATE
                 MAKEASOUND_AU_VIEW_CLASS=MakeASoundAUView_MakeASoundTests)
         target_compile_options(MakeASoundAUTestModule PRIVATE
@@ -516,16 +517,27 @@ if (MAKEASOUND_BUILD_PLUGIN)
     add_subdirectory(InstallBundles)
 endif ()
 
-# The ALSA backend's conversions are the one half of a platform backend that can
-# be measured without the platform: alsa-lib turns events into bytes and back
-# with no sequencer open, so these run on a container where the loopback below
-# has nothing to open.
-if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
+# The suites that reach a MIDI backend directly, for whichever one the device
+# library linked (Lib/Devices.cmake). With MAKEASOUND_MIDI_BACKEND=Null the façade
+# itself is measured against the null backend instead.
+get_property(makeasound_midi_backend GLOBAL PROPERTY MAKEASOUND_MIDI_BACKEND_IN_USE)
+
+if (makeasound_midi_backend STREQUAL "CoreMIDI")
+    list(APPEND MAKEASOUND_TEST_SOURCES CoreMIDIBackendTests.cpp)
+elseif (makeasound_midi_backend STREQUAL "ALSA")
+    # The ALSA backend's conversions are the one half of a platform backend that
+    # can be measured without the platform: alsa-lib turns events into bytes and
+    # back with no sequencer open, so these run on a container where the loopback
+    # below has nothing to open.
     find_package(ALSA REQUIRED)
 
     list(APPEND MAKEASOUND_TEST_SOURCES ALSABackendTests.cpp)
     list(APPEND MAKEASOUND_TEST_TARGETS ALSA::ALSA)
+elseif (makeasound_midi_backend STREQUAL "Null")
+    list(APPEND MAKEASOUND_TEST_SOURCES NullMidiFacadeTests.cpp)
+endif ()
 
+if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
     # miniaudio's PulseAudio device lookups, through its own context.
     list(APPEND MAKEASOUND_TEST_SOURCES PulseDeviceInfoTests.cpp)
     list(APPEND MAKEASOUND_TEST_TARGETS miniaudio)
@@ -628,6 +640,11 @@ set_property(DIRECTORY APPEND PROPERTY
 # changes (see the file).
 set_property(DIRECTORY APPEND PROPERTY
         TEST_INCLUDE_FILES "${CMAKE_CURRENT_SOURCE_DIR}/HostedEditorLock.cmake")
+
+# And the case that opens a voice-processing unit, which disturbs every other
+# stream on its devices (see the file).
+set_property(DIRECTORY APPEND PROPERTY
+        TEST_INCLUDE_FILES "${CMAKE_CURRENT_SOURCE_DIR}/VoiceProcessingSerial.cmake")
 
 # Release LTO as every target of ours has: eacp's Release archives are LTO bitcode
 # under Clang, which a link without -flto cannot read.

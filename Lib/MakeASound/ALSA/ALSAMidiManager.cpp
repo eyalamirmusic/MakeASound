@@ -1,5 +1,7 @@
 #include "ALSAMidiManager.h"
 
+#include <eacp/Core/Utils/Time.h>
+
 #include <poll.h>
 #include <sys/eventfd.h>
 #include <unistd.h>
@@ -22,13 +24,12 @@ constexpr auto pollTimeoutMs = 100;
 // How often the sweeper turns what the input thread left behind into
 // notifications. One sweep per interval, so a host that stopped draining costs a
 // few notifications a second rather than one per dropped message.
-constexpr auto sweepInterval = std::chrono::milliseconds {100};
+constexpr auto sweepInterval = eacp::Time::MS {100};
 
 // How long the host waits for the input thread to answer a park. It answers
 // within a poll's return; this is only here so a thread that died cannot take
 // the thread that asked with it.
-constexpr auto parkTimeout = std::chrono::milliseconds {2000};
-constexpr auto parkPollInterval = std::chrono::microseconds {200};
+constexpr auto parkTimeout = eacp::Time::MS {2000};
 
 // Room for a large dump to arrive as one event rather than a run of them. The
 // library allocates it once, here, rather than on the input thread.
@@ -192,8 +193,8 @@ void MidiManager::start()
 
     running.store(true);
 
-    inputThread = std::thread([this] { runInput(); });
-    sweeper = std::thread([this] { runSweeper(); });
+    inputThread.start([this] { runInput(); });
+    sweeper.start([this] { runSweeper(); });
 
     record(0);
 }
@@ -202,13 +203,16 @@ void MidiManager::stop()
 {
     running.store(false);
     wake.signal();
-    sweepSignal.notify_all();
+    sweepSignal.notifyAll();
 
-    if (inputThread.joinable())
-        inputThread.join();
+    {
+        auto lock = eacp::Threads::ScopedLock(parkMutex);
+    }
 
-    if (sweeper.joinable())
-        sweeper.join();
+    parkSignal.notifyAll();
+
+    inputThread.join();
+    sweeper.join();
 
     if (seq != nullptr)
     {
@@ -331,10 +335,16 @@ void MidiManager::runInput()
     {
         if (parkRequested.load(std::memory_order_acquire))
         {
+            auto lock = eacp::Threads::ScopedLock(parkMutex);
             parked.store(true, std::memory_order_release);
+            parkSignal.notifyAll();
 
-            while (parkRequested.load(std::memory_order_acquire))
-                std::this_thread::sleep_for(parkPollInterval);
+            parkSignal.wait(lock,
+                            [this]
+                            {
+                                return !parkRequested.load(std::memory_order_acquire)
+                                       || !running.load();
+                            });
 
             parked.store(false, std::memory_order_release);
             continue;
@@ -433,8 +443,8 @@ void MidiManager::runSweeper()
     while (running.load())
     {
         {
-            auto lock = std::unique_lock(sweepMutex);
-            sweepSignal.wait_for(
+            auto lock = eacp::Threads::ScopedLock(sweepMutex);
+            sweepSignal.waitFor(
                 lock, sweepInterval, [this] { return !running.load(); });
         }
 
@@ -456,26 +466,28 @@ void MidiManager::park()
 {
     // A host that opens or closes a port from inside its own MIDI callback is
     // already on the thread it would otherwise be waiting for.
-    if (!running.load() || std::this_thread::get_id() == inputThread.get_id())
+    if (!running.load() || inputThread.isCurrentThread())
         return;
 
     parkRequested.store(true, std::memory_order_release);
     wake.signal();
 
-    auto deadline = std::chrono::steady_clock::now() + parkTimeout;
-
-    while (!parked.load(std::memory_order_acquire))
-    {
-        if (!running.load() || std::chrono::steady_clock::now() > deadline)
-            return;
-
-        std::this_thread::sleep_for(parkPollInterval);
-    }
+    auto lock = eacp::Threads::ScopedLock(parkMutex);
+    parkSignal.waitFor(
+        lock,
+        parkTimeout,
+        [this]
+        { return parked.load(std::memory_order_acquire) || !running.load(); });
 }
 
 void MidiManager::resume()
 {
-    parkRequested.store(false, std::memory_order_release);
+    {
+        auto lock = eacp::Threads::ScopedLock(parkMutex);
+        parkRequested.store(false, std::memory_order_release);
+    }
+
+    parkSignal.notifyAll();
 }
 
 Error MidiManager::record(int result)

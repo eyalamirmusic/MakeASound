@@ -1,4 +1,6 @@
 #include "DeviceManager.h"
+#include "VoiceProcessing.h"
+#include "VoiceProcessingBackend.h"
 #include "../MiniAudio/MiniAudioDeviceManager.h"
 
 namespace MakeASound
@@ -41,6 +43,12 @@ Backend DeviceManager::getBackend() const
 
 Error DeviceManager::setBackend(Backend backendToUse)
 {
+    if (voicePimpl != nullptr)
+        voicePimpl->stop();
+
+    usingVoiceProcessing = false;
+    refusal = Error::NoError;
+
     auto error = pimpl->setBackend(backendToUse);
 
     // The backend dropped its config; drop ours with it, and the remembered callback
@@ -101,6 +109,9 @@ void DeviceManager::setSessionConfig(const SessionConfig& sessionConfigToUse) co
     // Straight onto the backend, like the notification callback: every open reads it
     // there, including the ones recovery drives from its own thread.
     pimpl->sessionConfig = sessionConfigToUse;
+
+    if (voicePimpl != nullptr)
+        voicePimpl->sessionConfig = sessionConfigToUse;
 }
 
 SessionConfig DeviceManager::getSessionConfig() const
@@ -124,6 +135,60 @@ Error DeviceManager::start(const StreamConfig& configToUse, const Callback& cb)
 void DeviceManager::stop() const
 {
     pimpl->stop();
+
+    if (voicePimpl != nullptr)
+        voicePimpl->stop();
+}
+
+Error DeviceManager::setVoiceProcessingOptions(const VoiceProcessingOptions& options)
+{
+    auto switching = options.enabled != config.voiceProcessing.enabled;
+    config.voiceProcessing = options;
+
+    if (!callback)
+        return Error::NoError;
+
+    if (!switching && usingVoiceProcessing && voicePimpl != nullptr
+        && voicePimpl->isRunning())
+        return voicePimpl->setOptions(options);
+
+    return setConfig(config);
+}
+
+bool DeviceManager::isUsingVoiceProcessing() const
+{
+    return usingVoiceProcessing;
+}
+
+StreamBackend& DeviceManager::activeStream() const
+{
+    if (usingVoiceProcessing && voicePimpl != nullptr)
+        return *voicePimpl;
+
+    return *pimpl;
+}
+
+VoiceProcessingBackend* DeviceManager::ensureVoiceBackend()
+{
+    if (voicePimpl == nullptr)
+    {
+        voicePimpl = makeVoiceProcessingBackend();
+
+        if (voicePimpl == nullptr)
+            return nullptr;
+
+        // Whatever the host set before this backend existed, and the miniaudio
+        // backend's queue for its notifications, so drainNotifications() and the
+        // notification callback hear from both.
+        voicePimpl->sessionConfig = pimpl->sessionConfig;
+        voicePimpl->autoRecover = pimpl->autoRecover.load();
+
+        auto* notifications = pimpl.get();
+        voicePimpl->notify = [notifications](DeviceNotification notification)
+        { notifications->notifyHost(notification); };
+    }
+
+    return voicePimpl.get();
 }
 
 void DeviceManager::setNotificationCallback(const NotificationCallback& cb) const
@@ -141,35 +206,43 @@ Vector<DeviceNotification> DeviceManager::drainNotifications() const
 void DeviceManager::setAutoRecover(bool shouldRecover) const
 {
     pimpl->autoRecover = shouldRecover;
+
+    if (voicePimpl != nullptr)
+        voicePimpl->autoRecover = shouldRecover;
 }
 
 bool DeviceManager::isRunning() const
 {
-    return pimpl->isRunning();
+    return activeStream().isRunning();
 }
 
 Error DeviceManager::getLastError() const
 {
-    return pimpl->getLastError();
+    if (refusal != Error::NoError)
+        return refusal;
+
+    return activeStream().getLastError();
 }
 
 int DeviceManager::getStreamLatency() const
 {
-    return pimpl->getStreamLatency();
+    return activeStream().getStreamLatency();
 }
 
 int DeviceManager::getStreamSampleRate() const
 {
-    return pimpl->getStreamSampleRate();
+    return activeStream().getStreamSampleRate();
 }
 
 int DeviceManager::getStreamBlockSize() const
 {
-    return pimpl->getStreamBlockSize();
+    return activeStream().getStreamBlockSize();
 }
 
 Error DeviceManager::openStream()
 {
+    refusal = Error::NoError;
+
     if (!callback)
         return Error::INVALID_USE;
 
@@ -184,9 +257,61 @@ Error DeviceManager::openStream()
         callback(info);
     };
 
+    if (wantsVoiceProcessing(config))
+        return openVoiceProcessingStream(actualCallback);
+
+    usingVoiceProcessing = false;
     pimpl->callback = actualCallback;
 
     return pimpl->start(config);
+}
+
+// Refused here, before either backend sees it, rather than handed to miniaudio
+// without the processing: see VoiceProcessingOptions for why there is no fallback.
+Error DeviceManager::openVoiceProcessingStream(const Callback& wrapped)
+{
+    usingVoiceProcessing = false;
+
+    adoptSessionInput();
+
+    refusal = validateVoiceProcessingConfig(config);
+
+    if (refusal != Error::NoError)
+        return refusal;
+
+    auto* voice = ensureVoiceBackend();
+
+    if (voice == nullptr)
+    {
+        refusal = Error::NOT_SUPPORTED;
+        return refusal;
+    }
+
+    usingVoiceProcessing = true;
+    voice->callback = wrapped;
+
+    return voice->start(config);
+}
+
+// On iOS the route has no input until the session can capture: the context leaves the
+// session alone, so a default duplex config read before any capturing stream comes
+// back without one, and the voice stream would be refused for a microphone it was
+// about to bring up itself. The session decides the route there, so a missing input
+// is taken from it once the voice session is active.
+void DeviceManager::adoptSessionInput()
+{
+    if (config.input.has_value() || !hasAudioSession()
+        || !isVoiceProcessingAvailable())
+        return;
+
+    auto session = makeVoiceSessionConfig(pimpl->sessionConfig);
+
+    if (applySessionConfig(session, {.wantsInput = true, .mayAskUser = true})
+        != Error::NoError)
+        return;
+
+    if (auto input = getDefaultInputDevice(); input.hasChannels(true))
+        config.input = StreamParameters(input, true);
 }
 
 } // namespace MakeASound

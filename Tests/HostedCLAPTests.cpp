@@ -14,6 +14,7 @@
 #include <MakeASound/Hosting/CLAP/CLAPFormat.h>
 
 #include <eacp/Core/Threads/EventLoop.h>
+#include <eacp/Core/Threads/Thread.h>
 
 #include <NanoTest/NanoTest.h>
 
@@ -28,7 +29,6 @@
 #include <memory>
 #include <set>
 #include <string>
-#include <thread>
 #include <utility>
 #include <vector>
 
@@ -2418,7 +2418,8 @@ auto tTailThreads = test("HostedCLAP/theTailIsAskedOnTheMainOrAudioThread") = []
     check(plugin->tailSamples() == 480);
 
     auto fromAnother = 0;
-    auto thread = std::thread([&] { fromAnother = plugin->tailSamples(); });
+    auto thread =
+        eacp::Threads::Thread([&] { fromAnother = plugin->tailSamples(); });
     thread.join();
     check(fromAnother == 480);
 

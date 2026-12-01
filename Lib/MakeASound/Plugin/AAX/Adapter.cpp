@@ -130,6 +130,9 @@ AAX_Result Adapter::createWrapper()
     if (controller->GetHostName(&hostName) == AAX_SUCCESS)
         wrapper->setHostName(hostName.StdString());
 
+    if (wrapper->busLayout().inputs.empty())
+        input = AAX_eStemFormat_None;
+
     auto layout = layoutFor(wrapper->busLayout(), {input, output});
 
     if (!layout || !wrapper->setLayout(*layout))
@@ -470,9 +473,10 @@ AAX_Result Adapter::GetChunk(AAX_CTypeID id, AAX_SPlugInChunk* chunk) const
 
     auto lock = std::lock_guard {chunkMutex};
 
-    if (!writeChunk(*chunk, savedChunk))
+    if (savedChunk.empty())
         return AAX_ERROR_INCORRECT_CHUNK_SIZE;
 
+    writeChunk(*chunk, savedChunk);
     chunk->fChunkID = chunkId;
     return AAX_SUCCESS;
 }

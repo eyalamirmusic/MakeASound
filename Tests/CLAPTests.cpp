@@ -16,14 +16,14 @@
 
 #include <NanoTest/NanoTest.h>
 
+#include <eacp/Core/Utils/Time.h>
+
 #include <array>
-#include <chrono>
 #include <cmath>
 #include <functional>
 #include <limits>
 #include <memory>
 #include <string>
-#include <thread>
 #include <vector>
 
 namespace CLAPTests
@@ -1005,7 +1005,7 @@ bool pumpUntil(Predicate ready, const std::function<void()>& pass)
     for (auto attempt = 0; attempt < 200 && !ready(); ++attempt)
     {
         pass();
-        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        eacp::Time::sleepMS(5);
     }
 
     return ready();

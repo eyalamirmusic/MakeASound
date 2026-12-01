@@ -17,12 +17,14 @@
 
 #include <NanoTest/NanoTest.h>
 
+#include <eacp/Core/Threads/Thread.h>
+#include <eacp/Core/Utils/Time.h>
+
 #include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <optional>
 #include <string>
-#include <thread>
 #include <vector>
 
 namespace RealtimeThreadAllocationTests
@@ -61,7 +63,7 @@ bool waitForVisits(Probe::ThreadProbe& probe, int wanted, Clock::duration timeou
         if (Clock::now() > deadline)
             return false;
 
-        std::this_thread::sleep_for(2ms);
+        eacp::Time::sleepMS(2);
     }
 
     return true;
@@ -168,6 +170,56 @@ auto tAudioThread = test("Allocations/theAudioCallbackThreadStaysOffTheHeap") = 
 
     // A device that opened but never called back measured nothing, and saying so
     // beats a green tick.
+    if (!ran && blocks < 2)
+        return;
+
+    check(violations == 0);
+};
+
+// The voice-processing backend's render path, measured the same way: its FIFO read,
+// the block split and the copy out, plus the input callback that renders the
+// microphone into the FIFO between two blocks. Where there is no voice processing,
+// no microphone or no output, nothing is measured.
+auto tVoiceThread =
+    test("Allocations/theVoiceProcessingCallbackThreadStaysOffTheHeap") = []
+{
+    if (!MakeASound::isVoiceProcessingAvailable())
+        return;
+
+    auto probe = Probe::ThreadProbe {};
+    auto manager = DeviceManager {};
+
+    auto config = manager.getDefaultDuplexConfig();
+
+    if (!config.output.has_value() || !config.input.has_value())
+        return;
+
+    config.sampleRate = 16000;
+    config.maxBlockSize = 128;
+    config.voiceProcessing.enabled = true;
+    config.voiceProcessing.ducking = MakeASound::OtherAudioDucking::Minimum;
+
+    auto error = manager.start(config,
+                               [&probe](AudioCallbackInfo& info)
+                               {
+                                   for (auto channel: info.getOutput())
+                                       channel.fill(0.f);
+
+                                   probe.mark();
+                               });
+
+    if (error != Error::NoError)
+        return;
+
+    auto ran = waitForVisits(probe, 64, 5s);
+
+    releaseTheWatchedThread(probe);
+
+    auto violations = probe.violations.load();
+    auto blocks = probe.visits.load();
+
+    manager.stop();
+
     if (!ran && blocks < 2)
         return;
 
@@ -308,14 +360,14 @@ auto tQueuedSysEx = test("Allocations/theOversizeSysExDropTouchesNothing") = []
     auto dump = makeSysEx(SysEx::maxBytes * 8);
     auto sending = std::atomic<bool> {true};
 
-    auto pump = std::thread(
+    auto pump = eacp::Threads::Thread(
         [&]
         {
             while (sending.load())
             {
                 sendSysEx(sender, dump, 2);
                 sendNotes(sender, 8);
-                std::this_thread::sleep_for(1ms);
+                eacp::Time::sleepMS(1);
             }
         });
 
@@ -342,7 +394,7 @@ auto tQueuedSysEx = test("Allocations/theOversizeSysExDropTouchesNothing") = []
     // thread, so it takes a moment to turn up.
     for (auto i = 0; i < 20 && dropped == 0; ++i)
     {
-        std::this_thread::sleep_for(20ms);
+        eacp::Time::sleepMS(20);
 
         for (auto notification: midi.drainNotifications())
             if (notification == MidiNotification::SysExDropped)
@@ -402,7 +454,7 @@ auto tQueuedDrain = test("Allocations/drainingRealQueuedMidiTouchesNothing") = [
     // drain itself; the measured one below runs on a second batch.
     while (events.size() < sent && Clock::now() < deadline)
     {
-        std::this_thread::sleep_for(5ms);
+        eacp::Time::sleepMS(5);
         midi.drainMessages(events);
     }
 
@@ -416,7 +468,7 @@ auto tQueuedDrain = test("Allocations/drainingRealQueuedMidiTouchesNothing") = [
     }
 
     sendNotes(midi, sent);
-    std::this_thread::sleep_for(200ms);
+    eacp::Time::sleepMS(200);
 
     auto drained = 0;
 

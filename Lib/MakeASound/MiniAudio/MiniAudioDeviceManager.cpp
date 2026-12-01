@@ -1,6 +1,8 @@
 #include "MiniAudioDeviceManager.h"
 #include "../Devices/DeviceQueries.h"
 
+#include <eacp/Core/Utils/Time.h>
+
 #include <algorithm>
 #include <chrono>
 
@@ -11,11 +13,11 @@ namespace
 {
 // Short enough that a sample-rate change reads as a glitch not a dropout, long enough
 // that a device gone for good costs almost nothing to keep waiting for.
-constexpr auto kRecoveryRetryInterval = std::chrono::milliseconds(250);
+constexpr auto kRecoveryRetryInterval = eacp::Time::MS {250};
 
 // A block is a few milliseconds, so a whole second without a data callback is not a
 // scheduling hiccup.
-constexpr auto kWatchdogInterval = std::chrono::milliseconds(250);
+constexpr auto kWatchdogInterval = eacp::Time::MS {250};
 constexpr auto kStarvationTimeoutUs = std::int64_t {1000000};
 
 // A block that arrives this much later than its own duration missed a deadline. The
@@ -52,6 +54,10 @@ ma_device_config makeDeviceConfig(const StreamConfig& streamConfig,
 
     config.sampleRate = static_cast<ma_uint32>(streamConfig.sampleRate);
     config.periodSizeInFrames = static_cast<ma_uint32>(streamConfig.maxBlockSize);
+
+    // AAudio only: a reroute stops the device instead of restarting it, so the
+    // Stopped notification hands the re-open to the recovery worker like any other.
+    config.aaudio.noAutoStartAfterReroute = MA_TRUE;
 
     // Full native channel count, not the selected slice, so miniaudio does no
     // channel conversion or down-mixing; the callback picks the selected ones out.
@@ -181,7 +187,7 @@ Backend DeviceManager::getBackend() const
 
 Error DeviceManager::setBackend(Backend backendToUse)
 {
-    auto lock = std::lock_guard(deviceMutex);
+    auto lock = eacp::Threads::ScopedLock(deviceMutex);
 
     // Before the teardown, so a recovery worker already on its way finds the stream
     // disowned instead of resurrecting a device that is about to be uninitialised.
@@ -207,14 +213,12 @@ DeviceManager::~DeviceManager()
 {
     // Worker first: it re-opens the very device and context torn down below.
     {
-        auto lock = std::lock_guard(recoveryMutex);
+        auto lock = eacp::Threads::ScopedLock(recoveryMutex);
         recoveryQuit = true;
     }
 
-    recoveryCv.notify_all();
-
-    if (recoveryThread.joinable())
-        recoveryThread.join();
+    recoveryCv.notifyAll();
+    recoveryThread.join();
 
     stop();
 
@@ -441,7 +445,7 @@ void DeviceManager::resolveDefaults()
 Vector<DeviceInfo> DeviceManager::getDevices()
 {
     // Enumerating rebuilds the cache, which recovery reads while re-opening.
-    auto lock = std::lock_guard(deviceMutex);
+    auto lock = eacp::Threads::ScopedLock(deviceMutex);
     refreshDeviceCache();
 
     auto result = Vector<DeviceInfo> {};
@@ -455,7 +459,7 @@ Vector<DeviceInfo> DeviceManager::getDevices()
 
 DeviceInfo DeviceManager::getDefaultInputDevice()
 {
-    auto lock = std::lock_guard(deviceMutex);
+    auto lock = eacp::Threads::ScopedLock(deviceMutex);
     refreshDeviceCache();
 
     for (const auto& cached: deviceCache)
@@ -471,7 +475,7 @@ DeviceInfo DeviceManager::getDefaultInputDevice()
 
 DeviceInfo DeviceManager::getDefaultOutputDevice()
 {
-    auto lock = std::lock_guard(deviceMutex);
+    auto lock = eacp::Threads::ScopedLock(deviceMutex);
     refreshDeviceCache();
 
     for (const auto& cached: deviceCache)
@@ -496,7 +500,7 @@ const ma_device_id* DeviceManager::findDeviceId(int makeASoundId) const
 
 Error DeviceManager::start(const StreamConfig& configToUse)
 {
-    auto lock = std::lock_guard(deviceMutex);
+    auto lock = eacp::Threads::ScopedLock(deviceMutex);
 
     config = configToUse;
 
@@ -505,7 +509,7 @@ Error DeviceManager::start(const StreamConfig& configToUse)
     shouldRun = true;
     ensureRecoveryThread();
 
-    auto error = openStreamLocked();
+    auto error = openStreamLocked({.mayAskUser = true});
 
     if (error == Error::NoError)
         error = startLocked();
@@ -550,7 +554,7 @@ Error DeviceManager::getLastError() const
 
 void DeviceManager::stop()
 {
-    auto lock = std::lock_guard(deviceMutex);
+    auto lock = eacp::Threads::ScopedLock(deviceMutex);
 
     // Before the teardown, so a stopped notification racing us finds recovery already
     // off rather than re-opening the stream the host just closed.
@@ -578,7 +582,7 @@ void DeviceManager::stopLocked()
     deactivateSession();
 }
 
-Error DeviceManager::openStreamLocked()
+Error DeviceManager::openStreamLocked(SessionRequest request)
 {
     if (!contextInitialised)
         return setError(Error::SYSTEM_ERROR);
@@ -635,7 +639,9 @@ Error DeviceManager::openStreamLocked()
     if (session.preferredBlockSize == 0)
         session.preferredBlockSize = config.maxBlockSize;
 
-    if (auto sessionError = applySessionConfig(session, config.input.has_value());
+    request.wantsInput = config.input.has_value();
+
+    if (auto sessionError = applySessionConfig(session, request);
         sessionError != Error::NoError)
         return setError(sessionError);
 
@@ -854,7 +860,7 @@ void DeviceManager::setNotificationCallback(const NotificationCallback& cb)
         replacement = std::make_shared<const NotificationCallback>(cb);
 
     {
-        auto lock = std::lock_guard(notificationMutex);
+        auto lock = eacp::Threads::ScopedLock(notificationMutex);
         notificationCallback.swap(replacement);
     }
 }
@@ -867,7 +873,7 @@ void DeviceManager::notifyHost(DeviceNotification notification)
     auto callback = std::shared_ptr<const NotificationCallback> {};
 
     {
-        auto lock = std::lock_guard(notificationMutex);
+        auto lock = eacp::Threads::ScopedLock(notificationMutex);
 
         if (pendingNotifications.size() < kMaxPendingNotifications)
             pendingNotifications.add(notification);
@@ -884,7 +890,7 @@ void DeviceManager::notifyHost(DeviceNotification notification)
 
 Vector<DeviceNotification> DeviceManager::takeNotifications()
 {
-    auto lock = std::lock_guard(notificationMutex);
+    auto lock = eacp::Threads::ScopedLock(notificationMutex);
 
     // A copy rather than a move, so the queue keeps the capacity it was given.
     auto taken = pendingNotifications;
@@ -925,33 +931,33 @@ bool DeviceManager::isStarved() const
 
 void DeviceManager::ensureRecoveryThread()
 {
-    if (recoveryThread.joinable())
+    if (recoveryThread.isJoinable())
         return;
 
-    recoveryThread = std::thread([this] { runRecovery(); });
+    recoveryThread.start([this] { runRecovery(); });
 }
 
 void DeviceManager::requestRecovery()
 {
     {
-        auto lock = std::lock_guard(recoveryMutex);
+        auto lock = eacp::Threads::ScopedLock(recoveryMutex);
         recoveryRequested = true;
     }
 
-    recoveryCv.notify_one();
+    recoveryCv.notifyOne();
 }
 
 void DeviceManager::runRecovery()
 {
-    auto lock = std::unique_lock(recoveryMutex);
+    auto lock = eacp::Threads::ScopedLock(recoveryMutex);
 
     while (true)
     {
         // Timed rather than indefinite: a notification is the fast path but not a
         // guarantee — a driver can go quiet while the OS reports it as running.
-        recoveryCv.wait_for(lock,
-                            kWatchdogInterval,
-                            [this] { return recoveryRequested || recoveryQuit; });
+        recoveryCv.waitFor(lock,
+                           kWatchdogInterval,
+                           [this] { return recoveryRequested || recoveryQuit; });
 
         if (recoveryQuit)
             return;
@@ -985,7 +991,7 @@ void DeviceManager::runRecovery()
                 break;
 
             // Interruptible so teardown never waits on a device that is truly gone.
-            recoveryCv.wait_for(
+            recoveryCv.waitFor(
                 lock, kRecoveryRetryInterval, [this] { return recoveryQuit; });
         }
     }
@@ -993,7 +999,7 @@ void DeviceManager::runRecovery()
 
 bool DeviceManager::tryReopen()
 {
-    auto lock = std::lock_guard(deviceMutex);
+    auto lock = eacp::Threads::ScopedLock(deviceMutex);
 
     // The host stopped the stream while we were getting here — that decision wins.
     if (!shouldRun)
@@ -1002,7 +1008,7 @@ bool DeviceManager::tryReopen()
     stopLocked();
     repointConfigToCache();
 
-    if (openStreamLocked() != Error::NoError)
+    if (openStreamLocked({.mayAskUser = false}) != Error::NoError)
         return false;
 
     return startLocked() == Error::NoError;

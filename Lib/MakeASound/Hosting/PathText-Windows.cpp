@@ -10,15 +10,6 @@ namespace MakeASound::Hosting
 
 namespace
 {
-std::string asciiUpperCased(std::string text)
-{
-    for (auto& character: text)
-        if (character >= 'a' && character <= 'z')
-            character = static_cast<char>(character - 'a' + 'A');
-
-    return text;
-}
-
 bool isSurrogate(wchar_t unit) noexcept
 {
     return unit >= 0xD800 && unit <= 0xDFFF;
@@ -36,7 +27,7 @@ std::string upperCased(std::string text)
     const auto wide = eacp::Strings::widen(text);
 
     if (wide.empty() || eacp::Strings::narrow(wide) != text)
-        return asciiUpperCased(std::move(text));
+        return eacp::Strings::toUpper(text);
 
     const auto length = static_cast<int>(wide.size());
     auto upper = std::wstring(wide.size(), L'\0');
@@ -51,7 +42,7 @@ std::string upperCased(std::string text)
                       nullptr,
                       0)
         != length)
-        return asciiUpperCased(std::move(text));
+        return eacp::Strings::toUpper(text);
 
     for (auto i = 0; i < length; ++i)
         if (isSurrogate(wide[static_cast<std::size_t>(i)]))

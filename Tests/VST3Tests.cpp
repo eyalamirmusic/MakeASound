@@ -26,6 +26,7 @@
 #include <NanoTest/NanoTest.h>
 
 #include <eacp/Core/Threads/EventLoop.h>
+#include <eacp/Core/Threads/Thread.h>
 
 #include <array>
 #include <climits>
@@ -34,7 +35,6 @@
 #include <map>
 #include <set>
 #include <string>
-#include <thread>
 
 namespace VST3Tests
 {
@@ -1227,7 +1227,8 @@ auto tSaveOffThread = test("VST3/getStateOffTheMessageThreadReadsTheSnapshot") =
 
     auto stream = Steinberg::MemoryStream {};
     auto result = tresult {Steinberg::kResultFalse};
-    auto saver = std::thread([&] { result = host.adapter->getState(&stream); });
+    auto saver =
+        eacp::Threads::Thread([&] { result = host.adapter->getState(&stream); });
     saver.join();
 
     check(result == Steinberg::kResultOk);
@@ -1252,7 +1253,7 @@ auto tLoadOffThread =
     rewind(stream);
 
     auto target = AdapterHost<GainPlugin> {};
-    auto loader = std::thread([&] { target.adapter->setState(&stream); });
+    auto loader = eacp::Threads::Thread([&] { target.adapter->setState(&stream); });
     loader.join();
 
     check(near(target.plugin().params.gain.getValue(), -3.f));
@@ -1473,7 +1474,7 @@ auto tJuceOffThread =
                    JuceFixtures::blob(),
                    JuceFixtures::bytesOf(JuceFixtures::emptyTrailer)));
 
-    auto loader = std::thread([&] { host.adapter->setState(&stream); });
+    auto loader = eacp::Threads::Thread([&] { host.adapter->setState(&stream); });
     loader.join();
 
     check(host.plugin().legacyLoads == 0);
@@ -2717,7 +2718,7 @@ auto tSetStateRestarts = test("VST3/setStateRestartsParamValues") = []
 
     // From a worker the restart is marshalled to the message thread.
     rewind(stream);
-    auto loader = std::thread([&] { target.adapter->setState(&stream); });
+    auto loader = eacp::Threads::Thread([&] { target.adapter->setState(&stream); });
     loader.join();
 
     check(pumpUntil(

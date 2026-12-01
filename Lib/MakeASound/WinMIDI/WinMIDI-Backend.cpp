@@ -1,36 +1,13 @@
 #include "WinMIDI-Backend.h"
 
+#include <eacp/Core/Utils/Strings.h>
+
 #include <chrono>
-#include <cstring>
 
 namespace MakeASound::WinMIDI
 {
 namespace
 {
-std::string toUtf8(const WCHAR* text)
-{
-    if (text == nullptr || text[0] == 0)
-        return {};
-
-    auto length =
-        WideCharToMultiByte(CP_UTF8, 0, text, -1, nullptr, 0, nullptr, nullptr);
-
-    if (length <= 0)
-        return {};
-
-    // `length` counts the terminator, which the string then trims back off.
-    auto buffer = std::string(static_cast<std::size_t>(length), '\0');
-
-    auto written = WideCharToMultiByte(
-        CP_UTF8, 0, text, -1, buffer.data(), length, nullptr, nullptr);
-
-    if (written <= 0)
-        return {};
-
-    buffer.resize(std::strlen(buffer.c_str()));
-    return buffer;
-}
-
 std::string getDeviceName(Direction direction, int portNumber)
 {
     auto device = static_cast<UINT_PTR>(portNumber);
@@ -41,7 +18,7 @@ std::string getDeviceName(Direction direction, int portNumber)
 
         if (midiInGetDevCapsW(device, &caps, static_cast<UINT>(sizeof(caps)))
             == MMSYSERR_NOERROR)
-            return toUtf8(caps.szPname);
+            return eacp::Strings::narrow(caps.szPname);
 
         return {};
     }
@@ -50,7 +27,7 @@ std::string getDeviceName(Direction direction, int portNumber)
 
     if (midiOutGetDevCapsW(device, &caps, static_cast<UINT>(sizeof(caps)))
         == MMSYSERR_NOERROR)
-        return toUtf8(caps.szPname);
+        return eacp::Strings::narrow(caps.szPname);
 
     return {};
 }

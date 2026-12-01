@@ -1,6 +1,6 @@
-// Compiled into each <Name>-CLAP module by makeasound_add_plugin, never into the
-// static target: the plugin's own TU defines describeModule(), and the bundle id
-// the plugin ids derive from arrives as MAKEASOUND_CLAP_BUNDLE_ID.
+// Compiled once, as MakeASoundCLAPEntry, and linked into each <Name>-CLAP module
+// as objects: the plugin's own TU defines describeModule(), and the module's
+// ModuleId.cpp the bundle id the plugin ids derive from.
 #include "Factory.h"
 #include "Gui.h"
 #include "../Realtime/MessageThread.h"
@@ -8,11 +8,6 @@
 #include <clap/entry.h>
 
 #include <cstring>
-
-std::string_view MakeASound::CLAP::moduleBundleId() noexcept
-{
-    return MAKEASOUND_CLAP_BUNDLE_ID;
-}
 
 namespace
 {
