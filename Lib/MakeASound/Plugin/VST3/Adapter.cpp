@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <cassert>
+#include <cmath>
 #include <cstring>
 #include <string_view>
 
@@ -192,14 +193,71 @@ void Adapter::registerParameters()
             parameters.addParameter(new ProxyParameter(
                 list.entry(i), list.identity(), unitIdFor(list, list.entry(i))));
 
-    // IUnitInfo, which EditControllerEx1 answers from these.
+    // The factory presets, as JUCE's wrapper publishes them: a program list on
+    // the root unit, whose program-change parameter is the list's id, 'prst',
+    // registered after the plugin's own, and only from two programs up. Not when
+    // a parameter of the plugin already carries that id.
+    publishesPrograms =
+        plugin().numPrograms() > 1 && list.indexOfHostId(juceVst3ProgramId) < 0;
     Vst::String128 name {};
 
-    for (const auto& unit: unitsFor(list))
+    if (publishesPrograms)
     {
-        copyTo(name, unit.name);
-        addUnit(new Vst::Unit(name, unit.id, unit.parent));
+        copyTo(name, "Factory Presets");
+        auto* programs =
+            new Vst::ProgramList(name,
+                                 static_cast<Vst::ProgramListID>(juceVst3ProgramId),
+                                 Vst::kRootUnitId);
+
+        for (auto i = 0; i < plugin().numPrograms(); ++i)
+        {
+            copyTo(name, plugin().programName(i));
+            programs->addProgram(name);
+        }
+
+        addProgramList(programs);
+        auto* program = programs->getParameter();
+        program->setNormalized(programValue());
+        parameters.addParameter(program);
     }
+
+    // IUnitInfo, which EditControllerEx1 answers from these. The root unit
+    // carries the program list; with programs and no groups it is the only one.
+    auto units = unitsFor(list);
+
+    if (publishesPrograms && units.empty())
+        units.add({Vst::kRootUnitId, Vst::kNoParentUnitId, "Root Unit"});
+
+    for (const auto& unit: units)
+    {
+        auto programList = publishesPrograms && unit.id == Vst::kRootUnitId
+                               ? static_cast<Vst::ProgramListID>(juceVst3ProgramId)
+                               : Vst::kNoProgramListId;
+        copyTo(name, unit.name);
+        addUnit(new Vst::Unit(name, unit.id, unit.parent, programList));
+    }
+}
+
+Vst::ParamValue Adapter::programValue()
+{
+    auto count = plugin().numPrograms();
+    auto current = plugin().currentProgram();
+
+    if (count < 2 || current < 0)
+        return 0.0;
+
+    return static_cast<double>(std::min(current, count - 1)) / (count - 1);
+}
+
+void Adapter::selectProgram(Vst::ParamValue normalized)
+{
+    auto count = std::max(1, plugin().numPrograms());
+    auto index = static_cast<int>(
+        std::lround(std::clamp(normalized, 0.0, 1.0) * (count - 1)));
+
+    plugin().setCurrentProgram(index);
+    SingleComponentEffect::setParamNormalized(juceVst3ProgramId, programValue());
+    parameterValuesChanged();
 }
 
 void Adapter::registerShadowParameters()
@@ -698,6 +756,9 @@ Vst::ParamValue PLUGIN_API Adapter::getParamNormalized(Vst::ParamID id)
     if (auto index = plugin().parameters().indexOfHostId(id); index >= 0)
         return pluginWrapper.getNormalizedParameter(index);
 
+    if (publishesPrograms && id == juceVst3ProgramId)
+        return programValue();
+
     return SingleComponentEffect::getParamNormalized(id);
 }
 
@@ -709,6 +770,23 @@ tresult PLUGIN_API Adapter::setParamNormalized(Vst::ParamID id,
         pluginWrapper.setNormalizedParameter(index, static_cast<float>(value));
         takeAsBaseline(index);
         notifyHostIfLatencyChanged();
+        return Steinberg::kResultTrue;
+    }
+
+    // The host picked a factory preset, on the UI thread. The same value in
+    // the processor's parameter changes is let go: the controller already took
+    // it, and a program change allocates.
+    if (publishesPrograms && id == juceVst3ProgramId)
+    {
+        try
+        {
+            selectProgram(value);
+        }
+        catch (...)
+        {
+            return Steinberg::kResultFalse;
+        }
+
         return Steinberg::kResultTrue;
     }
 

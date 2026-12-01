@@ -424,7 +424,8 @@ constexpr ParameterIdentity hostedPluginIdentity() noexcept
 constexpr uint32_t juceVst3BypassId = 0x62797073u;
 
 // The VST3 program parameter JUCE adds for a plugin with more than one program,
-// 'prst'. Reserved for factory presets, which do not exist yet: nothing makes it.
+// 'prst'. The VST3 adapter registers it, as its program list's id, for a plugin
+// with two programs or more (Plugin::numPrograms()), as JUCE's does.
 constexpr uint32_t juceVst3ProgramId = 0x70727374u;
 
 // AAX's master bypass, the id JUCE gives the bypass parameter whether the plugin

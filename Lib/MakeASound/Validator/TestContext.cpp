@@ -18,7 +18,8 @@ TestContext::TestContext(const Hosting::FormatManager& formatsToUse,
                          const Options& optionsToUse,
                          const Test& testToUse,
                          std::uint64_t testSeed,
-                         EventSink sinkToUse)
+                         EventSink sinkToUse,
+                         EditorSupport editorsToUse)
     : formats(formatsToUse)
     , host(std::move(hostToUse))
     , described(descriptionToUse)
@@ -26,9 +27,12 @@ TestContext::TestContext(const Hosting::FormatManager& formatsToUse,
     , test(testToUse)
     , sequence(testSeed)
     , sink(std::move(sinkToUse))
+    , editorSupport(std::move(editorsToUse))
     , deadline(std::chrono::steady_clock::now()
                + std::chrono::milliseconds(optionsToUse.timeoutMs))
 {
+    if (editorSupport.editors)
+        host.editors = editorSupport.editors;
 }
 
 TestContext::~TestContext() = default;
@@ -199,6 +203,50 @@ void TestContext::randomiseParameters(Plugin& target)
 bool TestContext::takesNotes() const noexcept
 {
     return described.hasMidiInput || described.isInstrument();
+}
+
+bool TestContext::hasEditor()
+{
+    if (!editorSupport.available())
+    {
+        if (!toldNoEditorSupport)
+            log("INFO: No editor is opened: " + editorSupport.whyUnavailable());
+
+        toldNoEditorSupport = true;
+        return false;
+    }
+
+    auto& loaded = plugin();
+
+    if (!loaded.hasEditor())
+        return false;
+
+    return described.format == PluginFormat::AU || described.hasEditor;
+}
+
+OwningPointer<EditorWindow> TestContext::showEditor()
+{
+    if (!hasEditor())
+        return {};
+
+    auto editor = plugin().createEditor();
+
+    if (editor == nullptr)
+        return {};
+
+    auto window = editorSupport.windows(std::move(editor), described.name);
+
+    // pluginval pumps for 200 ms for the window to initialise itself (but on
+    // Linux, where its loop blocks); here on every platform.
+    if (window != nullptr)
+        pumpFor(200);
+
+    return window;
+}
+
+void TestContext::pumpFor(int milliseconds)
+{
+    eacp::Threads::runEventLoopFor(eacp::Time::MS {milliseconds});
 }
 
 void TestContext::emit(EventKind kind, std::string_view text)

@@ -74,6 +74,15 @@ struct HostInfo
 // What a format has no room for is counted, never dropped silently
 // (takeDroppedParameterChanges()).
 //
+// Programs are Plugin's numPrograms(), programName(), currentProgram() and
+// setCurrentProgram(), answered from the format, as JUCE's hosts read them, all
+// on the message thread: a VST3's program-change parameter and the IUnitInfo
+// program list of its unit; an Audio Unit's factory presets and present preset;
+// a CLAP plugin's presets of kind PLUGIN through its preset-discovery factory
+// and clap.preset-load. The names are read once (a list the plugin rebuilds
+// later is not re-read); selecting a program re-reads every parameter value and
+// tells the HostEditListener they moved. A plugin with none answers 0 and -1.
+//
 // The rest is here: the hooks only a host needs.
 class HostedPlugin : public Plugin
 {

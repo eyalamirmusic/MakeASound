@@ -32,8 +32,11 @@ inline Hosting::PluginDescription describe(const Hosting::FormatManager& formats
     return scan.classes.empty() ? Hosting::PluginDescription() : scan.classes[0];
 }
 
-// Strictness 10 over two rates and two block sizes, so every core test runs and
-// the suite stays quick.
+// Strictness 10 over two rates and two block sizes, so every core test but the
+// editor tests runs and the suite stays quick. The editor tests are skipped
+// here (at 10 "Editor Automation" alone takes 10 s); their own cases run them
+// (ValidatorTests.cpp without editor support, ValidatorEditorTests.cpp with
+// windows), and editorOptions() is theirs.
 inline Validator::Options strictOptions()
 {
     auto options = Validator::Options();
@@ -42,7 +45,76 @@ inline Validator::Options strictOptions()
     options.sampleRates = {44100.0, 96000.0};
     options.blockSizes = {64, 512};
     options.timeoutMs = 120000;
+    options.skipGuiTests = true;
     return options;
+}
+
+// For one editor test: GUI tests on, at the test's own level but at least 5,
+// so "Editor Automation" makes its 100 rounds rather than 1000, and verbose,
+// so the editor's opening times are logged.
+inline Validator::Options editorOptions(const Validator::Test& test)
+{
+    auto options = strictOptions();
+    options.skipGuiTests = false;
+    options.strictness = test.level > 5 ? test.level : 5;
+    options.verbose = true;
+    return options;
+}
+
+// The catalogue's tests that open an editor, the locale test (whose editor
+// half opens one) last.
+inline Vector<Validator::Test> editorTests()
+{
+    auto tests = Vector<Validator::Test>();
+    const auto catalogue = Validator::coreTests();
+
+    for (const auto& test: catalogue)
+        if (test.needsGui)
+            tests.add(test);
+
+    for (const auto& test: catalogue)
+        if (test.name == "Ensuring that the locale does not change during execution")
+            tests.add(test);
+
+    return tests;
+}
+
+// Whether any of `result`'s messages holds `text`.
+inline bool mentionsText(const Validator::TestResult& result, std::string_view text)
+{
+    for (const auto& line: result.messages)
+        if (line.find(text) != std::string::npos)
+            return true;
+
+    return false;
+}
+
+// Each of editorTests() run alone over `plugin` with `editors` (and its
+// editorOptions()), in this process.
+inline Vector<Validator::TestResult>
+    runEditorTests(const Hosting::FormatManager& formats,
+                   const Hosting::PluginDescription& plugin,
+                   const Validator::EditorSupport& editors)
+{
+    const auto catalogue = Validator::coreTests();
+    auto results = Vector<Validator::TestResult>();
+
+    for (const auto& test: editorTests())
+    {
+        const auto job = Validator::Job {.test = test.name,
+                                         .plugin = plugin,
+                                         .options = editorOptions(test),
+                                         .seed = 42};
+
+        results.add(Validator::runJob(job,
+                                      catalogue,
+                                      formats,
+                                      {},
+                                      {.name = Validator::validatorHostName},
+                                      editors));
+    }
+
+    return results;
 }
 
 // Every core test that runs for `plugin` under `options`, in this process.

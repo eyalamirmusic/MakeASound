@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Editors.h"
 #include "Events.h"
 #include "Options.h"
 #include "Test.h"
@@ -42,11 +43,16 @@ inline constexpr auto validatorHostName = "MSValidator";
 // a plugin that changes it cannot leak that into the next job. A plugin that
 // crashes or hangs takes this process with it: running jobs where that does not
 // matter is the caller's business (a worker process per job, or per plugin).
+//
+// `editors` is what the editor tests open editors with; without it they treat
+// the plugin as one with no editor (EditorSupport). Its factory, when set, is
+// the HostInfo::editors every load of the job gets.
 TestResult runJob(const Job& job,
                   const Catalogue& catalogue,
                   const Hosting::FormatManager& formats,
                   const EventSink& sink = {},
-                  const Hosting::HostInfo& host = {.name = validatorHostName});
+                  const Hosting::HostInfo& host = {.name = validatorHostName},
+                  const EditorSupport& editors = {});
 
 // Every job a run makes, in order: each test of `catalogue` that runs for each
 // plugin (reasonNotToRun is empty), `repeats` times, plugin by plugin in the

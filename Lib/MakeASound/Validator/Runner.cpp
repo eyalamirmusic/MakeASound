@@ -49,7 +49,8 @@ TestResult runJob(const Job& job,
                   const Catalogue& catalogue,
                   const Hosting::FormatManager& formats,
                   const EventSink& sink,
-                  const Hosting::HostInfo& host)
+                  const Hosting::HostInfo& host,
+                  const EditorSupport& editors)
 {
     auto reporter = JobReporter {{}, sink};
     const auto start = std::chrono::steady_clock::now();
@@ -82,7 +83,8 @@ TestResult runJob(const Job& job,
                         job.options,
                         *test,
                         seedFor(job.seed, job.test, job.repeat),
-                        [&reporter](const Event& event) { reporter(event); });
+                        [&reporter](const Event& event) { reporter(event); },
+                        editors);
 
         try
         {

@@ -35,6 +35,40 @@ auto tAuval = test("MSValidatorTool/auvalRunsBesideTheTestsForAnAudioUnit") = []
     check(contains(messagesOf(report, "auval"), "AU VALIDATION SUCCEEDED"));
 };
 
+// The editor tests open the delay's view (an Audio Unit always has one, its own
+// or AUGenericView) in a worker's window, which macOS can always show.
+auto tAudioUnitEditor = test("MSValidatorTool/theEditorTestsOpenAnAudioUnitsView") = []
+{
+    const auto json = caseFolder("au-editor") / "report.json";
+    const auto run = runTool({"--strictness-level",
+                              "5",
+                              "--sample-rates",
+                              "44100",
+                              "--block-sizes",
+                              "512",
+                              "--no-external",
+                              "--verbose",
+                              "--json-results",
+                              json.string(),
+                              "aufx:dely:appl"});
+    const auto report = readJson(json);
+
+    if (run.exitCode() != 0)
+        printRun(run);
+
+    check(run.exitCode() == 0);
+
+    for (const auto* name:
+         {"Editor", "Open editor whilst processing", "Editor Automation"})
+    {
+        check(statusOf(report, name) == "passed", messagesOf(report, name));
+        check(!contains(messagesOf(report, name), "No editor is opened"),
+              messagesOf(report, name));
+    }
+
+    check(contains(messagesOf(report, "Editor"), "Time taken to open editor (warm)"));
+};
+
 auto tNoExternal = test("MSValidatorTool/noExternalLeavesAuvalOut") = []
 {
     const auto json = caseFolder("no-auval") / "report.json";

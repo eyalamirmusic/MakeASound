@@ -104,6 +104,7 @@ if (MAKEASOUND_BUILD_CLAP AND TARGET clap)
             CLAP/CLAPHostedParameter.cpp
             CLAP/CLAPHostedPlugin.cpp
             CLAP/CLAPModule.cpp
+            CLAP/CLAPPresets.cpp
             CLAP/CLAPStreams.cpp
             DefaultFormatsCLAP-On.cpp)
 

@@ -361,14 +361,15 @@ if (MAKEASOUND_BUILD_PLUGIN)
         if (TARGET MakeASoundVST3)
             add_subdirectory(HostFixtures)
             list(APPEND MAKEASOUND_TEST_SOURCES HostingVST3ScanTests.cpp HostedVST3Tests.cpp
-                    HostedAutomationTests.cpp)
+                    HostedAutomationTests.cpp HostedProgramsTests.cpp)
             set(MAKEASOUND_TEST_HOST_FIXTURES ON)
 
             # The same fixtures as CLAP modules, where the hosting library scans
             # CLAP (the clap headers are there) and the adapter builds them.
             if (TARGET MakeASoundCLAP AND TARGET clap)
                 list(APPEND MAKEASOUND_TEST_SOURCES HostingCLAPScanTests.cpp
-                        HostedCLAPTests.cpp HostedCLAPAutomationTests.cpp)
+                        HostedCLAPTests.cpp HostedCLAPAutomationTests.cpp
+                        HostedCLAPProgramsTests.cpp)
                 set(MAKEASOUND_TEST_HOST_FIXTURES_CLAP ON)
 
                 # clap.posix-fd-support, which the host offers on Linux only.
@@ -452,7 +453,8 @@ if (MAKEASOUND_BUILD_PLUGIN)
                 list(APPEND MAKEASOUND_TEST_SOURCES HostedAUTests.cpp)
 
                 if (MAKEASOUND_TEST_HOST_FIXTURES)
-                    list(APPEND MAKEASOUND_TEST_SOURCES HostedAUAutomationTests.cpp)
+                    list(APPEND MAKEASOUND_TEST_SOURCES HostedAUAutomationTests.cpp
+                            HostedAUProgramsTests.cpp)
                 endif ()
             endif ()
 
@@ -503,6 +505,18 @@ if (MAKEASOUND_BUILD_PLUGIN)
 
             if (APPLE AND TARGET HostFixtureEffect-AU)
                 list(APPEND MAKEASOUND_TEST_SOURCES ValidatorAUTests.cpp)
+            endif ()
+
+            # The editor tests with real windows, through MSValidator's own
+            # editor support (MSValidatorEditors); they skip where no window
+            # can show.
+            if (TARGET MSValidatorEditors)
+                list(APPEND MAKEASOUND_TEST_SOURCES ValidatorEditorTests.cpp)
+                list(APPEND MAKEASOUND_TEST_TARGETS MSValidatorEditors)
+
+                if (MAKEASOUND_TEST_HOST_FIXTURES_CLAP)
+                    list(APPEND MAKEASOUND_TEST_SOURCES ValidatorEditorCLAPTests.cpp)
+                endif ()
             endif ()
 
             # Tools/MSValidator run as a program over the fixtures: its run
@@ -704,10 +718,15 @@ if (MAKEASOUND_TEST_HOST_FIXTURES)
     target_compile_definitions(MakeASoundTests PRIVATE
             MAKEASOUND_HOST_FIXTURE_AUTOMATION_DIR="${MAKEASOUND_HOST_FIXTURE_AUTOMATION_DIR}")
 
+    # The programs fixture, likewise.
+    add_dependencies(MakeASoundTests HostFixturePrograms-VST3)
+    target_compile_definitions(MakeASoundTests PRIVATE
+            MAKEASOUND_HOST_FIXTURE_PROGRAMS_DIR="${MAKEASOUND_HOST_FIXTURE_PROGRAMS_DIR}")
+
     if (TARGET HostFixtureEffect-AU)
         add_dependencies(MakeASoundTests
                 HostFixtureEffect-AU HostFixtureInstrument-AU
-                HostFixtureAutomation-AU)
+                HostFixtureAutomation-AU HostFixturePrograms-AU)
         target_compile_definitions(MakeASoundTests PRIVATE
                 MAKEASOUND_HOST_FIXTURE_AU_DIR="${MAKEASOUND_HOST_FIXTURE_AU_DIR}")
     endif ()
@@ -717,7 +736,7 @@ if (MAKEASOUND_TEST_HOST_FIXTURES_CLAP)
     add_dependencies(MakeASoundTests
             HostFixtureEffect-CLAP HostFixtureInstrument-CLAP
             HostFixtureScanCrash-CLAP HostFixtureScanHang-CLAP HostFixturePair-CLAP
-            HostFixtureAutomation-CLAP)
+            HostFixtureAutomation-CLAP HostFixturePrograms-CLAP)
     target_compile_definitions(MakeASoundTests PRIVATE
             MAKEASOUND_HOST_FIXTURE_CLAP_DIR="${MAKEASOUND_HOST_FIXTURE_CLAP_DIR}")
 

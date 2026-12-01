@@ -2,6 +2,7 @@
 #include "CLAPModule.h"
 #include "CLAPStreams.h"
 
+#include <clap/factory/preset-discovery.h>
 #include <clap/fixedpoint.h>
 #include <clap/version.h>
 
@@ -177,7 +178,44 @@ struct CLAPHostedPlugin::Callbacks
         if (is(CLAP_EXT_GUI))
             return &self.hostGui;
 
+        if (is(CLAP_EXT_PRESET_LOAD) || is(CLAP_EXT_PRESET_LOAD_COMPAT))
+            return &self.hostPresetLoad;
+
         return nullptr;
+    }
+
+    // [main-thread]: a load the plugin could not make; the caller hears it
+    // from from_location's answer.
+    static void presetLoadFailed(const clap_host*,
+                                 uint32_t,
+                                 const char*,
+                                 const char*,
+                                 int32_t,
+                                 const char*) noexcept
+    {
+    }
+
+    // [main-thread]: the plugin loaded a preset, asked or on its own. Only one
+    // of its own (kind PLUGIN, no path) can be a program.
+    static void presetLoaded(const clap_host* host,
+                             uint32_t kind,
+                             const char* location,
+                             const char* key) noexcept
+    {
+        auto& self = of(host);
+
+        try
+        {
+            if (kind == CLAP_PRESET_DISCOVERY_LOCATION_PLUGIN && location == nullptr
+                && key != nullptr)
+                self.loadedPresetKey = key;
+            else
+                self.loadedPresetKey.clear();
+        }
+        catch (...)
+        {
+            self.loadedPresetKey.clear();
+        }
     }
 
     // [thread-safe]: flagged here, run on the main thread.
@@ -669,6 +707,8 @@ void CLAPHostedPlugin::setUpHost()
     hostGui.request_show = Callbacks::guiRequestShow;
     hostGui.request_hide = Callbacks::guiRequestHide;
     hostGui.closed = Callbacks::guiClosed;
+    hostPresetLoad.on_error = Callbacks::presetLoadFailed;
+    hostPresetLoad.loaded = Callbacks::presetLoaded;
 }
 
 void CLAPHostedPlugin::setGuiListener(CLAPGuiListener* listener) noexcept
@@ -830,6 +870,11 @@ void CLAPHostedPlugin::queryExtensions()
     latency = pluginExtension<clap_plugin_latency>(CLAP_EXT_LATENCY);
     tail = pluginExtension<clap_plugin_tail>(CLAP_EXT_TAIL);
     gui = pluginExtension<clap_plugin_gui>(CLAP_EXT_GUI);
+    presetLoad = pluginExtension<clap_plugin_preset_load>(CLAP_EXT_PRESET_LOAD);
+
+    if (presetLoad == nullptr)
+        presetLoad =
+            pluginExtension<clap_plugin_preset_load>(CLAP_EXT_PRESET_LOAD_COMPAT);
 
     // Incomplete extensions are as good as none.
     if (params != nullptr
@@ -2625,6 +2670,70 @@ void CLAPHostedPlugin::loadState(std::string_view data, StateContext context)
 
     // The plugin now holds values the parameters have never seen.
     refreshValues();
+}
+
+const Vector<CLAPPreset>& CLAPHostedPlugin::presets() const
+{
+    if (!presetsDiscovered && ready && presetLoad != nullptr
+        && presetLoad->from_location != nullptr && plugin->desc != nullptr
+        && plugin->desc->id != nullptr)
+        discoveredPresets =
+            discoverCLAPPresets(module.get(), plugin->desc->id, hostName);
+
+    presetsDiscovered = presetsDiscovered || ready;
+    return discoveredPresets;
+}
+
+int CLAPHostedPlugin::numPrograms() const
+{
+    return presets().size();
+}
+
+std::string CLAPHostedPlugin::programName(int index) const
+{
+    const auto& list = presets();
+    return index >= 0 && index < list.size() ? list[index].name : std::string();
+}
+
+int CLAPHostedPlugin::currentProgram() const
+{
+    const auto& list = presets();
+
+    if (loadedPresetKey.empty())
+        return -1;
+
+    for (auto i = 0; i < list.size(); ++i)
+        if (list[i].loadKey == loadedPresetKey)
+            return i;
+
+    return -1;
+}
+
+void CLAPHostedPlugin::setCurrentProgram(int index)
+{
+    const auto& list = presets();
+
+    if (index < 0 || index >= list.size())
+        return;
+
+    // As a state load: an edit still queued is older than the preset.
+    editGeneration.fetch_add(1, std::memory_order_release);
+    std::fill(editOverflow.begin(), editOverflow.end(), uint8_t {0});
+    overflowPending = false;
+    editsWaiting = false;
+
+    const auto key = list[index].loadKey;
+    loadingState = true;
+    const auto loaded = presetLoad->from_location(
+        plugin, CLAP_PRESET_DISCOVERY_LOCATION_PLUGIN, nullptr, key.c_str());
+    loadingState = false;
+
+    // The plugin may not call loaded() for a load it was asked for.
+    if (loaded)
+        loadedPresetKey = key;
+
+    refreshValues();
+    notifyHostParameterValuesChanged();
 }
 
 } // namespace MakeASound::Hosting

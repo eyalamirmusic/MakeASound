@@ -14,9 +14,10 @@ namespace MakeASound::Validator
 //   Non-releasing audio processing   6  "Audio processing" with a prepare at
 //                                       every spec and no release between
 //   Ensuring that the locale does    1  the C locale after a load, a prepare
-//   not change during execution         and some processing is the one before
-//                                       the load (without the editor pluginval
-//                                       also opens)
+//   not change during execution         and some processing, and the editor
+//                                       opened and closed (unless GUI tests
+//                                       are skipped), is the one before the
+//                                       load
 //   Process called with a larger     8  only logged as skipped: no format the
 //   than prepared block size            hosting library loads allows a block
 //                                       larger than prepared

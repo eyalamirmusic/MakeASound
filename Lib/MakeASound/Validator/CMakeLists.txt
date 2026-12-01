@@ -20,6 +20,8 @@ add_library(MakeASoundValidator STATIC
         AllocationCheck.cpp
         BusTests.cpp
         CoreTests.cpp
+        EditorTests.cpp
+        Editors.cpp
         Events.cpp
         Locale.cpp
         Options.cpp
@@ -33,6 +35,18 @@ add_library(MakeASoundValidator STATIC
         TestContext.cpp)
 
 add_library(MakeASound::Validator ALIAS MakeASoundValidator)
+
+# pluginval's "Editor DPI Awareness" exists on Windows alone, with the thread
+# DPI calls it makes; out of unity there, since windows.h defines min, max,
+# near and far for every file after it in a batch.
+if (WIN32)
+    target_sources(MakeASoundValidator PRIVATE DpiAwareness-Windows.cpp)
+    set_source_files_properties(DpiAwareness-Windows.cpp PROPERTIES
+            SKIP_UNITY_BUILD_INCLUSION ON
+            COMPILE_DEFINITIONS "WIN32_LEAN_AND_MEAN;NOMINMAX")
+else ()
+    target_sources(MakeASoundValidator PRIVATE DpiAwareness-Default.cpp)
+endif ()
 
 target_link_libraries(MakeASoundValidator
         PUBLIC MakeASoundHosting

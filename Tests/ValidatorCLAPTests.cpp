@@ -15,6 +15,10 @@
 #error "MAKEASOUND_HOST_FIXTURE_CLAP_DIR must name the fixtures' CLAP folder"
 #endif
 
+#ifndef MAKEASOUND_HOST_FIXTURE_PROGRAMS_DIR
+#error "MAKEASOUND_HOST_FIXTURE_PROGRAMS_DIR must name the programs fixture's folder"
+#endif
+
 namespace ValidatorCLAPTests
 {
 using namespace nano;
@@ -26,6 +30,13 @@ std::string clapFixture(const char* name)
 {
     return (std::filesystem::path(MAKEASOUND_HOST_FIXTURE_CLAP_DIR)
             / (std::string(name) + ".clap"))
+        .string();
+}
+
+std::string programsFixture()
+{
+    return (std::filesystem::path(MAKEASOUND_HOST_FIXTURE_PROGRAMS_DIR) / "CLAP"
+            / "HostFixturePrograms.clap")
         .string();
 }
 
@@ -117,6 +128,40 @@ auto tBuses = test("ValidatorCLAP/theBusTestsSeeOnlyTheDeclaredLayout") = []
 
     check(processing.status == MakeASound::Validator::Status::passed);
     check(mentions(processing, "Layouts tested: 13, accepted by setBusesLayout: 2"));
+};
+
+// "Plugin programs" over the CLAP programs fixture: its three presets of kind
+// PLUGIN are the programs, named and loaded five times. CLAP cannot ask which
+// preset a fresh instance is on (a host knows only what it loaded, or what the
+// plugin reported loading), so the starting program is -1 and the test ends
+// with pluginval's warning rather than a reset, as pluginval would log it for a
+// plugin answering -1. Every core test passes on it.
+auto tPrograms = test("ValidatorCLAP/pluginProgramsLoadsEachPreset") = []
+{
+    const auto formats = DefaultFormats();
+    const auto plugin = describe(formats, programsFixture());
+    const auto catalogue = MakeASound::Validator::coreTests();
+
+    auto job = MakeASound::Validator::Job {.test = "Plugin programs",
+                                           .plugin = plugin,
+                                           .options = strictOptions(),
+                                           .seed = 42};
+    job.options.verbose = true;
+    const auto result = MakeASound::Validator::runJob(job, catalogue, formats);
+
+    if (result.status != MakeASound::Validator::Status::passed)
+        printResult(result);
+
+    check(result.status == MakeASound::Validator::Status::passed);
+    check(mentions(result, "Num programs: 3"));
+    check(mentions(result, "Program 0 name: Unity"));
+    check(mentions(result, "Program 2 name: Quiet"));
+    check(mentions(result, "Changing program to: "));
+    check(
+        mentions(result, "!!! WARNING: Current program is -1... Is this correct?"));
+    check(!mentions(result, "Resetting program to: "));
+
+    checkAllPass(validate(formats, plugin));
 };
 
 } // namespace ValidatorCLAPTests

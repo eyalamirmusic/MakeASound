@@ -170,14 +170,16 @@ void nonReleasingAudioProcessing(TestContext& test)
     runAudioProcessing(test, false);
 }
 
-// pluginval's (LocaleTest.cpp), without the editor: the C locale, as
-// setlocale(LC_ALL, nullptr) names it, must not change. pluginval asks on the
-// instance every test shares, already loaded and, from strictness 3, prepared
-// and processed by the tests before it, then opens and closes the editor; here
-// the test's own instance is loaded, prepared and processed for a few blocks,
-// and the editor half waits for the GUI tests. So pluginval needs a GUI for it
-// and leaves it out with --skip-gui-tests; this one opens nothing, so it runs
-// regardless.
+// pluginval's (LocaleTest.cpp): the C locale, as setlocale(LC_ALL, nullptr)
+// names it, must not change. pluginval asks on the instance every test shares,
+// already loaded and, from strictness 3, prepared and processed by the tests
+// before it, then, when the plugin has an editor, releases it (its
+// ScopedPluginDeinitialiser), opens and closes the editor ("Opening
+// editor...") and prepares it again; here the test's own instance is loaded,
+// prepared and processed for a few blocks, then the editor half follows the
+// same way through the run's EditorSupport (TestContext::hasEditor). pluginval
+// needs a GUI for the whole test and leaves it out with --skip-gui-tests; this
+// one still runs then, without the editor half, since the rest opens nothing.
 //
 // Where this differs from pluginval: pluginval compares against the locale read
 // at static init, which is right for it, since it runs one plugin per process.
@@ -220,6 +222,20 @@ void localeStability(TestContext& test)
                 plugin.process(context);
             }
         });
+
+    if (test.options().skipGuiTests)
+        test.logVerbose("GUI tests are skipped: the editor is not opened");
+    else if (test.hasEditor())
+    {
+        plugin.release();
+
+        {
+            test.log("Opening editor...");
+            const auto shown = test.showEditor();
+        }
+
+        test.prepareToProcess(plugin, firstRate(test), firstBlockSize(test));
+    }
 
     const auto newLocale = currentLocale();
     test.expect(newLocale == beforeLoad,
@@ -289,11 +305,11 @@ Test localeTest()
     return {.name = "Ensuring that the locale does not change during execution",
             .level = 1,
             .description =
-                "Loads the plugin, prepares it and processes a few blocks; the C "
+                "Loads the plugin, prepares it, processes a few blocks and, "
+                "unless GUI tests are skipped, opens and closes its editor; the C "
                 "locale must still be the one it was before the load (pluginval: "
                 "the one the process started with, in its one plugin per "
-                "process). "
-                "pluginval also opens the editor, which this test does not yet.",
+                "process).",
             .run = Processing::localeStability};
 }
 

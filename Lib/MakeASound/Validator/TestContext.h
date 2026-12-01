@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Editors.h"
 #include "Events.h"
 #include "Random.h"
 #include "Test.h"
@@ -17,7 +18,8 @@ namespace MakeASound::Validator
 // What a running test sees: its plugin, its own random sequence, the run's
 // options, and where its expectations and log go. Made by the Runner for one
 // job and used on the message thread (see TestThread), with eacp's event loop
-// available: loading a plugin needs one.
+// available: loading a plugin needs one. Plugins load with `hostToUse`, whose
+// editors are `editorsToUse.editors` whenever those are set.
 class TestContext
 {
 public:
@@ -27,7 +29,8 @@ public:
                 const Options& optionsToUse,
                 const Test& testToUse,
                 std::uint64_t testSeed,
-                EventSink sinkToUse);
+                EventSink sinkToUse,
+                EditorSupport editorsToUse = {});
 
     ~TestContext();
 
@@ -115,6 +118,26 @@ public:
     // Whether the plugin takes notes: an instrument, or one with a MIDI input.
     bool takesNotes() const noexcept;
 
+    // pluginval's instance.hasEditor(), for the editor tests: whether this run
+    // can show editors (EditorSupport::available) and the plugin has one, as
+    // JUCE's hosts answer for a hosted plugin: an Audio Unit always (a unit
+    // with no view of its own gets AUGenericView), a VST3 that made a view
+    // when scanned, a CLAP plugin that offers clap.gui. Without editor support
+    // it logs why, once per test, and answers false, so a run that cannot show
+    // editors treats every plugin as one without. With editor support, loads
+    // the plugin. Message thread.
+    bool hasEditor();
+
+    // pluginval's ScopedEditorShower: the plugin's editor made and shown in a
+    // window of its own, then the event loop pumped for 200 ms for it to
+    // settle; destroying the result closes it. Null when hasEditor() is false
+    // or the plugin made no editor. Message thread.
+    OwningPointer<EditorWindow> showEditor();
+
+    // Pumps the event loop for `milliseconds`, as a fixed sleep that keeps the
+    // message thread serving the plugin and its editor would.
+    void pumpFor(int milliseconds);
+
     int passes() const noexcept { return passCount; }
     int failures() const noexcept { return failureCount; }
 
@@ -128,10 +151,12 @@ private:
     const Test& test;
     Random sequence;
     EventSink sink;
+    EditorSupport editorSupport;
     OwningPointer<Hosting::HostedPlugin> instance;
     std::chrono::steady_clock::time_point deadline;
     int passCount = 0;
     int failureCount = 0;
+    bool toldNoEditorSupport = false;
 };
 
 // Thrown by TestContext::skip and by a plugin() that cannot load; the Runner

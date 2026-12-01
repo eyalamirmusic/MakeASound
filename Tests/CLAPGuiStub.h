@@ -424,7 +424,9 @@ struct Plugin
 inline OwningPointer<CLAPHostedPlugin> load(Plugin& stub,
                                             HostedEditorFactory editors)
 {
-    auto description = PluginDescription();
+    // Qualified: in a unity batch the plugin core's MakeASound::PluginDescription
+    // can be visible too, and both namespaces are used above.
+    auto description = MakeASound::Hosting::PluginDescription();
     description.name = "Gui Stub";
     description.classId = stub.descriptor.id;
 

@@ -42,11 +42,19 @@ std::string broken(const char* name)
     return bundleIn(MAKEASOUND_HOST_FIXTURE_BROKEN_DIR, name);
 }
 
-// A quick, complete run: every core test (strictness 10) over one rate and two
-// block sizes, with a fixed seed and no external validator.
+std::string instrument()
+{
+    return bundleIn(MAKEASOUND_HOST_FIXTURE_VST3_DIR, "HostFixtureInstrument");
+}
+
+// A quick, complete run: every core test but the editor tests (strictness 10;
+// at 10 "Editor Automation" alone takes 10 s, and the editor tests have their
+// own case) over one rate and two block sizes, with a fixed seed and no
+// external validator.
 Vector<std::string> quickArguments(const std::string& mode, const fs::path& json)
 {
     return {"validate",
+            "--skip-gui-tests",
             "--strictness-level",
             "10",
             "--sample-rates",
@@ -144,6 +152,7 @@ auto tListTests = test("MSValidatorTool/listTestsShowsTheCatalogue") = []
 
     check(run.exitCode() == 0);
     check(contains(run.output(), "Audio processing"));
+    check(contains(run.output(), "Plugin programs"));
     check(contains(run.output(), "Allocations during process"));
     check(contains(run.output(), "Automation"));
     check(contains(run.output(), "\nParameters "));
@@ -155,6 +164,12 @@ auto tListTests = test("MSValidatorTool/listTestsShowsTheCatalogue") = []
                    "Process called with a larger than prepared block size"));
     check(contains(run.output(), "Basic bus"));
     check(contains(run.output(), "Bus layout processing"));
+    check(contains(run.output(), "\nEditor "));
+    check(contains(run.output(), "Open editor whilst processing"));
+    check(contains(run.output(), "Editor Automation"));
+    check(contains(run.output(), "Editor stress"));
+    check(contains(run.output(), "Background thread state"));
+    check(contains(run.output(), ", GUI"));
     check(contains(run.output(), "not at this strictness"));
     check(contains(run.output(), "auval"));
     check(contains(run.output(), "vst3 validator  external: every VST3"));
@@ -224,6 +239,68 @@ auto tVST3ValidatorExcluded = test("MSValidatorTool/theVST3ValidatorIsLeftOutWhe
         "vst3-validator-disabled",
         {"--strictness-level", "5", "--disabled-tests", "vst3 validator"});
     check(testIn(disabled, "vst3 validator") == nullptr);
+};
+
+// The editor tests through the tool, over the instrument at strictness 5 in each
+// worker mode: with GUI tests on, "Editor", "Open editor whilst processing" and
+// "Editor Automation" run and pass, whether or not the workers can show a window
+// (where they cannot, each says why it opened nothing, and so does the run);
+// --skip-gui-tests leaves them out and the locale test still runs.
+auto tEditorTests =
+    test("MSValidatorTool/theEditorTestsRunUnlessGuiTestsAreSkipped") = []
+{
+    const auto folder = caseFolder("editor-tests");
+    const auto editorTests = {"Editor",
+                              "Open editor whilst processing",
+                              "Editor Automation"};
+    const auto locale =
+        std::string("Ensuring that the locale does not change during execution");
+
+    auto runWith = [&](const std::string& name, const Vector<std::string>& more)
+    {
+        const auto json = folder / (name + ".json");
+        auto arguments = Vector<std::string> {"--strictness-level",
+                                              "5",
+                                              "--sample-rates",
+                                              "44100",
+                                              "--block-sizes",
+                                              "64",
+                                              "--random-seed",
+                                              "0x2026",
+                                              "--no-external",
+                                              "--json-results",
+                                              json.string()};
+
+        for (const auto& argument: more)
+            arguments.add(argument);
+
+        arguments.add(instrument());
+        const auto run = runTool(arguments);
+
+        if (run.exitCode() != 0)
+            printRun(run);
+
+        check(run.exitCode() == 0);
+        return readJson(json);
+    };
+
+    for (const auto* mode: {"per-test", "per-plugin", "in-process"})
+    {
+        const auto report = runWith(mode, {"--run-mode", mode});
+
+        for (const auto* name: editorTests)
+            check(statusOf(report, name) == "passed", messagesOf(report, name));
+
+        check(statusOf(report, locale) == "passed");
+    }
+
+    const auto skipped = runWith("skipped", {"--skip-gui-tests"});
+
+    for (const auto* name: editorTests)
+        check(testIn(skipped, name) == nullptr);
+
+    check(statusOf(skipped, locale) == "passed");
+    check(!contains(messagesOf(skipped, locale), "No editor is opened"));
 };
 
 auto tCleanPerTest = test("MSValidatorTool/aCleanPluginPassesPerTest") = []

@@ -21,7 +21,8 @@ namespace MakeASound::VST3
 // plugin's own edits leave through HostEditListener, the host's channel
 // context reaches the plugin's trackInfo() through IInfoListener, and the name
 // initialize()'s IHostApplication gives reaches its hostName(). The parameter
-// groups are IUnitInfo units (unitsFor()), which EditControllerEx1 answers.
+// groups are IUnitInfo units (unitsFor()), which EditControllerEx1 answers, and
+// two programs or more are the root unit's program list (Plugin::numPrograms()).
 class Adapter
     : public Vst::SingleComponentEffect
     , public Vst::IMidiMapping
@@ -97,7 +98,19 @@ public:
 
 private:
     void addBuses();
+
+    // Registers the plugin's parameters, its units and, with two programs or
+    // more, the program list on the root unit and its 'prst' parameter.
     void registerParameters();
+
+    // The program-change parameter's value: the current program over the
+    // count, 0 with none current. Message thread.
+    Vst::ParamValue programValue();
+
+    // The host set the program-change parameter: the plugin selects that
+    // program and the host re-reads every value. Message thread.
+    void selectProgram(Vst::ParamValue normalized);
+
     void registerShadowParameters();
     void notifyHostIfLatencyChanged();
     void notifyHostParamValuesChanged();
@@ -133,6 +146,9 @@ private:
     Vst3Controllers controllers;
     int numShadowBuses = 0;
     bool active = false;
+
+    // The plugin's programs are published (registerParameters()).
+    bool publishesPrograms = false;
 
     // A process() before the first activation renders silence.
     bool prepared = false;

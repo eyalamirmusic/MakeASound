@@ -69,11 +69,9 @@ mode is still open.
 - Done (see phase 2 below): supported bus-layout enumeration (VST3
   arrangements, AU channel info, CLAP audio-ports-config and
   configurable-audio-ports).
-- Programs and presets (VST3 `IUnitInfo` program lists, AU factory presets, CLAP
-  preset-load). MakeASound's own formats publish none either (the AUv3 answers an
-  empty `factoryPresets`, the VST3 `'prst'` program id is reserved but unused), so
-  Gain and Synth cannot exercise these tests until a plugin-side factory-preset
-  API exists.
+- Done (see phase 2 below): programs and presets (VST3 `IUnitInfo` program
+  lists, AU factory presets, CLAP preset-discovery and preset-load), with a
+  plugin-side program API that MakeASound's VST3, AU and CLAP formats publish.
 - Done (see phase 2 below): SysEx of any length through the hosting
   conversions and the plugin adapters (an out-of-line arena per
   `MIDI::Buffer`).
@@ -219,10 +217,10 @@ on Linux.
 
    Every pluginval test no hosting gap blocks is done, "Basic bus" and "Bus
    layout processing" included (blocked by buses until phase 2's layout
-   queries, below; done in phase 3). Blocked: by the editor/GUI, the locale
-   check's editor half, "Editor", "Editor DPI Awareness", "Open editor whilst
-   processing", "Editor Automation", "Editor stress", "Background thread
-   state"; by programs, "Plugin programs".
+   queries, below; done in phase 3), the editor tests and the locale check's
+   editor half (blocked by the editor/GUI until phase 3's editor support,
+   below), and "Plugin programs" (blocked by programs until phase 2's program
+   API, below; done in phase 3). Nothing is blocked now.
 
    Next (not started):
    - Longest-first scheduling from recorded per-test durations (the
@@ -239,16 +237,14 @@ on Linux.
      a timeout or `--fail-fast`).
 
    Blocked on the user:
-   - A plugin-side factory-preset API, for "Plugin programs" (see the hosting
-     gaps above).
    - The AAX tools, for aaxval (never run; never in CI).
    - The eacp UI pieces (a progress bar, tree/grouped rows) for phase 4.
    - The default run mode (the open decision below).
 
    Still unverified: third-party plugins' bus layouts; this build's Gain and
    Synth as Audio Units through MSValidator (not registered without
-   installing); unity builds of this tree (the eacp adoption, the bus tests
-   and the Scheduler work) on macOS and Linux (Windows' passes, below).
+   installing); a unity build of this tree on macOS (Linux's builds since
+   phase 3's combined programs and editor tree, Windows' passes, below).
 
    - Done: "Discrete parameter state restoration" (8), pluginval's
      `DiscreteParameterStateTest`: per discrete parameter (`stepCount > 0`;
@@ -417,9 +413,12 @@ on Linux.
      the tests beyond pluginval (phase 5); it should check
      `takeDroppedParameterChanges()` stays zero.
    - The benchmark paragraphs' test counts ("we run 6 and 9", "11 tests per
-     class") predate the six tests above and phase 3's two bus tests;
-     `list-tests` now gives 10 core tests per class at 5 and 18 at 10, 11
-     and 19 for a VST3 with "vst3 validator" (pluginval: 16 and 24).
+     class") predate the six tests above and phase 3's bus, programs and
+     editor tests; `list-tests` now gives 14 core tests per class at 5 and 24
+     at 10 (15 and 25 on Windows, with "Editor DPI Awareness"), one more for
+     a VST3 with "vst3 validator"; 11 and 19 with `--skip-gui-tests`
+     (pluginval: 16 and 24, auval and the vst3 validator included). The
+     benchmarks above ran with `--skip-gui-tests` on both sides.
    - Open decision: an optional mode stricter than pluginval for state
      restoration, with fresh random values and non-persisted automatable
      parameters flagged rather than passed by the shared sequence.
@@ -702,6 +701,72 @@ on Linux.
      unity build (`MAKEASOUND_UNITY_BUILD` and `_UNITY_BUILD_TESTS`) builds.
      Windows and Linux: the full ctest passes there with the later combined
      tree (phase 1's findings), these suites included.
+   - Done: programs and presets. `Plugin` gained JUCE's program API,
+     `numPrograms()` (0 by default), `programName(i)`, `currentProgram()` (-1
+     for none or unknown) and `setCurrentProgram(i)`, all message thread, so a
+     `HostedPlugin` answers them from the format and a MakeASound plugin
+     publishes its own. Hosting, every name read once at load (CLAP: on first
+     ask), a selection re-reading every parameter value and raising
+     `parameterValuesChanged` on the `HostEditListener`: VST3 as JUCE's host
+     reads it, the first `kIsProgramChange` parameter and the names of the
+     `IUnitInfo` program list its unit carries (the component's, else the
+     controller's; the root unit's list when its own has none), else the
+     parameter's own text per step; current is that parameter's value over the
+     count, and selecting sets it as a host edit (controller and the
+     processor's next block). AU: `kAudioUnitProperty_FactoryPresets` (each
+     preset's own number kept, so numbers need not be contiguous) and
+     `PresentPreset` (current only when its number is a factory preset's;
+     selecting sets the unit's own `AUPreset` again, found by number). CLAP:
+     the module's `clap.preset-discovery-factory` (`Hosting/CLAP/CLAPPresets`,
+     `discoverCLAPPresets`: every provider init()ed against an indexer, each
+     location of kind PLUGIN asked for its metadata, a preset kept when it
+     names this plugin's id or none), loaded through `clap.preset-load`
+     (`from_location(PLUGIN, null, key)`); the host now offers
+     `clap_host_preset_load`, whose `loaded()` is how a CLAP current program
+     is known. Plugin side: VST3 publishes two programs or more as JUCE's
+     wrapper does, a "Factory Presets" `ProgramList` on the root unit whose
+     program-change parameter is its id, `'prst'` (`juceVst3ProgramId`, no
+     longer only reserved), registered after the plugin's own parameters and
+     never when a plugin parameter has that id; `setParamNormalized('prst')`
+     selects the program and restarts the host's values (the same value in the
+     processor's parameter changes is let go). AU v2: `GetPresets` (numbered
+     by index, named at construction) and `NewFactoryPresetSet`, the current
+     program the present preset from construction. CLAP: `clap.preset-load`
+     (load key the index in decimal, location kind PLUGIN, `loaded()` or
+     `on_error()` told) and a `clap.preset-discovery-factory` beside the
+     plugin factory in `clap_entry`: one provider per module whose `init()`
+     makes an instance of each class (no host, no wrapper) to read its program
+     names and declares one PLUGIN location, "Factory Presets", only when a
+     class has programs. Fixture `HostFixturePrograms` (VST3, AU, CLAP, in
+     `HostFixtures/Programs`): three programs setting its Gain, its current
+     program following Gain so a state load brings it back.
+     `HostedProgramsChecks.h` drives names, current, selection (values
+     re-read, the listener told, the processor applying it) and out-of-range
+     indices over it, and a fixture without programs answers none, in
+     `HostedProgramsTests.cpp`, `HostedCLAPProgramsTests.cpp` (plus the
+     discovery itself) and `HostedAUProgramsTests.cpp`. No shipped identity
+     moved and `Tests/Identity/` is unchanged: only a plugin with programs
+     gains the VST3 parameter, and none of the test plugins has any.
+     Steinberg's validator passes the fixture's program list. Suites (macOS,
+     MacBook, default build type, CLAP on): HostedVST3 38, HostedAU 47,
+     HostedCLAP 61, HostedAURobustness 10; full ctest 1707/1707. Windows
+     (MSVC x64, default build type, CLAP on, run on `win-desktop`): full
+     ctest 1290/1290. Linux (Fedora aarch64, gcc, Release, CLAP on): full
+     ctest 1406/1406.
+   - Open: program names are read once; a plugin that rebuilds its list
+     (VST3 `notifyProgramListChange`, AU `FactoryPresets` property change,
+     a CLAP provider's new presets) is not re-read until it is loaded again.
+   - Open: CLAP presets in files (locations of kind FILE, file types, sound
+     packs) are not crawled, so only a plugin's own PLUGIN-kind presets are
+     programs; and a fresh CLAP instance's current program is -1 until a
+     preset is loaded (CLAP cannot ask which preset an instance is on).
+   - Open: a VST3 program change that reaches a MakeASound plugin only
+     through the processor's parameter changes (a host that never sets the
+     controller) is ignored; the plugin's own program change (from its
+     editor) is not reported to the host; and a host edit queued for the
+     processor before a selection can still land after it.
+   - Open: MakeASound's AUv3 still answers an empty `factoryPresets`, and
+     AAX and the standalone publish no programs.
 3. Full parity: buses, programs, editor tests, thread safety, the external
    validators as jobs, the remaining broken fixtures.
    - Done: `release()` where pluginval calls `releaseResources()`.
@@ -770,6 +835,171 @@ on Linux.
    - With these two, `list-tests` gives 10 core tests per class at
      strictness 5 and 18 at 10 (11 and 19 for a VST3, with "vst3
      validator").
+   - Done: "Plugin programs" (2), pluginval's `PluginPrgramsTest`
+     (BasicTests.cpp), catalogued right after "Plugin info" as pluginval
+     registers it, over phase 2's program API: "Num programs: N", in a
+     verbose run "Program i name: …" for each, "All program names checked",
+     then with programs "Changing program", five verbose "Changing program
+     to: n" from the test's own sequence, and "Resetting program to: n", or
+     "!!! WARNING: Current program is -1... Is this correct?" when the
+     plugin answered -1. Nothing is expected (a plugin passes by surviving),
+     as in pluginval; its blank line before "Changing program" is left out,
+     as "Plugin info" leaves its own. It runs on the message thread, where
+     the hosting library wants program changes. Over the fixtures:
+     `HostFixturePrograms` as VST3 and AU names its three programs and resets
+     to 0; as CLAP it starts at -1 and ends with the warning (phase 2's
+     open item); `HostFixtureEffect` logs "Num programs: 0". Every core test
+     passes on the programs fixture in all three formats (its VST3 'prst'
+     parameter moved by the state and parameter tests like any other).
+     Built apart from the editor tests below and verified there first:
+     Validator 27, ValidatorCLAP 5, ValidatorAU 4, MSValidatorTool 27
+     (macOS); MSValidator at 10 passed the fixture as VST3 (19 core tests and
+     "vst3 validator") and CLAP (19). Windows and Linux: the validator and
+     hosting suites passed in the full ctest runs of phase 2's entry. The
+     combined tree's runs are below the editor tests.
+   - Done: pluginval's editor tests (BasicTests.cpp, EditorTests.cpp and the
+     locale check's editor half, LocaleTest.cpp), in
+     `Validator/EditorTests.{h,cpp}`, under its names, levels and log lines:
+     "Editor" (2: opened cold then warm, "Unable to create editor" and "...
+     on second attempt", "Time taken to open editor (cold|warm)" verbose),
+     "Open editor whilst processing" (4: released, prepared at the first
+     rate and block size, a thread processing noise without a pause, the
+     editor opened once its first block is done and expected), "Editor
+     Automation" (5: every parameter, bypass and non-automatable included,
+     to a random value 100 times 10 ms apart, 1000 above 5), "Editor stress"
+     (6: released, "Testing opening Editor with released processing" and
+     "... with 0 sample rate and block size", prepared again), "Editor DPI
+     Awareness" (3, Windows only as JUCE builds it: opened inside JUCE's
+     `ScopedDPIAwarenessDisabler`, `Validator/DpiAwareness-Windows.cpp`, a
+     per-monitor-aware thread switched to unaware) and "Background thread
+     state" (7: editor open, state saved, random values, state restored, 2
+     s); the locale check now releases, logs "Opening editor...", opens and
+     closes the editor and prepares again before comparing. Catalogued where
+     pluginval registers them: "Editor" and "Open editor whilst processing"
+     after "Plugin programs", "Editor Automation" after "Automation",
+     "Background thread state" after "Parameters", "Editor stress" and "Editor
+     DPI Awareness" after the bus tests. Each is `needsGui`, so
+     `--skip-gui-tests` leaves them out as pluginval's does (`list-tests`
+     marks them ", GUI"); the locale check still runs then, without its
+     editor half (the phase 1 decision). As pluginval, "Editor", "Open editor
+     whilst processing", "Editor stress", "Editor DPI Awareness" and the
+     locale half do nothing for a plugin without an editor, and "Editor
+     Automation" and "Background thread state" run their values and state
+     with no editor open.
+     The validator library stays graphics-free: `Validator/Editors.h`'s
+     `EditorSupport` is injected, `{editors, windows, unavailableReason}`:
+     the `HostedEditorFactory` every load of the job gets as
+     `HostInfo::editors`, and an `EditorWindowFactory` that puts an `Editor`
+     in a window of its own and owns both (`EditorWindow`, closed on
+     destruction). `runJob(..., host, editors)` passes it to `TestContext`,
+     whose `hasEditor()` is JUCE's `hasEditor()` for a hosted plugin (an AU
+     always, AUGenericView standing in for a unit without a view; a VST3
+     whose scan made a view; a CLAP plugin with `clap.gui`), and whose
+     `showEditor()` is pluginval's `ScopedEditorShower`: the editor made,
+     shown and the loop pumped 200 ms (on Linux too, where pluginval skips
+     the pump because its loop blocks there). Without support, `hasEditor()`
+     logs "INFO: No editor is opened: <why>" once per test and answers false:
+     a run that cannot show editors treats every plugin as one with none.
+     MSValidator supplies it from a new library, `MSValidatorEditors`
+     (`Tools/MSValidator/Source/EditorWindows*.cpp`, the one part of the tool
+     that links `MakeASoundHostedEditor` and eacp graphics; an `-Off.cpp`
+     without them): `hostedEditors()` and an eacp `Window` per editor,
+     opened and closed as `Apps/PluginHost` does (`setHost`, content view,
+     `onAttached`; `onRemoved`, no host, window closed, editor destroyed),
+     `showInactive` so the focus stays put, resized when the plugin asks.
+     `Main.cpp` calls `chooseWindowSystem()` before the loop (X11 on Linux
+     unless `EACP_WINDOW_SYSTEM` names one, as PluginHost) and hands
+     `editorSupport()` to `runFromCommandLine`, which gives it to the
+     validation worker (`runValidateWorkerIfRequested`) and to in-process
+     runs (`SchedulerSettings::editors`). Editors open and close on the
+     worker's message thread, inside the test body, which already runs
+     there in eacp's loop (`runConsole`). Where no window can show,
+     `editorSupport()` carries only why, and the run prints it once ("the
+     editor tests open no editor: ..."): Linux headless, without
+     `EACP_WINDOW_SYSTEM=x11` or without `DISPLAY`; Windows in session 0
+     (`ProcessIdToSessionId`: a service, or the stock sshd, whose missing
+     compositor would fail or hang an editor). Where pluginval's tests run
+     on a background thread (Editor Automation, Background thread state),
+     values and state are set on the message thread here, the hosting
+     library's contract, and pluginval's sleeps are pumps of the event loop
+     (10 ms slices with `syncEditorWithProcessor()`, as a host's UI timer),
+     in which the editor draws and the plugin's asynchronous reaction runs.
+     Suites: Validator 26 (two new: every editor test passes the VST3
+     fixtures without editor support, and `--skip-gui-tests` leaves them
+     out, one asked for anyway skipped, the locale test still run),
+     ValidatorEditor 4 (`Tests/ValidatorEditorTests.cpp` and
+     `ValidatorEditorCLAPTests.cpp`, in process with `MSValidatorEditors`:
+     every editor test opens the VST3 instrument's, the VST3 effect's and the
+     CLAP instrument's editor and passes, and a whole run at 5; they skip
+     where no window can show, or fail with `EACP_REQUIRE_DISPLAY=1`, and
+     share `HostedEditorLock.cmake`'s lock), MSValidatorTool 29 (the editor
+     tests through the tool in all three run modes and left out by
+     `--skip-gui-tests`; on macOS Apple's AUDelay's view opened in a
+     worker). The existing self-test and tool helpers now pass
+     `--skip-gui-tests` (`strictOptions()`, `quickArguments`): at 10 "Editor
+     Automation" alone takes 10 s.
+     Verified (CLAP on), built apart from "Plugin programs" above: macOS
+     (MacBook, default build type) full ctest
+     1702/1703, the one failure
+     `Allocations/theVoiceProcessingCallbackThreadStaysOffTheHeap`, a device
+     case, passing when rerun alone; the Validator, ValidatorEditor,
+     ValidatorCLAP, ValidatorAU, ValidatorAllocation and MSValidatorTool
+     suites 78/78, and with the Scheduler and hosting suites (401 cases)
+     three times over (`--repeat until-fail:3`). Linux (Fedora aarch64, gcc
+     16, Release): full ctest under Xvfb (`EACP_WINDOW_SYSTEM=x11`)
+     1403/1404, the one failure `Midi/aQueueNobodyDrainsOverflowsAndSaysSo`,
+     passing three times rerun (a shared box under load); the validator
+     suites with no display 72/72 (the windowed cases skip), and under Xvfb
+     with `EACP_REQUIRE_DISPLAY=1` with the hosted editor suites 96/96, 113
+     cases three times over; a unity build (`MAKEASOUND_CI_BUILD`) builds
+     MSValidator and every test batch holding the new files (one older
+     batch failed there, fixed in the combined tree below). Windows (x64 MSVC, Release): full ctest
+     1288/1288 in the desktop session (`ssh win-desktop`); in session 0
+     (`ssh win`) the windowed cases skip and the editor tests pass with no
+     editor, as designed. MSValidator over this build's Gain and Synth, VST3
+     and CLAP, seed 0x2a, passes on all three at 5 and 10 with and without
+     `--skip-gui-tests` (macOS also per-plugin and in-process at 10), every
+     editor test run (without "Plugin programs", one fewer per class than
+     the combined counts below); the editors opened (Linux under Xvfb; with no display it says why and
+     passes). "Editor DPI Awareness" switched the worker's thread (it was
+     per-monitor aware). Durations: "Editor Automation" about 1.2 s at 5 and
+     11 to 13 s above 5 on macOS and Linux, 16 s on Windows (its 10 ms
+     slices round up to the 15.6 ms timer, as pluginval's sleep does);
+     "Background thread state" 2.8 s.
+   - Open (editor tests): pluginval resets its timeout on every round of
+     "Editor Automation"; here the test's whole `--timeout-ms` (and the
+     scheduler's watchdog) applies, so a plugin with very many parameters
+     could time out above 5 where pluginval would not. No broken fixture
+     for the editor tests yet (an editor that fails to open the second time,
+     or one that changes the locale when it opens): the clean fixtures and
+     Gain and Synth pass, nothing proves a failure is caught. "Background
+     thread state" and "Editor Automation" no longer touch the plugin from
+     a background thread, by the hosting library's message-thread contract
+     (a pluginval-only stress). On macOS the windows are visible: a run on
+     a desk machine flashes one per editor test (`EACP_HEADLESS=1` keeps
+     them hidden there and on Windows; on Linux headless means no editor).
+     `hasEditor()` for a VST3 trusts the scan's `hasEditor` (JUCE asks
+     `createView` on the instance). Unverified: third-party plugins'
+     editors, and AU editors of our own fixtures through the validator
+     (only Apple's AUDelay through the tool, since the fixtures register in
+     a test process alone).
+   - With these, `list-tests` gives 14 core tests per class at strictness 5
+     and 24 at 10 (15 and 25 on Windows, with "Editor DPI Awareness"), one
+     more for a VST3 with "vst3 validator"; with `--skip-gui-tests`, 11 and
+     19 (12 and 20 for a VST3).
+   - Combined tree (programs and editor tests together; `Tests/CLAPGuiStub.h`'s
+     `PluginDescription` qualified, so the unity batch beside
+     `HostingPluginHostAppTests.cpp` builds). Verified (CLAP on): macOS
+     (MacBook, default build type) full ctest 1715/1715; Linux (Fedora
+     aarch64, gcc, Release) full ctest under Xvfb (`EACP_WINDOW_SYSTEM=x11`)
+     1413/1413, the Validator, MSValidator and Scheduler suites with no
+     display 93/93, and a unity build (`MAKEASOUND_CI_BUILD`) builds
+     everything; Windows (x64 MSVC, Release) full ctest 1297/1297 in the
+     desktop session (`ssh win-desktop`). MSValidator, seed 0x2a, over Gain,
+     Synth and `HostFixturePrograms` as VST3 and CLAP passes on all three at
+     5 and 10, with and without `--skip-gui-tests` (Linux under Xvfb, and the
+     fixture at 5 with no display too), at the counts above (on Windows
+     "Allocations during process" is among them but reported skipped).
 4. The eacp UI.
 5. Beyond pluginval: the CLAP-specific tests, double and offline, realtime.
 6. CI adoption, next to pluginval until the results agree.

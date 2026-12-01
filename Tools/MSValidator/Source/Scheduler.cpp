@@ -783,7 +783,12 @@ struct Scheduler::Impl
                 owner.onEvent(job.plugin, event);
         };
 
-        const auto result = Validator::runJob(job, catalogue, formats, sink);
+        const auto result = Validator::runJob(job,
+                                              catalogue,
+                                              formats,
+                                              sink,
+                                              {.name = Validator::validatorHostName},
+                                              settings.editors);
         report(job.plugin, result);
 
         if (settings.failFast && isFailure(result.status))

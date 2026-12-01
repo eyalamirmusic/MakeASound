@@ -12,6 +12,11 @@ namespace MakeASound::Validator
 //   Open plugin (cold)            1  a load, timed
 //   Open plugin (warm)            1  a second load once the module is loaded
 //   Plugin info                   1  what the plugin says it is
+//   Plugin programs               2  every program's name, five random program
+//                                    changes, the starting one back
+//   Editor                        2  } the editor opened, cold and warm, and
+//   Open editor whilst            4  } while another thread processes
+//   processing                       } (EditorTests.h; GUI)
 //   Plugin state                  2  save, randomise, restore
 //   Automatable Parameters        2  every parameter's info and range
 //   Audio processing              3  every rate with every block size, released
@@ -26,13 +31,19 @@ namespace MakeASound::Validator
 //   Discrete parameter state      8  each discrete value read the same after
 //   restoration                      two restores of one state
 //   Automation                    3  } pluginval's parameter tests,
-//   Parameters                    7  } ParameterTests.h
-//   Parameter thread safety       7  }
-//   Ensuring that the locale does 1  the C locale unchanged by a load and
-//   not change during execution      processing (ProcessingTests.h)
+//   Editor Automation             5  } ParameterTests.h, with two of its
+//   Parameters                    7  } editor tests between them, random
+//   Background thread state       7  } values and a state restored with the
+//   Parameter thread safety       7  } editor open (EditorTests.h; GUI)
+//   Ensuring that the locale does 1  the C locale unchanged by a load,
+//   not change during execution      processing and the editor opened
+//                                    (ProcessingTests.h)
 //   Basic bus                     4  } the counts each bus takes listed, and
 //   Bus layout processing         4  } processing in every mono, stereo or
 //                                    } off combination taken (BusTests.h)
+//   Editor stress                 6  } the editor opened on a released plugin,
+//   Editor DPI Awareness          3  } and on Windows DPI unaware
+//                                    } (EditorTests.h; GUI)
 //   Allocations during process    9  no heap activity in process()
 //                                    (ScopedMemoryAllocations; skipped with the
 //                                    reason where this process cannot tell)

@@ -137,6 +137,23 @@ makeasound_add_plugin(HostFixtureAutomation
 set(MAKEASOUND_HOST_FIXTURE_AUTOMATION_DIR "${host_fixture_dir}/Automation"
         PARENT_SCOPE)
 
+# A fixture with factory presets, for the program cases and the validator's
+# "Plugin programs": VST3, and AU and CLAP where those formats build, in
+# <build>/HostFixtures/Programs/<format>, apart so the other suites' fixture
+# folders and counts stand.
+#
+#   HostFixturePrograms  three programs, each setting its Gain
+makeasound_add_plugin(HostFixturePrograms
+        FORMATS ${automation_fixture_formats}
+        OUTPUT_NAME "HostFixturePrograms"
+        BUNDLE_DIRECTORY "${host_fixture_dir}/Programs"
+        NO_INSTALL
+        FOLDER Tests/HostFixtures
+        SOURCES Programs.cpp)
+
+set(MAKEASOUND_HOST_FIXTURE_PROGRAMS_DIR "${host_fixture_dir}/Programs"
+        PARENT_SCOPE)
+
 set(MAKEASOUND_HOST_FIXTURE_VST3_DIR "${host_fixture_dir}/VST3" PARENT_SCOPE)
 set(MAKEASOUND_HOST_FIXTURE_AU_DIR "${host_fixture_dir}/AU" PARENT_SCOPE)
 

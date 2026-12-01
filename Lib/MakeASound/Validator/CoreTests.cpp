@@ -1,6 +1,8 @@
 #include "CoreTests.h"
 #include "AllocationCheck.h"
 #include "BusTests.h"
+#include "DpiAwareness.h"
+#include "EditorTests.h"
 #include "ParameterTests.h"
 #include "ProcessingTests.h"
 #include "Signal.h"
@@ -140,6 +142,48 @@ void pluginInfo(TestContext& test)
                                              : std::to_string(tail) + " samples"));
     test.expect(plugin.latencySamples() >= 0, "the latency is not negative");
     test.expect(tail >= 0, "the tail is not negative");
+}
+
+// pluginval's PluginPrgramsTest: every program's name, then five random program
+// changes and the starting one back, logged as it logs them (its leading blank
+// line before "Changing program" left out, as "Plugin info" leaves its own).
+// Nothing is expected: a plugin passes by surviving it. The changes come from
+// this test's own sequence.
+void pluginPrograms(TestContext& test)
+{
+    auto& plugin = test.plugin();
+    const auto numPrograms = plugin.numPrograms();
+    test.log("Num programs: " + std::to_string(numPrograms));
+
+    for (auto i = 0; i < numPrograms; ++i)
+        test.logVerbose("Program " + std::to_string(i)
+                        + " name: " + plugin.programName(i));
+
+    test.log("All program names checked");
+
+    if (numPrograms <= 0)
+        return;
+
+    test.log("Changing program");
+    const auto currentProgram = plugin.currentProgram();
+    auto& random = test.random();
+
+    for (auto i = 0; i < 5; ++i)
+    {
+        const auto programNum = random.nextInt(numPrograms);
+        test.logVerbose("Changing program to: " + std::to_string(programNum));
+        plugin.setCurrentProgram(programNum);
+    }
+
+    if (currentProgram >= 0)
+    {
+        test.logVerbose("Resetting program to: " + std::to_string(currentProgram));
+        plugin.setCurrentProgram(currentProgram);
+    }
+    else
+    {
+        test.log("!!! WARNING: Current program is -1... Is this correct?");
+    }
 }
 
 // A hosted plugin's whole state as JUCE's host keeps it, so as pluginval saves,
@@ -566,6 +610,18 @@ Catalogue coreTests()
                               "parameters, latency and tail.",
                .run = pluginInfo});
 
+    tests.add({.name = "Plugin programs",
+               .level = 2,
+               .description = "Logs how many programs the plugin has and, in a "
+                              "verbose run, each one's name, then selects five at "
+                              "random and the starting one again.",
+               .run = pluginPrograms});
+
+    // "Editor" and "Open editor whilst processing", which pluginval's
+    // BasicTests.cpp registers right after "Plugin programs".
+    tests.add(editorTest());
+    tests.add(editorWhilstProcessingTest());
+
     tests.add({.name = std::string(pluginStateName),
                .level = pluginStateLevel,
                .description = "Saves the state, randomises every automatable "
@@ -619,9 +675,19 @@ Catalogue coreTests()
                .run = discreteParameterStateRestoration});
 
     // "Automation", "Parameters" and "Parameter thread safety", after the
-    // state tests as in pluginval's BasicTests.cpp.
+    // state tests as in pluginval's BasicTests.cpp, which registers "Editor
+    // Automation" after "Automation" and "Background thread state" after
+    // "Parameters".
     for (auto& test: parameterTests())
+    {
+        const auto name = test.name;
         tests.add(std::move(test));
+
+        if (name == "Automation")
+            tests.add(editorAutomationTest());
+        else if (name == "Parameters")
+            tests.add(backgroundThreadStateTest());
+    }
 
     // pluginval's LocaleTest.cpp registers after BasicTests.cpp.
     tests.add(localeTest());
@@ -630,6 +696,13 @@ Catalogue coreTests()
     // LocaleTest.cpp.
     for (auto& test: busTests())
         tests.add(std::move(test));
+
+    // EditorTests.cpp registers after BusTests.cpp: "Editor stress", then
+    // "Editor DPI Awareness" where JUCE builds it (Windows).
+    tests.add(editorStressTest());
+
+    if (hasDpiAwarenessTest())
+        tests.add(editorDpiAwarenessTest());
 
     tests.add({.name = "Allocations during process",
                .level = 9,

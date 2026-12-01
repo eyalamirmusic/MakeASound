@@ -130,7 +130,8 @@ std::optional<std::string> storedArgumentAfter(std::string_view argument)
 
 std::optional<int>
     runValidateWorkerIfRequested(const Hosting::FormatManager& formats,
-                                 const Validator::Catalogue& catalogue)
+                                 const Validator::Catalogue& catalogue,
+                                 const Validator::EditorSupport& editors)
 {
     const auto argument = storedArgumentAfter(validateArgument);
 
@@ -150,7 +151,12 @@ std::optional<int>
     Hosting::prepareWorkerProcess();
 
     for (const auto& job: request->jobs)
-        Validator::runJob(job, catalogue, formats, printEvent);
+        Validator::runJob(job,
+                          catalogue,
+                          formats,
+                          printEvent,
+                          {.name = Validator::validatorHostName},
+                          editors);
 
     return static_cast<int>(ValidateWorkerExit::ok);
 }

@@ -57,6 +57,10 @@ struct SchedulerSettings
     std::string vst3Validator;
     int strictness = 5;
     bool verbose = false;
+
+    // What the editor tests open editors with in in-process mode; a worker
+    // gets its own (runValidateWorkerIfRequested).
+    Validator::EditorSupport editors;
 };
 
 // Runs a validation's jobs over a WorkerPool and reports each result as it

@@ -9,6 +9,7 @@
 #include "CLAPEvents.h"
 #include "CLAPFdWatches.h"
 #include "CLAPHostedParameter.h"
+#include "CLAPPresets.h"
 
 #include <clap/ext/audio-ports-config.h>
 #include <clap/ext/audio-ports.h>
@@ -19,6 +20,7 @@
 #include <clap/ext/note-ports.h>
 #include <clap/ext/params.h>
 #include <clap/ext/posix-fd-support.h>
+#include <clap/ext/preset-load.h>
 #include <clap/ext/state-context.h>
 #include <clap/ext/state.h>
 #include <clap/ext/tail.h>
@@ -204,6 +206,20 @@ public:
 
     // Re-reads the value through clap.params. Message thread.
     void refreshParameterValue(int index) override;
+
+    // Programs are the presets the module's clap.preset-discovery-factory
+    // reports for this plugin in locations of kind PLUGIN (discoverCLAPPresets(),
+    // asked once, the first time a program is), loaded through
+    // clap.preset-load; none for a plugin without preset-load. The current one
+    // is the last such preset loaded, by this host or as the plugin reported
+    // through the host's preset-load loaded(), else -1. Selecting one loads it
+    // (from_location), drops the edits still queued as a state load does, and
+    // re-reads every value. Presets in files on disk are not listed. Message
+    // thread.
+    int numPrograms() const override;
+    std::string programName(int index) const override;
+    int currentProgram() const override;
+    void setCurrentProgram(int index) override;
 
     const clap_plugin* clapPlugin() const noexcept { return plugin; }
     const clap_host* clapHost() const noexcept { return &host; }
@@ -396,6 +412,7 @@ private:
     clap_host_timer_support hostTimers {};
     clap_host_posix_fd_support hostFds {};
     clap_host_gui hostGui {};
+    clap_host_preset_load hostPresetLoad {};
 
     const clap_plugin* plugin = nullptr;
 
@@ -414,6 +431,14 @@ private:
     const clap_plugin_latency* latency = nullptr;
     const clap_plugin_tail* tail = nullptr;
     const clap_plugin_gui* gui = nullptr;
+    const clap_plugin_preset_load* presetLoad = nullptr;
+
+    // The programs (discoverCLAPPresets()), read the first time they are
+    // asked, and the load key of the one loaded last, empty for none.
+    const Vector<CLAPPreset>& presets() const;
+    mutable Vector<CLAPPreset> discoveredPresets;
+    mutable bool presetsDiscovered = false;
+    std::string loadedPresetKey;
 
     // Asked again when the plugin first registers a timer or a descriptor, which
     // it may do inside its init().

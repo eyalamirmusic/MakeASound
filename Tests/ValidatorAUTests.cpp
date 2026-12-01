@@ -40,6 +40,9 @@ struct Fixture
     const char* name;
     OSType type;
     FourCC code;
+
+    // The folder holding its .component.
+    const char* folder = MAKEASOUND_HOST_FIXTURE_AU_DIR;
 };
 
 // The fixture a description names, registered in this process on first use.
@@ -50,7 +53,7 @@ AudioComponent registeredComponent(const Fixture& fixture)
     if (auto found = registered.find(fixture.name); found != registered.end())
         return found->second;
 
-    auto binary = std::filesystem::path(MAKEASOUND_HOST_FIXTURE_AU_DIR)
+    auto binary = std::filesystem::path(fixture.folder)
                   / (std::string(fixture.name) + ".component") / "Contents" / "MacOS"
                   / fixture.name;
     auto* module = dlopen(binary.c_str(), RTLD_NOW | RTLD_LOCAL);
@@ -78,6 +81,21 @@ AudioComponent registeredComponent(const Fixture& fixture)
 const Fixture effectFixture {"HostFixtureEffect", kAudioUnitType_Effect, "HfEf"};
 const Fixture instrumentFixture {
     "HostFixtureInstrument", kAudioUnitType_MusicDevice, "HfIn"};
+const Fixture programsFixture {"HostFixturePrograms",
+                               kAudioUnitType_Effect,
+                               "HfPg",
+                               MAKEASOUND_HOST_FIXTURE_PROGRAMS_DIR "/AU"};
+
+const Fixture& fixtureNamed(std::string_view name)
+{
+    if (name == effectFixture.name)
+        return effectFixture;
+
+    if (name == programsFixture.name)
+        return programsFixture;
+
+    return instrumentFixture;
+}
 
 // Audio Units as the validator sees them, served from the registered fixtures
 // only: a description's class id names the fixture.
@@ -99,9 +117,7 @@ struct RegisteredFixtureFormat : Hosting::HostFormat
     Hosting::LoadResult load(const Hosting::PluginDescription& description,
                              const Hosting::HostInfo& host) const override
     {
-        const auto& fixture = description.name == effectFixture.name
-                                  ? effectFixture
-                                  : instrumentFixture;
+        const auto& fixture = fixtureNamed(description.name);
         auto* component = registeredComponent(fixture);
 
         if (component == nullptr)
@@ -197,6 +213,34 @@ auto tBuses = test("ValidatorAU/theBusTestsSeeTheMainBusCounts") = []
 
     check(processing.status == Validator::Status::passed);
     check(mentions(processing, "Layouts tested: 13, accepted by setBusesLayout: 3"));
+};
+
+// "Plugin programs" over the programs fixture as an Audio Unit: its factory
+// presets are the programs, the present preset the starting one, put back at
+// the end; and every core test passes on it.
+auto tPrograms = test("ValidatorAU/pluginProgramsSelectsEachFactoryPreset") = []
+{
+    const auto formats = FixtureFormats();
+    const auto catalogue = Validator::coreTests();
+
+    auto job = Validator::Job {.test = "Plugin programs",
+                               .plugin = describeFixture(programsFixture),
+                               .options = strictOptions(),
+                               .seed = 42};
+    job.options.verbose = true;
+    const auto result = Validator::runJob(job, catalogue, formats);
+
+    if (result.status != Validator::Status::passed)
+        printResult(result);
+
+    check(result.status == Validator::Status::passed);
+    check(mentions(result, "Num programs: 3"));
+    check(mentions(result, "Program 1 name: Half"));
+    check(mentions(result, "Changing program to: "));
+    check(mentions(result, "Resetting program to: 0"));
+    check(!mentions(result, "WARNING"));
+
+    checkAllPass(validate(formats, describeFixture(programsFixture)));
 };
 
 } // namespace ValidatorAUTests

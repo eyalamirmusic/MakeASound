@@ -83,9 +83,11 @@ void printEvent(const Validator::Event& event);
 // Runs the request when the stored command line asks for one (eacp's
 // runConsole stored it), and answers the exit code; nullopt when it does not.
 // On this thread, which must be the message thread with eacp's event loop.
+// `editors` is what the editor tests open editors with (Validator::runJob).
 std::optional<int>
     runValidateWorkerIfRequested(const Hosting::FormatManager& formats,
-                                 const Validator::Catalogue& catalogue);
+                                 const Validator::Catalogue& catalogue,
+                                 const Validator::EditorSupport& editors = {});
 
 // The value after `argument` in the stored command line: nullopt when it is
 // absent, empty when nothing follows it.

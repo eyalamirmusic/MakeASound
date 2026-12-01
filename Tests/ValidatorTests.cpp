@@ -2,7 +2,8 @@
 // core test passes on the effect and the instrument at strictness 10, catches
 // the NaN, swapped-state, raw-switch, locale and NaN-under-automation fixtures'
 // bugs and passes the dependent-state one, lists and processes the effect's bus
-// layouts, and the Runner's events, skips and errors behave.
+// layouts, names and changes the programs fixture's programs, and the Runner's
+// events, skips and errors behave.
 
 #include "ValidatorTestHelpers.h"
 
@@ -15,6 +16,10 @@
 
 #ifndef MAKEASOUND_HOST_FIXTURE_VST3_DIR
 #error "MAKEASOUND_HOST_FIXTURE_VST3_DIR must name the fixtures' VST3 folder"
+#endif
+
+#ifndef MAKEASOUND_HOST_FIXTURE_PROGRAMS_DIR
+#error "MAKEASOUND_HOST_FIXTURE_PROGRAMS_DIR must name the programs fixture's folder"
 #endif
 
 #ifndef MAKEASOUND_HOST_FIXTURE_BROKEN_DIR
@@ -34,6 +39,13 @@ std::string vst3Fixture(const char* name)
 {
     return (std::filesystem::path(MAKEASOUND_HOST_FIXTURE_VST3_DIR)
             / (std::string(name) + ".vst3"))
+        .string();
+}
+
+std::string programsFixture()
+{
+    return (std::filesystem::path(MAKEASOUND_HOST_FIXTURE_PROGRAMS_DIR) / "VST3"
+            / "HostFixturePrograms.vst3")
         .string();
 }
 
@@ -70,7 +82,7 @@ auto tEffect = test("Validator/everyCoreTestPassesOnTheVST3Effect") = []
         validate(formats, describe(formats, vst3Fixture("HostFixtureEffect")));
 
     checkAllPass(results);
-    check(results.size() == coreTests().size());
+    check(results.size() == coreTests().size() - editorTests().size() + 1);
 };
 
 auto tInstrument = test("Validator/everyCoreTestPassesOnTheVST3Instrument") = []
@@ -317,15 +329,19 @@ auto tParameterCatalogue =
 
 // The catalogue's order. The tests added beside pluginval's sit where pluginval
 // 286684f runs them (BasicTests.cpp's in registration order, then
-// LocaleTest.cpp's, BusTests.cpp's, then ExtremeTests.cpp's); pluginval runs
-// "Automatable Parameters" after "Automation" and "Fuzz parameters" last, which
-// this order does not yet follow.
+// LocaleTest.cpp's, BusTests.cpp's, EditorTests.cpp's, then ExtremeTests.cpp's);
+// pluginval runs "Automatable Parameters" after "Automation" and "Fuzz
+// parameters" last, which this order does not yet follow. "Editor DPI
+// Awareness" exists on Windows alone, as JUCE builds it.
 auto tCatalogueOrder = test("Validator/theCoreTestsKeepTheirOrder") = []
 {
-    const auto expected = Vector<std::string> {
+    auto expected = Vector<std::string> {
         "Open plugin (cold)",
         "Open plugin (warm)",
         "Plugin info",
+        "Plugin programs",
+        "Editor",
+        "Open editor whilst processing",
         "Plugin state",
         "Automatable Parameters",
         "Audio processing",
@@ -334,13 +350,20 @@ auto tCatalogueOrder = test("Validator/theCoreTestsKeepTheirOrder") = []
         "Plugin state restoration",
         "Discrete parameter state restoration",
         "Automation",
+        "Editor Automation",
         "Parameters",
+        "Background thread state",
         "Parameter thread safety",
         "Ensuring that the locale does not change during execution",
         "Basic bus",
         "Bus layout processing",
-        "Allocations during process",
-        "Process called with a larger than prepared block size"};
+        "Editor stress"};
+
+    if (hasDpiAwarenessTest())
+        expected.add("Editor DPI Awareness");
+
+    expected.add("Allocations during process");
+    expected.add("Process called with a larger than prepared block size");
 
     auto names = Vector<std::string>();
 
@@ -885,6 +908,159 @@ auto tReport = test("Validator/aRunOverTheFixturesReportsEveryResult") = []
     const auto xml = toJUnitXml(report);
     check(xml.find("failures=\"2\"") != std::string::npos);
     check(toTextLog(report).find("Audio processing: failed") != std::string::npos);
+};
+
+// pluginval's "Plugin programs" is in the catalogue under its name and level,
+// right after "Plugin info", and does not run below 2.
+auto tProgramsCatalogue =
+    test("Validator/pluginProgramsIsCataloguedAtPluginvalsLevel") = []
+{
+    const auto catalogue = coreTests();
+    const auto* programs = findTest(catalogue, "Plugin programs");
+    const auto* info = findTest(catalogue, "Plugin info");
+
+    check(programs != nullptr && programs->level == 2);
+    check(programs != nullptr && info != nullptr && programs == info + 1);
+
+    const auto formats = DefaultFormats();
+    auto low = jobFor("Plugin programs",
+                      describe(formats, vst3Fixture("HostFixtureEffect")));
+    low.options.strictness = 1;
+    check(runJob(low, catalogue, formats).status == Status::skipped);
+};
+
+// "Plugin programs" over the VST3 programs fixture, verbose: three programs
+// named, five changes and the starting one back, as pluginval logs them; over
+// the effect, which has none, only the count and the names line.
+auto tPrograms = test("Validator/pluginProgramsNamesAndChangesEveryProgram") = []
+{
+    const auto formats = DefaultFormats();
+    const auto catalogue = coreTests();
+
+    auto job = jobFor("Plugin programs", describe(formats, programsFixture()));
+    job.options.verbose = true;
+    const auto programs = runJob(job, catalogue, formats);
+
+    if (programs.status != Status::passed)
+        printResult(programs);
+
+    check(programs.status == Status::passed);
+    check(programs.failures == 0);
+    check(mentions(programs, "Num programs: 3"));
+    check(mentions(programs, "Program 0 name: Unity"));
+    check(mentions(programs, "Program 1 name: Half"));
+    check(mentions(programs, "Program 2 name: Quiet"));
+    check(mentions(programs, "All program names checked"));
+    check(mentions(programs, "Changing program"));
+    check(mentions(programs, "Resetting program to: 0"));
+    check(!mentions(programs, "WARNING"));
+
+    auto changes = 0;
+
+    for (const auto& line: programs.messages)
+        if (line.find("Changing program to: ") != std::string::npos)
+            ++changes;
+
+    check(changes == 5);
+
+    // Not verbose: no names and no changes, the count and the summary only.
+    job.options.verbose = false;
+    const auto quiet = runJob(job, catalogue, formats);
+    check(quiet.status == Status::passed);
+    check(mentions(quiet, "Num programs: 3"));
+    check(!mentions(quiet, "Program 0 name"));
+    check(!mentions(quiet, "Changing program to: "));
+
+    const auto effect =
+        runJob(jobFor("Plugin programs",
+                      describe(formats, vst3Fixture("HostFixtureEffect"))),
+               catalogue,
+               formats);
+    check(effect.status == Status::passed);
+    check(mentions(effect, "Num programs: 0"));
+    check(mentions(effect, "All program names checked"));
+    check(!mentions(effect, "Changing program"));
+};
+
+// Every core test passes on the programs fixture, whose program-change
+// parameter the parameter and state tests move like any other.
+auto tProgramsAll = test("Validator/everyCoreTestPassesOnTheVST3Programs") = []
+{
+    const auto formats = DefaultFormats();
+    checkAllPass(validate(formats, describe(formats, programsFixture())));
+};
+
+// A run that cannot show editors (no EditorSupport, as on a machine with no
+// display) treats every plugin as one with no editor, as pluginval treats a
+// plugin that has none: every editor test passes and says why it opened
+// nothing, and "Editor Automation" and "Background thread state" still set
+// their values and restore their state.
+auto tNoEditorSupport =
+    test("Validator/theEditorTestsPassWithoutEditorSupport") = []
+{
+    const auto formats = DefaultFormats();
+
+    for (const auto& path:
+         {vst3Fixture("HostFixtureEffect"), vst3Fixture("HostFixtureInstrument")})
+    {
+        const auto results =
+            runEditorTests(formats, describe(formats, path), EditorSupport());
+
+        check(results.size() == editorTests().size());
+
+        for (const auto& result: results)
+        {
+            if (result.status != Status::passed)
+                printResult(result);
+
+            check(result.status == Status::passed);
+            check(mentions(result, "INFO: No editor is opened: this run has no "
+                                   "editor support"));
+        }
+
+        const auto* stress = resultNamed(results, "Editor stress");
+        check(stress != nullptr && !mentions(*stress, "Testing opening Editor"));
+    }
+};
+
+// --skip-gui-tests leaves every editor test out of a run, as pluginval's does;
+// one asked for anyway is skipped with the reason. The locale test still runs
+// then, without its editor half.
+auto tSkipGuiTests = test("Validator/skipGuiTestsLeavesOutEveryEditorTest") = []
+{
+    const auto formats = DefaultFormats();
+    const auto plugin = describe(formats, vst3Fixture("HostFixtureInstrument"));
+    const auto catalogue = coreTests();
+    auto options = strictOptions();
+    check(options.skipGuiTests);
+
+    auto guiJobs = [&]
+    {
+        auto count = 0;
+
+        for (const auto& job: planJobs(catalogue, {plugin}, options))
+            count += findTest(catalogue, job.test)->needsGui ? 1 : 0;
+
+        return count;
+    };
+
+    check(guiJobs() == 0);
+
+    options.skipGuiTests = false;
+    check(guiJobs() == editorTests().size() - 1);
+
+    const auto editor = runJob(jobFor("Editor", plugin), catalogue, formats);
+    check(editor.status == Status::skipped);
+    check(mentions(editor, "GUI tests are skipped"));
+
+    auto locale =
+        jobFor("Ensuring that the locale does not change during execution", plugin);
+    locale.options.verbose = true;
+
+    const auto result = runJob(locale, catalogue, formats);
+    check(result.status == Status::passed);
+    check(mentions(result, "GUI tests are skipped: the editor is not opened"));
+    check(!mentions(result, "No editor is opened"));
 };
 
 } // namespace ValidatorTests

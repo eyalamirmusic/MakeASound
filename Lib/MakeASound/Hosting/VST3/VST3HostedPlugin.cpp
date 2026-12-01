@@ -215,6 +215,7 @@ VST3HostedPlugin::VST3HostedPlugin(
 
     readBusLayout();
     buildParameters();
+    readPrograms();
 
     // Installed last: the plugin may call straight back into performEdit or
     // restartComponent from here, and everything those reach must exist.
@@ -404,6 +405,145 @@ void VST3HostedPlugin::buildParameters()
               { return a->paramId() < b->paramId(); });
 
     setParameters(ParameterList {group, hostedPluginIdentity()});
+}
+
+namespace
+{
+// The program list `unit` carries, else the root unit's, else none.
+ProgramListID programListOf(IUnitInfo& units, UnitID unit)
+{
+    auto own = kNoProgramListId;
+    auto root = kNoProgramListId;
+
+    for (auto i = int32 {0}; i < units.getUnitCount(); ++i)
+    {
+        auto info = UnitInfo();
+
+        if (units.getUnitInfo(i, info) != kResultOk)
+            continue;
+
+        if (info.id == unit)
+            own = info.programListId;
+
+        if (info.id == kRootUnitId)
+            root = info.programListId;
+    }
+
+    return own != kNoProgramListId ? own : root;
+}
+
+// The names in program list `list`; empty when no list has that id.
+Vector<std::string> programNamesOf(IUnitInfo& units, ProgramListID list)
+{
+    auto names = Vector<std::string>();
+
+    for (auto i = int32 {0}; i < units.getProgramListCount(); ++i)
+    {
+        auto info = ProgramListInfo();
+
+        if (units.getProgramListInfo(i, info) != kResultOk || info.id != list)
+            continue;
+
+        for (auto program = int32 {0}; program < info.programCount; ++program)
+        {
+            // An array type: `auto` would decay it to a pointer.
+            String128 name {};
+            auto found = units.getProgramName(list, program, name) == kResultOk;
+            names.add(found ? VST3Strings::toUtf8(name) : std::string());
+        }
+
+        break;
+    }
+
+    return names;
+}
+} // namespace
+
+void VST3HostedPlugin::readPrograms()
+{
+    if (!controller)
+        return;
+
+    auto program = ParameterInfo();
+    auto found = false;
+
+    for (auto i = int32 {0}; i < controller->getParameterCount() && !found; ++i)
+        found = controller->getParameterInfo(i, program) == kResultOk
+                && (program.flags & ParameterInfo::kIsProgramChange) != 0;
+
+    if (!found)
+        return;
+
+    programParamId = program.id;
+
+    auto units = FUnknownPtr<IUnitInfo>(component);
+
+    if (!units)
+        units = FUnknownPtr<IUnitInfo>(controller);
+
+    if (units)
+        if (auto list = programListOf(*units, program.unitId);
+            list != kNoProgramListId)
+            programNames = programNamesOf(*units, list);
+
+    // No list: the parameter's own text for each of its steps.
+    if (programNames.empty() && program.stepCount > 0)
+    {
+        for (auto step = int32 {0}; step <= program.stepCount; ++step)
+        {
+            String128 text {};
+            auto normalized = static_cast<ParamValue>(step) / program.stepCount;
+            auto named =
+                controller->getParamStringByValue(programParamId, normalized, text)
+                == kResultOk;
+            programNames.add(named ? VST3Strings::toUtf8(text) : std::string());
+        }
+    }
+}
+
+std::string VST3HostedPlugin::programName(int index) const
+{
+    return index >= 0 && index < programNames.size() ? programNames[index]
+                                                     : std::string();
+}
+
+int VST3HostedPlugin::currentProgram() const
+{
+    const auto count = programNames.size();
+
+    if (count == 0 || !controller)
+        return -1;
+
+    const auto value = controller->getParamNormalized(programParamId);
+    const auto index = static_cast<int>(std::lround(value * (count - 1)));
+    return std::clamp(index, 0, count - 1);
+}
+
+void VST3HostedPlugin::setCurrentProgram(int index)
+{
+    const auto count = programNames.size();
+
+    if (index < 0 || index >= count || !controller)
+        return;
+
+    const auto normalized =
+        count > 1 ? static_cast<float>(index) / static_cast<float>(count - 1) : 0.f;
+
+    // A host edit, as any parameter's: the controller, then the processor's
+    // next block. A hidden program parameter is not listed, so it goes straight.
+    if (auto* param = findParameter(programParamId))
+    {
+        param->setValue(normalized);
+    }
+    else
+    {
+        controller->setParamNormalized(programParamId, normalized);
+        pendingEdits.push({programParamId, normalized});
+    }
+
+    // The program moved the other values, whether or not the plugin said so.
+    refreshValues();
+    notifyHostParameterValuesChanged();
 }
 
 VST3HostedParameter* VST3HostedPlugin::findParameter(ParamID id) const noexcept

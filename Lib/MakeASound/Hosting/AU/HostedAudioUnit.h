@@ -110,6 +110,17 @@ public:
     int latencySamples() const noexcept override;
     int tailSamples() const noexcept override;
 
+    // Programs are the unit's factory presets (kAudioUnitProperty_FactoryPresets,
+    // read once when loaded), in the unit's order. The current one is the
+    // present preset (kAudioUnitProperty_PresentPreset) when its number is a
+    // factory preset's, else -1 (a user preset, or none); selecting one sets
+    // that preset, as the unit listed it, as the present preset, then re-reads
+    // every value. Message thread.
+    int numPrograms() const override { return static_cast<int>(presetNames.size()); }
+    std::string programName(int index) const override;
+    int currentProgram() const override;
+    void setCurrentProgram(int index) override;
+
     // kAudioUnitProperty_ClassInfo as a binary property list.
     std::string saveState(StateContext context) override;
     void loadState(std::string_view data, StateContext context) override;
@@ -154,6 +165,7 @@ private:
     };
 
     void readBusLayout();
+    void readPrograms();
     std::vector<AudioUnitParameterID> readParameterIds() const;
     void installCallbacks();
     void buildParameters();
@@ -247,6 +259,10 @@ private:
 
     // Per parameter in JUCE's order, its storage index or -1.
     Vector<int> juceIndices;
+
+    // The factory presets' names and numbers, in the unit's order.
+    std::vector<std::string> presetNames;
+    std::vector<SInt32> presetNumbers;
 
     AUEventListenerRef eventListener = nullptr;
     bool listening = false;

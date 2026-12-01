@@ -465,8 +465,131 @@ HostedAudioUnit::HostedAudioUnit(PluginDescription description,
     readBusLayout();
     installCallbacks();
     buildParameters();
+    readPrograms();
     installListeners();
     readLatencyAndTail();
+}
+
+namespace
+{
+// The unit's factory presets, owned by the caller; null when it has none.
+eacp::CFRef<CFArrayRef> copyFactoryPresets(AudioUnit unit)
+{
+    auto presets = CFArrayRef {nullptr};
+    auto size = UInt32 {sizeof(presets)};
+
+    if (AudioUnitGetProperty(unit,
+                             kAudioUnitProperty_FactoryPresets,
+                             kAudioUnitScope_Global,
+                             0,
+                             &presets,
+                             &size)
+        != noErr)
+        return {};
+
+    return {presets};
+}
+
+// Each element is the address of an AUPreset the unit keeps.
+const AUPreset* presetAt(CFArrayRef presets, CFIndex index) noexcept
+{
+    return static_cast<const AUPreset*>(CFArrayGetValueAtIndex(presets, index));
+}
+} // namespace
+
+void HostedAudioUnit::readPrograms()
+{
+    const auto presets = copyFactoryPresets(instance);
+
+    if (!presets)
+        return;
+
+    for (auto i = CFIndex {0}; i < CFArrayGetCount(presets); ++i)
+    {
+        const auto* preset = presetAt(presets, i);
+
+        if (preset == nullptr)
+            continue;
+
+        presetNumbers.push_back(preset->presetNumber);
+        presetNames.push_back(preset->presetName != nullptr
+                                  ? eacp::Strings::toStdString(preset->presetName)
+                                  : std::string());
+    }
+}
+
+std::string HostedAudioUnit::programName(int index) const
+{
+    return index >= 0 && index < numPrograms()
+               ? presetNames[static_cast<size_t>(index)]
+               : std::string();
+}
+
+int HostedAudioUnit::currentProgram() const
+{
+    auto present = AUPreset {};
+    auto size = UInt32 {sizeof(present)};
+
+    if (presetNumbers.empty()
+        || AudioUnitGetProperty(instance,
+                                kAudioUnitProperty_PresentPreset,
+                                kAudioUnitScope_Global,
+                                0,
+                                &present,
+                                &size)
+               != noErr)
+        return -1;
+
+    // The caller owns the name.
+    const auto name = eacp::CFRef<CFStringRef> {present.presetName};
+
+    if (present.presetNumber < 0)
+        return -1;
+
+    const auto found =
+        std::find(presetNumbers.begin(), presetNumbers.end(), present.presetNumber);
+    return found != presetNumbers.end()
+               ? static_cast<int>(found - presetNumbers.begin())
+               : -1;
+}
+
+void HostedAudioUnit::setCurrentProgram(int index)
+{
+    if (index < 0 || index >= numPrograms())
+        return;
+
+    // The preset as the unit lists it, its own name included, found again by
+    // its number: the list may have been rebuilt since it was read.
+    const auto presets = copyFactoryPresets(instance);
+
+    if (!presets)
+        return;
+
+    for (auto i = CFIndex {0}; i < CFArrayGetCount(presets); ++i)
+    {
+        const auto* preset = presetAt(presets, i);
+
+        if (preset == nullptr
+            || preset->presetNumber != presetNumbers[static_cast<size_t>(index)])
+            continue;
+
+        auto chosen = *preset;
+        AudioUnitSetProperty(instance,
+                             kAudioUnitProperty_PresentPreset,
+                             kAudioUnitScope_Global,
+                             0,
+                             &chosen,
+                             sizeof(chosen));
+        break;
+    }
+
+    // Every value may have moved: the unit's view and the cache both re-read,
+    // as after a state load.
+    auto any = AudioUnitParameter {
+        instance, kAUParameterListener_AnyParameter, kAudioUnitScope_Global, 0};
+    AUParameterListenerNotify(nullptr, nullptr, &any);
+    refreshValues();
+    notifyHostParameterValuesChanged();
 }
 
 HostedAudioUnit::~HostedAudioUnit()

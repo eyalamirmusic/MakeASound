@@ -6,6 +6,7 @@
 #   MSValidatorCore   the scheduler, the worker protocol, the command line and
 #                     the external validators (auval, aaxval, Steinberg's VST 3
 #                     validator), for Main.cpp now and the GUI later
+#   MSValidatorEditors the editor tests' windows, the one part with graphics
 #   MSValidator       the executable: Main.cpp over the core
 #   vst3validator     Steinberg's validator, built beside it (VST3Validator.cmake)
 #
@@ -73,8 +74,50 @@ res_embed_add(MSValidatorCore
         NAMESPACE MSValidatorHelp
         CATEGORY  MSValidatorHelp)
 
+# MSValidatorEditors: the editor tests' windows (EditorWindows.h), apart from the
+# core so only what shows editors links graphics: MakeASoundHostedEditor's
+# editors in eacp windows, where the hosted editors are built, and otherwise
+# only the reason there are none. Like the core, it links the validator
+# INTERFACE only.
+add_library(MSValidatorEditors STATIC)
+
+if (TARGET MakeASoundHostedEditor)
+    target_sources(MSValidatorEditors PRIVATE Source/EditorWindows-On.cpp)
+
+    if (WIN32)
+        target_sources(MSValidatorEditors PRIVATE
+                Source/EditorWindowsPlatform-Windows.cpp)
+
+        # Out of unity: windows.h defines min, max, near and far for every file
+        # after it in a batch.
+        set_source_files_properties(Source/EditorWindowsPlatform-Windows.cpp
+                PROPERTIES
+                SKIP_UNITY_BUILD_INCLUSION ON
+                COMPILE_DEFINITIONS "WIN32_LEAN_AND_MEAN;NOMINMAX")
+    elseif (CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        target_sources(MSValidatorEditors PRIVATE
+                Source/EditorWindowsPlatform-Linux.cpp)
+    else ()
+        target_sources(MSValidatorEditors PRIVATE
+                Source/EditorWindowsPlatform-Default.cpp)
+    endif ()
+
+    target_link_libraries(MSValidatorEditors PRIVATE
+            MakeASoundHostedEditor eacp-graphics)
+else ()
+    target_sources(MSValidatorEditors PRIVATE Source/EditorWindows-Off.cpp)
+endif ()
+
+target_include_directories(MSValidatorEditors PUBLIC
+        ${CMAKE_CURRENT_SOURCE_DIR}/Source)
+target_link_libraries(MSValidatorEditors
+        PUBLIC MakeASoundHosting eacp-core
+        INTERFACE MakeASoundValidator)
+set_makeasound_target_settings(MSValidatorEditors)
+
 add_executable(MSValidator Main.cpp)
-target_link_libraries(MSValidator PRIVATE MSValidatorCore MakeASoundValidator)
+target_link_libraries(MSValidator PRIVATE
+        MSValidatorCore MSValidatorEditors MakeASoundValidator)
 
 # Built with it, into the same folder, where MSValidator looks for it.
 if (TARGET vst3validator)

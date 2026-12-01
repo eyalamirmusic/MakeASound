@@ -402,9 +402,10 @@ int listTests(const Vector<std::string>& arguments)
         char line[256];
         std::snprintf(line,
                       sizeof line,
-                      "%-28s level %2d%s",
+                      "%-28s level %2d%s%s",
                       test.name.c_str(),
                       test.level,
+                      test.needsGui ? ", GUI" : "",
                       runs ? "" : "  (not at this strictness)");
         Console::print(line);
 
@@ -425,7 +426,8 @@ int listTests(const Vector<std::string>& arguments)
     return exitAllPassed;
 }
 
-int validate(const Vector<std::string>& arguments)
+int validate(const Vector<std::string>& arguments,
+             const Validator::EditorSupport& editors)
 {
     auto line = CommandLine();
     line.tool.jobs = Hosting::defaultWorkerJobCount();
@@ -501,6 +503,7 @@ int validate(const Vector<std::string>& arguments)
     settings.vst3Validator = vst3ValidatorExecutable().value_or("");
     settings.strictness = options.strictness;
     settings.verbose = options.verbose;
+    settings.editors = editors;
 
     auto scheduler = Scheduler(formats, catalogue, settings);
     scheduler.addJobs(jobs);
@@ -576,6 +579,11 @@ int validate(const Vector<std::string>& arguments)
                                    options.strictness,
                                    "; seed ",
                                    seedText(options.seed)));
+
+    // The workers decide the same way in the same environment.
+    if (!options.skipGuiTests && !editors.available())
+        Console::print("MSValidator: the editor tests open no editor: "
+                       + editors.whyUnavailable());
 
     for (const auto& plugin: report.plugins)
         for (const auto& result: plugin.results)
@@ -679,7 +687,7 @@ int validate(const Vector<std::string>& arguments)
 }
 } // namespace
 
-int runFromCommandLine()
+int runFromCommandLine(const Validator::EditorSupport& editors)
 {
     auto formats = Hosting::FormatManager();
     formats.addDefaultFormats();
@@ -690,7 +698,7 @@ int runFromCommandLine()
 
     const auto catalogue = Validator::coreTests();
 
-    if (const auto code = runValidateWorkerIfRequested(formats, catalogue))
+    if (const auto code = runValidateWorkerIfRequested(formats, catalogue, editors))
         return *code;
 
     if (const auto code = runAAXWorkerIfRequested())
@@ -707,7 +715,7 @@ int runFromCommandLine()
     if (!arguments.empty() && arguments[0] == "validate")
         arguments.erase(arguments.begin());
 
-    return validate(arguments);
+    return validate(arguments, editors);
 }
 
 } // namespace MakeASound::MSValidator
