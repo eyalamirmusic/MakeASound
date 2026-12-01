@@ -206,7 +206,7 @@ std::string toJUnitXml(const RunReport& report)
     const auto total = addUp(report);
 
     auto xml = std::string("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
-    xml += "<testsuites" + attribute("name", "MSValidator")
+    xml += "<testsuites" + attribute("name", "Stressor")
            + attribute("tests", total.tests + total.skipped)
            + attribute("failures", total.failed) + attribute("errors", total.errors)
            + attribute("skipped", total.skipped)

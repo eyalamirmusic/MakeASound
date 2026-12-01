@@ -2,7 +2,7 @@
 // coping with workers that pass, fail, crash, hang and die at exit, and a real
 // worker does those only given a plugin that does, so the suite points
 // SchedulerSettings::executable here and says what to do in the jobs
-// themselves. It is launched exactly as MSValidator's worker is,
+// themselves. It is launched exactly as Stressor's worker is,
 //
 //     FakeValidateWorker --makeasound-validate <base64 JSON | @file>
 //

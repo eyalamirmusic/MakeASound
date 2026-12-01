@@ -22,7 +22,7 @@ struct DefaultFormats : Hosting::FormatManager
 };
 
 // The one class `target` holds, by a scan in this process, which sets back any
-// C locale the plugin switched to, as MSValidator's in-process discovery does.
+// C locale the plugin switched to, as Stressor's in-process discovery does.
 inline Hosting::PluginDescription describe(const Hosting::FormatManager& formats,
                                            const std::string& target)
 {

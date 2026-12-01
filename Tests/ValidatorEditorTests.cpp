@@ -1,5 +1,5 @@
-// The validator's editor tests with real windows: MSValidator's own editor
-// support (MSValidatorEditors: MakeASoundHostedEditor's editors in eacp
+// The validator's editor tests with real windows: Stressor's own editor
+// support (StressorEditors: MakeASoundHostedEditor's editors in eacp
 // windows), in this process, over the VST3 fixtures, both of which have an
 // editor. Each editor test opens it and passes, as does the locale test's
 // editor half. Where this process cannot show a window (Linux without an X11
@@ -51,7 +51,7 @@ bool canShowEditors(const EditorSupport& editors)
 
 void checkOpensItsEditor(const std::string& path)
 {
-    const auto editors = MSValidator::editorSupport();
+    const auto editors = Stressor::editorSupport();
 
     if (!canShowEditors(editors))
         return;
@@ -98,10 +98,10 @@ auto tEffect = test("ValidatorEditor/everyEditorTestOpensTheVST3EffectsEditor") 
 { checkOpensItsEditor(vst3Fixture("HostFixtureEffect")); };
 
 // The same through every core test of a whole run with GUI tests on, at 5:
-// what MSValidator's in-process mode does.
+// what Stressor's in-process mode does.
 auto tWholeRun = test("ValidatorEditor/aWholeRunAtFiveOpensTheEditorAndPasses") = []
 {
-    const auto editors = MSValidator::editorSupport();
+    const auto editors = Stressor::editorSupport();
 
     if (!canShowEditors(editors))
         return;

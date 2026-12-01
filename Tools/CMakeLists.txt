@@ -5,7 +5,7 @@ if (TARGET MakeASoundPluginval)
 endif ()
 
 if (TARGET MakeASoundValidator)
-    add_subdirectory(MSValidator)
+    add_subdirectory(Stressor)
 endif ()
 
 if (IOS)

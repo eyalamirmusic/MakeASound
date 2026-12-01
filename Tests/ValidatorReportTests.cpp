@@ -58,7 +58,7 @@ TestResult resultOf(std::string test, Status status, Vector<std::string> message
 RunReport sampleReport()
 {
     auto report = RunReport();
-    report.command = "MSValidator --strictness-level 5 <plugin>";
+    report.command = "Stressor --strictness-level 5 <plugin>";
     report.startTime = "2026-11-30T12:00:00Z";
     report.durationMs = 1500;
     report.options.seed = 7;
@@ -275,7 +275,7 @@ auto tJUnit = test("ValidatorReport/theJUnitReportHasPluginvalsShape") = []
 
     check(xml.starts_with("<?xml"));
     check(contains(xml,
-                   "<testsuites name=\"MSValidator\" tests=\"4\" failures=\"1\" "
+                   "<testsuites name=\"Stressor\" tests=\"4\" failures=\"1\" "
                    "errors=\"1\" skipped=\"1\""));
     check(contains(xml, "<testsuite name=\"Fake &amp; &lt;Co&gt;\""));
     check(contains(xml, "classname=\"pluginval.validate\""));
@@ -306,7 +306,7 @@ auto tWarnings = test("ValidatorReport/warningsAreReportedOutsideTheTests") = []
 
     const auto xml = toJUnitXml(report);
     check(contains(xml,
-                   "<testsuites name=\"MSValidator\" tests=\"4\" failures=\"1\" "
+                   "<testsuites name=\"Stressor\" tests=\"4\" failures=\"1\" "
                    "errors=\"1\" skipped=\"1\""));
     check(contains(xml,
                    "    </testcase>\n"

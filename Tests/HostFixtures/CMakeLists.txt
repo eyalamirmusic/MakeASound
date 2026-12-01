@@ -73,7 +73,7 @@ endif ()
 #                                restoration passes
 #
 # The crash, exit crash and hang fixtures run only out of process, through
-# MSValidator.
+# Stressor.
 if (TARGET MakeASoundValidator)
     foreach (fixture BrokenNaN BrokenAllocates BrokenCrash BrokenHang BrokenState
              BrokenDiscrete BrokenAutomation BrokenLocale DependentState)

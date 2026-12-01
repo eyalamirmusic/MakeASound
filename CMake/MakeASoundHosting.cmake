@@ -21,7 +21,7 @@
 # the executable's exported copy, so an allocation checker compiled into the
 # executable (ScopedMemoryAllocations, through MakeASoundValidator) counts it. The
 # operators' layout is the language's, so exporting them shares nothing a plugin
-# could disagree on. Tools/MSValidator uses it.
+# could disagree on. Tools/Stressor uses it.
 #
 # Nothing else is needed. The VST3 SDK's moduleinit.cpp, which references the
 # moduleHandle a plugin's entry file defines, is an object of its own in vst3sdk

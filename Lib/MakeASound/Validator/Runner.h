@@ -29,7 +29,7 @@ struct Job
 };
 
 // The name the validator introduces itself to a plugin by.
-inline constexpr auto validatorHostName = "MSValidator";
+inline constexpr auto validatorHostName = "Stressor";
 
 // Runs one job in THIS process, on the calling thread, which must be the message
 // thread with eacp's event loop available, and reports through `sink` as it goes

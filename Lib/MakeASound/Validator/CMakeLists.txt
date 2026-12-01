@@ -1,7 +1,7 @@
 set(CMAKE_FOLDER Lib/Validator)
 
 # MakeASoundValidator: validating plugins through MakeASoundHosting, pluginval's
-# tests and more, for Tools/MSValidator and any other validation tool. A test
+# tests and more, for Tools/Stressor and any other validation tool. A test
 # runs as one job in this process (Runner), reporting a stream of events a worker
 # process can serialise; reports are pluginval-compatible JSON and JUnit.
 #

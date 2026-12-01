@@ -1,4 +1,4 @@
-# Plan: MSValidator, a native plugin validator
+# Plan: Stressor, a native plugin validator
 
 Branches: each piece of work is a feature branch cut from `develop` with its pull
 request into `develop`; `main` takes `develop` alone.
@@ -7,14 +7,14 @@ request into `develop`; `main` takes `develop` alone.
 
 Run every test pluginval runs, plus formats it does not (CLAP; AAX through
 aaxval), faster (parallel child processes), with a fully native eacp UI. auval and
-aaxval run alongside our own tests as jobs. A new tool, `Tools/MSValidator`, beside
+aaxval run alongside our own tests as jobs. A new tool, `Tools/Stressor`, beside
 `Tools/PluginValidator` (which keeps wrapping pluginval, auval and aaxval through
 `MakeASoundPluginval`, unchanged).
 
 ## What we match: pluginval v2.0.0 (@286684f)
 
 About 30 tests over strictness 1 to 10 (pluginval's default 5, CI usually 10;
-MSValidator's default is 10), under the same
+Stressor's default is 10), under the same
 names and levels, so a `--disabled-tests` list carries over. JUnit and JSON reports
 in its schema: JUnit `<testsuites name=…>` with `classname="pluginval.validate"`
 testcases; JSON `pluginval_version`, `command`, `target`, `start_time`,
@@ -40,7 +40,7 @@ no CLAP or AAX.
   to a worker pool and aggregates; `Report` writes JUnit, pluginval JSON and a
   text log; `External/` wraps auval and aaxval as jobs (Steinberg's VST3
   validator was one too, until removed at the user's request), reusing `MakeASoundPluginval`'s runners.
-- `Tools/MSValidator`: one binary that is the GUI, the CLI and its own worker
+- `Tools/Stressor`: one binary that is the GUI, the CLI and its own worker
   (`--makeasound-validate …`), the worker streaming `MAKEASOUND_VALIDATE:` JSON
   lines, so a crash keeps the partial log and is pinned on one test.
 - A generic `WorkerPool` lifted out of `ScanCoordinator`. The scan protocol stays
@@ -81,7 +81,7 @@ mode is still open.
 
 ## UI (eacp only)
 
-- One binary: `MSValidator gui`, or `MSValidator` with no arguments, opens the
+- One binary: `Stressor gui`, or `Stressor` with no arguments, opens the
   window (with no arguments only where a window can show: under EACP_HEADLESS,
   on Linux with no display, in Windows' session 0 or in a build without eacp's
   UI it stays the CLI's "nothing to validate", exit 2, while `gui` says why no
@@ -93,7 +93,7 @@ mode is still open.
   comes from a scan (out of process, the app's own binary as the scan worker),
   picked from the filterable list of scanned plugins; from a plugin file or
   bundle opened through a file picker or dropped on the window; or from the
-  command line (`MSValidator gui <path>`).
+  command line (`Stressor gui <path>`).
 - The main view lists validation runs, in progress and finished, one plugin
   each: its tests live as they run (status, duration, seed, messages), a
   progress bar and Stop. Finished runs stay listed so their results can be
@@ -106,7 +106,7 @@ mode is still open.
   seed and strictness.
 - Stop calls `Scheduler::cancel(reason)`; tests that never ran are reported
   skipped ("cancelled").
-- eacp: the progress bar (and any grouped rows) is built locally in MSValidator
+- eacp: the progress bar (and any grouped rows) is built locally in Stressor
   first, then upstreamed to eacp as PRs to develop. Grouped/tree rows are no
   longer required, with one plugin per run.
 
@@ -155,7 +155,7 @@ on Linux.
    - Done (1b): the `WorkerPool` (`Hosting/Workers/`, under `ScanCoordinator`
      now: N children, a per-group cap, per-job timeouts, stdout streamed line by
      line from `poll()`, `crashed`/`timedOut`/`notLaunched` told apart) and
-     `Tools/MSValidator`: `MSValidatorCore` (the `Scheduler`, the worker
+     `Tools/Stressor`: `StressorCore` (the `Scheduler`, the worker
      protocol, the CLI, discovery and the external validators) under a thin
      `Main.cpp`, where the GUI will be a third branch (`gui`). One binary is the CLI,
      its validation worker (`--makeasound-validate <base64 JSON | @file>`, a
@@ -182,10 +182,10 @@ on Linux.
      `CMake/AllocatorExports.txt`), so "Allocations during process" is live in
      every run mode and catches `HostFixtureBrokenAllocates` through the tool.
      Fixtures `HostFixtureBrokenCrash` (a null write in process) and
-     `HostFixtureBrokenHang` (process never returns); `MSValidatorToolTests`
+     `HostFixtureBrokenHang` (process never returns); `StressorToolTests`
      drive the binary.
    - Benchmark (MacBook M5 Max, 18 cores, Release; wall ms, the lower of two
-     runs; pluginval 286684f with `--skip-gui-tests`; MSValidator
+     runs; pluginval 286684f with `--skip-gui-tests`; Stressor
      `--no-external`; both with seed 0x2a, rates 44100, 48000, 96000 and
      blocks 64 to 1024; one plugin per run):
 
@@ -202,7 +202,7 @@ on Linux.
      | Serum 2, two classes (5) | 3750 | 467 | 683 | 1549 | 550 | 465 |
      | Serum 2, two classes (10) | 23194 | 11412 | 11489 | 12947 | 5917 | 6505 |
 
-     All five in one MSValidator run, 8 workers: 1015 (per-test) and 552
+     All five in one Stressor run, 8 workers: 1015 (per-test) and 552
      (per-plugin) at 5, against 7808 for pluginval's five runs; 6673 and 6610
      at 10, against 28372. pluginval runs 16 tests per class at 5 and 24 at
      10 (with "auval" and "vst3 validator"), we run 6 and 9. The first run
@@ -218,7 +218,7 @@ on Linux.
      "vst3 validator": "Scan Programs", "Programlist 000 (id=0): No name"; on
      Pro-C 2 at 10 in one run of two) and at 10 also on "Discrete parameter
      state restoration" (Pro-Q 3 and Pro-C 2 "MIDI CC", Serum 2 "Bank"), so
-     Serum 2 passes at 5 only; it passes Gain and Synth. MSValidator passes
+     Serum 2 passes at 5 only; it passes Gain and Synth. Stressor passes
      all five at both levels. Decision so far: per-test is the default run
      mode, with jobs = cores (clamped to 8), for its isolation; with the
      tests this fast, per-plugin now ties or beats it (552 against 1015 for
@@ -246,7 +246,7 @@ on Linux.
      (phase 2's open list).
    - A user-facing `Scheduler::cancel(reason)` (today a run ends only by
      finishing, a timeout or `--fail-fast`); in progress as phase 4's R1.
-   - The progress bar for phase 4, built locally in MSValidator first and
+   - The progress bar for phase 4, built locally in Stressor first and
      upstreamed to eacp afterwards (no longer waiting on eacp).
 
    Blocked on the user:
@@ -254,7 +254,7 @@ on Linux.
    - The default run mode (the open decision below).
 
    Still unverified: third-party plugins' bus layouts; this build's Gain and
-   Synth as Audio Units through MSValidator (not registered without
+   Synth as Audio Units through Stressor (not registered without
    installing); a unity build of this tree on macOS (Linux's builds since
    phase 3's combined programs and editor tree, Windows' passes, below).
 
@@ -274,9 +274,9 @@ on Linux.
      pluginval would have run it before (`pluginvalRanBefore`: at this
      strictness, not in `--disabled-tests`).
    - Done: "vst3 validator", Steinberg's validator as an external job.
-     `Tools/MSValidator/VST3Validator.cmake` CPM-fetches the vst3sdk umbrella
+     `Tools/Stressor/VST3Validator.cmake` CPM-fetches the vst3sdk umbrella
      at the vendored tag (v3.8.1_build_84) with only its `public.sdk`
-     submodule, and builds `vst3validator` beside MSValidator over the
+     submodule, and builds `vst3validator` beside Stressor over the
      vendored `vst3sdk-hosting` (its own executable, as pluginval builds it).
      pluginval's rules: VST3 only, strictness 5 and up, `-e` above 5, `-q`
      unless `--verbose`, passed iff it exits 0; once per class, as pluginval.
@@ -386,7 +386,7 @@ on Linux.
      and shutdown INFO lines, and a locale already changed before the load is
      an INFO, not a failure. pluginval compares against startup alone, which
      holds for its one plugin per process; here a process may load several, so
-     `runJob` and MSValidator's in-process discovery set the C locale back
+     `runJob` and Stressor's in-process discovery set the C locale back
      after every job and scan (`Validator/Locale.h`, `ScopedLocaleRestore`),
      and one plugin's change no longer fails the next plugin's locale test
      nor turns the tool's own output into "3,5 s" (found on Linux in an
@@ -473,7 +473,7 @@ on Linux.
      which `Runner` puts inside the job (`unloadPlugin()` before
      `finished`); only process exit is outside every job.
    - Done: direct `Scheduler` unit tests (`Tests/SchedulerTests.cpp`, gated
-     on `MSValidatorCore`, which `MakeASoundTests` now links), over
+     on `StressorCore`, which `MakeASoundTests` now links), over
      `Tests/FakeValidateWorker.cpp`, a stand-in worker launched exactly as
      the real one (`SchedulerSettings::executable` is the seam; no other was
      needed): each job's name picks pass, fail, crash, die, hang, stubborn
@@ -502,19 +502,19 @@ on Linux.
      there nothing changes.
    - Verified, these three (MacBook, macOS, default build type, CLAP on):
      full ctest 1689/1689, `MakeASoundCoreTests` 16/16, and the Scheduler
-     and MSValidatorTool suites (44 cases) five times over with
+     and StressorTool suites (44 cases) five times over with
      `--repeat until-fail:5`. Then with phase 3's bus tests, on all three
      (macOS on the MacBook, default build type; Windows x64 MSVC Release,
      tests in the desktop session; Linux Fedora aarch64 gcc 16 Release; CLAP
      on): full ctest 1695/1695, 1281/1281 and 1397/1397,
-     `MakeASoundCoreTests` 16/16, and the Scheduler, MSValidatorTool and
+     `MakeASoundCoreTests` 16/16, and the Scheduler, StressorTool and
      Validator suites three times over (`--repeat until-fail:3`); Windows
      also as a unity build (`MAKEASOUND_CI_BUILD`), whole ctest passing. The
      fixture's pin holds on both (`GET_MODULE_HANDLE_EX_FLAG_PIN`;
      `RTLD_NODELETE` on glibc), and Windows reads the fault in the DLL's
      static destructor at process exit as a crash, so the warning says
      "crashed" there too.
-   - Done: the validator, the `WorkerPool`, MSValidator and their tests use
+   - Done: the validator, the `WorkerPool`, Stressor and their tests use
      eacp's threads, locks, strings, files and environment helpers instead
      of hand-rolled ones, as `develop` does elsewhere (commit acb9d76).
      Verified on its own: macOS 1763/1763, Linux 1372/1372, Windows all but
@@ -537,7 +537,7 @@ on Linux.
      and Linux (Fedora aarch64, gcc, Release): everything builds, the
      `vst3validator` target included, and the whole ctest passes twice
      (Linux 1146 of 1146; Windows 1062 of 1064), the WorkerPool, scan and
-     tool suites five more times each; MSValidator at 10 passes Gain and
+     tool suites five more times each; Stressor at 10 passes Gain and
      Synth on both, "vst3 validator" and "Discrete parameter state
      restoration" included, "Allocations during process" skipped on
      Windows as designed. The two Windows failures were older than this
@@ -837,7 +837,7 @@ on Linux.
      disable it, and takes 2 (its own counts twice). `HostFixtureInstrument`
      takes stereo only (2 of 3). Suites: Validator 24, ValidatorCLAP 4,
      ValidatorAU 3; full ctest 1675/1675 and MakeASoundCoreTests 16/16
-     (MacBook, macOS, default build type, CLAP on). MSValidator at 5 and 10
+     (MacBook, macOS, default build type, CLAP on). Stressor at 5 and 10
      passes Gain and Synth as VST3 and CLAP (10 and 18 tests per class) and
      Apple's AUDelay and DLSMusicDevice, auval included. Windows and Linux:
      the suites pass there too; the combined tree's full ctest is 1695/1695
@@ -867,8 +867,8 @@ on Linux.
      passes on the programs fixture in all three formats (its VST3 'prst'
      parameter moved by the state and parameter tests like any other).
      Built apart from the editor tests below and verified there first:
-     Validator 27, ValidatorCLAP 5, ValidatorAU 4, MSValidatorTool 27
-     (macOS); MSValidator at 10 passed the fixture as VST3 (19 core tests and
+     Validator 27, ValidatorCLAP 5, ValidatorAU 4, StressorTool 27
+     (macOS); Stressor at 10 passed the fixture as VST3 (19 core tests and
      "vst3 validator") and CLAP (19). Windows and Linux: the validator and
      hosting suites passed in the full ctest runs of phase 2's entry. The
      combined tree's runs are below the editor tests.
@@ -915,8 +915,8 @@ on Linux.
      the pump because its loop blocks there). Without support, `hasEditor()`
      logs "INFO: No editor is opened: <why>" once per test and answers false:
      a run that cannot show editors treats every plugin as one with none.
-     MSValidator supplies it from a new library, `MSValidatorEditors`
-     (`Tools/MSValidator/Source/EditorWindows*.cpp`, the one part of the tool
+     Stressor supplies it from a new library, `StressorEditors`
+     (`Tools/Stressor/Source/EditorWindows*.cpp`, the one part of the tool
      that links `MakeASoundHostedEditor` and eacp graphics; an `-Off.cpp`
      without them): `hostedEditors()` and an eacp `Window` per editor,
      opened and closed as `Apps/PluginHost` does (`setHost`, content view,
@@ -943,11 +943,11 @@ on Linux.
      fixtures without editor support, and `--skip-gui-tests` leaves them
      out, one asked for anyway skipped, the locale test still run),
      ValidatorEditor 4 (`Tests/ValidatorEditorTests.cpp` and
-     `ValidatorEditorCLAPTests.cpp`, in process with `MSValidatorEditors`:
+     `ValidatorEditorCLAPTests.cpp`, in process with `StressorEditors`:
      every editor test opens the VST3 instrument's, the VST3 effect's and the
      CLAP instrument's editor and passes, and a whole run at 5; they skip
      where no window can show, or fail with `EACP_REQUIRE_DISPLAY=1`, and
-     share `HostedEditorLock.cmake`'s lock), MSValidatorTool 29 (the editor
+     share `HostedEditorLock.cmake`'s lock), StressorTool 29 (the editor
      tests through the tool in all three run modes and left out by
      `--skip-gui-tests`; on macOS Apple's AUDelay's view opened in a
      worker). The existing self-test and tool helpers now pass
@@ -958,7 +958,7 @@ on Linux.
      1702/1703, the one failure
      `Allocations/theVoiceProcessingCallbackThreadStaysOffTheHeap`, a device
      case, passing when rerun alone; the Validator, ValidatorEditor,
-     ValidatorCLAP, ValidatorAU, ValidatorAllocation and MSValidatorTool
+     ValidatorCLAP, ValidatorAU, ValidatorAllocation and StressorTool
      suites 78/78, and with the Scheduler and hosting suites (401 cases)
      three times over (`--repeat until-fail:3`). Linux (Fedora aarch64, gcc
      16, Release): full ctest under Xvfb (`EACP_WINDOW_SYSTEM=x11`)
@@ -967,11 +967,11 @@ on Linux.
      suites with no display 72/72 (the windowed cases skip), and under Xvfb
      with `EACP_REQUIRE_DISPLAY=1` with the hosted editor suites 96/96, 113
      cases three times over; a unity build (`MAKEASOUND_CI_BUILD`) builds
-     MSValidator and every test batch holding the new files (one older
+     Stressor and every test batch holding the new files (one older
      batch failed there, fixed in the combined tree below). Windows (x64 MSVC, Release): full ctest
      1288/1288 in the desktop session (`ssh win-desktop`); in session 0
      (`ssh win`) the windowed cases skip and the editor tests pass with no
-     editor, as designed. MSValidator over this build's Gain and Synth, VST3
+     editor, as designed. Stressor over this build's Gain and Synth, VST3
      and CLAP, seed 0x2a, passes on all three at 5 and 10 with and without
      `--skip-gui-tests` (macOS also per-plugin and in-process at 10), every
      editor test run (without "Plugin programs", one fewer per class than
@@ -1007,10 +1007,10 @@ on Linux.
      `HostingPluginHostAppTests.cpp` builds). Verified (CLAP on): macOS
      (MacBook, default build type) full ctest 1715/1715; Linux (Fedora
      aarch64, gcc, Release) full ctest under Xvfb (`EACP_WINDOW_SYSTEM=x11`)
-     1413/1413, the Validator, MSValidator and Scheduler suites with no
+     1413/1413, the Validator, Stressor and Scheduler suites with no
      display 93/93, and a unity build (`MAKEASOUND_CI_BUILD`) builds
      everything; Windows (x64 MSVC, Release) full ctest 1297/1297 in the
-     desktop session (`ssh win-desktop`). MSValidator, seed 0x2a, over Gain,
+     desktop session (`ssh win-desktop`). Stressor, seed 0x2a, over Gain,
      Synth and `HostFixturePrograms` as VST3 and CLAP passes on all three at
      5 and 10, with and without `--skip-gui-tests` (Linux under Xvfb, and the
      fixture at 5 with no display too), at the counts above (on Windows
@@ -1018,13 +1018,13 @@ on Linux.
 4. The eacp UI (see "UI (eacp only)" above).
    - R1 (in progress): `Scheduler::cancel(reason)` and a re-entrancy guard in
      `poll()`.
-   - R2: a pollable `Session` in `MSValidatorCore`, with the CLI's `validate()`
+   - R2: a pollable `Session` in `StressorCore`, with the CLI's `validate()`
      rebuilt over it; a pollable scanner; `--tests`; options to a command line.
    - R3: the `gui` mode scaffold.
    - R4: plugin selection (scan list, open file, drop, argument).
    - R5: the runs view (results, log, progress, Stop, strictness and options,
      repro), with graphics-free models tested in `MakeASoundTests`.
-   - R4 and R5 (done; macOS only so far): `GuiModel` in `MSValidatorCore`
+   - R4 and R5 (done; macOS only so far): `GuiModel` in `StressorCore`
      (`Source/GuiModel.h`), graphics-free, holds the scanned plugins and
      their filter, the selection, the runs (`GuiRun`, a `Session` each, its
      test rows and log), progress and status; `Source/UI/` only draws it.
@@ -1040,14 +1040,14 @@ on Linux.
      (`Session::limitToClass`). The options are a `PopupMenu` (seed, repeats,
      randomise, timeout, run mode, workers, skip editor tests) and a seed
      field. "Open plugin…" on macOS is an `NSOpenPanel` that picks bundles
-     as they are (`PluginPicker-macOS.mm`). `MSValidatorUI` links the core
+     as they are (`PluginPicker-macOS.mm`). `StressorUI` links the core
      INTERFACE, so the interposers stay in the executable. Tested by
-     `MSValidatorGuiModel/*` (and its CLAP case over `HostFixturePair`).
+     `StressorGuiModel/*` (and its CLAP case over `HostFixturePair`).
    - Removed at the user's request: "vst3 validator", Steinberg's VST 3
      validator as an external job (phase 3), with everything that served
-     it: `Tools/MSValidator/VST3Validator.cmake` and its CPM fetch of the
+     it: `Tools/Stressor/VST3Validator.cmake` and its CPM fetch of the
      vst3sdk umbrella's `public.sdk`, the `vst3validator` executable built
-     beside MSValidator, `MSVALIDATOR_VST3_VALIDATOR_NAME`, the scheduler's
+     beside Stressor, `STRESSOR_VST3_VALIDATOR_NAME`, the scheduler's
      and session's job, `ExternalSelection::vst3Validator`,
      `--external vst3validator` (now rejected) and the name in `--tests`,
      `--disabled-tests` and `list-tests`, the help text, and its tests. An
@@ -1057,9 +1057,9 @@ on Linux.
      repro command and the reports' `command` quote each argument
      (`quoteArgument`). The vendored `vst3sdk-hosting` is untouched (the
      hosting library and the VST3 suites use it). The test counts above that
-     add one for a VST3 no longer do; MSValidator's externals are auval and
+     add one for a VST3 no longer do; Stressor's externals are auval and
      aaxval.
-   - MSValidator's default strictness is 10 (`defaultStrictness` in
+   - Stressor's default strictness is 10 (`defaultStrictness` in
      `ToolOptions.h`): the command line, `list-tests` and the window's
      popup, so the repro command and `argumentsFor` write
      `--strictness-level` only when it is not 10. pluginval's 5 stays

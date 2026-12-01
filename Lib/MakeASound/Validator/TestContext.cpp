@@ -129,7 +129,7 @@ void TestContext::onAudioThread(const std::function<void()>& blocks)
             done = true;
             wait.wake();
         },
-        eacp::Threads::ThreadOptions {.name = "MSValidator Audio"});
+        eacp::Threads::ThreadOptions {.name = "Stressor Audio"});
 
     // No timeout of its own: a plugin that never returns from process() cannot
     // be stopped from inside its process, which is what a worker's parent is for.

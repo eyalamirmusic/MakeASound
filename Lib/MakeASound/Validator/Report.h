@@ -12,7 +12,7 @@ namespace MakeASound::Validator
 {
 
 // The version written into every report, where pluginval writes its own.
-inline constexpr auto validatorVersion = "MSValidator 0.1.0";
+inline constexpr auto validatorVersion = "Stressor 0.1.0";
 
 // Counts over a set of results. `tests` is what ran (passed, failed and errors),
 // as pluginval counts; `skipped` is apart.

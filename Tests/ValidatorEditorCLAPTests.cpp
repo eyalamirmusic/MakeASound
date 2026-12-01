@@ -29,7 +29,7 @@ using namespace ValidatorTestHelpers;
 auto tInstrument =
     test("ValidatorEditor/everyEditorTestOpensTheCLAPInstrumentsEditor") = []
 {
-    const auto editors = MSValidator::editorSupport();
+    const auto editors = Stressor::editorSupport();
 
     if (!editors.available())
     {

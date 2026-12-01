@@ -183,7 +183,7 @@ void editorWhilstProcessing(TestContext& test)
             done = true;
             wait.wake();
         },
-        eacp::Threads::ThreadOptions {.name = "MSValidator Audio"});
+        eacp::Threads::ThreadOptions {.name = "Stressor Audio"});
 
     // No timeout of its own, as TestContext::onAudioThread: a process() that
     // never returns is the worker's parent's to stop.

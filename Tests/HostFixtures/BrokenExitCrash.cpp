@@ -4,7 +4,7 @@
 // object's destructor writes through a null pointer, so the process that
 // prepared it crashes at exit, after its last test reported. A scan never
 // prepares, so the scan workers exit cleanly. Run only out of process, through
-// MSValidator's workers.
+// Stressor's workers.
 
 #include "BrokenExitCrash.h"
 

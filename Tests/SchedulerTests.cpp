@@ -1,4 +1,4 @@
-// MSValidator's Scheduler driven directly, over FakeValidateWorker, whose jobs'
+// Stressor's Scheduler driven directly, over FakeValidateWorker, whose jobs'
 // names say what each does (pass, fail, crash, die, hang, stubborn, slow:<ms>)
 // and whose plugin's classId how the worker ends (exit-crash, exit-code,
 // exit-hang): the workers per run mode, longest-first order, what a crash, a
@@ -31,7 +31,7 @@ namespace SchedulerTests
 {
 using namespace nano;
 using namespace MakeASound;
-using namespace MakeASound::MSValidator;
+using namespace MakeASound::Stressor;
 
 namespace
 {

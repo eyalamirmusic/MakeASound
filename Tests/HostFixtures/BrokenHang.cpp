@@ -2,7 +2,7 @@
 // validator's self-tests: process() never returns (it sleeps for ten minutes
 // at a time), so a test that processes runs past any timeout and its worker
 // must be killed. It loads, describes itself and saves state like any other;
-// run only out of process, through MSValidator's workers.
+// run only out of process, through Stressor's workers.
 
 #include <MakeASound/Plugin/MakeASoundPlugin.h>
 

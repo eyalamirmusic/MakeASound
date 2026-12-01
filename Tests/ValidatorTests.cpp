@@ -746,7 +746,7 @@ auto tLocale = test("Validator/theLocaleTestFailsAPluginThatChangesTheLocale") =
     }
 };
 
-// Several plugins in one process, as MSValidator's in-process mode runs them:
+// Several plugins in one process, as Stressor's in-process mode runs them:
 // the locale-changing fixture's change is set back after each of its jobs, so
 // only its own locale test fails, the clean effect passes everything, in either
 // order and interleaved, and the process ends under its startup locale.

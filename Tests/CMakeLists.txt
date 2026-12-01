@@ -476,19 +476,19 @@ if (MAKEASOUND_BUILD_PLUGIN)
         list(APPEND MAKEASOUND_TEST_SOURCES ValidatorReportTests.cpp)
         list(APPEND MAKEASOUND_TEST_TARGETS MakeASoundValidator)
 
-        # MSValidator's Scheduler driven directly, over a stand-in worker that
+        # Stressor's Scheduler driven directly, over a stand-in worker that
         # passes, fails, crashes, hangs or dies at exit as each job's name says:
         # no plugin, so no fixtures needed.
-        if (TARGET MSValidatorCore)
+        if (TARGET StressorCore)
             list(APPEND MAKEASOUND_TEST_SOURCES SchedulerTests.cpp)
-            list(APPEND MAKEASOUND_TEST_TARGETS MSValidatorCore)
+            list(APPEND MAKEASOUND_TEST_TARGETS StressorCore)
 
             # Its command line, parsed and written back, without a run; the
             # POSIX quoting read back by /bin/sh.
-            list(APPEND MAKEASOUND_TEST_SOURCES MSValidatorCommandLineTests.cpp)
+            list(APPEND MAKEASOUND_TEST_SOURCES StressorCommandLineTests.cpp)
 
             if (NOT WIN32)
-                list(APPEND MAKEASOUND_TEST_SOURCES MSValidatorQuotingTests-Default.cpp)
+                list(APPEND MAKEASOUND_TEST_SOURCES StressorQuotingTests-Default.cpp)
             endif ()
 
             add_executable(FakeValidateWorker FakeValidateWorker.cpp)
@@ -502,13 +502,13 @@ if (MAKEASOUND_BUILD_PLUGIN)
             _makeasound_test_unity(FakeValidateWorker)
             set(MAKEASOUND_TEST_SCHEDULER ON)
 
-            # `MSValidator gui`: its command line, and the window's progress
-            # bar with no window (MSValidatorUI, where eacp's UI is built).
-            list(APPEND MAKEASOUND_TEST_SOURCES MSValidatorGuiTests.cpp)
+            # `Stressor gui`: its command line, and the window's progress
+            # bar with no window (StressorUI, where eacp's UI is built).
+            list(APPEND MAKEASOUND_TEST_SOURCES StressorGuiTests.cpp)
 
-            if (TARGET MSValidatorUI AND TARGET eacp-ui)
-                list(APPEND MAKEASOUND_TEST_SOURCES MSValidatorUITests.cpp)
-                list(APPEND MAKEASOUND_TEST_TARGETS MSValidatorUI)
+            if (TARGET StressorUI AND TARGET eacp-ui)
+                list(APPEND MAKEASOUND_TEST_SOURCES StressorUITests.cpp)
+                list(APPEND MAKEASOUND_TEST_TARGETS StressorUI)
             endif ()
         endif ()
 
@@ -524,40 +524,40 @@ if (MAKEASOUND_BUILD_PLUGIN)
                 list(APPEND MAKEASOUND_TEST_SOURCES ValidatorAUTests.cpp)
             endif ()
 
-            # The editor tests with real windows, through MSValidator's own
-            # editor support (MSValidatorEditors); they skip where no window
+            # The editor tests with real windows, through Stressor's own
+            # editor support (StressorEditors); they skip where no window
             # can show.
-            if (TARGET MSValidatorEditors)
+            if (TARGET StressorEditors)
                 list(APPEND MAKEASOUND_TEST_SOURCES ValidatorEditorTests.cpp)
-                list(APPEND MAKEASOUND_TEST_TARGETS MSValidatorEditors)
+                list(APPEND MAKEASOUND_TEST_TARGETS StressorEditors)
 
                 if (MAKEASOUND_TEST_HOST_FIXTURES_CLAP)
                     list(APPEND MAKEASOUND_TEST_SOURCES ValidatorEditorCLAPTests.cpp)
                 endif ()
             endif ()
 
-            # Tools/MSValidator run as a program over the fixtures: its run
+            # Tools/Stressor run as a program over the fixtures: its run
             # modes, workers that crash and hang, reports and exit codes; on
             # macOS auval over Apple's own delay.
-            if (TARGET MSValidator)
-                list(APPEND MAKEASOUND_TEST_SOURCES MSValidatorToolTests.cpp)
-                set(MAKEASOUND_TEST_MSVALIDATOR ON)
+            if (TARGET Stressor)
+                list(APPEND MAKEASOUND_TEST_SOURCES StressorToolTests.cpp)
+                set(MAKEASOUND_TEST_STRESSOR ON)
 
                 # Its Session and pollable scanner driven directly, with the
                 # tool as their workers.
-                list(APPEND MAKEASOUND_TEST_SOURCES MSValidatorSessionTests.cpp)
+                list(APPEND MAKEASOUND_TEST_SOURCES StressorSessionTests.cpp)
 
                 # The window's model (GuiModel) with no window, the tool as its
                 # workers; over the two-plugin CLAP module where it is built.
-                list(APPEND MAKEASOUND_TEST_SOURCES MSValidatorGuiModelTests.cpp)
+                list(APPEND MAKEASOUND_TEST_SOURCES StressorGuiModelTests.cpp)
 
                 if (MAKEASOUND_TEST_HOST_FIXTURES_CLAP)
                     list(APPEND MAKEASOUND_TEST_SOURCES
-                            MSValidatorGuiModelCLAPTests.cpp)
+                            StressorGuiModelCLAPTests.cpp)
                 endif ()
 
                 if (APPLE)
-                    list(APPEND MAKEASOUND_TEST_SOURCES MSValidatorToolTests-macOS.cpp)
+                    list(APPEND MAKEASOUND_TEST_SOURCES StressorToolTests-macOS.cpp)
                 endif ()
             endif ()
         endif ()
@@ -797,12 +797,12 @@ if (MAKEASOUND_TEST_SCHEDULER)
             MAKEASOUND_FAKE_VALIDATE_WORKER="$<TARGET_FILE:FakeValidateWorker>")
 endif ()
 
-if (MAKEASOUND_TEST_MSVALIDATOR)
-    add_dependencies(MakeASoundTests MSValidator
+if (MAKEASOUND_TEST_STRESSOR)
+    add_dependencies(MakeASoundTests Stressor
             HostFixtureBrokenCrash-VST3 HostFixtureBrokenHang-VST3
             HostFixtureBrokenExitCrash-VST3)
     target_compile_definitions(MakeASoundTests PRIVATE
-            MAKEASOUND_MSVALIDATOR="$<TARGET_FILE:MSValidator>")
+            MAKEASOUND_STRESSOR="$<TARGET_FILE:Stressor>")
 endif ()
 
 if (MAKEASOUND_BUNDLE_ID_FIXTURES)

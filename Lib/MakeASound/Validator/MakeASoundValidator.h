@@ -1,8 +1,8 @@
 #pragma once
 
 // MakeASoundValidator: validating plugins through the hosting library, as
-// pluginval does, for MSValidator and any other validation tool. See plan.md,
-// "MSValidator: a native plugin validator".
+// pluginval does, for Stressor and any other validation tool. See plan.md,
+// "Stressor: a native plugin validator".
 
 #include "Options.h"
 #include "Random.h"
