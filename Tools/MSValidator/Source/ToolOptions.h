@@ -54,6 +54,12 @@ struct ToolOptions
 
     ExternalSelection externals;
 
+    // The only tests to run, by name (validTestNames()); empty runs every test.
+    // Not a pluginval option. A test named here still runs only where its
+    // level, the plugin and the disabled tests allow it, and an external
+    // validator only where it is selected.
+    Vector<std::string> tests;
+
     // The user's unpacked AAX Validator folder, holding CommandLineTools/dsh.
     std::string aaxTools;
 
@@ -88,5 +94,18 @@ std::optional<ExternalSelection> parseExternals(std::string_view text);
 
 // Every item of a comma-separated list, trimmed, empty ones dropped.
 Vector<std::string> splitList(std::string_view text, char separator = ',');
+
+// What --tests may name: every core test, then auval, aaxval and the vst3
+// validator, in that order.
+Vector<std::string> validTestNames();
+
+// Spells each of `names` as validTestNames() does (a name matches in any case),
+// and answers the problem when one names no test, listing the valid names;
+// empty when every name is a test.
+std::string resolveTestNames(Vector<std::string>& names);
+
+// Whether `options` let the test named `name` run: --tests names it, or names
+// nothing.
+bool isSelected(const ToolOptions& options, std::string_view name);
 
 } // namespace MakeASound::MSValidator

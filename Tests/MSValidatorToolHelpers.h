@@ -40,11 +40,17 @@ struct ToolRun
     const std::string& output() const { return process.output; }
 };
 
-inline ToolRun runTool(const Vector<std::string>& arguments)
+// `environment` is added to this process's. A run with no arguments opens the
+// window where one can show, so it passes EACP_HEADLESS=1 (headlessEnvironment)
+// to get the command line's answer instead.
+inline ToolRun runTool(const Vector<std::string>& arguments,
+                       const Vector<eacp::Processes::EnvironmentVariable>&
+                           environment = {})
 {
     auto options = eacp::Processes::ProcessOptions();
     options.executable = MAKEASOUND_MSVALIDATOR;
     options.arguments = arguments;
+    options.environment = environment;
     options.noWindow = true;
 
     const auto start = std::chrono::steady_clock::now();
@@ -55,6 +61,13 @@ inline ToolRun runTool(const Vector<std::string>& arguments)
                         .count();
 
     return run;
+}
+
+inline Vector<eacp::Processes::EnvironmentVariable> headlessEnvironment()
+{
+    auto environment = Vector<eacp::Processes::EnvironmentVariable>();
+    environment.add({"EACP_HEADLESS", "1"});
+    return environment;
 }
 
 // A fresh, empty folder of the case's own.

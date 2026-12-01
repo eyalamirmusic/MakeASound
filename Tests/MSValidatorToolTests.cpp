@@ -137,7 +137,11 @@ auto tHelp = test("MSValidatorTool/helpListsTheOptionsAndModes") = []
 
 auto tBadArguments = test("MSValidatorTool/badArgumentsExitWithTwo") = []
 {
-    check(runTool({}).exitCode() == 2);
+    // No arguments is the window where one can show; headless, the command
+    // line's "nothing to validate".
+    const auto empty = runTool({}, headlessEnvironment());
+    check(empty.exitCode() == 2);
+    check(contains(empty.process.errorOutput, "nothing to validate"));
     check(runTool({"--bogus", effect()}).exitCode() == 2);
     check(runTool({"--run-mode", "sideways", effect()}).exitCode() == 2);
     check(runTool({"--random-seed", "0xZZ", effect()}).exitCode() == 2);

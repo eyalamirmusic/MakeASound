@@ -122,60 +122,224 @@ Discovered scanTargets(const Hosting::FormatManager& formats,
                        int jobs,
                        int timeoutMs)
 {
-    auto discovered = Discovered();
-    auto scans = Vector<Hosting::ModuleScan>();
+    auto scanner = TargetScanner(formats);
+    scanner.start(targets, inProcess, jobs, timeoutMs);
 
-    if (inProcess)
+    while (scanner.isRunning())
     {
-        // On this thread, the message thread, rather than ScanCoordinator's
-        // in-process threads: a plugin must be loaded and destroyed here. Each
-        // scan sets back whatever C locale its plugin switched to, so it reaches
-        // neither the next plugin's tests nor this tool's own output.
-        for (const auto& target: targets)
+        scanner.poll();
+
+        // Until a worker ends or comes due; the bound only caps a missed wake.
+        if (scanner.isRunning())
+            scanner.waitForActivity(1000);
+    }
+
+    return scanner.result();
+}
+
+namespace
+{
+bool isFailure(const Hosting::ModuleScan& scan) noexcept
+{
+    return !scan.error.empty() || scan.crashed || scan.classes.empty();
+}
+} // namespace
+
+struct TargetScanner::Impl
+{
+    Impl(TargetScanner& ownerToUse, const Hosting::FormatManager& formatsToUse)
+        : owner(ownerToUse)
+        , formats(formatsToUse)
+        , coordinator(formatsToUse)
+        , command(ScanProtocol::defaultWorkerCommand())
+    {
+        coordinator.onModuleScanned = [this](const Hosting::ModuleScan& scan)
+        { land(scan); };
+    }
+
+    ~Impl() { coordinator.cancel(); }
+
+    void start(const Vector<std::string>& targetsToScan,
+               bool inProcessToUse,
+               int jobs,
+               int timeoutMs)
+    {
+        coordinator.cancel();
+
+        targets = targetsToScan;
+        inProcess = inProcessToUse;
+        nextTarget = 0;
+        scans.clear();
+        discovered = {};
+        running = true;
+
+        if (!inProcess && !targets.empty())
         {
-            const auto locale = Validator::ScopedLocaleRestore();
-            scans.add(formats.scanTarget(target).scan);
+            coordinator.setWorkerCommand(command);
+            coordinator.setMaxConcurrent(jobs);
+            coordinator.setTimeoutMs(timeoutMs);
+            coordinator.start(targets);
         }
     }
-    else if (!targets.empty())
+
+    void poll()
     {
-        auto coordinator = Hosting::ScanCoordinator(formats);
-        coordinator.setWorkerCommand(ScanProtocol::defaultWorkerCommand());
-        coordinator.setMaxConcurrent(jobs);
-        coordinator.setTimeoutMs(timeoutMs);
+        if (!running)
+            return;
 
-        coordinator.onModuleScanned = [&scans](const Hosting::ModuleScan& scan)
-        { scans.add(scan); };
+        if (inProcess)
+        {
+            if (nextTarget < targets.size())
+            {
+                // On this thread, the message thread, rather than
+                // ScanCoordinator's in-process threads: a plugin must be loaded
+                // and destroyed here. Each scan sets back whatever C locale its
+                // plugin switched to, so it reaches neither the next plugin's
+                // tests nor this tool's own output.
+                const auto& target = targets[nextTarget++];
+                auto scan = Hosting::ModuleScan();
 
-        coordinator.start(targets);
+                {
+                    const auto locale = Validator::ScopedLocaleRestore();
+                    scan = formats.scanTarget(target).scan;
+                }
 
-        while (coordinator.isRunning())
+                land(scan);
+                return;
+            }
+        }
+        else
         {
             coordinator.poll();
 
-            // Until a worker ends or comes due; the bound only caps a missed wake.
-            coordinator.waitForActivity(1000);
+            if (coordinator.isRunning())
+                return;
         }
+
+        running = false;
+
+        if (owner.onFinished)
+            owner.onFinished();
+    }
+
+    void waitForActivity(int capMs)
+    {
+        if (running && !inProcess)
+            coordinator.waitForActivity(capMs);
+    }
+
+    void cancel()
+    {
+        nextTarget = targets.size();
+        coordinator.cancel();
+    }
+
+    void land(const Hosting::ModuleScan& scan)
+    {
+        scans.add(scan);
+        rebuild();
+
+        if (isFailure(scan))
+        {
+            if (owner.onScanFailed)
+                owner.onScanFailed(scan);
+
+            return;
+        }
+
+        if (owner.onPluginFound)
+            for (const auto& plugin: scan.classes)
+                owner.onPluginFound(plugin);
     }
 
     // In the order the targets were given, whatever order the scans ended in.
-
-    for (const auto& target: targets)
+    void rebuild()
     {
-        for (const auto& scan: scans)
-        {
-            if (scan.path != target)
-                continue;
+        discovered = {};
 
-            if (!scan.error.empty() || scan.crashed || scan.classes.empty())
-                discovered.failures.add(scan);
-            else
-                for (const auto& plugin: scan.classes)
-                    discovered.plugins.add(plugin);
+        for (const auto& target: targets)
+        {
+            for (const auto& scan: scans)
+            {
+                if (scan.path != target)
+                    continue;
+
+                if (isFailure(scan))
+                    discovered.failures.add(scan);
+                else
+                    for (const auto& plugin: scan.classes)
+                        discovered.plugins.add(plugin);
+            }
         }
     }
 
-    return discovered;
+    TargetScanner& owner;
+    const Hosting::FormatManager& formats;
+    Hosting::ScanCoordinator coordinator;
+    Hosting::WorkerCommand command;
+
+    Vector<std::string> targets;
+    bool inProcess = false;
+    int nextTarget = 0;
+    bool running = false;
+
+    Vector<Hosting::ModuleScan> scans;
+    Discovered discovered;
+};
+
+TargetScanner::TargetScanner(const Hosting::FormatManager& formats)
+    : impl(EA::makeOwned<Impl>(*this, formats))
+{
+}
+
+TargetScanner::~TargetScanner() = default;
+
+void TargetScanner::setWorkerCommand(Hosting::WorkerCommand command)
+{
+    impl->command = std::move(command);
+}
+
+void TargetScanner::start(const Vector<std::string>& targets,
+                          bool inProcess,
+                          int jobs,
+                          int timeoutMs)
+{
+    impl->start(targets, inProcess, jobs, timeoutMs);
+}
+
+void TargetScanner::poll()
+{
+    impl->poll();
+}
+
+void TargetScanner::waitForActivity(int capMs)
+{
+    impl->waitForActivity(capMs);
+}
+
+void TargetScanner::cancel()
+{
+    impl->cancel();
+}
+
+bool TargetScanner::isRunning() const
+{
+    return impl->running;
+}
+
+int TargetScanner::completed() const
+{
+    return impl->scans.size();
+}
+
+int TargetScanner::total() const
+{
+    return impl->targets.size();
+}
+
+const Discovered& TargetScanner::result() const
+{
+    return impl->discovered;
 }
 
 } // namespace MakeASound::MSValidator

@@ -257,6 +257,9 @@ struct Scheduler::Impl
 
     void start()
     {
+        if (cancelled)
+            return;
+
         started = true;
 
         if (owner.expectedDurationMs)
@@ -293,15 +296,90 @@ struct Scheduler::Impl
         launchNextAAX();
     }
 
+    // Counts the calls of poll() and cancel() on the stack while it lives.
+    struct BusyScope
+    {
+        explicit BusyScope(int& depthToUse) noexcept
+            : depth(depthToUse)
+        {
+            ++depth;
+        }
+
+        ~BusyScope() { --depth; }
+
+        BusyScope(const BusyScope&) = delete;
+        BusyScope& operator=(const BusyScope&) = delete;
+
+        int& depth;
+    };
+
+    // A nested poll() (an in-process job pumping the event loop, or a
+    // callback) does nothing: the outer one is mid-way through the state it
+    // would move. A cancel() made meanwhile is applied once the outer returns.
     void poll()
     {
-        if (!started)
+        if (!started || busy > 0)
             return;
 
-        pool.poll();
-        killOverdue();
-        launchNextAAX();
-        runNextInProcess();
+        {
+            const auto scope = BusyScope(busy);
+            pool.poll();
+            killOverdue();
+            launchNextAAX();
+            runNextInProcess();
+        }
+
+        if (deferredCancel.has_value())
+        {
+            const auto reason = std::move(*deferredCancel);
+            deferredCancel.reset();
+            cancel(reason);
+        }
+    }
+
+    // Ends the run, all of it, through the path --fail-fast stops a plugin
+    // by, except that running per-test workers are stopped too.
+    void cancel(std::string_view reasonToUse)
+    {
+        if (cancelled || isFinished())
+            return;
+
+        // Inside poll(), the state is mid-change: a callback's caller still
+        // holds a worker, or an in-process job is running. Left to poll().
+        if (busy > 0)
+        {
+            if (!deferredCancel.has_value())
+                deferredCancel = std::string(reasonToUse);
+
+            return;
+        }
+
+        const auto scope = BusyScope(busy);
+        const auto reason = std::string(reasonToUse);
+        cancelled = true;
+
+        if (!started)
+        {
+            started = true;
+            auto units = std::move(pending);
+            pending = Vector<Unit>();
+
+            for (auto& unit: units)
+                skipUnit(std::move(unit), reason);
+
+            return;
+        }
+
+        auto toEnd = Vector<Hosting::WorkerJobId>();
+
+        for (const auto& entry: workers)
+            toEnd.add(entry.first);
+
+        endWorkers(toEnd, reason);
+        skipQueuedAAX([](const Unit&) { return true; }, reason);
+
+        while (nextInProcess < inProcessJobs.size())
+            skipJob(inProcessJobs[nextInProcess++], reason);
     }
 
     // Sleeps until poll() has something to do, at most `capMs`: a worker's
@@ -506,7 +584,7 @@ struct Scheduler::Impl
         report(plugin, result);
 
         if (settings.failFast && isFailure(result.status))
-            stopPlugin(plugin, result.test);
+            failFast(plugin, result.test);
     }
 
     void report(const Hosting::PluginDescription& plugin,
@@ -542,27 +620,33 @@ struct Scheduler::Impl
         worker.current = -1;
     }
 
-    // --fail-fast: the plugin's queued workers are dropped and their jobs
-    // skipped, and so is what a per-plugin worker had left. A per-test worker
-    // already running is left to finish.
-    void stopPlugin(const Hosting::PluginDescription& plugin,
-                    const std::string& test)
+    // Settles every job of a unit that never got a worker as skipped.
+    void skipUnit(Unit unit, const std::string& reason)
     {
-        const auto key = pluginKey(plugin);
+        auto worker = Worker();
+        worker.unit = std::move(unit);
+        worker.builders.resize(worker.unit.jobs.size());
+        worker.reported.resize(worker.unit.jobs.size());
+        skipRemaining(worker, reason);
+    }
 
-        if (!stopped.insert(key).second)
-            return;
+    // Settles one job that never began as skipped.
+    void skipJob(const Validator::Job& job, const std::string& reason)
+    {
+        skipUnit(Unit {UnitKind::validate, job.plugin, {job}}, reason);
+    }
 
-        const auto reason = "skipped: --fail-fast, after \"" + test + "\" failed";
-        auto toCancel = Vector<Hosting::WorkerJobId>();
-
-        for (const auto& [id, worker]: workers)
-            if (pluginKey(worker.unit.plugin) == key
-                && (pool.isQueued(id) || worker.unit.jobs.size() > 1))
-                toCancel.add(id);
-
-        for (auto id: toCancel)
+    // Takes the workers `ids` names, ends their pool jobs (endWorker) and
+    // settles what each had left as skipped for `reason`. Their lines and ends
+    // then reach no one: no error and no exit warning.
+    void endWorkers(const Vector<Hosting::WorkerJobId>& ids,
+                    const std::string& reason)
+    {
+        for (auto id: ids)
         {
+            if (workers.find(id) == workers.end())
+                continue;
+
             auto worker = takeWorker(id);
             endWorker(id, worker.unit.kind);
             skipRemaining(worker, reason);
@@ -570,22 +654,59 @@ struct Scheduler::Impl
             if (worker.unit.kind == UnitKind::aaxval)
                 aaxRunning = false;
         }
+    }
 
+    // Removes the queued aaxval units `matches` picks, settling them as
+    // skipped for `reason`.
+    template <typename Matches>
+    void skipQueuedAAX(const Matches& matches, const std::string& reason)
+    {
         for (auto i = 0; i < aaxQueue.size();)
         {
-            if (pluginKey(aaxQueue[i].plugin) != key)
+            if (!matches(aaxQueue[i]))
             {
                 ++i;
                 continue;
             }
 
-            auto worker = Worker();
-            worker.unit = std::move(aaxQueue[i]);
-            worker.builders.resize(worker.unit.jobs.size());
-            worker.reported.resize(worker.unit.jobs.size());
+            auto unit = std::move(aaxQueue[i]);
             aaxQueue.erase(aaxQueue.begin() + i);
-            skipRemaining(worker, reason);
+            skipUnit(std::move(unit), reason);
         }
+    }
+
+    // --fail-fast: the plugin's queued workers are dropped and their jobs
+    // skipped for `reason`, and so is what a per-plugin worker had left. A
+    // per-test worker already running is left to finish. Jobs of the plugin
+    // settled later (what a dying worker had left, in-process jobs not yet
+    // run) are skipped for `laterReason`.
+    void stopPlugin(const Hosting::PluginDescription& plugin,
+                    const std::string& reason,
+                    const std::string& laterReason)
+    {
+        const auto key = pluginKey(plugin);
+
+        if (!stopped.emplace(key, laterReason).second)
+            return;
+
+        auto toEnd = Vector<Hosting::WorkerJobId>();
+
+        for (const auto& [id, worker]: workers)
+            if (pluginKey(worker.unit.plugin) == key
+                && (pool.isQueued(id) || worker.unit.jobs.size() > 1))
+                toEnd.add(id);
+
+        endWorkers(toEnd, reason);
+        skipQueuedAAX([&key](const Unit& unit)
+                      { return pluginKey(unit.plugin) == key; },
+                      reason);
+    }
+
+    void failFast(const Hosting::PluginDescription& plugin, const std::string& test)
+    {
+        stopPlugin(plugin,
+                   "skipped: --fail-fast, after \"" + test + "\" failed",
+                   "skipped: --fail-fast");
     }
 
     // Ends the pool job of a worker already taken (takeWorker), whose lines
@@ -684,11 +805,11 @@ struct Scheduler::Impl
         worker.current = culprit;
         settle(worker, culprit);
 
-        const auto key = pluginKey(worker.unit.plugin);
+        const auto stop = stopped.find(pluginKey(worker.unit.plugin));
 
-        if (stopped.count(key) != 0)
+        if (stop != stopped.end())
         {
-            skipRemaining(worker, "skipped: --fail-fast");
+            skipRemaining(worker, stop->second);
             return;
         }
 
@@ -762,18 +883,11 @@ struct Scheduler::Impl
             return;
 
         const auto job = inProcessJobs[nextInProcess++];
+        const auto stop = stopped.find(pluginKey(job.plugin));
 
-        if (stopped.count(pluginKey(job.plugin)) != 0)
+        if (stop != stopped.end())
         {
-            auto builder = Validator::ResultBuilder();
-            builder.add(eventFor(Validator::EventKind::started, job));
-
-            auto skipped = eventFor(Validator::EventKind::finished, job);
-            skipped.status = Validator::Status::skipped;
-            skipped.text = "skipped: --fail-fast";
-            builder.add(skipped);
-
-            report(job.plugin, builder.result());
+            skipJob(job, stop->second);
             return;
         }
 
@@ -792,7 +906,7 @@ struct Scheduler::Impl
         report(job.plugin, result);
 
         if (settings.failFast && isFailure(result.status))
-            stopPlugin(job.plugin, result.test);
+            failFast(job.plugin, result.test);
     }
 
     Scheduler& owner;
@@ -807,7 +921,16 @@ struct Scheduler::Impl
 
     Vector<Unit> pending;
     std::map<Hosting::WorkerJobId, Worker> workers;
-    std::set<std::string> stopped;
+
+    // The plugins --fail-fast stopped, by key, and the reason their jobs
+    // settled later are skipped for.
+    std::map<std::string, std::string> stopped;
+
+    // poll() and cancel() calls on the stack; a cancel() made inside one waits
+    // here for poll() to apply it.
+    int busy = 0;
+    bool cancelled = false;
+    std::optional<std::string> deferredCancel;
 
     Vector<Unit> aaxQueue;
     bool aaxRunning = false;
@@ -873,6 +996,21 @@ void Scheduler::poll()
 bool Scheduler::isFinished() const
 {
     return impl->isFinished();
+}
+
+void Scheduler::cancel(std::string_view reason)
+{
+    impl->cancel(reason);
+}
+
+bool Scheduler::wasCancelled() const
+{
+    return impl->cancelled;
+}
+
+void Scheduler::waitForActivity(int capMs)
+{
+    impl->waitForActivity(capMs);
 }
 
 void Scheduler::run()

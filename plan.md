@@ -26,8 +26,7 @@ It runs serially; all tests share one warm instance, so results depend on order;
 its CLI validates in process, so a crash or timeout ends the run; it waits with
 fixed sleeps; Automation's subnormal check calls `countInfs`; every test gets the
 same random sequence (`UnitTest::getRandom` returns a copy); its noise is unseeded;
-no double precision or offline processing; the larger-than-prepared block test
-runs only for LV2/LADSPA; no CLAP or AAX.
+no CLAP or AAX.
 
 ## Architecture
 
@@ -79,25 +78,36 @@ mode is still open.
   (VST3 `inputParameterChanges`, AU `AudioUnitScheduleParameters`, CLAP param
   events), with the block-splitting walks in `ParameterChanges`.
 
-Beyond parity: double precision (`kSample64`, `process_64`) and offline
-(`kOffline`, AU `OfflineRender`, `clap.render`).
-
-## New tests beyond pluginval
-
-Silence in, silence out after the tail; latency and tail consistency; MIDI out
-well formed; double and offline; state into a second instance; two instances
-processing at once; a block larger than prepared for every format where that is
-legal; CLAP: `clap.thread-check` violations, activate/start_processing order, a
-params flush while inactive, every plugin of a multi-plugin module; realtime
-allocation checks through ScopedMemoryAllocations.
-
 ## UI (eacp only)
 
-Tabs: Plugins (filter and table), Results (plugin × test grid with status,
-duration and seed), Log (a ListBox). A strictness popup; an options menu (seed,
-repeats, randomise, timeout, run mode, workers, realtime check); drag and drop;
-"Copy repro command". eacp needs a progress bar and tree/grouped rows, contributed
-to eacp, not this repo.
+- One binary: `MSValidator gui`, or `MSValidator` with no arguments, opens the
+  window (with no arguments only where a window can show: under EACP_HEADLESS,
+  on Linux with no display, in Windows' session 0 or in a build without eacp's
+  UI it stays the CLI's "nothing to validate", exit 2, while `gui` says why no
+  window can show and exits 1); the same binary stays the CLI
+  and its own scan and validation worker. On macOS it is an `LSUIElement` CLI, so
+  the GUI mode calls `setDockIconVisible(true)`. Windows console handling is part
+  of the scaffold (R3).
+- One plugin per validation; the GUI never runs a multi-plugin grid. The plugin
+  comes from a scan (out of process, the app's own binary as the scan worker),
+  picked from the filterable list of scanned plugins; from a plugin file or
+  bundle opened through a file picker or dropped on the window; or from the
+  command line (`MSValidator gui <path>`).
+- The main view lists validation runs, in progress and finished, one plugin
+  each: its tests live as they run (status, duration, seed, messages), a
+  progress bar and Stop. Finished runs stay listed so their results can be
+  reread. A run's log is shown with it.
+- Controls: a strictness popup; an options menu (seed, repeats, randomise,
+  timeout, run mode, workers). No realtime check: nothing backs it. The
+  in-process run mode is hidden in the GUI, since it would stall the UI.
+- "Copy repro command" copies a CLI command that reruns exactly one test:
+  `--tests <names>` (new, not pluginval's; selects tests by name) with the run's
+  seed and strictness.
+- Stop calls `Scheduler::cancel(reason)`; tests that never ran are reported
+  skipped ("cancelled").
+- eacp: the progress bar (and any grouped rows) is built locally in MSValidator
+  first, then upstreamed to eacp as PRs to develop. Grouped/tree rows are no
+  longer required, with one plugin per run.
 
 ## Self-tests
 
@@ -146,7 +156,7 @@ on Linux.
      line from `poll()`, `crashed`/`timedOut`/`notLaunched` told apart) and
      `Tools/MSValidator`: `MSValidatorCore` (the `Scheduler`, the worker
      protocol, the CLI, discovery and the external validators) under a thin
-     `Main.cpp`, where the GUI will be a third branch. One binary is the CLI,
+     `Main.cpp`, where the GUI will be a third branch (`gui`). One binary is the CLI,
      its validation worker (`--makeasound-validate <base64 JSON | @file>`, a
      list of jobs, one flushed `MAKEASOUND_VALIDATE:` line per `Event`), its
      aaxval worker and its scan worker (Apps/ScanProtocol, so discovery's
@@ -222,7 +232,7 @@ on Linux.
    below), and "Plugin programs" (blocked by programs until phase 2's program
    API, below; done in phase 3). Nothing is blocked now.
 
-   Next (not started):
+   Next (not started unless marked):
    - Longest-first scheduling from recorded per-test durations (the
      `Scheduler` already orders by `expectedDurationMs`; nothing records
      them yet).
@@ -233,12 +243,13 @@ on Linux.
      switched off.
    - The AU aux-bus gaps: aux elements neither reshaped nor switched off
      (phase 2's open list).
-   - A user-facing `Scheduler::cancel()` (today a run ends only by finishing,
-     a timeout or `--fail-fast`).
+   - A user-facing `Scheduler::cancel(reason)` (today a run ends only by
+     finishing, a timeout or `--fail-fast`); in progress as phase 4's R1.
+   - The progress bar for phase 4, built locally in MSValidator first and
+     upstreamed to eacp afterwards (no longer waiting on eacp).
 
    Blocked on the user:
    - The AAX tools, for aaxval (never run; never in CI).
-   - The eacp UI pieces (a progress bar, tree/grouped rows) for phase 4.
    - The default run mode (the open decision below).
 
    Still unverified: third-party plugins' bus layouts; this build's Gain and
@@ -408,10 +419,7 @@ on Linux.
      sub-block, now that hosted plugins take sample-accurate changes:
      pluginval 286684f's AutomationTest does the same (`setValue` on each
      parameter, then `processBlock` on a 32-sample sub-buffer), so this is
-     parity, not a gap. A sample-accurate automation test (changes at random
-     offsets and ramps inside one block, through `paramChanges`) belongs with
-     the tests beyond pluginval (phase 5); it should check
-     `takeDroppedParameterChanges()` stays zero.
+     parity, not a gap.
    - The benchmark paragraphs' test counts ("we run 6 and 9", "11 tests per
      class") predate the six tests above and phase 3's bus, programs and
      editor tests; `list-tests` now gives 14 core tests per class at 5 and 24
@@ -640,9 +648,6 @@ on Linux.
      `pluginWrapperLongSysExBlockIsOffTheHeap`, and
      `longSysExBlocksAllocations` in `HostingAllocationDriver.h` for hosted
      VST3, CLAP and AU). Still open:
-     - A "MIDI out well formed" test should read the output buses'
-       `sysExDropped()` so a dump the host's arena dropped is not the
-       plugin's fault.
      - AAX is unchanged: its parser assembles into the 32-byte `sysExBuffer`
        and its output carries no SysEx (Pro Tools routes none to plugins).
      - The device queues and the standalone's `MidiSender` carry inline SysEx
@@ -1000,6 +1005,28 @@ on Linux.
      5 and 10, with and without `--skip-gui-tests` (Linux under Xvfb, and the
      fixture at 5 with no display too), at the counts above (on Windows
      "Allocations during process" is among them but reported skipped).
-4. The eacp UI.
-5. Beyond pluginval: the CLAP-specific tests, double and offline, realtime.
-6. CI adoption, next to pluginval until the results agree.
+4. The eacp UI (see "UI (eacp only)" above).
+   - R1 (in progress): `Scheduler::cancel(reason)` and a re-entrancy guard in
+     `poll()`.
+   - R2: a pollable `Session` in `MSValidatorCore`, with the CLI's `validate()`
+     rebuilt over it; a pollable scanner; `--tests`; options to a command line.
+   - R3: the `gui` mode scaffold.
+   - R4: plugin selection (scan list, open file, drop, argument).
+   - R5: the runs view (results, log, progress, Stop, strictness and options,
+     repro), with graphics-free models tested in `MakeASoundTests`.
+   - R4 and R5 (done; macOS only so far): `GuiModel` in `MSValidatorCore`
+     (`Source/GuiModel.h`), graphics-free, holds the scanned plugins and
+     their filter, the selection, the runs (`GuiRun`, a `Session` each, its
+     test rows and log), progress and status; `Source/UI/` only draws it.
+     Scans run out of process through two `TargetScanner`s (folders, and
+     the one plugin opened, dropped or given as `gui <path>`), polled by the
+     window's 30 Hz timer. A run validates the selected class alone
+     (`Session::limitToClass`). The options are a `PopupMenu` (seed, repeats,
+     randomise, timeout, run mode, workers, skip editor tests) and a seed
+     field. "Open plugin…" on macOS is an `NSOpenPanel` that picks bundles
+     as they are (`PluginPicker-macOS.mm`). `MSValidatorUI` links the core
+     INTERFACE, so the interposers stay in the executable. Tested by
+     `MSValidatorGuiModel/*` (and its CLAP case over `HostFixturePair`).
+   - R6: verification on macOS, Linux and Windows.
+   - Afterwards: upstream the progress bar to eacp.
+5. CI adoption, next to pluginval until the results agree.

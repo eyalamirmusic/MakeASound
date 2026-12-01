@@ -1,12 +1,15 @@
 # MSValidator: validates plugins with MakeASoundValidator's tests, each test (or
 # each plugin) in a worker process, which is this binary relaunched. One binary
-# is the command line, its own validation and scan workers, and later the eacp
-# GUI (plan.md, phase 4).
+# is the command line, its own validation and scan workers, and the eacp GUI
+# (`MSValidator gui`; plan.md, phase 4).
 #
-#   MSValidatorCore   the scheduler, the worker protocol, the command line and
-#                     the external validators (auval, aaxval, Steinberg's VST 3
-#                     validator), for Main.cpp now and the GUI later
-#   MSValidatorEditors the editor tests' windows, the one part with graphics
+#   MSValidatorCore   the session (one run, from options to reports), the
+#                     scheduler, the worker protocol, the command line, the
+#                     external validators (auval, aaxval, Steinberg's VST 3
+#                     validator) and the GUI's graphics-free model (GuiModel),
+#                     for Main.cpp and the window
+#   MSValidatorEditors the editor tests' windows, with eacp graphics
+#   MSValidatorUI     the window of `MSValidator gui`, the one part with eacp's UI
 #   MSValidator       the executable: Main.cpp over the core
 #   vst3validator     Steinberg's validator, built beside it (VST3Validator.cmake)
 #
@@ -25,11 +28,22 @@ endif ()
 
 add_library(MSValidatorCore STATIC
         Source/App.cpp
+        Source/CommandLine.cpp
         Source/Discovery.cpp
         Source/External.cpp
+        Source/GuiModel.cpp
         Source/Scheduler.cpp
+        Source/Session.cpp
         Source/ToolOptions.cpp
         Source/WorkerProtocol.cpp)
+
+# How an argument is quoted for a shell: CommandLineToArgvW's rules on Windows,
+# POSIX sh's elsewhere.
+if (WIN32)
+    target_sources(MSValidatorCore PRIVATE Source/CommandLineQuoting-Windows.cpp)
+else ()
+    target_sources(MSValidatorCore PRIVATE Source/CommandLineQuoting-Default.cpp)
+endif ()
 
 # auval exists only on macOS.
 if (APPLE)
@@ -115,9 +129,69 @@ target_link_libraries(MSValidatorEditors
         INTERFACE MakeASoundValidator)
 set_makeasound_target_settings(MSValidatorEditors)
 
+# `MSValidator gui [<plugin>]` (Source/GuiCommand.h): recognised in the core,
+# graphics-free, so the tests read it without a display.
+target_sources(MSValidatorCore PRIVATE Source/GuiCommand.cpp)
+
+# MSValidatorUI: the window (Source/UI/), the one target of the tool linking
+# eacp's UI, so MSValidatorCore and MakeASoundValidator stay graphics-free.
+# Where eacp's UI is not built, only the reason there is no window. Its
+# platform half (GuiPlatform.h) frees a console made for it on Windows and
+# checks for a display on Linux. Linking it creates nothing: a window exists
+# only in `gui` mode, so the command line and the workers still run headless.
+add_library(MSValidatorUI STATIC)
+
+if (TARGET eacp-ui AND TARGET eacp-gpu)
+    target_sources(MSValidatorUI PRIVATE
+            Source/UI/Gui-On.cpp
+            Source/UI/MainWindow.cpp
+            Source/UI/ProgressBar.cpp)
+
+    # "Open plugin…": on macOS a panel that picks bundles (folders) as they
+    # are; eacp's file chooser elsewhere.
+    if (APPLE)
+        target_sources(MSValidatorUI PRIVATE Source/UI/PluginPicker-macOS.mm)
+        target_link_libraries(MSValidatorUI PRIVATE "-framework AppKit")
+    else ()
+        target_sources(MSValidatorUI PRIVATE Source/UI/PluginPicker-Default.cpp)
+    endif ()
+
+    if (WIN32)
+        target_sources(MSValidatorUI PRIVATE Source/UI/GuiPlatform-Windows.cpp)
+
+        # Out of unity, as EditorWindowsPlatform-Windows.cpp is.
+        set_source_files_properties(Source/UI/GuiPlatform-Windows.cpp
+                PROPERTIES
+                SKIP_UNITY_BUILD_INCLUSION ON
+                COMPILE_DEFINITIONS "WIN32_LEAN_AND_MEAN;NOMINMAX")
+    elseif (CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        target_sources(MSValidatorUI PRIVATE Source/UI/GuiPlatform-Linux.cpp)
+    else ()
+        target_sources(MSValidatorUI PRIVATE Source/UI/GuiPlatform-Default.cpp)
+    endif ()
+
+    target_link_libraries(MSValidatorUI PUBLIC eacp-ui eacp-gpu)
+else ()
+    target_sources(MSValidatorUI PRIVATE Source/UI/Gui-Off.cpp)
+endif ()
+
+target_include_directories(MSValidatorUI PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/Source)
+# The window draws the core's GuiModel (Session, TargetScanner), but links the
+# core INTERFACE only, as MSValidatorEditors links the validator: linked PUBLIC
+# or PRIVATE, the core would bring MakeASoundValidator's INTERFACE sources (the
+# allocation interposers) into this archive. The executable links the core and
+# the validator itself, so the interposers compile there alone. The headers it
+# includes need only the include root and the hosting library's, which carries
+# no INTERFACE sources.
+target_link_libraries(MSValidatorUI
+        PUBLIC MakeASound::Core eacp-core
+        PRIVATE MakeASoundHosting
+        INTERFACE MSValidatorCore)
+set_makeasound_target_settings(MSValidatorUI)
+
 add_executable(MSValidator Main.cpp)
 target_link_libraries(MSValidator PRIVATE
-        MSValidatorCore MSValidatorEditors MakeASoundValidator)
+        MSValidatorCore MSValidatorEditors MSValidatorUI MakeASoundValidator)
 
 # Built with it, into the same folder, where MSValidator looks for it.
 if (TARGET vst3validator)

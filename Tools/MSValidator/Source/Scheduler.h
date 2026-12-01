@@ -63,6 +63,10 @@ struct SchedulerSettings
     Validator::EditorSupport editors;
 };
 
+// What Scheduler::cancel() reports the jobs it settles with, unless given
+// another reason.
+inline constexpr std::string_view cancelledReason = "skipped: cancelled";
+
 // Runs a validation's jobs over a WorkerPool and reports each result as it
 // comes. A plain message-thread object: start() queues everything, and poll()
 // (from a loop, or a GUI's timer) moves it on; every callback fires from poll().
@@ -88,6 +92,9 @@ struct SchedulerSettings
 //
 // In-process mode runs the jobs here, one per poll(), while external jobs
 // still run in their processes.
+//
+// --fail-fast stops one plugin and cancel() the whole run, both through the
+// same path; see cancel().
 class Scheduler
 {
 public:
@@ -113,12 +120,43 @@ public:
     // order). Unset keeps the plan's order.
     std::function<std::int64_t(const Validator::Job&)> expectedDurationMs;
 
+    // start() on a scheduler already cancelled does nothing.
     void start();
+
+    // Moves the run on. A poll() made from inside another (an in-process job
+    // pumps the event loop, and a GUI timer polls from there) returns at once
+    // and does nothing.
     void poll();
+
     bool isFinished() const;
 
+    // Stops the whole run: queued workers are dropped, running ones (the
+    // external validators' too) are asked to stop and killed after the stop
+    // grace, and the aaxval queue and in-process jobs not yet begun are
+    // cleared. Every job not yet reported is reported as skipped, with
+    // `reason` as its text; a worker it stops reports nothing more, neither an
+    // error nor an exit warning. isFinished() turns true once the stopped
+    // workers are gone: the next poll() for a worker that obeys the request,
+    // the stop grace at most (and at once on Windows, where workers are always
+    // killed). Before start() it reports every queued job and finishes the run
+    // at once. Idempotent, and a no-op once the run has finished.
+    //
+    // Called from inside poll() (from a callback, or from an in-process job
+    // that pumps the event loop), it takes effect when that poll() returns:
+    // an in-process job already running is left to finish and report.
+    void cancel(std::string_view reason = cancelledReason);
+
+    // Whether cancel() has taken effect.
+    bool wasCancelled() const;
+
+    // Sleeps until poll() has something to do, at most `capMs`: a worker's
+    // line or end, a pool deadline, or a test's timeout coming due. Returns at
+    // once before start(), and while in-process jobs or a free aaxval slot
+    // mean there is work now. For a caller that drives poll() itself.
+    void waitForActivity(int capMs);
+
     // start(), then poll() until finished, sleeping between polls until a
-    // worker writes, ends or comes due (WorkerPool::waitForActivity).
+    // worker writes, ends or comes due (waitForActivity).
     void run();
 
     // Worker processes launched so far (validation, aaxval and auval), and the

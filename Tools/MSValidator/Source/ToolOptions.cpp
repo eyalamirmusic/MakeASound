@@ -1,5 +1,7 @@
 #include "ToolOptions.h"
 
+#include <MakeASound/Validator/CoreTests.h>
+
 #include <eacp/Core/Utils/Files.h>
 #include <eacp/Core/Utils/Strings.h>
 
@@ -141,6 +143,60 @@ std::optional<ExternalSelection> parseExternals(std::string_view text)
     }
 
     return selection;
+}
+
+Vector<std::string> validTestNames()
+{
+    auto names = Vector<std::string>();
+
+    for (const auto& test: Validator::coreTests())
+        names.add(test.name);
+
+    names.add(std::string(auvalTestName));
+    names.add(std::string(aaxvalTestName));
+    names.add(std::string(vst3ValidatorTestName));
+    return names;
+}
+
+std::string resolveTestNames(Vector<std::string>& names)
+{
+    if (names.empty())
+        return {};
+
+    const auto valid = validTestNames();
+
+    for (auto& name: names)
+    {
+        auto found = false;
+
+        for (const auto& candidate: valid)
+        {
+            if (Strings::equalsCaseInsensitive(candidate, name))
+            {
+                name = candidate;
+                found = true;
+                break;
+            }
+        }
+
+        if (!found)
+            return "--tests names no test '" + name
+                   + "'; the tests are: " + Strings::join(valid, ", ");
+    }
+
+    return {};
+}
+
+bool isSelected(const ToolOptions& options, std::string_view name)
+{
+    if (options.tests.empty())
+        return true;
+
+    for (const auto& test: options.tests)
+        if (test == name)
+            return true;
+
+    return false;
 }
 
 } // namespace MakeASound::MSValidator

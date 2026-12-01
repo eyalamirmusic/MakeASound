@@ -483,6 +483,14 @@ if (MAKEASOUND_BUILD_PLUGIN)
             list(APPEND MAKEASOUND_TEST_SOURCES SchedulerTests.cpp)
             list(APPEND MAKEASOUND_TEST_TARGETS MSValidatorCore)
 
+            # Its command line, parsed and written back, without a run; the
+            # POSIX quoting read back by /bin/sh.
+            list(APPEND MAKEASOUND_TEST_SOURCES MSValidatorCommandLineTests.cpp)
+
+            if (NOT WIN32)
+                list(APPEND MAKEASOUND_TEST_SOURCES MSValidatorQuotingTests-Default.cpp)
+            endif ()
+
             add_executable(FakeValidateWorker FakeValidateWorker.cpp)
             target_link_libraries(FakeValidateWorker PRIVATE MakeASoundHosting eacp-core)
 
@@ -493,6 +501,15 @@ if (MAKEASOUND_BUILD_PLUGIN)
             set_makeasound_target_settings(FakeValidateWorker)
             _makeasound_test_unity(FakeValidateWorker)
             set(MAKEASOUND_TEST_SCHEDULER ON)
+
+            # `MSValidator gui`: its command line, and the window's progress
+            # bar with no window (MSValidatorUI, where eacp's UI is built).
+            list(APPEND MAKEASOUND_TEST_SOURCES MSValidatorGuiTests.cpp)
+
+            if (TARGET MSValidatorUI AND TARGET eacp-ui)
+                list(APPEND MAKEASOUND_TEST_SOURCES MSValidatorUITests.cpp)
+                list(APPEND MAKEASOUND_TEST_TARGETS MSValidatorUI)
+            endif ()
         endif ()
 
         if (MAKEASOUND_TEST_HOST_FIXTURES)
@@ -525,6 +542,19 @@ if (MAKEASOUND_BUILD_PLUGIN)
             if (TARGET MSValidator)
                 list(APPEND MAKEASOUND_TEST_SOURCES MSValidatorToolTests.cpp)
                 set(MAKEASOUND_TEST_MSVALIDATOR ON)
+
+                # Its Session and pollable scanner driven directly, with the
+                # tool as their workers.
+                list(APPEND MAKEASOUND_TEST_SOURCES MSValidatorSessionTests.cpp)
+
+                # The window's model (GuiModel) with no window, the tool as its
+                # workers; over the two-plugin CLAP module where it is built.
+                list(APPEND MAKEASOUND_TEST_SOURCES MSValidatorGuiModelTests.cpp)
+
+                if (MAKEASOUND_TEST_HOST_FIXTURES_CLAP)
+                    list(APPEND MAKEASOUND_TEST_SOURCES
+                            MSValidatorGuiModelCLAPTests.cpp)
+                endif ()
 
                 if (APPLE)
                     list(APPEND MAKEASOUND_TEST_SOURCES MSValidatorToolTests-macOS.cpp)

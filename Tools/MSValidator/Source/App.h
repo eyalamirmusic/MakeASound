@@ -9,6 +9,8 @@ namespace MakeASound::MSValidator
 //
 //   MSValidator [validate] [options] <plugin>...      validate (the parent)
 //   MSValidator list-tests [--strictness-level N]     the catalogue
+//   MSValidator gui [<plugin>]                        the window (Main.cpp,
+//                                                     UI/Gui.h), not this
 //   MSValidator --makeasound-validate <request>       a validation worker
 //   MSValidator --makeasound-aaxval <bundle> ...      an aaxval worker
 //   MSValidator --makeasound-scan <target>            a scan worker

@@ -2,8 +2,9 @@
 // names say what each does (pass, fail, crash, die, hang, stubborn, slow:<ms>)
 // and whose plugin's classId how the worker ends (exit-crash, exit-code,
 // exit-hang): the workers per run mode, longest-first order, what a crash, a
-// death or a timeout is pinned on, --fail-fast, the stop grace, and a worker
-// that ends badly after its last test, reported as a warning.
+// death or a timeout is pinned on, --fail-fast, the stop grace, a worker that
+// ends badly after its last test, reported as a warning, cancel(), and a
+// nested poll().
 
 #include "TestFiles.h"
 
@@ -20,6 +21,7 @@
 #include <functional>
 #include <string>
 #include <string_view>
+#include <thread>
 
 #ifndef MAKEASOUND_FAKE_VALIDATE_WORKER
 #error "MAKEASOUND_FAKE_VALIDATE_WORKER must name the stand-in validation worker"
@@ -223,6 +225,97 @@ bool stopRequestsReachWorkers(const std::string& caseName)
 bool markerWritten(const fs::path& folder)
 {
     return fs::exists(folder / "terminated");
+}
+
+std::int64_t msSince(std::chrono::steady_clock::time_point start)
+{
+    return std::chrono::duration_cast<std::chrono::milliseconds>(
+               std::chrono::steady_clock::now() - start)
+        .count();
+}
+
+// A scheduler polled by hand, as a GUI's timer would, for the cases that stop
+// a run part-way: it records into an Outcome, and the test of every `started`
+// event, which onStarted sees too.
+struct Driven
+{
+    Driven(const SchedulerSettings& settings, const Vector<Validator::Job>& jobs)
+        : scheduler(formats, catalogue, settings)
+    {
+        scheduler.addJobs(jobs);
+
+        scheduler.onResult = [this](const Hosting::PluginDescription& plugin,
+                                    const Validator::TestResult& result)
+        { outcome.results.add({plugin.classId, result}); };
+
+        scheduler.onWarning =
+            [this](const Hosting::PluginDescription&, const std::string& warning)
+        { outcome.warnings.add(warning); };
+
+        scheduler.onEvent =
+            [this](const Hosting::PluginDescription&, const Validator::Event& event)
+        {
+            if (event.kind != Validator::EventKind::started)
+                return;
+
+            started.add(event.test);
+
+            if (onStarted)
+                onStarted(event.test);
+        };
+    }
+
+    // Polls every few milliseconds until `done`, or `limitMs`; whether `done`.
+    template <typename Done>
+    bool pollUntil(const Done& done, int limitMs = 10000)
+    {
+        const auto start = std::chrono::steady_clock::now();
+
+        while (msSince(start) < limitMs)
+        {
+            scheduler.poll();
+
+            if (done())
+                return true;
+
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+
+        return done();
+    }
+
+    bool pollUntilFinished(int limitMs = 10000)
+    {
+        return pollUntil([this] { return scheduler.isFinished(); }, limitMs);
+    }
+
+    bool allSkippedFor(std::string_view reason) const
+    {
+        for (const auto& reported: outcome.results)
+            if (reported.result.status != Validator::Status::skipped
+                || reported.result.messages.empty()
+                || reported.result.messages.back() != reason)
+                return false;
+
+        return true;
+    }
+
+    Hosting::FormatManager formats;
+    Validator::Catalogue catalogue;
+    Scheduler scheduler;
+    Outcome outcome;
+    Vector<std::string> started;
+    std::function<void(const std::string&)> onStarted;
+};
+
+std::string lastMessageOf(const Outcome& outcome, std::string_view test)
+{
+    const auto* result = outcome.find(test);
+
+    if (result == nullptr || result->messages.empty())
+        return "(none)";
+
+    return result->messages.back();
 }
 } // namespace
 
@@ -605,6 +698,234 @@ auto tInProcess = test("Scheduler/inProcessRunsHereWithoutWorkers") = []
     check(outcome.launched == 0);
     check(outcome.statusOf("pass 1") == "error");
     check(contains(outcome.messagesOf("pass 1"), "no test is named"));
+};
+
+// --fail-fast's texts, exactly as before cancel() shared its path: the
+// failure's own for what it drops, the short one for what settles later (a
+// dying worker's rest, in-process jobs not yet run).
+auto tFailFastTexts = test("Scheduler/failFastReasonsAreUnchanged") = []
+{
+    const auto after = std::string("skipped: --fail-fast, after \"fail 1\" failed");
+    auto perPlugin = settingsFor(RunMode::perPlugin);
+    perPlugin.failFast = true;
+
+    const auto dropped = runJobs(perPlugin,
+                                 jobsFor(fakePlugin(caseFolder("fail-fast-texts")),
+                                         {"fail 1", "hang 2", "pass 3"}));
+
+    check(lastMessageOf(dropped, "hang 2") == after,
+          lastMessageOf(dropped, "hang 2"));
+    check(lastMessageOf(dropped, "pass 3") == after,
+          lastMessageOf(dropped, "pass 3"));
+
+    auto perTest = settingsFor(RunMode::perTest, 1);
+    perTest.failFast = true;
+
+    const auto queued =
+        runJobs(perTest,
+                jobsFor(fakePlugin(caseFolder("fail-fast-texts-queued")),
+                        {"fail 1", "pass 2"}));
+
+    check(lastMessageOf(queued, "pass 2") == after, lastMessageOf(queued, "pass 2"));
+
+    const auto crashed =
+        runJobs(perPlugin,
+                jobsFor(fakePlugin(caseFolder("fail-fast-texts-crash")),
+                        {"crash 1", "pass 2"}));
+
+    check(crashed.statusOf("crash 1") == "error");
+    check(lastMessageOf(crashed, "pass 2") == "skipped: --fail-fast",
+          lastMessageOf(crashed, "pass 2"));
+
+    auto inProcess = settingsFor(RunMode::inProcess);
+    inProcess.failFast = true;
+
+    const auto here = runJobs(
+        inProcess,
+        jobsFor(fakePlugin(caseFolder("fail-fast-texts-here")), {"x 1", "x 2"}));
+
+    check(here.statusOf("x 1") == "error");
+    check(lastMessageOf(here, "x 2") == "skipped: --fail-fast",
+          lastMessageOf(here, "x 2"));
+};
+
+// Per test, two workers running (one obeys the stop request, one ignores it)
+// and two queued: every job reports skipped at once, the run finishes once the
+// stubborn one is killed after the grace, and the killed workers cost no
+// error and no warning.
+auto tCancelPerTest = test("Scheduler/cancelStopsRunningPerTestWorkers") = []
+{
+    const auto canAsk = stopRequestsReachWorkers("cancel-per-test");
+    const auto folder = caseFolder("cancel-per-test");
+    auto settings = settingsFor(RunMode::perTest, 2);
+    settings.stopGraceMs = 600;
+
+    auto run = Driven(
+        settings,
+        jobsFor(fakePlugin(folder), {"hang 1", "stubborn 2", "pass 3", "pass 4"}));
+
+    run.scheduler.start();
+    check(run.pollUntil([&] { return run.started.size() == 2; }));
+    check(run.outcome.results.empty());
+
+    const auto cancelledAt = std::chrono::steady_clock::now();
+    run.scheduler.cancel();
+
+    check(run.scheduler.wasCancelled());
+    check(run.outcome.results.size() == 4);
+    check(run.allSkippedFor(cancelledReason), lastMessageOf(run.outcome, "hang 1"));
+
+    // The stubborn worker holds the run open for the grace, no longer.
+    if (canAsk)
+        check(!run.scheduler.isFinished());
+
+    check(run.pollUntilFinished());
+
+    const auto stoppedMs = msSince(cancelledAt);
+    check(stoppedMs < 5000, std::to_string(stoppedMs));
+
+    if (canAsk)
+        check(stoppedMs >= 500, std::to_string(stoppedMs));
+
+    check(markerWritten(folder) == canAsk);
+    check(run.outcome.results.size() == 4);
+    check(run.outcome.warnings.empty(), run.outcome.allWarnings());
+    check(run.scheduler.workersLaunched() == 2);
+
+    // Idempotent: nothing more reports.
+    run.scheduler.cancel("skipped: again");
+    run.scheduler.poll();
+    check(run.outcome.results.size() == 4);
+};
+
+// Per plugin, cancelled from a callback inside poll(): it waits for that
+// poll() to return, then settles what each worker had left, and the job a
+// worker had already finished keeps its verdict.
+auto tCancelPerPlugin =
+    test("Scheduler/cancelFromACallbackStopsPerPluginWorkers") = []
+{
+    const auto canAsk = stopRequestsReachWorkers("cancel-per-plugin");
+    const auto folder = caseFolder("cancel-per-plugin");
+    auto settings = settingsFor(RunMode::perPlugin, 2);
+    settings.stopGraceMs = 2000;
+
+    auto jobs = jobsFor(fakePlugin(folder, "A"), {"pass 1", "hang 2", "pass 3"});
+    jobs.add(jobFor(fakePlugin(folder, "B"), "hang b"));
+
+    auto run = Driven(settings, jobs);
+    auto resultsInCallback = -1;
+    auto cancelledInCallback = true;
+
+    run.onStarted = [&](const std::string&)
+    {
+        if (!run.started.contains("hang 2") || !run.started.contains("hang b"))
+            return;
+
+        run.scheduler.cancel("skipped: stopped by the user");
+        resultsInCallback = run.outcome.results.size();
+        cancelledInCallback = run.scheduler.wasCancelled();
+    };
+
+    run.scheduler.start();
+    check(run.pollUntil([&] { return run.scheduler.wasCancelled(); }));
+
+    // Deferred to the end of the poll() the callback came from.
+    check(resultsInCallback == 1, std::to_string(resultsInCallback));
+    check(!cancelledInCallback);
+
+    check(run.outcome.results.size() == 4);
+    check(run.outcome.statusOf("pass 1") == "passed");
+
+    for (const auto* name: {"hang 2", "pass 3", "hang b"})
+    {
+        check(run.outcome.statusOf(name) == "skipped", name);
+        check(lastMessageOf(run.outcome, name) == "skipped: stopped by the user",
+              lastMessageOf(run.outcome, name));
+    }
+
+    check(run.pollUntilFinished());
+    check(markerWritten(folder) == canAsk);
+    check(run.outcome.results.size() == 4);
+    check(run.outcome.warnings.empty(), run.outcome.allWarnings());
+    check(run.scheduler.workersLaunched() == 2);
+};
+
+// Before start() every queued job reports skipped and the run is over; start()
+// and poll() then do nothing.
+auto tCancelBeforeStart = test("Scheduler/cancelBeforeStartSkipsEverything") = []
+{
+    auto run = Driven(settingsFor(RunMode::perTest),
+                      jobsFor(fakePlugin(caseFolder("cancel-before-start")),
+                              {"pass 1", "pass 2", "hang 3"}));
+
+    run.scheduler.cancel();
+
+    check(run.scheduler.isFinished());
+    check(run.scheduler.wasCancelled());
+    check(run.outcome.order() == Vector<std::string> {"pass 1", "pass 2", "hang 3"});
+    check(run.allSkippedFor(cancelledReason));
+
+    run.scheduler.start();
+    run.scheduler.poll();
+    run.scheduler.run();
+
+    check(run.scheduler.workersLaunched() == 0);
+    check(run.outcome.results.size() == 3);
+};
+
+// Once the run has finished, cancel() is a no-op.
+auto tCancelAfterFinish = test("Scheduler/cancelAfterFinishDoesNothing") = []
+{
+    auto run = Driven(settingsFor(RunMode::perTest),
+                      jobsFor(fakePlugin(caseFolder("cancel-after-finish")),
+                              {"pass 1", "fail 2"}));
+
+    run.scheduler.run();
+    check(run.scheduler.isFinished());
+
+    run.scheduler.cancel();
+
+    check(!run.scheduler.wasCancelled());
+    check(run.scheduler.isFinished());
+    check(run.outcome.results.size() == 2);
+    check(run.outcome.statusOf("pass 1") == "passed");
+    check(run.outcome.statusOf("fail 2") == "failed");
+};
+
+// An in-process job runs inside poll() (and a real one pumps the event loop,
+// where a GUI timer polls again): a nested poll() runs nothing, and a cancel()
+// made there waits for the job to report before skipping the rest. The
+// catalogue is empty, so each job reports an error, after its `started`.
+auto tNestedPoll =
+    test("Scheduler/aNestedPollDoesNothingAndCancelWaitsForTheJob") = []
+{
+    auto run = Driven(
+        settingsFor(RunMode::inProcess),
+        jobsFor(fakePlugin(caseFolder("nested-poll")), {"x 1", "x 2", "x 3"}));
+    auto startedInNested = -1;
+
+    run.onStarted = [&](const std::string& test)
+    {
+        if (test != "x 1")
+            return;
+
+        run.scheduler.poll();
+        run.scheduler.poll();
+        startedInNested = run.started.size();
+        run.scheduler.cancel();
+    };
+
+    run.scheduler.start();
+    run.scheduler.poll();
+
+    check(startedInNested == 1, std::to_string(startedInNested));
+    check(run.started.size() == 1);
+    check(run.scheduler.wasCancelled());
+    check(run.scheduler.isFinished());
+    check(run.outcome.order() == Vector<std::string> {"x 1", "x 2", "x 3"});
+    check(run.outcome.statusOf("x 1") == "error");
+    check(lastMessageOf(run.outcome, "x 2") == cancelledReason);
+    check(lastMessageOf(run.outcome, "x 3") == cancelledReason);
 };
 
 } // namespace SchedulerTests

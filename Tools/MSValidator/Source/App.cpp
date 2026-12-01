@@ -1,11 +1,11 @@
 #include "App.h"
-#include "Discovery.h"
+#include "CommandLine.h"
 #include "External.h"
-#include "Scheduler.h"
+#include "Session.h"
 #include "ToolOptions.h"
 #include "WorkerProtocol.h"
 
-#include <MakeASound/Hosting/Scan/ExecutablePath.h>
+#include <MakeASound/Hosting/Workers/WorkerPool.h>
 #include <MakeASound/Validator/MakeASoundValidator.h>
 
 #include <ScanProtocol/ScanWorker.h>
@@ -13,26 +13,17 @@
 #include <eacp/Core/App/AppEnvironment.h>
 #include <eacp/Core/App/Args.h>
 #include <eacp/Core/Utils/Console.h>
-#include <eacp/Core/Utils/Files.h>
 #include <eacp/Core/Utils/Format.h>
 #include <eacp/Core/Utils/Strings.h>
 
-#include <ResEmbed/ResEmbed.h>
-
-#include <algorithm>
-#include <chrono>
 #include <cinttypes>
 #include <cstdio>
-#include <filesystem>
-#include <map>
-#include <utility>
 
 namespace MakeASound::MSValidator
 {
 
 namespace
 {
-namespace fs = std::filesystem;
 namespace Console = eacp::Console;
 namespace Strings = eacp::Strings;
 
@@ -42,20 +33,6 @@ using Validator::TestResult;
 // Exit codes besides Args::badArguments (2).
 constexpr auto exitAllPassed = 0;
 constexpr auto exitSomethingFailed = 1;
-
-std::int64_t nowMs()
-{
-    const auto now = std::chrono::steady_clock::now().time_since_epoch();
-
-    return std::chrono::duration_cast<std::chrono::milliseconds>(now).count();
-}
-
-// The --help text, from Resources/ (embedded by res_embed_add). A file's final
-// newline is trimmed, since the parser would print it as one more blank line.
-std::string helpText(const std::string& name)
-{
-    return Strings::trim(ResEmbed::get(name, "MSValidatorHelp").toStringView());
-}
 
 std::string seedText(std::int64_t seed)
 {
@@ -119,177 +96,6 @@ Vector<std::string> storedArguments()
     return arguments;
 }
 
-// What the validate command line binds to before it is checked and converted.
-struct CommandLine
-{
-    ToolOptions tool;
-    std::string seed;
-    std::string sampleRates;
-    std::string blockSizes;
-    std::string disabledTests;
-    std::string runMode = "per-test";
-    std::string externals;
-    bool noExternal = false;
-    Vector<std::string> validatePaths;
-};
-
-void declareOptions(eacp::Args::Parser& cli, CommandLine& line)
-{
-    auto& tool = line.tool;
-    auto& options = tool.validation;
-
-    cli.option("--strictness-level", options.strictness, "1 to 10: which tests run")
-        .atLeast(1)
-        .atMost(10);
-    cli.option("--timeout-ms", options.timeoutMs, "how long one test may take")
-        .atLeast(1)
-        .hint("<ms>");
-    cli.option("--repeat", options.repeats, "how many times each test runs")
-        .atLeast(1);
-    cli.flag("--randomise", options.randomise, "shuffle the jobs by the seed");
-    cli.option("--random-seed", line.seed, "the run's seed, hex (0x...) or decimal")
-        .hint("<seed>")
-        .defaultText("a fresh one, printed");
-    cli.option("--sample-rates", line.sampleRates, "comma-separated sample rates")
-        .hint("<list>")
-        .defaultText("44100,48000,96000");
-    cli.option("--block-sizes", line.blockSizes, "comma-separated block sizes")
-        .hint("<list>")
-        .defaultText("64,128,256,512,1024");
-    cli.flag("--skip-gui-tests", options.skipGuiTests, "leave out the editor tests");
-    cli.option("--disabled-tests",
-               line.disabledTests,
-               "a file of test names, one per line, or a comma-separated list")
-        .hint("<file|list>");
-    cli.flag("--verbose", options.verbose, "stream every test's log");
-    cli.option("--output-dir", tool.outputDir, "each plugin's log and JSON go here")
-        .hint("<dir>");
-    cli.option("--junit-xml", tool.junitXml, "write a JUnit report of the run")
-        .hint("<file>");
-    cli.option("--json-results",
-               tool.jsonResults,
-               "write pluginval's JSON report (an array for several plugins)")
-        .hint("<file>");
-    cli.option("--validate", line.validatePaths, "pluginval's way to name one")
-        .hint("<plugin>");
-    cli.option("--jobs", tool.jobs, "worker processes at once").atLeast(1);
-    cli.option("--run-mode", line.runMode, "a worker per test, per plugin, or none")
-        .choices({"per-test", "per-plugin", "in-process"});
-    cli.option("--max-per-plugin",
-               tool.maxPerPlugin,
-               "workers of one plugin at once, 0 for no limit")
-        .atLeast(0);
-    cli.flag("--fail-fast", tool.failFast, "skip the rest after a failure");
-    cli.flag("--no-external",
-             line.noExternal,
-             "run no external validator (auval, aaxval, vst3 validator)");
-    cli.option("--external", line.externals, "the external validators to run")
-        .hint("<auval,aaxval,vst3validator>")
-        .defaultText("auval,aaxval,vst3validator");
-    cli.option("--aax-tools",
-               tool.aaxTools,
-               "your unpacked AAX Validator folder, holding CommandLineTools/dsh")
-        .hint("<dir>")
-        .fromEnv("MAKEASOUND_AAX_TOOLS");
-    cli.positional(tool.paths,
-                   "plugin",
-                   "a bundle, a folder of them, or an AU type:subtype:manufacturer");
-    cli.epilogue(helpText("Epilogue.txt"));
-}
-
-// Converts the text options; an error message, or empty.
-std::string finish(CommandLine& line)
-{
-    auto& tool = line.tool;
-    auto& options = tool.validation;
-
-    for (const auto& path: line.validatePaths)
-        tool.paths.add(path);
-
-    if (!line.seed.empty())
-    {
-        const auto seed = parseSeed(line.seed);
-
-        if (!seed.has_value())
-            return "--random-seed must be hex (0x...) or decimal, not '" + line.seed
-                   + "'";
-
-        options.seed = *seed;
-    }
-
-    if (!line.sampleRates.empty())
-    {
-        const auto rates = parseNumberList(line.sampleRates);
-
-        if (!rates.has_value())
-            return "--sample-rates must list positive numbers, not '"
-                   + line.sampleRates + "'";
-
-        options.sampleRates = *rates;
-    }
-
-    if (!line.blockSizes.empty())
-    {
-        const auto sizes = parseWholeNumberList(line.blockSizes);
-
-        if (!sizes.has_value())
-            return "--block-sizes must list positive whole numbers, not '"
-                   + line.blockSizes + "'";
-
-        options.blockSizes = *sizes;
-    }
-
-    options.disabledTests = parseDisabledTests(line.disabledTests);
-    tool.mode = runModeNamed(line.runMode).value_or(RunMode::perTest);
-
-    if (line.noExternal)
-        tool.externals = {.auval = false, .aaxval = false, .vst3Validator = false};
-    else if (!line.externals.empty())
-    {
-        const auto externals = parseExternals(line.externals);
-
-        if (!externals.has_value())
-            return "--external must list auval, aaxval and/or vst3validator, not '"
-                   + line.externals + "'";
-
-        tool.externals = *externals;
-    }
-
-    return {};
-}
-
-// What a plugin that could not be validated at all reports, as one test.
-TestResult setupError(std::string_view test, std::string message)
-{
-    auto result = TestResult();
-    result.test = std::string(test);
-    result.status = Status::error;
-    result.messages.add(std::move(message));
-    return result;
-}
-
-TestResult setupSkip(std::string_view test, std::string reason)
-{
-    auto result = setupError(test, std::move(reason));
-    result.status = Status::skipped;
-    return result;
-}
-
-Hosting::PluginDescription describeTarget(const std::string& target,
-                                          PluginFormat format)
-{
-    auto description = Hosting::PluginDescription();
-    description.format = format;
-    description.path = target;
-    description.classId = target;
-    description.name = fs::path(target).filename().string();
-
-    if (description.name.empty())
-        description.name = target;
-
-    return description;
-}
-
 void printResult(const Hosting::PluginDescription& plugin,
                  const TestResult& result,
                  int repeats)
@@ -318,69 +124,6 @@ void printResult(const Hosting::PluginDescription& plugin,
         if (result.status == Status::skipped || message.starts_with("FAILED")
             || message.starts_with("ERROR") || &message == &result.messages.back())
             Console::print("      " + message);
-}
-
-std::string fileStem(const Hosting::PluginDescription& plugin)
-{
-    auto stem = eacp::Files::legalFileName(pluginLabel(plugin));
-    std::replace(stem.begin(), stem.end(), ' ', '-');
-    return stem;
-}
-
-bool writeText(const std::string& path, const std::string& text)
-{
-    try
-    {
-        // Creates the parent folders too.
-        eacp::Files::writeFile(eacp::FilePath(path), text);
-        return true;
-    }
-    catch (const std::exception& exception)
-    {
-        Console::printError("MSValidator: could not write " + path + ": "
-                            + exception.what());
-        return false;
-    }
-}
-
-void writeReports(const Validator::RunReport& report, const ToolOptions& tool)
-{
-    if (!tool.junitXml.empty())
-        writeText(tool.junitXml, Validator::toJUnitXml(report));
-
-    if (!tool.jsonResults.empty())
-    {
-        auto json = std::string();
-
-        if (report.plugins.size() == 1)
-            json = Validator::toPluginvalJson(report, 0);
-        else
-        {
-            json = "[\n";
-
-            for (auto i = 0; i < report.plugins.size(); ++i)
-                json += (i > 0 ? ",\n" : "") + Validator::toPluginvalJson(report, i);
-
-            json += "\n]\n";
-        }
-
-        writeText(tool.jsonResults, json);
-    }
-
-    if (tool.outputDir.empty())
-        return;
-
-    for (auto i = 0; i < report.plugins.size(); ++i)
-    {
-        auto single = report;
-        single.plugins = {report.plugins[i]};
-
-        const auto stem =
-            fs::path(tool.outputDir) / fileStem(report.plugins[i].plugin);
-
-        writeText(stem.string() + ".txt", Validator::toTextLog(single));
-        writeText(stem.string() + ".json", Validator::toPluginvalJson(report, i));
-    }
 }
 
 int listTests(const Vector<std::string>& arguments)
@@ -426,151 +169,19 @@ int listTests(const Vector<std::string>& arguments)
     return exitAllPassed;
 }
 
-int validate(const Vector<std::string>& arguments,
-             const Validator::EditorSupport& editors)
+// What the session's run looks like on stdout: the plan, each result as it
+// lands, and the summary.
+void printPlan(const Session& session, const Validator::EditorSupport& editors)
 {
-    auto line = CommandLine();
-    line.tool.jobs = Hosting::defaultWorkerJobCount();
-
-    auto cli = eacp::Args::Parser {"MSValidator", helpText("Description.txt")};
-    declareOptions(cli, line);
-
-    if (const auto code = cli.exitCodeFor(cli.parse(arguments)))
-        return *code;
-
-    if (const auto problem = finish(line); !problem.empty())
-        return cli.fail(problem);
-
-    auto& tool = line.tool;
-    auto& options = tool.validation;
-    const auto seedGiven = options.seed != 0;
-    options.seed = Validator::resolveSeed(options.seed);
-
-    tool.command = "MSValidator " + Strings::join(arguments, " ");
-
-    if (!seedGiven)
-        tool.command += " --random-seed " + seedText(options.seed);
-
-    if (tool.paths.empty())
-        return cli.fail("nothing to validate");
-
-    auto formats = Hosting::FormatManager();
-    formats.addDefaultFormats();
-
-    const auto targets = expandTargets(formats, tool.paths);
-    const auto inProcess = tool.mode == RunMode::inProcess;
-    const auto started = nowMs();
-
-    auto report = Validator::RunReport();
-    report.command = tool.command;
-    report.startTime = Validator::currentTimestamp();
-    report.options = options;
-
-    const auto discovered = scanTargets(
-        formats, targets.hostable, inProcess, tool.jobs, options.timeoutMs);
-
-    // Every plugin's report made up front, so they list in the order found.
-    for (const auto& plugin: discovered.plugins)
-        report.reportFor(plugin);
-
-    for (const auto& unknown: targets.unknown)
-        report.reportFor(describeTarget(unknown, PluginFormat::Unknown))
-            .results.add(setupError("Scan",
-                                    "ERROR: no plugin format claims this, or "
-                                    "nothing is there"));
-
-    for (const auto& failure: discovered.failures)
-    {
-        const auto message = failure.error.empty()
-                                 ? std::string("the module holds no plugin")
-                                 : failure.error;
-
-        report.reportFor(describeTarget(failure.path, failure.format))
-            .results.add(setupError("Scan", "ERROR: " + message));
-    }
-
-    const auto catalogue = Validator::coreTests();
-    const auto jobs = Validator::planJobs(catalogue, discovered.plugins, options);
-
-    auto settings = SchedulerSettings();
-    settings.mode = tool.mode;
-    settings.jobs = tool.jobs;
-    settings.maxPerPlugin = tool.maxPerPlugin;
-    settings.failFast = tool.failFast;
-    settings.timeoutMs = options.timeoutMs;
-    settings.executable = Hosting::currentExecutablePath();
-    settings.aaxTools = tool.aaxTools;
-    settings.vst3Validator = vst3ValidatorExecutable().value_or("");
-    settings.strictness = options.strictness;
-    settings.verbose = options.verbose;
-    settings.editors = editors;
-
-    auto scheduler = Scheduler(formats, catalogue, settings);
-    scheduler.addJobs(jobs);
-
-    auto externalCount = 0;
-
-    // Steinberg's validator, where pluginval runs it: over every VST3 at
-    // strictness 5 and up, unless disabled by name. A build without the
-    // validator beside it reports the test as skipped.
-    if (tool.externals.vst3Validator && options.strictness >= vst3ValidatorLevel
-        && !Validator::isDisabled(options, vst3ValidatorTestName))
-    {
-        for (const auto& plugin: discovered.plugins)
-        {
-            if (plugin.format != PluginFormat::VST3)
-                continue;
-
-            if (settings.vst3Validator.empty())
-                report.reportFor(plugin).results.add(
-                    setupSkip(vst3ValidatorTestName,
-                              "skipped: this MSValidator has no VST 3 validator "
-                              "(vst3validator) beside it"));
-            else
-            {
-                scheduler.addVST3Validator(plugin, options.seed);
-                ++externalCount;
-            }
-        }
-    }
-
-    if (tool.externals.auval)
-    {
-        for (const auto& plugin: discovered.plugins)
-        {
-            if (plugin.format == PluginFormat::AU)
-            {
-                scheduler.addAuval(plugin, options.seed);
-                ++externalCount;
-            }
-        }
-    }
-
-    for (const auto& bundle: targets.aaxBundles)
-    {
-        const auto plugin = describeAAXBundle(bundle);
-        auto& aaxReport = report.reportFor(plugin);
-
-        if (!tool.externals.aaxval)
-            aaxReport.results.add(
-                setupSkip(aaxvalTestName, "skipped: aaxval is not selected"));
-        else if (tool.aaxTools.empty())
-            aaxReport.results.add(setupSkip(
-                aaxvalTestName,
-                "skipped: aaxval needs your AAX Validator folder (--aax-tools)"));
-        else
-        {
-            scheduler.addAAXVal(plugin, options.seed);
-            ++externalCount;
-        }
-    }
+    const auto& tool = session.options();
+    const auto& options = tool.validation;
 
     Console::print(Strings::concat("MSValidator: ",
-                                   discovered.plugins.size(),
+                                   session.plugins().size(),
                                    " plugin(s), ",
-                                   jobs.size(),
+                                   session.testJobs(),
                                    " test job(s) and ",
-                                   externalCount,
+                                   session.externalJobs(),
                                    " external; ",
                                    toString(tool.mode),
                                    ", ",
@@ -585,76 +196,15 @@ int validate(const Vector<std::string>& arguments,
         Console::print("MSValidator: the editor tests open no editor: "
                        + editors.whyUnavailable());
 
-    for (const auto& plugin: report.plugins)
+    // The setup results: targets that could not be scanned, externals skipped.
+    for (const auto& plugin: session.report().plugins)
         for (const auto& result: plugin.results)
             printResult(plugin.plugin, result, 1);
+}
 
-    // Each plugin's wall clock, from its first job's start to its last one's end.
-    auto spans = std::map<std::string, std::pair<std::int64_t, std::int64_t>>();
-
-    scheduler.onResult =
-        [&](const Hosting::PluginDescription& plugin, const TestResult& result)
-    {
-        const auto now = nowMs();
-        auto& span = spans.try_emplace(pluginKey(plugin), now, now).first->second;
-        span.first = std::min(span.first, now - result.durationMs);
-        span.second = now;
-
-        report.reportFor(plugin).results.add(result);
-        printResult(plugin, result, options.repeats);
-    };
-
-    // Not a result: the exit code stays the tests' alone.
-    auto warnings = 0;
-
-    scheduler.onWarning =
-        [&](const Hosting::PluginDescription& plugin, const std::string& warning)
-    {
-        ++warnings;
-        report.reportFor(plugin).warnings.add(warning);
-        Console::print("WARN  " + pluginLabel(plugin));
-        Console::print("      " + warning);
-    };
-
-    if (options.verbose)
-    {
-        scheduler.onEvent = [](const Hosting::PluginDescription& plugin,
-                               const Validator::Event& event)
-        {
-            if (event.kind == Validator::EventKind::log
-                || event.kind == Validator::EventKind::failure)
-                Console::print("    [" + plugin.name + "] " + event.text);
-        };
-
-        scheduler.onWorkerOutput =
-            [](const Hosting::PluginDescription& plugin, std::string_view text)
-        { Console::print("    [" + plugin.name + " output] " + std::string(text)); };
-    }
-
-    scheduler.run();
-
-    for (auto& plugin: report.plugins)
-    {
-        const auto found = spans.find(pluginKey(plugin.plugin));
-
-        if (found != spans.end())
-            plugin.durationMs = found->second.second - found->second.first;
-    }
-
-    report.durationMs = nowMs() - started;
-    writeReports(report, tool);
-
-    auto summary = Validator::Summary();
-
-    for (const auto& plugin: report.plugins)
-    {
-        const auto counts = Validator::summarise(plugin.results);
-        summary.tests += counts.tests;
-        summary.passed += counts.passed;
-        summary.failed += counts.failed;
-        summary.errors += counts.errors;
-        summary.skipped += counts.skipped;
-    }
+int printSummary(const Session& session)
+{
+    const auto summary = session.summary();
 
     char text[256];
     std::snprintf(text,
@@ -666,24 +216,95 @@ int validate(const Vector<std::string>& arguments,
                   summary.failed,
                   summary.errors,
                   summary.skipped,
-                  static_cast<double>(report.durationMs) / 1000.0,
-                  scheduler.workersLaunched(),
-                  scheduler.peakWorkers());
+                  static_cast<double>(session.report().durationMs) / 1000.0,
+                  session.workersLaunched(),
+                  session.peakWorkers());
     Console::print(text);
 
-    if (warnings > 0)
+    if (session.warnings() > 0)
         Console::print(Strings::concat("MSValidator: ",
-                                       warnings,
+                                       session.warnings(),
                                        " warning(s), outside any test (WARN "
                                        "above); they fail nothing"));
 
     if (summary.failed > 0 || summary.errors > 0)
     {
-        Console::print("MSValidator: to repeat this run: " + tool.command);
+        Console::print("MSValidator: to repeat this run: "
+                       + session.options().command);
         return exitSomethingFailed;
     }
 
     return exitAllPassed;
+}
+
+int validate(const Vector<std::string>& arguments,
+             const Validator::EditorSupport& editors)
+{
+    auto line = CommandLineInput();
+    line.tool.jobs = Hosting::defaultWorkerJobCount();
+
+    auto cli = eacp::Args::Parser {"MSValidator", helpText("Description.txt")};
+    declareOptions(cli, line);
+
+    if (const auto code = cli.exitCodeFor(cli.parse(arguments)))
+        return *code;
+
+    if (const auto problem = finishOptions(line); !problem.empty())
+        return cli.fail(problem);
+
+    auto& tool = line.tool;
+
+    // As given; the session adds the seed it picks when none was.
+    tool.command = "MSValidator " + Strings::join(arguments, " ");
+
+    if (tool.paths.empty())
+        return cli.fail("nothing to validate");
+
+    const auto repeats = tool.validation.repeats;
+    const auto verbose = tool.validation.verbose;
+
+    auto session = Session(std::move(tool), editors);
+
+    session.onPlanned = [&] { printPlan(session, editors); };
+
+    session.onResult =
+        [repeats](const Hosting::PluginDescription& plugin, const TestResult& result)
+    { printResult(plugin, result, repeats); };
+
+    session.onWarning =
+        [](const Hosting::PluginDescription& plugin, const std::string& warning)
+    {
+        Console::print("WARN  " + pluginLabel(plugin));
+        Console::print("      " + warning);
+    };
+
+    if (verbose)
+    {
+        session.onLog = [](const Hosting::PluginDescription& plugin,
+                           std::string_view text,
+                           LogSource source)
+        {
+            if (source == LogSource::test)
+                Console::print("    [" + plugin.name + "] " + std::string(text));
+            else
+                Console::print("    [" + plugin.name + " output] "
+                               + std::string(text));
+        };
+    }
+
+    session.start();
+
+    while (!session.isFinished())
+    {
+        session.poll();
+
+        // Until a worker speaks, ends or comes due; the bound only caps a
+        // missed wake.
+        if (!session.isFinished())
+            session.waitForActivity(1000);
+    }
+
+    return printSummary(session);
 }
 } // namespace
 
