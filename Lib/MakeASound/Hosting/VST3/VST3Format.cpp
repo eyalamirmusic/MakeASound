@@ -44,8 +44,10 @@ int countChannels(IComponent& component, BusDirection direction)
 }
 
 // Instantiates one class just long enough to ask about its buses and editor.
-// Lighter than a load: no connection points and no state, since the view is
-// never attached and so never reads them.
+// Lighter than a load: no state, since the view is never attached and so never
+// reads it. A separate controller is still connected to its component first:
+// JUCE's finds its processor through that connection, and makes no view until
+// it has one.
 void describeClass(const ::VST3::Hosting::PluginFactory& factory,
                    FUnknown* hostContext,
                    const ::VST3::Hosting::ClassInfo& audioClass,
@@ -84,11 +86,28 @@ void describeClass(const ::VST3::Hosting::PluginFactory& factory,
 
     if (controller)
     {
+        auto componentPoint = FUnknownPtr<IConnectionPoint>(component);
+        auto controllerPoint = FUnknownPtr<IConnectionPoint>(controller);
+        const auto connected =
+            separateController && componentPoint && controllerPoint;
+
+        if (connected)
+        {
+            componentPoint->connect(controllerPoint);
+            controllerPoint->connect(componentPoint);
+        }
+
         // There is no query for "has a GUI": asking for the view is the only way.
         if (auto* view = controller->createView(ViewType::kEditor))
         {
             description.hasEditor = true;
             view->release();
+        }
+
+        if (connected)
+        {
+            componentPoint->disconnect(controllerPoint);
+            controllerPoint->disconnect(componentPoint);
         }
 
         if (separateController)
