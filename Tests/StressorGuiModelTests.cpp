@@ -166,6 +166,14 @@ Vector<std::string> listedNames(const GuiModel& model)
     return names;
 }
 
+// The same, sorted: a scan on several workers lists what finishes first first.
+Vector<std::string> sortedNames(const GuiModel& model)
+{
+    auto names = listedNames(model);
+    names.sort();
+    return names;
+}
+
 std::string joined(const Vector<std::string>& names)
 {
     auto text = std::string();
@@ -513,7 +521,7 @@ auto tIncremental = test("StressorGuiModel/scanSkipsWhatHasNotChanged") = []
                      "Scan: 3 targets found, 0 unchanged, 3 to scan, 3 at a time"));
         check(driveUntil(model, [&] { return !model.isScanning(); }));
 
-        check(listedNames(model) == Vector<std::string> {"Alpha", "Beta"},
+        check(sortedNames(model) == Vector<std::string> {"Alpha", "Beta"},
               joined(listedNames(model)));
         check(logHas(model.appLog(), "Scan failed: "), "Refuses is logged");
         check(logHas(model.appLog(),
@@ -525,7 +533,7 @@ auto tIncremental = test("StressorGuiModel/scanSkipsWhatHasNotChanged") = []
     auto model = GuiModel({}, addStubFormat(plugins));
     useStubWorker(model);
     check(model.loadCache(database));
-    check(listedNames(model) == Vector<std::string> {"Alpha", "Beta"});
+    check(sortedNames(model) == Vector<std::string> {"Alpha", "Beta"});
 
     // Beta changed, Gamma is new and Alpha is gone; Refuses, unchanged, is not
     // asked again.
@@ -537,7 +545,7 @@ auto tIncremental = test("StressorGuiModel/scanSkipsWhatHasNotChanged") = []
     check(logHas(model.appLog(), "Scan: 3 targets found, 1 unchanged, 2 to scan"),
           model.statusText());
     check(driveUntil(model, [&] { return !model.isScanning(); }));
-    check(listedNames(model) == Vector<std::string> {"Beta", "Gamma"},
+    check(sortedNames(model) == Vector<std::string> {"Beta", "Gamma"},
           joined(listedNames(model)));
     check(logHas(model.appLog(), "Scan finished: 2 scanned (0 failed, 0 crashed)"));
 
@@ -545,7 +553,7 @@ auto tIncremental = test("StressorGuiModel/scanSkipsWhatHasNotChanged") = []
     model.scanDefaultFolders();
     check(!model.isScanning(), "finished at once");
     check(logHas(model.appLog(), "Scan: 3 targets found, 3 unchanged, 0 to scan"));
-    check(listedNames(model) == Vector<std::string> {"Beta", "Gamma"});
+    check(sortedNames(model) == Vector<std::string> {"Beta", "Gamma"});
 
     fs::remove_all(folder);
 };

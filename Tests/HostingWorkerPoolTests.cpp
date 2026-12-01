@@ -29,8 +29,6 @@ namespace HostingWorkerPoolTests
 using namespace nano;
 using namespace HostingTestFormats;
 
-namespace
-{
 using Clock = std::chrono::steady_clock;
 
 std::int64_t msSince(Clock::time_point start)
@@ -161,7 +159,6 @@ WorkerResult runOne(WorkerJob job, int timeoutMs = 30000)
 
     return recorder.results.count(id) == 1 ? recorder.results[id] : WorkerResult();
 }
-} // namespace
 
 auto tExit = test("HostingWorkerPool/aJobReportsItsExitAndOutput") = []
 {

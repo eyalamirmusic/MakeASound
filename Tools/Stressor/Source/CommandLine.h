@@ -44,8 +44,8 @@ std::string finishOptions(CommandLineInput& line);
 // none (the parser's error, "help" for --help, or finishOptions' problem).
 struct ParsedOptions
 {
-    std::optional<ToolOptions> options;
-    std::string problem;
+    std::optional<ToolOptions> options {};
+    std::string problem {};
 };
 
 // A validate command line (without the program and without "validate"), parsed

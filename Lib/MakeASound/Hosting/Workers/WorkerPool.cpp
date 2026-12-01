@@ -16,7 +16,9 @@
 namespace MakeASound::Hosting
 {
 
-namespace
+// Named rather than anonymous: Impl holds these types, and GCC warns
+// (-Wsubobject-linkage) when a unity build includes this file into its chunk.
+namespace WorkerPoolDetail
 {
 using Clock = std::chrono::steady_clock;
 
@@ -244,7 +246,9 @@ struct ExitWatch
     // Last: it starts once the rest exists.
     eacp::Threads::Thread thread;
 };
-} // namespace
+} // namespace WorkerPoolDetail
+
+using namespace WorkerPoolDetail;
 
 int defaultWorkerJobCount()
 {

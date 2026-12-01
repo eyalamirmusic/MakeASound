@@ -61,12 +61,12 @@ View* ResizeGrip::hitTest(const Point& point)
 
 void ResizeGrip::mouseDown(const MouseEvent&)
 {
-    auto* parent = getParent();
+    auto* parentView = getParent();
 
-    if (parent == nullptr)
+    if (parentView == nullptr)
         return;
 
-    auto area = parent->getLocalBounds();
+    auto area = parentView->getLocalBounds();
     sizeAtDragStart = {static_cast<int>(std::lround(area.w)),
                        static_cast<int>(std::lround(area.h))};
 }

@@ -29,8 +29,6 @@ using namespace MakeASound;
 using namespace MakeASound::Stressor;
 using namespace StressorToolHelpers;
 
-namespace
-{
 std::string effect()
 {
     return bundleIn(MAKEASOUND_HOST_FIXTURE_VST3_DIR, "HostFixtureEffect");
@@ -198,7 +196,6 @@ void printResults(const Recorder& recorder)
             std::printf("    %s\n", message.c_str());
     }
 }
-} // namespace
 
 auto tEndToEnd = test("StressorSession/runsAFixtureFromIdleToFinished") = []
 {

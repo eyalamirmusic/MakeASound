@@ -118,13 +118,13 @@ public:
         const auto& theme = getHostTheme();
         auto corner = theme.get(SettingsPanelKeys::listCorner,
                                 theme.get(Widgets::ThemeKeys::textEditorCorner));
-        auto bounds = getLocalBounds();
+        auto area = getLocalBounds();
 
         g.setColour(theme.get(Widgets::ThemeKeys::panel));
-        g.fillRoundedRect(bounds, corner);
+        g.fillRoundedRect(area, corner);
 
         g.setColour(theme.get(Widgets::ThemeKeys::outline));
-        g.drawRoundedRect(bounds, corner, listOutline);
+        g.drawRoundedRect(area, corner, listOutline);
     }
 
     void resized() override
@@ -457,11 +457,11 @@ struct Form final : Widgets::Component
         {
             auto buttonWidth = measureText(options.testButtonLabel, getHostFont())
                                + m.controlHeight;
-            auto bounds = output.box.getBounds();
+            auto area = output.box.getBounds();
 
-            testButton.setBounds(bounds.removeFromRight(buttonWidth));
-            bounds.removeFromRight(gap);
-            output.box.setBounds(bounds);
+            testButton.setBounds(area.removeFromRight(buttonWidth));
+            area.removeFromRight(gap);
+            output.box.setBounds(area);
         }
 
         if (options.devicesBeforeChannels)

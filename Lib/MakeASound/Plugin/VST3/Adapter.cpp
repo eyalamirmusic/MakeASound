@@ -223,12 +223,12 @@ void Adapter::registerParameters()
 
     // IUnitInfo, which EditControllerEx1 answers from these. The root unit
     // carries the program list; with programs and no groups it is the only one.
-    auto units = unitsFor(list);
+    auto unitList = unitsFor(list);
 
-    if (publishesPrograms && units.empty())
-        units.add({Vst::kRootUnitId, Vst::kNoParentUnitId, "Root Unit"});
+    if (publishesPrograms && unitList.empty())
+        unitList.add({Vst::kRootUnitId, Vst::kNoParentUnitId, "Root Unit"});
 
-    for (const auto& unit: units)
+    for (const auto& unit: unitList)
     {
         auto programList = publishesPrograms && unit.id == Vst::kRootUnitId
                                ? static_cast<Vst::ProgramListID>(juceVst3ProgramId)

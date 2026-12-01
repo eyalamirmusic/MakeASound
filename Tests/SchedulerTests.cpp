@@ -33,8 +33,6 @@ using namespace nano;
 using namespace MakeASound;
 using namespace MakeASound::Stressor;
 
-namespace
-{
 namespace fs = std::filesystem;
 
 fs::path caseFolder(const std::string& name)
@@ -317,7 +315,6 @@ std::string lastMessageOf(const Outcome& outcome, std::string_view test)
 
     return result->messages.back();
 }
-} // namespace
 
 auto tPerTest = test("Scheduler/perTestGivesEveryJobAWorkerOfItsOwn") = []
 {

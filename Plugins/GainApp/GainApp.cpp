@@ -171,11 +171,11 @@ private:
 
         bool resizeEditor(EditorSize size) override
         {
-            auto& window = *app.window;
-            window.setSize({static_cast<float>(size.width),
-                            static_cast<float>(size.height + toolbarHeight)});
+            auto& appWindow = *app.window;
+            appWindow.setSize({static_cast<float>(size.width),
+                               static_cast<float>(size.height + toolbarHeight)});
 
-            auto actual = window.getSize();
+            auto actual = appWindow.getSize();
             return std::lround(actual.x) == size.width
                    && std::lround(actual.y) == size.height + toolbarHeight;
         }
