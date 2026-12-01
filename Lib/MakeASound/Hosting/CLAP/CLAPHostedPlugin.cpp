@@ -157,6 +157,9 @@ struct CLAPHostedPlugin::Callbacks
         if (is(CLAP_EXT_AUDIO_PORTS))
             return &self.hostAudioPorts;
 
+        if (is(CLAP_EXT_AUDIO_PORTS_CONFIG))
+            return &self.hostPortsConfig;
+
         if (is(CLAP_EXT_NOTE_PORTS))
             return &self.hostNotePorts;
 
@@ -274,6 +277,9 @@ struct CLAPHostedPlugin::Callbacks
         if ((flags & ~uint32_t {CLAP_AUDIO_PORTS_RESCAN_NAMES}) != 0)
             self.raiseIoChanged();
     }
+
+    // The entries are read whenever they are asked about, never kept.
+    static void rescanPortsConfigs(const clap_host*) noexcept {}
 
     static uint32_t noteDialects(const clap_host*) noexcept
     {
@@ -645,6 +651,7 @@ void CLAPHostedPlugin::setUpHost()
     hostTail.changed = Callbacks::tailChanged;
     hostAudioPorts.is_rescan_flag_supported = Callbacks::audioRescanSupported;
     hostAudioPorts.rescan = Callbacks::rescanAudioPorts;
+    hostPortsConfig.rescan = Callbacks::rescanPortsConfigs;
     hostNotePorts.supported_dialects = Callbacks::noteDialects;
     hostNotePorts.rescan = Callbacks::rescanNotePorts;
     hostTimers.register_timer = Callbacks::registerTimer;
@@ -798,6 +805,22 @@ void CLAPHostedPlugin::queryExtensions()
     stateContext =
         pluginExtension<clap_plugin_state_context>(CLAP_EXT_STATE_CONTEXT);
     audioPorts = pluginExtension<clap_plugin_audio_ports>(CLAP_EXT_AUDIO_PORTS);
+    portsConfig =
+        pluginExtension<clap_plugin_audio_ports_config>(CLAP_EXT_AUDIO_PORTS_CONFIG);
+    portsConfigInfo = pluginExtension<clap_plugin_audio_ports_config_info>(
+        CLAP_EXT_AUDIO_PORTS_CONFIG_INFO);
+
+    if (portsConfigInfo == nullptr)
+        portsConfigInfo = pluginExtension<clap_plugin_audio_ports_config_info>(
+            CLAP_EXT_AUDIO_PORTS_CONFIG_INFO_COMPAT);
+
+    configurablePorts = pluginExtension<clap_plugin_configurable_audio_ports>(
+        CLAP_EXT_CONFIGURABLE_AUDIO_PORTS);
+
+    if (configurablePorts == nullptr)
+        configurablePorts = pluginExtension<clap_plugin_configurable_audio_ports>(
+            CLAP_EXT_CONFIGURABLE_AUDIO_PORTS_COMPAT);
+
     notePorts = pluginExtension<clap_plugin_note_ports>(CLAP_EXT_NOTE_PORTS);
     latency = pluginExtension<clap_plugin_latency>(CLAP_EXT_LATENCY);
     tail = pluginExtension<clap_plugin_tail>(CLAP_EXT_TAIL);
@@ -823,6 +846,22 @@ void CLAPHostedPlugin::queryExtensions()
     if (notePorts != nullptr
         && (notePorts->count == nullptr || notePorts->get == nullptr))
         notePorts = nullptr;
+
+    // Entries only describe ports: without clap.audio-ports there are none.
+    if (portsConfig != nullptr
+        && (audioPorts == nullptr || portsConfig->count == nullptr
+            || portsConfig->get == nullptr))
+        portsConfig = nullptr;
+
+    if (portsConfigInfo != nullptr
+        && (portsConfig == nullptr || portsConfigInfo->get == nullptr))
+        portsConfigInfo = nullptr;
+
+    if (configurablePorts != nullptr
+        && (audioPorts == nullptr
+            || configurablePorts->can_apply_configuration == nullptr
+            || configurablePorts->apply_configuration == nullptr))
+        configurablePorts = nullptr;
 
     if (latency != nullptr && latency->get == nullptr)
         latency = nullptr;
@@ -1039,22 +1078,266 @@ int CLAPHostedPlugin::indexOfParamId(clap_id id) const noexcept
     return parameters().indexOf(findParameter(id));
 }
 
-bool CLAPHostedPlugin::acceptsLayout(const BusLayout& proposed) const
+namespace
 {
-    auto same = [](const Vector<Bus>& a, const Vector<Bus>& b)
-    {
-        if (a.size() != b.size())
+bool sameChannels(const Vector<Bus>& a, const Vector<Bus>& b) noexcept
+{
+    if (a.size() != b.size())
+        return false;
+
+    for (auto i = 0; i < a.size(); ++i)
+        if (a[i].numChannels != b[i].numChannels)
             return false;
 
-        for (auto i = 0; i < a.size(); ++i)
-            if (a[i].numChannels != b[i].numChannels)
-                return false;
+    return true;
+}
 
+bool sameAudio(const BusLayout& a, const BusLayout& b) noexcept
+{
+    return sameChannels(a.inputs, b.inputs) && sameChannels(a.outputs, b.outputs);
+}
+
+const char* portTypeFor(int channels) noexcept
+{
+    return channels == 1   ? CLAP_PORT_MONO
+           : channels == 2 ? CLAP_PORT_STEREO
+                           : nullptr;
+}
+
+// Every port of `wanted`, for clap.configurable-audio-ports.
+std::vector<clap_audio_port_configuration_request>
+    requestsFor(const BusLayout& wanted)
+{
+    auto requests = std::vector<clap_audio_port_configuration_request>();
+
+    for (auto isInput: {true, false})
+    {
+        const auto& buses = isInput ? wanted.inputs : wanted.outputs;
+
+        for (auto i = 0; i < buses.size(); ++i)
+        {
+            auto channels = std::max(0, buses[i].numChannels);
+            requests.push_back({.is_input = isInput,
+                                .port_index = static_cast<uint32_t>(i),
+                                .channel_count = static_cast<uint32_t>(channels),
+                                .port_type = portTypeFor(channels),
+                                .port_details = nullptr});
+        }
+    }
+
+    return requests;
+}
+} // namespace
+
+bool CLAPHostedPlugin::acceptsLayout(const BusLayout& proposed) const
+{
+    if (sameAudio(proposed, layout))
         return true;
-    };
 
-    return same(proposed.inputs, layout.inputs)
-           && same(proposed.outputs, layout.outputs);
+    // [main-thread & !active]; only the counts of the ports there are.
+    if (configurablePorts != nullptr && !active && onMainThread()
+        && proposed.inputs.size() == layout.inputs.size()
+        && proposed.outputs.size() == layout.outputs.size())
+    {
+        auto requests = requestsFor(proposed);
+
+        if (configurablePorts->can_apply_configuration(
+                plugin, requests.data(), static_cast<uint32_t>(requests.size())))
+            return true;
+    }
+
+    return configFor(proposed) != CLAP_INVALID_ID;
+}
+
+clap_id CLAPHostedPlugin::configFor(const BusLayout& proposed) const
+{
+    if (portsConfig == nullptr || !onMainThread())
+        return CLAP_INVALID_ID;
+
+    const auto count = portsConfig->count(plugin);
+
+    for (auto i = uint32_t {0}; i < count; ++i)
+    {
+        auto config = clap_audio_ports_config();
+
+        if (!portsConfig->get(plugin, i, &config)
+            || config.input_port_count
+                   != static_cast<uint32_t>(proposed.inputs.size())
+            || config.output_port_count
+                   != static_cast<uint32_t>(proposed.outputs.size()))
+            continue;
+
+        // The main port is the first, as clap.audio-ports requires.
+        if (config.has_main_input
+            && (proposed.inputs.empty()
+                || static_cast<uint32_t>(proposed.inputs[0].numChannels)
+                       != config.main_input_channel_count))
+            continue;
+
+        if (config.has_main_output
+            && (proposed.outputs.empty()
+                || static_cast<uint32_t>(proposed.outputs[0].numChannels)
+                       != config.main_output_channel_count))
+            continue;
+
+        auto matches = true;
+
+        if (portsConfigInfo != nullptr)
+        {
+            for (auto isInput: {true, false})
+            {
+                const auto& buses = isInput ? proposed.inputs : proposed.outputs;
+
+                for (auto port = 0; port < buses.size() && matches; ++port)
+                {
+                    auto info = clap_audio_port_info();
+
+                    if (portsConfigInfo->get(plugin,
+                                             config.id,
+                                             static_cast<uint32_t>(port),
+                                             isInput,
+                                             &info))
+                        matches = static_cast<uint32_t>(buses[port].numChannels)
+                                  == info.channel_count;
+                }
+            }
+        }
+
+        if (matches)
+            return config.id;
+    }
+
+    return CLAP_INVALID_ID;
+}
+
+bool CLAPHostedPlugin::layoutOfConfig(const clap_audio_ports_config& config,
+                                      BusLayout& configLayout) const
+{
+    configLayout = layout;
+
+    auto sameCounts =
+        config.input_port_count == static_cast<uint32_t>(layout.inputs.size())
+        && config.output_port_count == static_cast<uint32_t>(layout.outputs.size());
+
+    if (portsConfigInfo == nullptr && !sameCounts)
+        return false;
+
+    for (auto isInput: {true, false})
+    {
+        auto& buses = isInput ? configLayout.inputs : configLayout.outputs;
+        auto ports =
+            std::min(isInput ? config.input_port_count : config.output_port_count,
+                     uint32_t {64});
+        auto hasMain = isInput ? config.has_main_input : config.has_main_output;
+        auto mainChannels = isInput ? config.main_input_channel_count
+                                    : config.main_output_channel_count;
+
+        buses.resize(static_cast<int>(ports));
+
+        for (auto port = uint32_t {0}; port < ports; ++port)
+        {
+            auto& bus = buses[static_cast<int>(port)];
+            auto info = clap_audio_port_info();
+
+            if (portsConfigInfo != nullptr
+                && portsConfigInfo->get(plugin, config.id, port, isInput, &info))
+            {
+                bus.name = portName(info.name);
+                bus.numChannels =
+                    static_cast<int>(std::min(info.channel_count, uint32_t {64}));
+                bus.isMain = (info.flags & CLAP_AUDIO_PORT_IS_MAIN) != 0;
+                bus.activeByDefault = true;
+            }
+
+            if (port == 0 && hasMain)
+            {
+                bus.numChannels =
+                    static_cast<int>(std::min(mainChannels, uint32_t {64}));
+                bus.isMain = true;
+            }
+        }
+    }
+
+    return true;
+}
+
+Vector<BusLayout> CLAPHostedPlugin::supportedLayouts(int maxChannels) const
+{
+    auto layouts = HostedPlugin::supportedLayouts(maxChannels);
+
+    if (portsConfig == nullptr || !onMainThread())
+        return layouts;
+
+    const auto count = portsConfig->count(plugin);
+
+    for (auto i = uint32_t {0}; i < count; ++i)
+    {
+        auto config = clap_audio_ports_config();
+        auto configLayout = BusLayout();
+
+        if (!portsConfig->get(plugin, i, &config)
+            || !layoutOfConfig(config, configLayout))
+            continue;
+
+        auto known = std::any_of(layouts.begin(),
+                                 layouts.end(),
+                                 [&](const BusLayout& each)
+                                 { return sameAudio(each, configLayout); });
+
+        if (!known)
+            layouts.add(configLayout);
+    }
+
+    return layouts;
+}
+
+void CLAPHostedPlugin::applyLayout(const BusLayout& wanted)
+{
+    if (sameAudio(wanted, layout))
+        return;
+
+    if (configurablePorts != nullptr && wanted.inputs.size() == layout.inputs.size()
+        && wanted.outputs.size() == layout.outputs.size())
+    {
+        auto requests = requestsFor(wanted);
+
+        if (configurablePorts->apply_configuration(
+                plugin, requests.data(), static_cast<uint32_t>(requests.size())))
+            return;
+    }
+
+    if (portsConfig != nullptr && portsConfig->select != nullptr)
+        if (auto id = configFor(wanted); id != CLAP_INVALID_ID)
+            portsConfig->select(plugin, id);
+}
+
+void CLAPHostedPlugin::reset() noexcept
+{
+    // As process(): entered before prepared is read, so release() and prepare()
+    // wait for it.
+    inAudioCall.store(true, std::memory_order_seq_cst);
+
+    struct Leave
+    {
+        std::atomic<bool>& flag;
+        ~Leave() { flag.store(false, std::memory_order_release); }
+    } leave {inAudioCall};
+
+    if (!prepared.load(std::memory_order_seq_cst) || plugin->reset == nullptr)
+        return;
+
+    auto scope = AudioThreadScope();
+    plugin->reset(plugin);
+}
+
+void CLAPHostedPlugin::release()
+{
+    if (!ready || !active)
+        return;
+
+    holdOffAudio();
+    deactivate();
+    flushPendingEdits(false);
 }
 
 void CLAPHostedPlugin::holdOffAudio() noexcept
@@ -1167,6 +1450,7 @@ void CLAPHostedPlugin::prepare(const ProcessSpec& spec)
     holdOffAudio();
     deactivate();
     flushPendingEdits(false);
+    applyLayout(spec.layout);
 
     // Inactive, the one time ports may be read for good. A port the plugin will
     // not describe leaves it inactive: its channels are unknown.

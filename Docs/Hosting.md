@@ -74,6 +74,31 @@ stays off), `acceptsLayout` asks it, `prepare` and `process` run it, and
 `PluginWrapper`, which adapts our plugins to a host, and it declines the added
 bypass (`wantsHostBypass()`).
 
+The lifecycle is `Processor`'s plus `release()`: `prepare()` (releasing first
+when prepared), `process()`, `reset()` (the audio thread's, between blocks: a
+VST3's `setProcessing(false)` then `(true)`, an AU's `AudioUnitReset` on the
+global scope, a CLAP plugin's `reset()`), and `release()` (the message
+thread's, JUCE's `releaseResources()`: a VST3's `setProcessing(false)`,
+`setActive(false)` and its audio buses off; an AU uninitialized; a CLAP plugin
+stopped and deactivated). `isPrepared()` says where it stands; released, it
+renders nothing and refuses `setParameterFromAudioThread` until the next
+`prepare()`.
+
+Layouts: `getBusLayout()` is the layout the plugin is in now. A host lays it out
+by handing `prepare()` a layout `acceptsLayout()` takes, the plugin's buses with
+other channel counts; a bus of 0 channels is off, and a VST3 aux bus it ships off
+is switched on by setting its `activeByDefault` in that layout.
+`supportedChannelCounts(isInput, bus, max)` lists what one bus takes (a main bus
+probed with the other side's main bus at the same count when it is turned down
+alone, as JUCE's `Bus::isLayoutSupported`), and `supportedLayouts(max)` every whole
+layout, the current one first. A VST3 answers through `setBusArrangements`, an
+Audio Unit through `kAudioUnitProperty_SupportedNumChannels` (its main buses
+only; `{-1, -1}` with input and output equal), a CLAP plugin through
+`clap.configurable-audio-ports` (`can_apply_configuration`, inactive only) or
+`clap.audio-ports-config` (whose entries `supportedLayouts` adds, and which may
+change the port count). VST3 and CLAP allow the question only while inactive, so
+ask a released plugin.
+
 Its `parameters()` are the plugin's, in its order, hidden ones left out. Each has
 the plugin's own id as its host id, any of the 32 bits (`hostedPluginIdentity()`),
 that id in decimal as its id, and the plugin's normalized range as its plain one
@@ -186,8 +211,11 @@ share one `init()`, and `deinit()` runs after the last of them. The host offers 
 Linux only, `clap.posix-fd-support` (eacp's `FdWatcher`, `CLAPFdWatches-Linux.cpp`;
 MakeASound's own CLAP adapter registers its message loop's descriptor through it,
 or a timer without it). Ports are read when inactive: every CLAP port is
-processed, so each is `activeByDefault`, and `acceptsLayout` takes only the
-channel counts the plugin declares. A port whose `get()` fails keeps its slot, so
+processed, so each is `activeByDefault`, and `acceptsLayout` takes the channel
+counts the plugin declares, and others only through `clap.configurable-audio-ports`
+or `clap.audio-ports-config` (`prepare()` applies them inactive, then reads the
+ports back; the host offers `clap.audio-ports-config`'s `rescan`, and reads the
+entries whenever asked). A port whose `get()` fails keeps its slot, so
 indices stay the plugin's: a note port takes nothing, and an audio port, its
 channels unknown, fails the load (or, refused at a later `prepare()`, leaves the
 plugin inactive). Parameters keep CLAP's plain doubles

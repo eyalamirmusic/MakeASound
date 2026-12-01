@@ -53,8 +53,15 @@ SpeakerArrangement arrangementFor(int numChannels) noexcept
         case 8:
             return k71Music;
         default:
-            return kEmpty;
+            break;
     }
+
+    // Past the named ones, the first speakers of that count, so a wider bus is
+    // asked for as itself rather than as an empty one.
+    if (numChannels > 8 && numChannels < 64)
+        return (SpeakerArrangement {1} << numChannels) - 1;
+
+    return numChannels == 64 ? ~SpeakerArrangement {0} : kEmpty;
 }
 
 // The SDK's, not MakeASound's of the same names.
@@ -462,6 +469,21 @@ bool VST3HostedPlugin::acceptsLayout(const BusLayout& proposed) const
         || proposed.outputs.size() != layout.outputs.size())
         return false;
 
+    // The arrangement it holds needs no asking, which an active plugin may not
+    // be asked anyway.
+    auto sameCounts = [](const Vector<Bus>& a, const Vector<Bus>& b)
+    {
+        for (auto i = 0; i < a.size(); ++i)
+            if (a[i].numChannels != b[i].numChannels)
+                return false;
+
+        return true;
+    };
+
+    if (sameCounts(proposed.inputs, layout.inputs)
+        && sameCounts(proposed.outputs, layout.outputs))
+        return true;
+
     auto accepted = applyArrangement(proposed);
 
     // Asking changes the plugin's arrangement; the one it was prepared with
@@ -487,28 +509,64 @@ void VST3HostedPlugin::stopProcessing()
 
 void VST3HostedPlugin::activateBuses(bool shouldBeActive)
 {
-    // Only the buses this host drives: a main bus always, an aux bus as the
-    // plugin declared it. Switching on an aux bus the plugin ships off (a synth's
-    // sidechain) makes it one the plugin may read every block.
-    auto activate = [&](MediaType media, BusDirection direction)
+    // Only the buses this host drives: a main bus with channels always, an aux
+    // bus as the layout says, which is as the plugin declared it unless a
+    // prepare() switched it. Switching on an aux bus the plugin ships off (a
+    // synth's sidechain) makes it one the plugin may read every block.
+    auto activateAudio = [&](BusDirection direction, const Vector<Bus>& buses)
     {
-        for (auto i = int32 {0}; i < component->getBusCount(media, direction); ++i)
+        for (auto i = int32 {0}; i < component->getBusCount(kAudio, direction); ++i)
+        {
+            auto index = static_cast<int>(i);
+            auto wanted = index < buses.size() && buses[index].numChannels > 0
+                          && (buses[index].isMain || buses[index].activeByDefault);
+            component->activateBus(kAudio, direction, i, shouldBeActive && wanted);
+        }
+    };
+
+    auto activateEvents = [&](BusDirection direction)
+    {
+        for (auto i = int32 {0}; i < component->getBusCount(kEvent, direction); ++i)
         {
             auto info = BusInfo();
 
-            if (component->getBusInfo(media, direction, i, info) != kResultOk)
+            if (component->getBusInfo(kEvent, direction, i, info) != kResultOk)
                 continue;
 
             auto wanted =
                 info.busType == kMain || (info.flags & BusInfo::kDefaultActive) != 0;
-            component->activateBus(media, direction, i, shouldBeActive && wanted);
+            component->activateBus(kEvent, direction, i, shouldBeActive && wanted);
         }
     };
 
-    activate(kAudio, kInput);
-    activate(kAudio, kOutput);
-    activate(kEvent, kInput);
-    activate(kEvent, kOutput);
+    activateAudio(kInput, layout.inputs);
+    activateAudio(kOutput, layout.outputs);
+    activateEvents(kInput);
+    activateEvents(kOutput);
+}
+
+void VST3HostedPlugin::release()
+{
+    if (!component)
+        return;
+
+    auto wasActive = active;
+    stopProcessing();
+
+    // Buses switch only while the component is inactive.
+    if (wasActive)
+        activateBuses(false);
+}
+
+void VST3HostedPlugin::reset() noexcept
+{
+    // The flush VST3 allows on the audio thread: setProcessing() may "reset some
+    // buffers (like Delay line or Reverb)"; setActive() is the message thread's.
+    if (!prepared.load(std::memory_order_acquire) || !processor || !processing)
+        return;
+
+    processor->setProcessing(false);
+    processor->setProcessing(true);
 }
 
 void VST3HostedPlugin::prepare(const ProcessSpec& spec)
@@ -523,11 +581,20 @@ void VST3HostedPlugin::prepare(const ProcessSpec& spec)
         && spec.layout.outputs.size() == layout.outputs.size()
         && applyArrangement(spec.layout))
     {
-        for (auto i = 0; i < layout.inputs.size(); ++i)
-            layout.inputs[i].numChannels = spec.layout.inputs[i].numChannels;
+        // The counts, and which aux buses are on.
+        auto take = [](Vector<Bus>& buses, const Vector<Bus>& wanted)
+        {
+            for (auto i = 0; i < buses.size(); ++i)
+            {
+                buses[i].numChannels = wanted[i].numChannels;
 
-        for (auto i = 0; i < layout.outputs.size(); ++i)
-            layout.outputs[i].numChannels = spec.layout.outputs[i].numChannels;
+                if (!buses[i].isMain)
+                    buses[i].activeByDefault = wanted[i].activeByDefault;
+            }
+        };
+
+        take(layout.inputs, spec.layout.inputs);
+        take(layout.outputs, spec.layout.outputs);
     }
     else
     {

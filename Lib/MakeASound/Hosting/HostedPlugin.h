@@ -42,11 +42,66 @@ struct HostInfo
 // each with the plugin's own id as its host id (hostedPluginIdentity()) and that
 // id in decimal as its id.
 //
+// The lifecycle is Processor's, plus release(): prepare() (which releases first
+// when prepared, so two in a row are legal), process(), reset() and release().
+// reset() is Processor's, on the audio thread between blocks, for a gap in the
+// stream: it drops the plugin's running state (tails, voices) and keeps the
+// spec, the layout and the parameters. A VST3 is told setProcessing(false) then
+// (true), the light flush its spec offers on that thread; an Audio Unit
+// AudioUnitReset() on its global scope; a CLAP plugin reset(). A no-op while not
+// prepared.
+//
+// Buses: getBusLayout() is the layout the plugin is in now, its default when
+// loaded, then what the last prepare() applied. A host lays it out by handing
+// prepare() a layout acceptsLayout() takes (supportedLayouts() lists them), the
+// plugin's buses in its order, only their channel counts asked for: names,
+// isMain and the bus count are the plugin's (a CLAP plugin's audio-ports-config
+// entries excepted, which may change the count). A bus with 0 channels is off. An
+// aux bus the plugin ships off (activeByDefault false) is switched on by setting
+// activeByDefault in the layout handed to prepare(), where a format can switch
+// buses (VST3's activateBus); a layout prepare() cannot apply leaves the current
+// one. For a VST3 and a CLAP plugin, ask acceptsLayout() while released: their
+// specs allow the question only while the plugin is inactive.
+//
 // The rest is here: the hooks only a host needs.
 class HostedPlugin : public Plugin
 {
 public:
+    // How many combinations supportedLayouts() asks acceptsLayout() at most.
+    static constexpr int maxLayoutProbes = 4096;
+
     explicit HostedPlugin(PluginDescription descriptionToUse);
+
+    // Message thread, never concurrently with process(): the opposite of
+    // prepare(), as JUCE's releaseResources(). The plugin stops and gives up
+    // what prepare() set up (a VST3 setProcessing(false), setActive(false) and
+    // its buses off; an Audio Unit uninitialized; a CLAP plugin
+    // stop_processing() and deactivate()), process() renders nothing (it clears
+    // the outputs only where the format already did) and
+    // setParameterFromAudioThread() refuses until the next prepare(). Its
+    // parameters, state and layout stay. A no-op while not prepared.
+    virtual void release() = 0;
+
+    // Whether the last prepare() left the plugin ready to process: false before
+    // the first, after release(), and after a prepare() the plugin turned down.
+    virtual bool isPrepared() const noexcept = 0;
+
+    // The channel counts from 0 (the bus off) to maxChannels, ascending, that
+    // acceptsLayout() takes for audio bus `bus` of one side with the rest of
+    // getBusLayout() as it is; for a main bus turned down alone, with the other
+    // side's main bus at the same count too (an effect whose input must match
+    // its output), as JUCE's Bus::isLayoutSupported asks. Empty for a bus out
+    // of range. Message thread.
+    Vector<int>
+        supportedChannelCounts(bool isInput, int bus, int maxChannels = 8) const;
+
+    // Whole layouts the plugin takes, getBusLayout() first, each one that
+    // acceptsLayout() takes and prepare() applies: every combination of the
+    // buses' supportedChannelCounts() that acceptsLayout() takes (at most
+    // maxLayoutProbes asked), and for a CLAP plugin each audio-ports-config
+    // entry too. An Audio Unit's answer is its SupportedNumChannels, which only
+    // the main buses vary over. Message thread.
+    virtual Vector<BusLayout> supportedLayouts(int maxChannels = 8) const;
 
     // The scanned description it was loaded from.
     const PluginDescription& description() const noexcept { return described; }

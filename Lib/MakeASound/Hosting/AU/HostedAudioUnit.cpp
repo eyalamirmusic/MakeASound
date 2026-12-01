@@ -143,6 +143,41 @@ std::string stringFromCF(CFStringRef text)
     return buffer;
 }
 
+// One SupportedNumChannels entry against the main buses' counts, as Apple's
+// AudioUnitProperties.h reads it: a count is exact; -1 and -2 are any count,
+// {-1, -1} with input and output the same and {-1, -2} or {-2, -1} each its own;
+// below -2, up to that many (across the scope's buses, which only the main ones
+// vary over here). A side the unit has no bus on is not compared, and an element
+// cannot be switched off: no channels fit only an entry that says 0.
+bool channelInfoFits(const AUChannelInfo& entry,
+                     int wantedIn,
+                     int wantedOut,
+                     bool hasIn,
+                     bool hasOut) noexcept
+{
+    auto fits = [](SInt16 declared, int wanted)
+    {
+        if (wanted <= 0 || declared >= 0)
+            return static_cast<int>(declared) == wanted;
+
+        if (declared < -2)
+            return wanted <= -static_cast<int>(declared);
+
+        return true;
+    };
+
+    if (hasIn && !fits(entry.inChannels, wantedIn))
+        return false;
+
+    if (hasOut && !fits(entry.outChannels, wantedOut))
+        return false;
+
+    if (hasIn && hasOut && entry.inChannels == -1 && entry.outChannels == -1)
+        return wantedIn == wantedOut;
+
+    return true;
+}
+
 bool typeConsumesMidi(OSType type) noexcept
 {
     return type == kAudioUnitType_MusicDevice || type == kAudioUnitType_MusicEffect
@@ -934,15 +969,30 @@ bool HostedAudioUnit::acceptsLayout(const BusLayout& proposed) const
         != noErr)
         return false;
 
-    // -1 is any count, and -2 an independent one.
-    auto fits = [](SInt16 declared, int wanted)
-    { return declared < 0 || declared == static_cast<SInt16>(wanted); };
-
     for (const auto& entry: supported)
-        if (fits(entry.inChannels, wantedIn) && fits(entry.outChannels, wantedOut))
+        if (channelInfoFits(entry,
+                            wantedIn,
+                            wantedOut,
+                            !layout.inputs.empty(),
+                            !layout.outputs.empty()))
             return true;
 
     return false;
+}
+
+void HostedAudioUnit::reset() noexcept
+{
+    if (initialized)
+        AudioUnitReset(instance, kAudioUnitScope_Global, 0);
+}
+
+void HostedAudioUnit::release()
+{
+    if (instance == nullptr || !initialized)
+        return;
+
+    initialized = false;
+    AudioUnitUninitialize(instance);
 }
 
 void HostedAudioUnit::prepare(const ProcessSpec& spec)

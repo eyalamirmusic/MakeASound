@@ -51,6 +51,13 @@ public:
 
     void prepare(const ProcessSpec& spec) override;
     void process(ProcessContext& context) noexcept override;
+    void reset() noexcept override;
+    void release() override;
+
+    bool isPrepared() const noexcept override
+    {
+        return prepared.load(std::memory_order_acquire);
+    }
 
     int latencySamples() const noexcept override;
     int tailSamples() const noexcept override;

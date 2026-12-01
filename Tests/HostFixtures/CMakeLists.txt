@@ -4,7 +4,8 @@
 # examples would find them (and the crash fixture would end it).
 #
 #   HostFixtureEffect      stereo in and out plus a mono sidechain, a skewed
-#                          parameter
+#                          parameter; also takes mono main buses and a stereo
+#                          or no sidechain, for the layout queries
 #   HostFixtureInstrument  MIDI in and out, stereo out, a fixed-size editor that
 #                          resizes itself (none without eacp graphics)
 #   HostFixtureScanCrash   abort()s when the factory creates it

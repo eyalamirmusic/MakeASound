@@ -1228,5 +1228,352 @@ auto tClassText = test("HostedVST3/classesWithBrokenOrWideNamesScanWhole") = []
     check(plain.version() == "1.0");
     check(plain.subCategoriesString() == "Fx");
 };
+
+// ------------------------------------------------- release, reset and layouts
+
+// A component that is its own processor and keeps every lifecycle and audio bus
+// call the host makes: a stereo main input, a mono aux input it ships off and a
+// stereo output. It takes any arrangement whose main input and output match.
+namespace LifecycleStub
+{
+using namespace Steinberg;
+using namespace Steinberg::Vst;
+
+struct Processor
+    : public Stub::Component
+    , public IAudioProcessor
+{
+    int32 PLUGIN_API getBusCount(MediaType type, BusDirection direction) override
+    {
+        if (type != kAudio)
+            return 0;
+
+        return direction == kInput ? 2 : 1;
+    }
+
+    tresult PLUGIN_API getBusInfo(MediaType type,
+                                  BusDirection direction,
+                                  int32 index,
+                                  BusInfo& info) override
+    {
+        if (index < 0 || index >= getBusCount(type, direction))
+            return kInvalidArgument;
+
+        auto aux = direction == kInput && index == 1;
+        info = BusInfo {};
+        info.mediaType = type;
+        info.direction = direction;
+        info.channelCount = aux ? 1 : 2;
+        info.busType = aux ? kAux : kMain;
+        info.flags = aux ? 0 : BusInfo::kDefaultActive;
+        return kResultOk;
+    }
+
+    tresult PLUGIN_API activateBus(MediaType type,
+                                   BusDirection direction,
+                                   int32 index,
+                                   TBool state) override
+    {
+        if (type == kAudio)
+            calls.add(std::string(direction == kInput ? "in " : "out ")
+                      + std::to_string(index) + (state ? " on" : " off"));
+
+        return kResultOk;
+    }
+
+    tresult PLUGIN_API setActive(TBool state) override
+    {
+        calls.add(state ? "active" : "inactive");
+        return kResultOk;
+    }
+
+    tresult PLUGIN_API setBusArrangements(SpeakerArrangement* inputs,
+                                          int32 numIns,
+                                          SpeakerArrangement* outputs,
+                                          int32 numOuts) override
+    {
+        if (numIns != 2 || numOuts != 1)
+            return kResultFalse;
+
+        return SpeakerArr::getChannelCount(inputs[0])
+                       == SpeakerArr::getChannelCount(outputs[0])
+                   ? kResultTrue
+                   : kResultFalse;
+    }
+
+    tresult PLUGIN_API getBusArrangement(BusDirection,
+                                         int32,
+                                         SpeakerArrangement&) override
+    {
+        return kNotImplemented;
+    }
+
+    tresult PLUGIN_API canProcessSampleSize(int32 size) override
+    {
+        return size == kSample32 ? kResultTrue : kResultFalse;
+    }
+
+    uint32 PLUGIN_API getLatencySamples() override { return 0; }
+    uint32 PLUGIN_API getTailSamples() override { return 0; }
+
+    tresult PLUGIN_API setupProcessing(ProcessSetup&) override { return kResultOk; }
+
+    tresult PLUGIN_API setProcessing(TBool state) override
+    {
+        calls.add(state ? "processing" : "stopped");
+        return kResultOk;
+    }
+
+    tresult PLUGIN_API process(ProcessData&) override
+    {
+        ++blocks;
+        return kResultOk;
+    }
+
+    Vector<std::string> calls;
+    int blocks = 0;
+
+    // clang-format off
+    OBJ_METHODS(Processor, Stub::Component)
+    REFCOUNT_METHODS(Stub::Component)
+    DEFINE_INTERFACES
+        DEF_INTERFACE(IAudioProcessor)
+    END_DEFINE_INTERFACES(Stub::Component)
+    // clang-format on
+};
+
+struct Loaded
+{
+    Loaded()
+        : component(owned(new Processor()))
+        , plugin(MakeASound::Hosting::PluginDescription {},
+                 nullptr,
+                 nullptr,
+                 nullptr,
+                 IPtr<IComponent>(component.get()),
+                 nullptr,
+                 false)
+    {
+    }
+
+    IPtr<Processor> component;
+    VST3HostedPlugin plugin;
+};
+
+bool callsAre(const Vector<std::string>& calls,
+              std::initializer_list<const char*> expected)
+{
+    auto wanted = Vector<std::string>();
+
+    for (const auto* each: expected)
+        wanted.add(each);
+
+    return calls == wanted;
+}
+} // namespace LifecycleStub
+
+auto tLifecycleCalls =
+    test("HostedVST3/releaseAndResetMakeTheSpecsCallsInOrder") = []
+{
+    auto stub = LifecycleStub::Loaded();
+    auto& calls = stub.component->calls;
+    auto& plugin = stub.plugin;
+    using LifecycleStub::callsAre;
+
+    // Nothing prepared, nothing to stop.
+    plugin.release();
+    plugin.reset();
+    check(calls.empty());
+    check(!plugin.isPrepared());
+
+    // The aux input stays off, as the plugin ships it.
+    plugin.prepare({48000.0, blockSize, plugin.getBusLayout()});
+    check(plugin.isPrepared());
+    check(callsAre(calls,
+                   {"in 0 on", "in 1 off", "out 0 on", "active", "processing"}));
+    calls.clear();
+
+    // The audio thread's flush: processing off and on, the component active.
+    plugin.reset();
+    check(callsAre(calls, {"stopped", "processing"}));
+    calls.clear();
+
+    plugin.release();
+    check(!plugin.isPrepared());
+    check(callsAre(calls,
+                   {"stopped", "inactive", "in 0 off", "in 1 off", "out 0 off"}));
+    calls.clear();
+
+    plugin.release();
+    plugin.reset();
+    check(calls.empty());
+
+    // The aux bus switched on by the layout, the main buses mono.
+    auto layout = plugin.getBusLayout();
+    layout.inputs[0].numChannels = 1;
+    layout.outputs[0].numChannels = 1;
+    layout.inputs[1].activeByDefault = true;
+    check(plugin.acceptsLayout(layout));
+
+    plugin.prepare({48000.0, blockSize, layout});
+    check(
+        callsAre(calls, {"in 0 on", "in 1 on", "out 0 on", "active", "processing"}));
+    check(plugin.getBusLayout().inputs[0].numChannels == 1);
+    check(plugin.getBusLayout().outputs[0].numChannels == 1);
+    check(plugin.getBusLayout().inputs[1].activeByDefault);
+    calls.clear();
+
+    // A bus of no channels is off, whatever its flag.
+    layout.inputs[1].numChannels = 0;
+    plugin.prepare({48000.0, blockSize, layout});
+    check(callsAre(calls,
+                   {"stopped",
+                    "inactive",
+                    "in 0 on",
+                    "in 1 off",
+                    "out 0 on",
+                    "active",
+                    "processing"}));
+    check(plugin.getBusLayout().inputs[1].numChannels == 0);
+
+    // A layout it turns down leaves the one it has.
+    auto mismatched = plugin.getBusLayout();
+    mismatched.outputs[0].numChannels = 2;
+    check(!plugin.acceptsLayout(mismatched));
+};
+
+auto tStubLayouts = test("HostedVST3/theLayoutsAreProbedThroughTheArrangements") = []
+{
+    auto stub = LifecycleStub::Loaded();
+    auto& plugin = stub.plugin;
+
+    // The main buses only together; the aux any width up to the limit, or off.
+    check(plugin.supportedChannelCounts(true, 0, 4) == Vector<int>({0, 1, 2, 3, 4}));
+    check(plugin.supportedChannelCounts(false, 0, 4)
+          == Vector<int>({0, 1, 2, 3, 4}));
+    check(plugin.supportedChannelCounts(true, 1, 4) == Vector<int>({0, 1, 2, 3, 4}));
+    check(plugin.supportedChannelCounts(true, 2).empty());
+    check(plugin.supportedChannelCounts(false, 1).empty());
+
+    // Every pairing of a matched main width with an aux width, the current first.
+    const auto layouts = plugin.supportedLayouts(4);
+    check(layouts.size() == 25);
+    check(!layouts.empty() && layouts[0] == plugin.getBusLayout());
+
+    for (const auto& layout: layouts)
+        check(layout.inputs[0].numChannels == layout.outputs[0].numChannels);
+
+    // Wider than the named arrangements is asked for as itself.
+    check(plugin.supportedChannelCounts(false, 0, 12).size() == 13);
+};
+
+auto tReset = test("HostedVST3/aResetReachesThePlugin") = []
+{
+    const auto formats = DefaultFormats();
+    auto plugin = load(formats, "HostFixtureInstrument");
+    auto block = Block(*plugin);
+
+    block.context.midiIn[0].add(MIDI::Event::noteOn(0, 60, 0.5f, 0));
+    block.run();
+    block.context.midiIn[0].clear();
+
+    // Held until something lets it go.
+    block.run();
+    check(near(block.context.outputs[0][0][0], 0.8f));
+
+    plugin->reset();
+    block.run();
+    check(block.context.outputs[0][0][0] == 0.f);
+    check(plugin->isPrepared());
+};
+
+auto tRelease = test("HostedVST3/aReleasedPluginRendersNothingUntilPrepared") = []
+{
+    const auto formats = DefaultFormats();
+    auto plugin = load(formats, "HostFixtureInstrument");
+    check(!plugin->isPrepared());
+
+    auto block = Block(*plugin);
+    check(plugin->isPrepared());
+
+    plugin->release();
+    check(!plugin->isPrepared());
+    check(!plugin->setParameterFromAudioThread(0, 0.5f));
+
+    block.context.midiIn[0].add(MIDI::Event::noteOn(0, 60, 0.5f, 0));
+    block.run();
+    check(!near(block.context.outputs[0][0][0], 0.8f));
+
+    plugin->release();
+
+    plugin->prepare({48000.0, blockSize, plugin->getBusLayout()});
+    check(plugin->isPrepared());
+    block.run();
+    block.context.midiIn[0].clear();
+    check(near(block.context.outputs[0][0][0], 0.8f));
+};
+
+auto tLayouts = test("HostedVST3/theLayoutsAPluginTakesAreListedAndApplied") = []
+{
+    const auto formats = DefaultFormats();
+    auto plugin = load(formats, "HostFixtureEffect");
+
+    // Main buses of one or two channels, the output following the input; the
+    // sidechain off, mono or stereo.
+    check(plugin->supportedChannelCounts(true, 0) == Vector<int>({1, 2}));
+    check(plugin->supportedChannelCounts(false, 0) == Vector<int>({1, 2}));
+    check(plugin->supportedChannelCounts(true, 1) == Vector<int>({0, 1, 2}));
+
+    const auto layouts = plugin->supportedLayouts();
+    check(layouts.size() == 6);
+    check(!layouts.empty() && layouts[0] == plugin->getBusLayout());
+
+    for (const auto& layout: layouts)
+    {
+        check(plugin->acceptsLayout(layout));
+        check(layout.inputs[0].numChannels == layout.outputs[0].numChannels);
+    }
+
+    // Mono, with a stereo sidechain switched on.
+    auto mono = plugin->getBusLayout();
+    mono.inputs[0].numChannels = 1;
+    mono.outputs[0].numChannels = 1;
+    mono.inputs[1].numChannels = 2;
+    mono.inputs[1].activeByDefault = true;
+    check(plugin->acceptsLayout(mono));
+
+    auto block = Block(*plugin);
+    plugin->release();
+    plugin->prepare({48000.0, blockSize, mono});
+    check(plugin->isPrepared());
+
+    const auto now = plugin->getBusLayout();
+    check(now.inputs[0].numChannels == 1 && now.outputs[0].numChannels == 1);
+    check(now.inputs[1].numChannels == 2 && now.inputs[1].activeByDefault);
+
+    auto context = ProcessContext();
+    context.prepare(now);
+    context.inputs[0].setSize(1, blockSize);
+    context.inputs[1].setSize(2, blockSize);
+    context.outputs[0].setSize(1, blockSize);
+
+    for (auto bus = 0; bus < 2; ++bus)
+        for (auto channel: context.inputs[bus])
+            for (auto& sample: channel)
+                sample = bus == 0 ? 0.5f : 0.25f;
+
+    plugin->process(context);
+    check(near(context.outputs[0][0][blockSize - 1], 0.5f));
+    check(near(plugin->parameters()[indexNamed(*plugin, "Sidechain")].getValue(),
+               0.25f));
+
+    // Turned down: what it has stays.
+    auto wrong = now;
+    wrong.outputs[0].numChannels = 2;
+    plugin->release();
+    check(!plugin->acceptsLayout(wrong));
+    plugin->prepare({48000.0, blockSize, wrong});
+    check(plugin->getBusLayout().outputs[0].numChannels == 1);
+};
 } // namespace
 } // namespace HostedVST3Tests

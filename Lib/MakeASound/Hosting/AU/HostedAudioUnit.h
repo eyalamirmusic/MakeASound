@@ -99,6 +99,14 @@ public:
     void prepare(const ProcessSpec& spec) override;
     void process(ProcessContext& context) noexcept override;
 
+    // AudioUnitReset on the global scope, as JUCE's AU host resets.
+    void reset() noexcept override;
+
+    // AudioUnitUninitialize.
+    void release() override;
+
+    bool isPrepared() const noexcept override { return initialized; }
+
     int latencySamples() const noexcept override;
     int tailSamples() const noexcept override;
 
