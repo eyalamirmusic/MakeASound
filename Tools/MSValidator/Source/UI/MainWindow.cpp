@@ -347,7 +347,13 @@ PluginPanel::PluginPanel(GuiModel& modelToUse)
 
     scan.onClick = [this]
     {
-        model.scanDefaultFolders();
+        model.scanDefaultFolders(ScanKind::incremental);
+        onScanStarted();
+    };
+
+    forceScan.onClick = [this]
+    {
+        model.scanDefaultFolders(ScanKind::force);
         onScanStarted();
     };
 
@@ -374,6 +380,7 @@ PluginPanel::PluginPanel(GuiModel& modelToUse)
     addAndMakeVisible(heading);
     addAndMakeVisible(chosen);
     addAndMakeVisible(scan);
+    addAndMakeVisible(forceScan);
     addAndMakeVisible(scanFolderButton);
     addAndMakeVisible(filter);
     addAndMakeVisible(scanList);
@@ -440,8 +447,10 @@ void PluginPanel::resized()
     area.removeFromTop(gap);
 
     auto buttons = area.removeFromTop(28.f);
-    const auto half = (buttons.w - gap) / 2.f;
-    scan.setBounds(buttons.removeFromLeft(half));
+    const auto third = (buttons.w - 2.f * gap) / 3.f;
+    scan.setBounds(buttons.removeFromLeft(third));
+    buttons.removeFromLeft(gap);
+    forceScan.setBounds(buttons.removeFromLeft(third));
     buttons.removeFromLeft(gap);
     scanFolderButton.setBounds(buttons);
     area.removeFromTop(gap);
@@ -703,6 +712,9 @@ MainWindow::MainWindow(const GuiRequest& request, Validator::EditorSupport edito
     addAndMakeVisible(runsHint);
     addAndMakeVisible(details);
     addAndMakeVisible(status);
+
+    // The last scan's plugins, listed before any scan.
+    model.loadCache();
 
     if (!request.pluginPath.empty())
     {

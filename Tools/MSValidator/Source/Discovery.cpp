@@ -6,8 +6,11 @@
 
 #include <ScanProtocol/ScanWorker.h>
 
+#include <eacp/Core/Threads/ThreadUtils.h>
+
 #include <algorithm>
 #include <filesystem>
+#include <unordered_map>
 
 namespace MakeASound::MSValidator
 {
@@ -116,6 +119,11 @@ Targets expandTargets(const Hosting::FormatManager& formats,
     return targets;
 }
 
+int scanJobCount()
+{
+    return std::max(1, eacp::Threads::hardwareConcurrency());
+}
+
 Discovered scanTargets(const Hosting::FormatManager& formats,
                        const Vector<std::string>& targets,
                        bool inProcess,
@@ -171,7 +179,13 @@ struct TargetScanner::Impl
         nextTarget = 0;
         scans.clear();
         discovered = {};
+        stale = false;
         running = true;
+
+        order.clear();
+
+        for (auto i = 0; i < targets.size(); ++i)
+            order.emplace(targets[i], i);
 
         if (!inProcess && !targets.empty())
         {
@@ -236,8 +250,10 @@ struct TargetScanner::Impl
 
     void land(const Hosting::ModuleScan& scan)
     {
+        // The result is rebuilt when next asked for, not per scan: a sweep of
+        // N targets would otherwise rebuild it N times over.
         scans.add(scan);
-        rebuild();
+        stale = true;
 
         if (isFailure(scan))
         {
@@ -252,25 +268,39 @@ struct TargetScanner::Impl
                 owner.onPluginFound(plugin);
     }
 
-    // In the order the targets were given, whatever order the scans ended in.
-    void rebuild()
+    // In the order the targets were given, whatever order the scans ended in;
+    // a scan of no target given is left out.
+    const Discovered& result()
     {
+        if (!stale)
+            return discovered;
+
+        auto landed = Vector<std::pair<int, int>>();
+
+        for (auto i = 0; i < scans.size(); ++i)
+            if (const auto found = order.find(scans[i].path); found != order.end())
+                landed.add({found->second, i});
+
+        std::stable_sort(landed.begin(),
+                         landed.end(),
+                         [](const auto& a, const auto& b)
+                         { return a.first < b.first; });
+
         discovered = {};
 
-        for (const auto& target: targets)
+        for (const auto& [position, index]: landed)
         {
-            for (const auto& scan: scans)
-            {
-                if (scan.path != target)
-                    continue;
+            const auto& scan = scans[index];
 
-                if (isFailure(scan))
-                    discovered.failures.add(scan);
-                else
-                    for (const auto& plugin: scan.classes)
-                        discovered.plugins.add(plugin);
-            }
+            if (isFailure(scan))
+                discovered.failures.add(scan);
+            else
+                for (const auto& plugin: scan.classes)
+                    discovered.plugins.add(plugin);
         }
+
+        stale = false;
+        return discovered;
     }
 
     TargetScanner& owner;
@@ -283,8 +313,12 @@ struct TargetScanner::Impl
     int nextTarget = 0;
     bool running = false;
 
+    // Each target's place in `targets`.
+    std::unordered_map<std::string, int> order;
+
     Vector<Hosting::ModuleScan> scans;
     Discovered discovered;
+    bool stale = false;
 };
 
 TargetScanner::TargetScanner(const Hosting::FormatManager& formats)
@@ -339,7 +373,7 @@ int TargetScanner::total() const
 
 const Discovered& TargetScanner::result() const
 {
-    return impl->discovered;
+    return impl->result();
 }
 
 } // namespace MakeASound::MSValidator

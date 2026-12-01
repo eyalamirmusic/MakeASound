@@ -138,6 +138,7 @@ private:
     Widgets::Label heading {"Plugin"};
     Widgets::Label chosen;
     Widgets::Button scan {"Scan"};
+    Widgets::Button forceScan {"Force scan"};
     Widgets::Button scanFolderButton {"Scan folder\xE2\x80\xA6"};
     Widgets::TextEditor filter;
     Widgets::ListBox scanList;

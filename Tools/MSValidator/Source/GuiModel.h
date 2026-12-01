@@ -10,6 +10,7 @@
 #include <MakeASound/Validator/Editors.h>
 
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -68,6 +69,19 @@ std::string seedText(std::int64_t seed);
 // version, in any case. An empty filter matches everything.
 bool matchesFilter(const Hosting::PluginDescription& plugin, std::string_view filter);
 
+// What Scan does with the plugins the database already holds.
+enum class ScanKind
+{
+    // Scans only what is new or has changed since the database last saw it (by
+    // each entry's stamp: a module's size and time, an Audio Unit's component
+    // version), and drops what is no longer installed. A plugin that failed to
+    // scan stays failed until it changes.
+    incremental,
+
+    // Clears the database first, then scans everything, failures included.
+    force
+};
+
 // The scanned plugins, one row per class, filtered live.
 class PluginList
 {
@@ -75,6 +89,11 @@ public:
     // A new class, or a rescan of one listed (the same path and class id),
     // which replaces it in place.
     void add(const Hosting::PluginDescription& plugin);
+
+    // Drops every class `which` picks, keeping the others' order.
+    void removeIf(
+        const std::function<bool(const Hosting::PluginDescription&)>& which);
+
     void clear();
 
     void setFilter(std::string text);
@@ -190,7 +209,10 @@ class GuiModel
 public:
     // `editors` is what the editor tests open editors with: the window passes
     // MSValidatorEditors' editorSupport(), as the command line does.
-    explicit GuiModel(Validator::EditorSupport editors = {});
+    // `addFormats` fills formats() in place of addDefaultFormats(): the tests'
+    // stub formats.
+    explicit GuiModel(Validator::EditorSupport editors = {},
+                      std::function<void(Hosting::FormatManager&)> addFormats = {});
     ~GuiModel();
 
     GuiModel(const GuiModel&) = delete;
@@ -205,14 +227,31 @@ public:
 
     // Plugin selection (R4).
 
-    // Every target the formats find in their default folders (an Audio Unit
-    // in the registry).
-    Vector<std::string> defaultScanTargets() const;
+    // Scan workers at once, each scanning one target in a process of its own:
+    // scanJobCount(), this machine's hardware concurrency, unless set.
+    int scanJobs = scanJobCount();
 
-    // Scans, out of process with this binary as the worker, the default
-    // folders, or one folder. A folder scan under way is replaced. What each
-    // finds is added to plugins(); a failure is logged.
-    void scanDefaultFolders();
+    // The plugin database Scan reads and writes (a Hosting::PluginCache file):
+    // `path`, or with none this app's own (Hosting::defaultPluginCachePath(),
+    // Plugins.json under the user's application data). Loads it and lists what
+    // it holds, so the last scan's plugins are there at launch, before any
+    // scan. The window calls it once, at its start; a scan before that uses
+    // the default path. False when there is no database there yet, or it does
+    // not read, which lists nothing.
+    bool loadCache(std::string path = {});
+    const std::string& cachePath() const;
+
+    // Scans the formats' default folders (an Audio Unit in the registry) into
+    // the database, out of process with this binary as the worker, scanJobs at
+    // a time (a Hosting::ScanSession): only what changed, or, forced,
+    // everything after clearing the database. The list follows the database:
+    // what each scan finds is added as it lands, and a class the database no
+    // longer holds leaves the list at the end. A failure is logged. Replaces a
+    // folder scan under way, and a sweep under way restarts.
+    void scanDefaultFolders(ScanKind kind = ScanKind::incremental);
+
+    // Scans one folder, every target in it, beside the database rather than
+    // into it. Replaces a folder scan or a sweep under way.
     void scanFolder(const std::string& folder);
 
     // A plugin bundle (or Audio Unit identifier) opened, dropped or given on

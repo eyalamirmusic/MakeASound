@@ -1,9 +1,11 @@
 // `MSValidator gui`'s model (GuiModel.h) with no window: the plugin list and
-// its filter, the run options, the seed field, and, with the built MSValidator
+// its filter, the run options, the seed field, Scan and Force scan over a stub
+// format with FakeScanWorker as their worker, and, with the built MSValidator
 // as its scan and validation worker, a fixture opened, scanned, selected, run
 // to the end and stopped part way, its tests, log, progress, repro command and
 // reports as the window shows them.
 
+#include "HostingTestFormats.h"
 #include "MSValidatorToolHelpers.h"
 
 #include <CommandLine.h>
@@ -13,12 +15,19 @@
 
 #include <NanoTest/NanoTest.h>
 
+#include <algorithm>
 #include <chrono>
+#include <fstream>
 #include <functional>
 #include <string>
+#include <thread>
 
 #ifndef MAKEASOUND_HOST_FIXTURE_VST3_DIR
 #error "MAKEASOUND_HOST_FIXTURE_VST3_DIR must name the fixtures' VST3 folder"
+#endif
+
+#ifndef MAKEASOUND_FAKE_SCAN_WORKER
+#error "MAKEASOUND_FAKE_SCAN_WORKER must name the FakeScanWorker executable"
 #endif
 
 namespace MSValidatorGuiModelTests
@@ -106,6 +115,67 @@ int countStatus(const GuiRun& run, Validator::Status status)
     return count;
 }
 
+// The stub VST3 format (HostingTestFormats.h), whose default folder is the
+// test's own, so Scan sweeps that rather than the machine's plugins.
+class FolderStubFormat final : public HostingTestFormats::StubFileFormat
+{
+public:
+    explicit FolderStubFormat(std::string folderToUse)
+        : folder(std::move(folderToUse))
+    {
+    }
+
+    Vector<std::string> defaultSearchFolders() const override { return {folder}; }
+
+private:
+    std::string folder;
+};
+
+std::function<void(Hosting::FormatManager&)> addStubFormat(const fs::path& folder)
+{
+    return [path = eacp::FilePath(folder).str()](Hosting::FormatManager& formats)
+    { formats.add(EA::makeOwned<FolderStubFormat>(path)); };
+}
+
+// FakeScanWorker as the real scan worker over the same stub format.
+void useStubWorker(GuiModel& model)
+{
+    auto command = ScanProtocol::workerCommandFor(MAKEASOUND_FAKE_SCAN_WORKER);
+    command.argumentPrefix = {"--fake-worker", "worker"};
+    command.argumentPrefix.add(std::string(ScanProtocol::scanArgument));
+    model.setScanWorkerCommand(std::move(command));
+}
+
+// A module the stub describes; its stamp changes with `bytes`.
+void makeBundle(const fs::path& path, int bytes = 64)
+{
+    fs::create_directories(path / "Contents" / "MacOS");
+    auto out = std::ofstream(path / "Contents" / "MacOS" / "binary",
+                             std::ios::binary | std::ios::trunc);
+    out << std::string(static_cast<std::size_t>(bytes), 'x');
+}
+
+// Every listed plugin's name, in the list's order.
+Vector<std::string> listedNames(const GuiModel& model)
+{
+    auto names = Vector<std::string>();
+
+    for (const auto& plugin: model.plugins().all())
+        names.add(plugin.name);
+
+    return names;
+}
+
+std::string joined(const Vector<std::string>& names)
+{
+    auto text = std::string();
+
+    for (const auto& name: names)
+        text += name + " ";
+
+    return text;
+}
+
 // Opens the effect and waits for its scan to select it.
 bool openEffect(GuiModel& model)
 {
@@ -120,13 +190,18 @@ auto tFilter = test("MSValidatorGuiModel/theFilterMatchesEveryWord") = []
 {
     const auto gain = describe("Gain", "MakeASound", PluginFormat::VST3, "/a.vst3");
 
-    check(matchesFilter(gain, ""));
-    check(matchesFilter(gain, "gain"));
-    check(matchesFilter(gain, "  GAIN  vst3 "));
-    check(matchesFilter(gain, "makea"));
-    check(matchesFilter(gain, "1.2"));
-    check(!matchesFilter(gain, "gain clap"));
-    check(!matchesFilter(gain, "synth"));
+    // Qualified: argument lookup also finds the hosting library's own
+    // matchesFilter (PluginFilter.h), which the stub formats' header brings in.
+    const auto matches = [&](std::string_view filter)
+    { return MSValidator::matchesFilter(gain, filter); };
+
+    check(matches(""));
+    check(matches("gain"));
+    check(matches("  GAIN  vst3 "));
+    check(matches("makea"));
+    check(matches("1.2"));
+    check(!matches("gain clap"));
+    check(!matches("synth"));
 };
 
 auto tList = test("MSValidatorGuiModel/thePluginListFiltersAndReplaces") = []
@@ -402,6 +477,130 @@ auto tFolder = test("MSValidatorGuiModel/scanningAFolderListsItsPlugins") = []
     check(model.selectedPlugin() != nullptr && model.selectedPluginRow() == 0);
     model.selectPlugin(-1);
     check(model.selectedPlugin() == nullptr);
+};
+
+auto tJobs = test("MSValidatorGuiModel/scanJobsDefaultToTheHardwareConcurrency") = []
+{
+    const auto cores =
+        std::max(1, static_cast<int>(std::thread::hardware_concurrency()));
+
+    check(scanJobCount() == cores, std::to_string(scanJobCount()));
+    check(GuiModel().scanJobs == cores, "not capped at 8 as the run's workers are");
+};
+
+auto tIncremental = test("MSValidatorGuiModel/scanSkipsWhatHasNotChanged") = []
+{
+    const auto folder = caseFolder("gui-model-incremental");
+    const auto plugins = folder / "Plugins";
+    const auto database = (folder / "db" / "Plugins.json").string();
+    makeBundle(plugins / "Alpha.vst3");
+    makeBundle(plugins / "Beta.vst3");
+    makeBundle(plugins / "Refuses.vst3");
+
+    {
+        auto model = GuiModel({}, addStubFormat(plugins));
+        useStubWorker(model);
+        model.scanJobs = 3;
+
+        check(!model.loadCache(database), "no database yet");
+        check(model.cachePath() == database);
+        check(model.plugins().size() == 0);
+
+        model.scanDefaultFolders();
+        check(model.isScanning());
+        check(logHas(model.appLog(),
+                     "Scan: 3 targets found, 0 unchanged, 3 to scan, 3 at a time"));
+        check(driveUntil(model, [&] { return !model.isScanning(); }));
+
+        check(listedNames(model) == Vector<std::string> {"Alpha", "Beta"},
+              joined(listedNames(model)));
+        check(logHas(model.appLog(), "Scan failed: "), "Refuses is logged");
+        check(logHas(model.appLog(),
+                     "Scan finished: 3 scanned (1 failed, 0 crashed)"));
+        check(fs::exists(database), "saved");
+    }
+
+    // Another launch lists the database before scanning anything.
+    auto model = GuiModel({}, addStubFormat(plugins));
+    useStubWorker(model);
+    check(model.loadCache(database));
+    check(listedNames(model) == Vector<std::string> {"Alpha", "Beta"});
+
+    // Beta changed, Gamma is new and Alpha is gone; Refuses, unchanged, is not
+    // asked again.
+    makeBundle(plugins / "Beta.vst3", 200);
+    makeBundle(plugins / "Gamma.vst3");
+    fs::remove_all(plugins / "Alpha.vst3");
+
+    model.scanDefaultFolders(ScanKind::incremental);
+    check(logHas(model.appLog(), "Scan: 3 targets found, 1 unchanged, 2 to scan"),
+          model.statusText());
+    check(driveUntil(model, [&] { return !model.isScanning(); }));
+    check(listedNames(model) == Vector<std::string> {"Beta", "Gamma"},
+          joined(listedNames(model)));
+    check(logHas(model.appLog(), "Scan finished: 2 scanned (0 failed, 0 crashed)"));
+
+    // Nothing changed: the database answers and nothing is scanned.
+    model.scanDefaultFolders();
+    check(!model.isScanning(), "finished at once");
+    check(logHas(model.appLog(), "Scan: 3 targets found, 3 unchanged, 0 to scan"));
+    check(listedNames(model) == Vector<std::string> {"Beta", "Gamma"});
+
+    fs::remove_all(folder);
+};
+
+auto tForce = test("MSValidatorGuiModel/forceScanClearsTheDatabaseFirst") = []
+{
+    const auto folder = caseFolder("gui-model-force");
+    const auto plugins = folder / "Plugins";
+    const auto database = (folder / "db" / "Plugins.json").string();
+    makeBundle(plugins / "Alpha.vst3");
+    makeBundle(plugins / "Refuses.vst3");
+
+    auto model = GuiModel({}, addStubFormat(plugins));
+    useStubWorker(model);
+    model.loadCache(database);
+    model.scanDefaultFolders();
+    check(driveUntil(model, [&] { return !model.isScanning(); }));
+    check(listedNames(model) == Vector<std::string> {"Alpha"});
+
+    // A plugin opened from elsewhere is not the database's, and stays.
+    const auto other = folder / "Elsewhere" / "Opened.vst3";
+    makeBundle(other);
+    model.openPlugin(other.string());
+    check(driveUntil(model, [&] { return !model.isScanning(); }));
+    check(listedNames(model) == Vector<std::string> {"Alpha", "Opened"},
+          joined(listedNames(model)));
+
+    // Forced: the database's plugins leave at once, and everything is scanned
+    // again, the failure included.
+    model.scanDefaultFolders(ScanKind::force);
+    check(model.isScanning());
+    check(listedNames(model) == Vector<std::string> {"Opened"},
+          joined(listedNames(model)));
+    check(logHas(model.appLog(),
+                 "Force scan: 2 targets found, 0 unchanged, 2 to scan"));
+    check(driveUntil(model, [&] { return !model.isScanning(); }));
+    check(listedNames(model) == Vector<std::string> {"Opened", "Alpha"},
+          joined(listedNames(model)));
+
+    auto saved = Hosting::PluginCache(database);
+    check(saved.load());
+    check(saved.document().modules.size() == 2);
+
+    // Stopped part way, a forced scan still leaves the database cleared: what
+    // it held is what it scanned.
+    model.scanDefaultFolders(ScanKind::force);
+    model.cancelScan();
+    check(!model.isScanning());
+    check(logHas(model.appLog(), "Scan stopped: 0 scanned"), model.statusText());
+    check(listedNames(model) == Vector<std::string> {"Opened"});
+
+    auto stopped = Hosting::PluginCache(database);
+    stopped.load();
+    check(stopped.document().modules.empty());
+
+    fs::remove_all(folder);
 };
 
 } // namespace MSValidatorGuiModelTests

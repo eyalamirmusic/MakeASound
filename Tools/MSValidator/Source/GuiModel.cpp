@@ -1,6 +1,10 @@
 #include "GuiModel.h"
 #include "CommandLine.h"
 
+#include <MakeASound/Hosting/Scan/ScanSession.h>
+
+#include <ScanProtocol/ScanWorker.h>
+
 #include <eacp/Core/Utils/Format.h>
 #include <eacp/Core/Utils/Strings.h>
 
@@ -8,6 +12,7 @@
 #include <cctype>
 #include <chrono>
 #include <filesystem>
+#include <unordered_set>
 #include <utility>
 
 namespace MakeASound::MSValidator
@@ -68,6 +73,12 @@ std::string summaryText(const Validator::Summary& summary)
         text += eacp::Strings::format(", {} skipped", summary.skipped);
 
     return text;
+}
+
+// A class's identity in the list: its module and class id.
+std::string pluginKey(const Hosting::PluginDescription& plugin)
+{
+    return plugin.path + '\n' + plugin.classId;
 }
 
 std::string capitalised(std::string text)
@@ -169,8 +180,18 @@ void PluginList::add(const Hosting::PluginDescription& plugin)
         }
     }
 
+    // A new class is the last row, or none: no need to refilter the rest.
     plugins.add(plugin);
-    refilter();
+
+    if (matchesFilter(plugin, filter))
+        shown.add(plugins.size() - 1);
+}
+
+void PluginList::removeIf(
+    const std::function<bool(const Hosting::PluginDescription&)>& which)
+{
+    if (plugins.eraseIf(which))
+        refilter();
 }
 
 void PluginList::clear()
@@ -474,10 +495,15 @@ void GuiRun::addLog(std::string line)
 
 struct GuiModel::Impl
 {
-    explicit Impl(Validator::EditorSupport editorsToUse)
+    Impl(Validator::EditorSupport editorsToUse,
+         const std::function<void(Hosting::FormatManager&)>& addFormats)
         : editors(std::move(editorsToUse))
     {
-        formats.addDefaultFormats();
+        if (addFormats)
+            addFormats(formats);
+        else
+            formats.addDefaultFormats();
+
         connect(folderScanner, false);
         connect(openScanner, true);
     }
@@ -486,7 +512,132 @@ struct GuiModel::Impl
     {
         // The runs first: their workers report into them.
         runs.clear();
+
+        // A sweep closed part way saves what it scanned, and tells nobody.
+        if (sweep != nullptr)
+        {
+            sweep->onStarted = {};
+            sweep->onTargetFinished = {};
+            sweep->onFinished = {};
+            sweep->cancel();
+        }
     }
+
+    const std::string& databasePath()
+    {
+        if (cachePath.empty())
+            cachePath = Hosting::defaultPluginCachePath();
+
+        return cachePath;
+    }
+
+    // The list as the database says: the classes it listed and no longer
+    // holds leave, its classes are added or replaced in place, and what a
+    // folder scan or an open listed beside it stays.
+    void listDatabase(const Vector<Hosting::PluginDescription>& held)
+    {
+        auto keys = std::unordered_set<std::string>();
+
+        for (const auto& plugin: held)
+            keys.insert(GuiModelHelpers::pluginKey(plugin));
+
+        list.removeIf(
+            [&](const Hosting::PluginDescription& plugin)
+            {
+                const auto key = GuiModelHelpers::pluginKey(plugin);
+                return fromDatabase.count(key) != 0 && keys.count(key) == 0;
+            });
+
+        for (const auto& plugin: held)
+            list.add(plugin);
+
+        fromDatabase = std::move(keys);
+        ++changes;
+    }
+
+    void startSweep(ScanKind kind, int jobs, int timeoutMs)
+    {
+        // A sweep under way stops first, saving what it scanned.
+        if (sweep != nullptr && sweep->isRunning())
+            sweep->cancel();
+
+        auto options = Hosting::ScanSessionOptions();
+        options.cachePath = databasePath();
+        options.forceRescan = kind == ScanKind::force;
+        options.jobs = std::max(1, jobs);
+        options.timeoutMs = std::max(1000, timeoutMs);
+        options.worker = workerCommand.has_value()
+                             ? *workerCommand
+                             : ScanProtocol::defaultWorkerCommand();
+
+        sweep = EA::makeOwned<Hosting::ScanSession>(formats, std::move(options));
+        sweepDone = 0;
+        sweepTotal = 0;
+
+        sweep->onStarted = [this, kind](const Hosting::ScanSessionPlan& plan)
+        {
+            sweepTotal = plan.toScan;
+
+            // Forced, the database is gone: so are its classes.
+            if (kind == ScanKind::force)
+                listDatabase({});
+
+            if (plan.couldNotRemoveDatabase)
+                say("Could not delete the plugin database at " + plan.cachePath
+                    + ": it is overwritten when the scan ends");
+
+            say(eacp::Strings::format(
+                "{}: {} targets found, {} unchanged, {} to scan, {} at a time",
+                kind == ScanKind::force ? "Force scan" : "Scan",
+                plan.found,
+                plan.cached,
+                plan.toScan,
+                plan.jobs));
+        };
+
+        sweep->onTargetFinished =
+            [this](int index, int, const Hosting::ModuleScan& scan)
+        {
+            sweepDone = index;
+
+            if (!scan.error.empty() || scan.crashed || scan.classes.empty())
+            {
+                say(GuiModelHelpers::scanFailureText(scan));
+                return;
+            }
+
+            for (const auto& plugin: scan.classes)
+            {
+                list.add(plugin);
+                fromDatabase.insert(GuiModelHelpers::pluginKey(plugin));
+                say("Found " + GuiModelHelpers::label(plugin));
+            }
+        };
+
+        sweep->onFinished = [this](const Hosting::ScanSessionSummary& summary)
+        {
+            const auto held = sweep->cache().plugins();
+            listDatabase(held);
+
+            if (!summary.saved)
+                say("Could not save the plugin database at " + summary.cachePath);
+
+            say(eacp::Strings::format(
+                "{}: {} scanned ({} failed, {} crashed) in {}; the database "
+                "holds {} plugins",
+                summary.cancelled ? "Scan stopped" : "Scan finished",
+                summary.scanned,
+                summary.failed,
+                summary.crashed,
+                durationText(summary.elapsedMs),
+                held.size()));
+        };
+
+        // A sweep the database answers whole finishes in here.
+        sweep->start();
+    }
+
+    bool isSweeping() const { return sweep != nullptr && sweep->isRunning(); }
 
     void connect(TargetScanner& scanner, bool selects)
     {
@@ -531,15 +682,13 @@ struct GuiModel::Impl
 
     void startScan(TargetScanner& scanner,
                    const Vector<std::string>& targets,
+                   int jobs,
                    int timeoutMs)
     {
         if (workerCommand.has_value())
             scanner.setWorkerCommand(*workerCommand);
 
-        scanner.start(targets,
-                      false,
-                      Hosting::defaultWorkerJobCount(),
-                      std::max(1000, timeoutMs));
+        scanner.start(targets, false, std::max(1, jobs), std::max(1000, timeoutMs));
     }
 
     // The scannable targets of `paths`, the others logged.
@@ -571,13 +720,15 @@ struct GuiModel::Impl
     int scansCompleted() const
     {
         return (folderScanner.isRunning() ? folderScanner.completed() : 0)
-               + (openScanner.isRunning() ? openScanner.completed() : 0);
+               + (openScanner.isRunning() ? openScanner.completed() : 0)
+               + (isSweeping() ? sweepDone : 0);
     }
 
     int scansTotal() const
     {
         return (folderScanner.isRunning() ? folderScanner.total() : 0)
-               + (openScanner.isRunning() ? openScanner.total() : 0);
+               + (openScanner.isRunning() ? openScanner.total() : 0)
+               + (isSweeping() ? sweepTotal : 0);
     }
 
     Validator::EditorSupport editors;
@@ -592,6 +743,18 @@ struct GuiModel::Impl
     TargetScanner openScanner {formats};
     std::string pendingSelection;
 
+    // The plugin database and the sweep of the default folders into it, the
+    // current one or the last. Empty until loadCache() or a sweep, which then
+    // takes the default path.
+    std::string cachePath;
+    OwningPointer<Hosting::ScanSession> sweep;
+    int sweepDone = 0;
+    int sweepTotal = 0;
+
+    // The list's classes that came from the database (pluginKey), so the next
+    // time it is listed, those it dropped go.
+    std::unordered_set<std::string> fromDatabase;
+
     PluginList list;
     std::optional<Hosting::PluginDescription> selected;
 
@@ -604,8 +767,9 @@ struct GuiModel::Impl
     int changes = 0;
 };
 
-GuiModel::GuiModel(Validator::EditorSupport editors)
-    : impl(EA::makeOwned<Impl>(std::move(editors)))
+GuiModel::GuiModel(Validator::EditorSupport editors,
+                   std::function<void(Hosting::FormatManager&)> addFormats)
+    : impl(EA::makeOwned<Impl>(std::move(editors), addFormats))
 {
 }
 
@@ -626,36 +790,48 @@ const Hosting::FormatManager& GuiModel::formats() const
     return impl->formats;
 }
 
-Vector<std::string> GuiModel::defaultScanTargets() const
+bool GuiModel::loadCache(std::string path)
 {
-    auto targets = Vector<std::string>();
+    impl->cachePath = std::move(path);
 
-    for (auto i = 0; i < impl->formats.size(); ++i)
-    {
-        const auto& format = impl->formats[i];
+    auto cache = Hosting::PluginCache(impl->databasePath());
+    Hosting::useFormatStamps(cache, impl->formats);
 
-        for (const auto& target: format.findTargets(format.defaultSearchFolders()))
-            if (std::find(targets.begin(), targets.end(), target) == targets.end())
-                targets.add(target);
-    }
+    const auto loaded = cache.load();
+    const auto held = cache.plugins();
+    impl->listDatabase(held);
 
-    return targets;
+    if (loaded)
+        impl->say(eacp::Strings::format(
+            "{} plugins from the last scan; Scan looks for what changed",
+            held.size()));
+
+    return loaded;
 }
 
-void GuiModel::scanDefaultFolders()
+const std::string& GuiModel::cachePath() const
 {
-    const auto targets = defaultScanTargets();
-    impl->say(eacp::Strings::format(
-        "Scanning the default plugin folders: {} targets", targets.size()));
-    impl->startScan(impl->folderScanner, targets, settings.timeoutMs);
+    return impl->databasePath();
+}
+
+void GuiModel::scanDefaultFolders(ScanKind kind)
+{
+    // One scan of the folders at a time: each is a pool of scanJobs workers.
+    if (impl->folderScanner.isRunning())
+        impl->folderScanner.cancel();
+
+    impl->startSweep(kind, scanJobs, settings.timeoutMs);
 }
 
 void GuiModel::scanFolder(const std::string& folder)
 {
+    if (impl->isSweeping())
+        impl->sweep->cancel();
+
     const auto path = GuiModelHelpers::trimmedPath(folder);
     const auto targets = impl->hostableTargets({path});
     impl->say(eacp::Strings::format("Scanning {}: {} targets", path, targets.size()));
-    impl->startScan(impl->folderScanner, targets, settings.timeoutMs);
+    impl->startScan(impl->folderScanner, targets, scanJobs, settings.timeoutMs);
 }
 
 void GuiModel::openPlugin(const std::string& path)
@@ -672,7 +848,7 @@ void GuiModel::openPlugin(const std::string& path)
         targets.size() == 1 && targets[0] == target ? target : std::string();
 
     impl->say("Scanning " + target);
-    impl->startScan(impl->openScanner, targets, settings.timeoutMs);
+    impl->startScan(impl->openScanner, targets, scanJobs, settings.timeoutMs);
 }
 
 void GuiModel::cancelScan()
@@ -682,12 +858,18 @@ void GuiModel::cancelScan()
 
     impl->folderScanner.cancel();
     impl->openScanner.cancel();
-    impl->say("Scan stopped");
+
+    // Saves what it scanned, and says so.
+    if (impl->isSweeping())
+        impl->sweep->cancel();
+    else
+        impl->say("Scan stopped");
 }
 
 bool GuiModel::isScanning() const
 {
-    return impl->folderScanner.isRunning() || impl->openScanner.isRunning();
+    return impl->folderScanner.isRunning() || impl->openScanner.isRunning()
+           || impl->isSweeping();
 }
 
 const PluginList& GuiModel::plugins() const
@@ -978,6 +1160,9 @@ void GuiModel::poll()
     impl->folderScanner.poll();
     impl->openScanner.poll();
 
+    if (impl->isSweeping())
+        impl->sweep->poll();
+
     // Every run: a finished one's poll() is a no-op, except the first after a
     // session that finished in start() (a setup problem), which fires its
     // onFinished.
@@ -1007,6 +1192,8 @@ void GuiModel::waitForActivity(int capMs)
         impl->openScanner.waitForActivity(capMs);
     else if (impl->folderScanner.isRunning())
         impl->folderScanner.waitForActivity(capMs);
+    else if (impl->isSweeping())
+        impl->sweep->waitForActivity(capMs);
 }
 
 int GuiModel::revision() const

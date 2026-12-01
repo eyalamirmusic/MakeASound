@@ -1018,9 +1018,15 @@ on Linux.
      (`Source/GuiModel.h`), graphics-free, holds the scanned plugins and
      their filter, the selection, the runs (`GuiRun`, a `Session` each, its
      test rows and log), progress and status; `Source/UI/` only draws it.
-     Scans run out of process through two `TargetScanner`s (folders, and
-     the one plugin opened, dropped or given as `gui <path>`), polled by the
-     window's 30 Hz timer. A run validates the selected class alone
+     Scans run out of process, each target in its own worker (this binary),
+     `scanJobCount()` at a time (the hardware concurrency, uncapped), polled
+     by the window's 30 Hz timer. "Scan" and "Force scan" sweep the default
+     folders through a `Hosting::ScanSession` into a plugin database (the
+     app's `defaultPluginCachePath()`, loaded and listed at launch): Scan
+     scans only what is new or changed (format stamps) and drops what is
+     gone, Force scan clears it first. A folder picked, and the one plugin
+     opened, dropped or given as `gui <path>`, go through two
+     `TargetScanner`s beside the database. A run validates the selected class alone
      (`Session::limitToClass`). The options are a `PopupMenu` (seed, repeats,
      randomise, timeout, run mode, workers, skip editor tests) and a seed
      field. "Open plugin…" on macOS is an `NSOpenPanel` that picks bundles

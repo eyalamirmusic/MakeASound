@@ -31,6 +31,13 @@ struct Targets
 Targets expandTargets(const Hosting::FormatManager& formats,
                       const Vector<std::string>& paths);
 
+// How many scan workers run at once where the tool picks: this machine's
+// hardware concurrency (std::thread::hardware_concurrency(), through eacp), at
+// least 1. Unlike Hosting::defaultScanJobCount() it is not capped at 8: a scan
+// worker loads one plugin, describes it and exits, so a sweep is bound by its
+// plugins' load times, and every core shortens it.
+int scanJobCount();
+
 // What scanning the hostable targets came to.
 struct Discovered
 {
