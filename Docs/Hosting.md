@@ -129,10 +129,13 @@ state before anything asks for a view (some plugins read that state in
 `attached()`).
 
 MIDI reaches a VST3 as note, poly-pressure and SysEx events (`kDataEvent`,
-`kMidiSysEx`, F0 to F7, pointing at the block's own event), and controllers, bend,
-channel pressure and program change through `IMidiMapping`; what the plugin sends
-comes back into `midiOut`, SysEx up to `MIDI::SysEx::maxBytes` (a longer one is
-dropped, as the Audio Unit host drops it).
+`kMidiSysEx`, F0 to F7, pointing at the block's own event or its bus's SysEx
+arena), and controllers, bend, channel pressure and program change through
+`IMidiMapping`; what the plugin sends comes back into `midiOut`, SysEx of any
+length: past `MIDI::SysEx::inlineBytes` it is copied into the output bus's arena
+(`ProcessContext::defaultSysExCapacity` per bus), and a dump the arena cannot
+hold is dropped and counted in that bus's `sysExDropped()`. The Audio Unit and
+CLAP hosts carry SysEx the same way.
 
 `prepare()` hands the loaded plugin the `ProcessSpec`'s rate as it is, a `double`
 that need not be whole (VST3's `ProcessSetup::sampleRate` and `ProcessContext`, an

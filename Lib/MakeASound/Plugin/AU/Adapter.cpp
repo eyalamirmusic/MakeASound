@@ -23,7 +23,10 @@ namespace MakeASound::AU
 namespace
 {
 constexpr auto maxPublishedChannels = 8;
-constexpr auto midiPacketBytes = 16 * 1024;
+
+// Room for a SysEx as long as a bus's arena holds, plus the list's headers; a
+// MIDIPacket's 16-bit length still caps one dump at 65535 bytes.
+constexpr auto midiPacketBytes = ProcessContext::defaultSysExCapacity + 1024;
 
 const ModuleDescription& thisModule()
 {
@@ -341,6 +344,7 @@ void Adapter::PostConstructor()
     MusicDeviceBase::PostConstructor();
 
     stagedMidi.reserveAtLeast(ProcessContext::defaultMidiCapacity);
+    stagedMidi.reserveSysEx(ProcessContext::defaultSysExCapacity);
     scheduled.reserveAtLeast(maxScheduledEvents);
     takenEvents.reserveAtLeast(maxScheduledEvents);
 

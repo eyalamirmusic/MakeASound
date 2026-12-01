@@ -140,5 +140,20 @@ auto tSysEx = test("Allocations/aHostedVST3sSysExTouchesNothing") = []
     check(count == 0);
     check(context.midiOut[0].size() == 2);
 };
+
+auto tLongSysEx = test("Allocations/aHostedVST3sLongSysExTouchesNothing") = []
+{
+    const auto formats = DefaultFormats();
+    auto plugin = loadFixture(formats, "HostFixtureInstrument");
+    check(plugin != nullptr);
+
+    if (plugin == nullptr)
+        return;
+
+    // Past the inline size, through both buses' arenas.
+    auto echoed = 0;
+    check(longSysExBlocksAllocations(*plugin, blockSize, 4000, echoed) == 0);
+    check(echoed == 2);
+};
 } // namespace
 } // namespace HostingAllocationTests

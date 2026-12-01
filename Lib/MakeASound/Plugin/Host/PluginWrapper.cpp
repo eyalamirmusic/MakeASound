@@ -755,8 +755,9 @@ bool PluginWrapper::pushMidiIn(int bus, const MIDI::Event& event) noexcept
     if (buffer.size() >= buffer.capacity())
         return false;
 
-    buffer.add(event);
-    return true;
+    // A long SysEx is copied into the bus's arena here, so an adapter may hand
+    // over an event that refers to the host's bytes (Event::sysExReferring).
+    return buffer.add(event);
 }
 
 void PluginWrapper::sortMidiInByOffset() noexcept

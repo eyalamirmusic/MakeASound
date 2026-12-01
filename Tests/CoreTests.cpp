@@ -9,8 +9,11 @@
 
 #include <NanoTest/NanoTest.h>
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
+#include <utility>
+#include <vector>
 
 using namespace nano;
 
@@ -49,6 +52,208 @@ auto midiCase = test("Core/MIDI") = []
     check(parsed.has_value());
     check(parsed->asNoteOn() != nullptr);
     check(parsed->asNoteOn()->pitch == 64);
+};
+
+// SysEx past the inline size lives in the buffer's arena: copied in, dropped and
+// counted when it does not fit, and carried correctly by copies and moves.
+std::vector<std::uint8_t> sysExDump(int size, int seed = 0)
+{
+    auto dump = std::vector<std::uint8_t>(static_cast<std::size_t>(size));
+
+    for (auto i = 0; i < size; ++i)
+        dump[static_cast<std::size_t>(i)] =
+            static_cast<std::uint8_t>((i + seed) & 0x7f);
+
+    dump.front() = 0xf0;
+    dump.back() = 0xf7;
+    return dump;
+}
+
+bool holds(const MakeASound::MIDI::Event& event,
+           const std::vector<std::uint8_t>& bytes)
+{
+    const auto* sysEx = event.asSysEx();
+    return sysEx != nullptr && sysEx->size == static_cast<int>(bytes.size())
+           && std::equal(bytes.begin(), bytes.end(), sysEx->begin(), sysEx->end());
+}
+
+auto sysExSizeCase = test("Core/MIDI/aLongSysExKeepsTheEventSmall") = []
+{
+    // The inline payload plus its size: an address takes no extra room.
+    static_assert(sizeof(MakeASound::MIDI::SysEx)
+                  == MakeASound::MIDI::SysEx::inlineBytes + sizeof(int));
+    check(sizeof(MakeASound::MIDI::Event) <= 48);
+};
+
+auto sysExInlineCase = test("Core/MIDI/aShortSysExNeverTouchesTheArena") = []
+{
+    auto buffer = MakeASound::MIDI::Buffer {};
+    auto shortOne = sysExDump(MakeASound::MIDI::SysEx::inlineBytes);
+
+    check(buffer.addSysEx(shortOne.data(), static_cast<int>(shortOne.size()), 3));
+    check(buffer.add(MakeASound::MIDI::Event::sysExReferring(
+        shortOne.data(), static_cast<int>(shortOne.size()))));
+
+    check(buffer.size() == 2 && buffer.sysExCapacity() == 0);
+    check(buffer.sysExUsed() == 0 && buffer.sysExDropped() == 0);
+    check(holds(buffer[0], shortOne) && buffer[0].asSysEx()->isInline());
+    check(buffer[0].sampleOffset == 3 && buffer[0].channel == -1);
+    check(holds(buffer[1], shortOne));
+};
+
+auto sysExArenaCase = test("Core/MIDI/aLongSysExIsCopiedIntoTheArena") = []
+{
+    auto buffer = MakeASound::MIDI::Buffer {};
+    buffer.reserveAtLeast(8);
+    buffer.reserveSysEx(1000);
+
+    auto first = sysExDump(300, 1);
+    auto second = sysExDump(200, 2);
+
+    check(buffer.addSysEx(first.data(), static_cast<int>(first.size()), 7));
+    check(buffer.add(MakeASound::MIDI::Event::sysExReferring(
+        second.data(), static_cast<int>(second.size()), 2)));
+    buffer.add(MakeASound::MIDI::Event::noteOn(0, 60, 1.f, 1));
+
+    check(buffer.size() == 3 && buffer.sysExUsed() == 500);
+
+    // Copies: the sources may go.
+    const auto* firstBytes = buffer[0].asSysEx()->bytes();
+    check(firstBytes != first.data()
+          && buffer[1].asSysEx()->bytes() != second.data());
+
+    auto firstCopy = first;
+    auto secondCopy = second;
+    first.assign(first.size(), 0);
+    second.assign(second.size(), 0);
+
+    check(holds(buffer[0], firstCopy) && buffer[0].sampleOffset == 7);
+    check(holds(buffer[1], secondCopy) && buffer[1].sampleOffset == 2);
+    check(!buffer[0].asSysEx()->isInline());
+
+    // Sorting moves the events, not the bytes.
+    buffer.sortByOffset();
+    check(buffer[0].isNoteOn() && holds(buffer[1], secondCopy));
+    check(holds(buffer[2], firstCopy) && buffer[2].asSysEx()->bytes() == firstBytes);
+
+    // Raw encoding refuses a long one rather than truncate it; wireBytes has it
+    // whole.
+    check(MakeASound::MIDI::toBytes(buffer[2]).size == 0);
+
+    auto scratch = MakeASound::MIDI::RawBytes {};
+    auto wire = MakeASound::MIDI::wireBytes(buffer[2], scratch);
+    check(wire.size() == 300 && wire.data() == firstBytes);
+
+    auto note = MakeASound::MIDI::wireBytes(buffer[0], scratch);
+    check(note.size() == 3 && note[0] == 0x90);
+
+    check(MakeASound::MIDI::toString(buffer[2]).rfind("SysEx [F0 02 03", 0) == 0);
+};
+
+auto sysExOverflowCase = test("Core/MIDI/aFullArenaDropsAndCounts") = []
+{
+    auto buffer = MakeASound::MIDI::Buffer {};
+    buffer.reserveAtLeast(8);
+    buffer.reserveSysEx(500);
+
+    auto dump = sysExDump(300);
+
+    check(buffer.addSysEx(dump.data(), static_cast<int>(dump.size())));
+    check(!buffer.addSysEx(dump.data(), static_cast<int>(dump.size())));
+    check(!buffer.add(MakeASound::MIDI::Event::sysExReferring(
+        dump.data(), static_cast<int>(dump.size()))));
+
+    // Short events still go in.
+    check(buffer.add(MakeASound::MIDI::Event::noteOn(0, 60, 1.f)));
+    check(buffer.addSysEx(dump.data(), 8));
+
+    check(buffer.size() == 3 && buffer.sysExDropped() == 2);
+    check(buffer.sysExUsed() == 300 && buffer.sysExCapacity() == 500);
+
+    // Nothing to copy: refused, but not a drop for want of room.
+    check(!buffer.addSysEx(nullptr, 300) && !buffer.addSysEx(dump.data(), 0));
+    check(buffer.sysExDropped() == 2);
+
+    // An unreserved buffer has no arena at all.
+    auto bare = MakeASound::MIDI::Buffer {};
+    check(!bare.addSysEx(dump.data(), static_cast<int>(dump.size())));
+    check(bare.empty() && bare.sysExDropped() == 1);
+
+    buffer.clear();
+    check(buffer.empty() && buffer.sysExUsed() == 0 && buffer.sysExDropped() == 0);
+    check(buffer.addSysEx(dump.data(), static_cast<int>(dump.size())));
+    check(holds(buffer[0], dump));
+};
+
+auto sysExCopyCase = test("Core/MIDI/copiesAndMovesKeepALongSysExValid") = []
+{
+    auto dump = sysExDump(400, 3);
+    auto copied = MakeASound::MIDI::Buffer {};
+    const std::uint8_t* original = nullptr;
+
+    {
+        auto source = MakeASound::MIDI::Buffer {};
+        source.reserveSysEx(1000);
+        source.add(MakeASound::MIDI::Event::noteOn(0, 60, 1.f));
+        source.addSysEx(dump.data(), static_cast<int>(dump.size()), 9);
+        source.add(MakeASound::MIDI::Event::sysExReferring(dump.data(), 400));
+        original = source[1].asSysEx()->bytes();
+
+        // A copy has its own arena; the source's goes with it.
+        copied = source;
+        auto constructed = MakeASound::MIDI::Buffer(source);
+        check(constructed[1].asSysEx()->bytes() != original);
+        check(holds(constructed[1], dump) && holds(constructed[2], dump));
+        check(constructed.sysExUsed() == 800);
+
+        // A move keeps the storage, so the events still point at it.
+        auto moved = std::move(source);
+        check(moved[1].asSysEx()->bytes() == original && holds(moved[1], dump));
+        check(source.sysExUsed() == 0);
+
+        auto assigned = MakeASound::MIDI::Buffer {};
+        assigned = std::move(moved);
+        check(assigned[1].asSysEx()->bytes() == original);
+    }
+
+    check(copied.size() == 3 && copied.sysExUsed() == 800);
+    check(copied[1].asSysEx()->bytes() != original);
+    check(holds(copied[1], dump) && copied[1].sampleOffset == 9);
+    check(holds(copied[2], dump));
+
+    // addFrom copies into the destination's arena, and drops what does not fit.
+    auto merged = MakeASound::MIDI::Buffer {};
+    merged.reserveSysEx(500);
+    merged.addFrom(copied);
+    check(merged.size() == 2 && merged.sysExDropped() == 1);
+    check(holds(merged[1], dump)
+          && merged[1].asSysEx()->bytes() != copied[1].asSysEx()->bytes());
+
+    // Growing the arena keeps what it holds.
+    merged.reserveSysEx(5000);
+    check(merged.sysExCapacity() == 5000 && holds(merged[1], dump));
+    merged.reserveSysEx(10);
+    check(merged.sysExCapacity() == 5000);
+};
+
+auto sysExContextCase = test("Core/MIDI/aPreparedContextGivesEachBusAnArena") = []
+{
+    auto context = MakeASound::ProcessContext {};
+    auto layout = MakeASound::BusLayout::instrument();
+    layout.midiOutputs.add({"MIDI Out"});
+    context.prepare(layout);
+
+    constexpr auto arena = MakeASound::ProcessContext::defaultSysExCapacity;
+    check(context.midiIn[0].sysExCapacity() == arena);
+    check(context.midiOut[0].sysExCapacity() == arena);
+
+    auto dump = sysExDump(arena);
+    check(context.midiIn[0].addSysEx(dump.data(), arena));
+    check(!context.midiIn[0].addSysEx(dump.data(), 40));
+
+    context.clearMidi();
+    check(context.midiIn[0].sysExUsed() == 0
+          && context.midiIn[0].sysExDropped() == 0);
 };
 
 auto parserCase = test("Core/MidiParser") = []

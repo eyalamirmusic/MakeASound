@@ -1270,6 +1270,36 @@ auto tSysEx = test("AUv3/sysExArrivesWhole") = []
     check(host.sent[0].is({0xF0, 0x7E, 0x7F, 0x06, 0x01, 0xF7}));
 };
 
+// Past MIDI::SysEx::inlineBytes: into the input bus's arena, and out through the
+// MIDI output block whole.
+auto tLongSysEx = test("AUv3/aLongSysExArrivesWholeAndLeavesWhole") = []
+{
+    auto host = UnitHost<SynthPlugin>("Echo");
+    auto bytes = std::vector<uint8_t>(48);
+
+    for (auto i = 0; i < static_cast<int>(bytes.size()); ++i)
+        bytes[static_cast<size_t>(i)] = static_cast<uint8_t>(i);
+
+    bytes.front() = 0xF0;
+    bytes.back() = 0xF7;
+
+    host.unit.scheduleMIDIEventBlock(static_cast<AUEventSampleTime>(host.sampleTime)
+                                         + 2,
+                                     0,
+                                     static_cast<NSInteger>(bytes.size()),
+                                     bytes.data());
+    check(host.render(maxBlock) == noErr);
+
+    check(host.plugin().numEvents == 1);
+    const auto* sysEx = host.plugin().events[0].asSysEx();
+    check(sysEx != nullptr && sysEx->size == 48 && !sysEx->isInline());
+    check(sysEx != nullptr
+          && std::equal(bytes.begin(), bytes.end(), sysEx->begin()));
+
+    check(host.sent.size() == 1 && host.sent[0].length == 48
+          && std::equal(bytes.begin(), bytes.end(), host.sent[0].bytes.begin()));
+};
+
 auto tMidiOut =
     test("AUv3/echoedEventsLeaveThroughTheMidiOutputBlockAtTheirOffsets") = []
 {

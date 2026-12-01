@@ -129,5 +129,21 @@ auto tMidi = test("Allocations/aHostedCLAPInstrumentsMidiAndSysExTouchNothing") 
     check(count == 0);
     check(context.midiOut[0].size() == 5);
 };
+
+auto tLongSysEx =
+    test("Allocations/aHostedCLAPInstrumentsLongSysExTouchesNothing") = []
+{
+    const auto formats = DefaultFormats();
+    auto plugin = loadFixture(formats, "HostFixtureInstrument");
+    check(plugin != nullptr);
+
+    if (plugin == nullptr)
+        return;
+
+    // Past the inline size, through both buses' arenas.
+    auto echoed = 0;
+    check(longSysExBlocksAllocations(*plugin, blockSize, 4000, echoed) == 0);
+    check(echoed == 2);
+};
 } // namespace
 } // namespace HostingCLAPAllocationTests

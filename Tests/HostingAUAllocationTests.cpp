@@ -95,6 +95,20 @@ auto tInstrument = test("Allocations/aHostedAudioUnitsMidiTouchesNothing") = []
     check(context.midiOut.size() == 1 && context.midiOut[0].size() == 8);
 };
 
+auto tLongSysEx = test("Allocations/aHostedAudioUnitsLongSysExTouchesNothing") = []
+{
+    auto unit = loadTestUnit("Echo");
+
+    if (unit == nullptr)
+        return;
+
+    // MusicDeviceSysEx from the input bus's arena, and the echo back through the
+    // MIDI output callback into the output bus's.
+    auto echoed = 0;
+    check(longSysExBlocksAllocations(*unit, blockSize, 4000, echoed) == 0);
+    check(echoed == 2);
+};
+
 // A unit that pulls its input with no memory of its own, and tells its latency
 // from inside every Render: the host's own input memory, and the listener that
 // only marks what was told for the main run loop.

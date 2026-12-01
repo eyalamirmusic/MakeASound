@@ -699,13 +699,14 @@ void Adapter::emitMidiOut(const AudioTimeStamp* timestamp) noexcept
     {
         for (const auto& event: buses[bus])
         {
-            auto bytes = MIDI::toBytes(event);
+            auto scratch = MIDI::RawBytes {};
+            auto bytes = MIDI::wireBytes(event, scratch);
 
-            if (bytes.size > 0)
+            if (bytes.size() > 0)
                 render.midiOut(start + std::max(0, event.sampleOffset),
                                static_cast<uint8_t>(bus),
-                               bytes.size,
-                               bytes.data.data());
+                               bytes.size(),
+                               bytes.data());
         }
     }
 }

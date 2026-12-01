@@ -975,6 +975,56 @@ auto tSysEx = test("HostedVST3/sysExGoesInAndComesBackOut") = []
           && last->data == longest);
 };
 
+// A dump past MIDI::SysEx::inlineBytes, from the input bus's arena through the
+// fixture's VST3 adapter and back into the output bus's arena; one too long for
+// the output arena is dropped and counted, and the rest of the block survives.
+auto tLongSysEx = test("HostedVST3/aLongSysExGoesInAndComesBackOut") = []
+{
+    const auto formats = DefaultFormats();
+    auto plugin = load(formats, "HostFixtureInstrument");
+    auto block = Block(*plugin);
+
+    auto dump = std::vector<uint8_t>(1000);
+
+    for (auto i = 0; i < static_cast<int>(dump.size()); ++i)
+        dump[static_cast<size_t>(i)] = static_cast<uint8_t>(i & 0x7f);
+
+    dump.front() = 0xf0;
+    dump.back() = 0xf7;
+
+    auto& in = block.context.midiIn[0];
+    check(in.addSysEx(dump.data(), static_cast<int>(dump.size()), 4));
+    in.add(MIDI::Event::noteOn(0, 64, 0.5f, 6));
+    block.run();
+    in.clear();
+
+    const auto& out = block.context.midiOut[0];
+    check(out.size() == 2 && out.sysExDropped() == 0);
+
+    if (out.size() != 2)
+        return;
+
+    const auto* echoed = out[0].asSysEx();
+    check(echoed != nullptr && out[0].sampleOffset == 4);
+    check(echoed != nullptr && echoed->size == static_cast<int>(dump.size())
+          && std::equal(dump.begin(), dump.end(), echoed->begin()));
+    check(out[1].isNoteOn());
+
+    // An output bus whose arena is smaller than the dump.
+    auto small = MIDI::Buffer {};
+    small.reserveAtLeast(ProcessContext::defaultMidiCapacity);
+    small.reserveSysEx(100);
+    block.context.midiOut[0] = std::move(small);
+
+    check(in.addSysEx(dump.data(), static_cast<int>(dump.size()), 4));
+    in.add(MIDI::Event::noteOn(0, 65, 0.5f, 6));
+    block.run();
+    in.clear();
+
+    check(out.size() == 1 && out.sysExDropped() == 1);
+    check(out.size() == 1 && out[0].isNoteOn());
+};
+
 auto tControllerState =
     test("HostedVST3/theControllersOwnStateRoundTripsAfterTheComponents") = []
 {

@@ -12,6 +12,8 @@
 #include <MakeASound/Hosting/MakeASoundHosting.h>
 
 #include <algorithm>
+#include <array>
+#include <cstdint>
 
 namespace HostingAllocation
 {
@@ -106,6 +108,46 @@ inline int busyBlocksAllocations(MakeASound::Hosting::HostedPlugin& plugin,
                     MakeASound::MIDI::Event::noteOff(0, pitch, 0.f, 9));
             }
         });
+}
+
+// SysEx past MIDI::SysEx::inlineBytes into a plugin that takes MIDI: each block
+// a short message and a dump of `dumpBytes`, copied into the input bus's arena
+// inside the measurement, then converted for the plugin and, where it echoes,
+// back into the output bus's arena. `echoed` is the last block's MIDI out count.
+inline int longSysExBlocksAllocations(MakeASound::Hosting::HostedPlugin& plugin,
+                                      int blockSize,
+                                      int dumpBytes,
+                                      int& echoed)
+{
+    auto context = contextFor(plugin, blockSize);
+    warmUp(plugin, context);
+    echoed = 0;
+
+    if (context.midiIn.empty())
+        return 0;
+
+    // Built outside the measurement: the ban counts frees too.
+    auto dump = MakeASound::Vector<std::uint8_t>(dumpBytes);
+    std::fill(dump.begin(), dump.end(), std::uint8_t {0x33});
+    dump.front() = 0xf0;
+    dump.back() = 0xf7;
+
+    const auto shortOne =
+        std::array<std::uint8_t, 6> {0xf0, 0x7e, 0x7f, 0x06, 0x01, 0xf7};
+
+    auto count = allocationsOverBlocks(
+        plugin,
+        context,
+        [&](int block)
+        {
+            dump[1] = static_cast<std::uint8_t>(block & 0x7f);
+            context.clearMidi();
+            context.midiIn[0].addSysEx(shortOne.data(), 6, 2);
+            context.midiIn[0].addSysEx(dump.data(), dumpBytes, 4);
+        });
+
+    echoed = context.midiOut.empty() ? 0 : context.midiOut[0].size();
+    return count;
 }
 
 } // namespace HostingAllocation

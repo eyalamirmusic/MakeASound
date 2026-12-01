@@ -1335,23 +1335,25 @@ void HostedAudioUnit::pushMidi(const ProcessContext& context) noexcept
         return;
 
     // The bytes are the core encoder's, so a value reaches the unit exactly as
-    // MakeASound's own decoders read it back (a bend centred on 8192).
+    // MakeASound's own decoders read it back (a bend centred on 8192). A SysEx
+    // goes whole, at any length, from the event or its buffer's arena.
     for (const auto& event: context.midiIn[0])
     {
-        auto bytes = MIDI::toBytes(event);
+        auto scratch = MIDI::RawBytes {};
+        auto bytes = MIDI::wireBytes(event, scratch);
 
-        if (bytes.size <= 0)
+        if (bytes.size() <= 0)
             continue;
 
-        if (bytes.data[0] == 0xf0 || bytes.size > 3)
+        if (bytes[0] == 0xf0 || bytes.size() > 3)
         {
             MusicDeviceSysEx(
-                instance, bytes.data.data(), static_cast<UInt32>(bytes.size));
+                instance, bytes.data(), static_cast<UInt32>(bytes.size()));
             continue;
         }
 
         auto byteAt = [&](int i) -> UInt32
-        { return i < bytes.size ? bytes.data[static_cast<std::size_t>(i)] : 0; };
+        { return i < bytes.size() ? bytes[i] : 0; };
 
         MusicDeviceMIDIEvent(instance,
                              byteAt(0),
@@ -1592,9 +1594,10 @@ void HostedAudioUnit::receiveMidi(int bus, const MIDIPacketList& packets) noexce
 
                 auto size = std::min(end + 1, static_cast<int>(packet->length)) - i;
 
-                if (size <= MIDI::SysEx::maxBytes
-                    && target.size() < target.capacity())
-                    target.add(MIDI::Event::sysEx(&packet->data[i], size, offset));
+                // Any length: past the inline size it is copied into the bus's
+                // arena, and a dump the arena cannot hold is dropped and counted.
+                if (target.size() < target.capacity())
+                    target.addSysEx(&packet->data[i], size, offset);
 
                 i += size;
                 continue;

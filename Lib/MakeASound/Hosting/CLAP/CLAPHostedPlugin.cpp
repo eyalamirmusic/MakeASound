@@ -1525,8 +1525,9 @@ void CLAPHostedPlugin::pushMidi(ProcessContext& context, int numSamples) noexcep
 
             if (const auto* sysEx = event.asSysEx())
             {
-                // F0 to F7. The bytes are the input event's own, which outlives
-                // the block, so nothing is copied.
+                // F0 to F7, at any length. The bytes are the input event's own
+                // or its buffer's arena, which outlive the block, so nothing is
+                // copied.
                 if (sysEx->size <= 0)
                     continue;
 
@@ -1534,7 +1535,7 @@ void CLAPHostedPlugin::pushMidi(ProcessContext& context, int numSamples) noexcep
                 message.header = headerOf(
                     sizeof(clap_event_midi_sysex), CLAP_EVENT_MIDI_SYSEX, time);
                 message.port_index = static_cast<uint16_t>(bus);
-                message.buffer = sysEx->data.data();
+                message.buffer = sysEx->bytes();
                 message.size = static_cast<uint32_t>(sysEx->size);
                 if (!inputEvents.add(message.header))
                     return;
@@ -1781,18 +1782,17 @@ void CLAPHostedPlugin::readOutputEvents(ProcessContext& context,
 
             case CLAP_EVENT_MIDI_SYSEX:
             {
-                // Copied into the event now, while the plugin's bytes are valid.
-                // Past MIDI::SysEx::maxBytes it is dropped, as the other hosts
-                // drop it.
+                // Copied now, while the plugin's bytes are valid: into the
+                // event, or past the inline size into the bus's arena. A dump
+                // the arena cannot hold is dropped and counted in the bus's
+                // sysExDropped().
                 const auto& sysEx =
                     reinterpret_cast<const clap_event_midi_sysex&>(*header);
                 auto* target = busFor(sysEx.port_index);
                 auto size = sysEx.size;
 
-                if (target != nullptr && sysEx.buffer != nullptr && size > 0
-                    && size <= static_cast<uint32_t>(MIDI::SysEx::maxBytes))
-                    target->add(MIDI::Event::sysEx(
-                        sysEx.buffer, static_cast<int>(size), time));
+                if (target != nullptr && size <= static_cast<uint32_t>(INT32_MAX))
+                    target->addSysEx(sysEx.buffer, static_cast<int>(size), time);
                 break;
             }
 

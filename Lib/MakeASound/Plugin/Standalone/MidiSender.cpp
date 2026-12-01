@@ -17,6 +17,11 @@ MidiSender::~MidiSender()
 
 bool MidiSender::push(const MIDI::Event& event) noexcept
 {
+    // A long SysEx refers to the block's arena, which the next block reuses
+    // before this thread would send it.
+    if (const auto* sysEx = event.asSysEx(); sysEx != nullptr && !sysEx->isInline())
+        return false;
+
     return queue.push(event);
 }
 

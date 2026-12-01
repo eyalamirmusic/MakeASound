@@ -1021,6 +1021,40 @@ auto tMidiOut = test("HostedAU/midiGoesInAndComesBackOut") = []
           && block.context.midiOut[0][1].sampleOffset == 12);
 };
 
+// A dump past MIDI::SysEx::inlineBytes goes in through MusicDeviceSysEx from the
+// input bus's arena and comes back through the MIDI output callback into the
+// output bus's arena.
+auto tLongSysEx = test("HostedAU/aLongSysExGoesInAndComesBackOut") = []
+{
+    auto plugin =
+        loadFixtureUnit("HostFixtureInstrument", kAudioUnitType_MusicDevice, "HfIn");
+
+    if (plugin == nullptr)
+        return;
+
+    auto block = Block(*plugin);
+    auto dump = std::vector<std::uint8_t>(1000);
+
+    for (auto i = 0; i < static_cast<int>(dump.size()); ++i)
+        dump[static_cast<std::size_t>(i)] = static_cast<std::uint8_t>(i & 0x7f);
+
+    dump.front() = 0xf0;
+    dump.back() = 0xf7;
+
+    auto& in = block.context.midiIn[0];
+    check(in.addSysEx(dump.data(), static_cast<int>(dump.size())));
+    block.run();
+    in.clear();
+
+    const auto& out = block.context.midiOut[0];
+    check(out.size() == 1 && out.sysExDropped() == 0);
+
+    const auto* echoed = out.size() == 1 ? out[0].asSysEx() : nullptr;
+    check(echoed != nullptr && echoed->size == static_cast<int>(dump.size()));
+    check(echoed != nullptr
+          && std::equal(dump.begin(), dump.end(), echoed->begin()));
+};
+
 auto tState = test("HostedAU/theStateRoundTripsThroughAFreshUnit") = []
 {
     auto source = loadTestUnit("Gain");

@@ -12,6 +12,7 @@
 #include <chrono>
 #include <thread>
 #include <type_traits>
+#include <vector>
 
 namespace PluginAllocationTests
 {
@@ -233,6 +234,57 @@ auto tUnboundBlock = test("Allocations/pluginWrapperUnboundBlockIsOffTheHeap") =
 
     check(count == 0);
     check(static_cast<GainPlugin&>(wrapper.plugin()).boundSamples == 0);
+};
+
+// SysEx past the inline size: pushMidiIn copies each host dump into the input
+// bus's arena until it is full, the plugin's echo copies it into the output bus's,
+// and the dumps past the arena are refused - all off the heap.
+auto tLongSysExBlock =
+    test("Allocations/pluginWrapperLongSysExBlockIsOffTheHeap") = []
+{
+    auto wrapper = PluginWrapper(EA::makeOwned<SynthPlugin>());
+    auto host = Host {};
+    auto dump = std::vector<uint8_t>(5000, 0x22);
+    dump.front() = 0xF0;
+    dump.back() = 0xF7;
+
+    constexpr auto pushes = 16;
+    constexpr auto fits = ProcessContext::defaultSysExCapacity / 5000;
+    static_assert(fits < pushes);
+
+    auto accepted = 0;
+    auto drained = 0;
+    auto dropped = 0;
+
+    auto block = [&]
+    {
+        wrapper.clearMidi();
+        accepted = 0;
+
+        for (auto i = 0; i < pushes; ++i)
+            accepted += wrapper.pushMidiIn(
+                            0,
+                            MIDI::Event::sysExReferring(
+                                dump.data(), static_cast<int>(dump.size()), i))
+                            ? 1
+                            : 0;
+
+        wrapper.pushMidiIn(0, MIDI::Event::noteOn(0, 60, 1.f, 3));
+        wrapper.sortMidiInByOffset();
+        wrapper.bindOutput(0, host.outputs.data(), 2, blockSize);
+        wrapper.process();
+
+        const auto& out = wrapper.midiOut()[0];
+        drained = out.size();
+        dropped = out.sysExDropped();
+    };
+
+    wrapper.prepare(48000, blockSize);
+    block();
+
+    check(allocationsIn(block) == 0);
+    check(accepted == fits);
+    check(drained == fits + 1 && dropped == 0);
 };
 
 // The bypass the wrapper adds: steady bypassed blocks through the latency delay,
