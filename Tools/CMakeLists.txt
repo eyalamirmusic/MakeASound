@@ -4,6 +4,10 @@ if (TARGET MakeASoundPluginval)
     add_subdirectory(PluginValidator)
 endif ()
 
+if (TARGET MakeASoundValidator)
+    add_subdirectory(Stressor)
+endif ()
+
 if (IOS)
     add_subdirectory(AUv3Probe)
 endif ()

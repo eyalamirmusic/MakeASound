@@ -5,7 +5,8 @@
 // one host would otherwise share whichever class registered first. The sources on
 // MakeASoundAUv3's MAKEASOUND_AUV3_SOURCES are compiled into each module with
 // MAKEASOUND_AUV3_CLASS_SUFFIX defined, makeasound_add_plugin deriving it from the
-// bundle id and version as stage 5 does the AU view's; the tests define their own.
+// bundle id and version as it does the AU view's (MAKEASOUND_AU_VIEW_CLASS); the
+// tests define their own.
 // The static library itself defines no class.
 
 #ifndef MAKEASOUND_AUV3_CLASS_SUFFIX

@@ -275,6 +275,14 @@ void ScanSession::poll()
     impl->coordinator.poll();
 }
 
+bool ScanSession::waitForActivity(int timeoutMs)
+{
+    if (!impl->running)
+        return false;
+
+    return impl->coordinator.waitForActivity(timeoutMs);
+}
+
 void ScanSession::cancel()
 {
     impl->cancel();

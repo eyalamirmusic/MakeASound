@@ -3,6 +3,7 @@
 // ModuleId.cpp the bundle id the plugin ids derive from.
 #include "Factory.h"
 #include "Gui.h"
+#include "Presets.h"
 #include "../Realtime/MessageThread.h"
 
 #include <clap/entry.h>
@@ -40,22 +41,45 @@ void entryDeinit() noexcept
     MakeASound::releaseHostMessageThread();
 }
 
+const MakeASound::ModuleDescription& thisModule()
+{
+    static const auto module = MakeASound::describeModule();
+    return module;
+}
+
+bool is(const char* id, const char* wanted) noexcept
+{
+    return std::strcmp(id, wanted) == 0;
+}
+
+// The plugins, and the programs as presets (Presets.h).
 const void* entryFactory(const char* id) noexcept
 {
-    if (id == nullptr || std::strcmp(id, CLAP_PLUGIN_FACTORY_ID) != 0)
+    if (id == nullptr)
         return nullptr;
 
     try
     {
-        static const auto module = MakeASound::describeModule();
-        static const auto factory =
-            MakeASound::CLAP::Factory(module, MakeASound::CLAP::moduleBundleId());
-        return factory.get();
+        if (is(id, CLAP_PLUGIN_FACTORY_ID))
+        {
+            static const auto factory = MakeASound::CLAP::Factory(
+                thisModule(), MakeASound::CLAP::moduleBundleId());
+            return factory.get();
+        }
+
+        if (is(id, CLAP_PRESET_DISCOVERY_FACTORY_ID)
+            || is(id, CLAP_PRESET_DISCOVERY_FACTORY_ID_COMPAT))
+        {
+            static const auto discovery = MakeASound::CLAP::PresetDiscovery(
+                thisModule(), MakeASound::CLAP::moduleBundleId());
+            return discovery.get();
+        }
     }
     catch (...)
     {
-        return nullptr;
     }
+
+    return nullptr;
 }
 } // namespace
 

@@ -72,6 +72,12 @@ option(MAKEASOUND_BUILD_PLUGIN "Build MakeASoundPlugin, the SDK-free plugin core
 option(MAKEASOUND_BUILD_HOSTING
        "Build MakeASoundHosting, scanning and loading third-party plugins (needs MAKEASOUND_BUILD_PLUGIN)"
        ${MAKEASOUND_BUILD_ALL})
+# Its own flag, apart from the tests and from MAKEASOUND_BUILD_ALL: a consumer
+# that builds a validation tool turns it on alone. It needs MakeASoundHosting and
+# is skipped where that is not built.
+option(MAKEASOUND_BUILD_VALIDATOR
+       "Build MakeASoundValidator, the plugin validator library (needs MAKEASOUND_BUILD_HOSTING)"
+       ${PROJECT_IS_TOP_LEVEL})
 option(MAKEASOUND_BUILD_EXAMPLES
        "Build the example plugins in Plugins/ (with MAKEASOUND_BUILD_ALL only)" ON)
 option(MAKEASOUND_INSTALL_PLUGINS "Copy each built plug-in bundle into the user's plug-in folder" ON)

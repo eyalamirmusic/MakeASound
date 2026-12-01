@@ -22,7 +22,9 @@ public:
     MidiSender(const MidiSender&) = delete;
     MidiSender& operator=(const MidiSender&) = delete;
 
-    // Audio thread. False when the queue is full.
+    // Audio thread. False when the queue is full, or for a SysEx longer than
+    // MIDI::SysEx::inlineBytes, whose bytes live in the block's arena and would
+    // not outlive the block: the queue carries inline SysEx only.
     bool push(const MIDI::Event& event) noexcept;
 
     // Host thread; both idempotent. Stop around opening or closing the output,

@@ -99,8 +99,27 @@ public:
     void prepare(const ProcessSpec& spec) override;
     void process(ProcessContext& context) noexcept override;
 
+    // AudioUnitReset on the global scope, as JUCE's AU host resets.
+    void reset() noexcept override;
+
+    // AudioUnitUninitialize.
+    void release() override;
+
+    bool isPrepared() const noexcept override { return initialized; }
+
     int latencySamples() const noexcept override;
     int tailSamples() const noexcept override;
+
+    // Programs are the unit's factory presets (kAudioUnitProperty_FactoryPresets,
+    // read once when loaded), in the unit's order. The current one is the
+    // present preset (kAudioUnitProperty_PresentPreset) when its number is a
+    // factory preset's, else -1 (a user preset, or none); selecting one sets
+    // that preset, as the unit listed it, as the present preset, then re-reads
+    // every value. Message thread.
+    int numPrograms() const override { return static_cast<int>(presetNames.size()); }
+    std::string programName(int index) const override;
+    int currentProgram() const override;
+    void setCurrentProgram(int index) override;
 
     // kAudioUnitProperty_ClassInfo as a binary property list.
     std::string saveState(StateContext context) override;
@@ -116,8 +135,15 @@ public:
     // or past the end.
     int indexForControllerIndex(int32_t controllerIndex) const noexcept override;
 
-    // At most this many audio-thread values per block; past it, false.
-    static constexpr int scheduledCapacity = 256;
+    // The AudioUnitScheduleParameters events one block holds, sized in
+    // prepare(): one per parameter for the audio thread's values (a second
+    // value replaces the first) and one per change of a full paramChanges
+    // (ProcessContext::defaultParameterChangeCapacity). Past it a value is
+    // refused and counted (takeDroppedParameterChanges()).
+    int scheduledCapacity() const noexcept
+    {
+        return static_cast<int>(scheduledEvents.size());
+    }
 
     AudioUnit audioUnit() const noexcept { return instance; }
     const AudioComponentDescription& component() const noexcept { return described; }
@@ -139,6 +165,7 @@ private:
     };
 
     void readBusLayout();
+    void readPrograms();
     std::vector<AudioUnitParameterID> readParameterIds() const;
     void installCallbacks();
     void buildParameters();
@@ -156,6 +183,8 @@ private:
     void parameterEvent(const AudioUnitEvent& event, AudioUnitParameterValue value);
 
     void pushMidi(const ProcessContext& context) noexcept;
+    void scheduleParameterChanges(const ParameterChanges& changes,
+                                  int numSamples) noexcept;
     void scheduleParameters() noexcept;
     OSStatus supplyInput(int bus, UInt32 numFrames, AudioBufferList* data) noexcept;
     float* inputScratchFor(int bus, int channel) noexcept;
@@ -231,6 +260,10 @@ private:
     // Per parameter in JUCE's order, its storage index or -1.
     Vector<int> juceIndices;
 
+    // The factory presets' names and numbers, in the unit's order.
+    std::vector<std::string> presetNames;
+    std::vector<SInt32> presetNumbers;
+
     AUEventListenerRef eventListener = nullptr;
     bool listening = false;
 
@@ -264,8 +297,13 @@ private:
     ProcessContext* currentContext = nullptr;
     Playhead blockPlayhead;
 
-    std::array<AudioUnitParameterEvent, scheduledCapacity> scheduledEvents {};
+    // Sized in prepare() (scheduledCapacity()). Per parameter, the block whose
+    // audio-thread value is at writeSlot, so a second one replaces it.
+    std::vector<AudioUnitParameterEvent> scheduledEvents;
     int scheduledCount = 0;
+    std::vector<uint32_t> writeStamp;
+    std::vector<int> writeSlot;
+    uint32_t blockSerial = 1;
     std::atomic<bool> anyScheduled {false};
 
     // Set by prepare() on the message thread, and read on the unit's own thread

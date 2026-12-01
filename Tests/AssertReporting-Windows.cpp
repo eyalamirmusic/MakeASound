@@ -16,7 +16,8 @@ struct ReportToStderr
 {
     ReportToStderr()
     {
-        for (auto type: {_CRT_WARN, _CRT_ERROR, _CRT_ASSERT})
+        // Unused under NDEBUG, where the _CrtSet* macros expand to nothing.
+        for ([[maybe_unused]] auto type: {_CRT_WARN, _CRT_ERROR, _CRT_ASSERT})
         {
             _CrtSetReportMode(type, _CRTDBG_MODE_FILE);
             _CrtSetReportFile(type, _CRTDBG_FILE_STDERR);

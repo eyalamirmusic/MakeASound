@@ -127,6 +127,41 @@ private:
     std::uintptr_t lastTicket = 0;
 };
 
+// One SupportedNumChannels entry against the main buses' counts, as Apple's
+// AudioUnitProperties.h reads it: a count is exact; -1 and -2 are any count,
+// {-1, -1} with input and output the same and {-1, -2} or {-2, -1} each its own;
+// below -2, up to that many (across the scope's buses, which only the main ones
+// vary over here). A side the unit has no bus on is not compared, and an element
+// cannot be switched off: no channels fit only an entry that says 0.
+bool channelInfoFits(const AUChannelInfo& entry,
+                     int wantedIn,
+                     int wantedOut,
+                     bool hasIn,
+                     bool hasOut) noexcept
+{
+    auto fits = [](SInt16 declared, int wanted)
+    {
+        if (wanted <= 0 || declared >= 0)
+            return static_cast<int>(declared) == wanted;
+
+        if (declared < -2)
+            return wanted <= -static_cast<int>(declared);
+
+        return true;
+    };
+
+    if (hasIn && !fits(entry.inChannels, wantedIn))
+        return false;
+
+    if (hasOut && !fits(entry.outChannels, wantedOut))
+        return false;
+
+    if (hasIn && hasOut && entry.inChannels == -1 && entry.outChannels == -1)
+        return wantedIn == wantedOut;
+
+    return true;
+}
+
 bool typeConsumesMidi(OSType type) noexcept
 {
     return type == kAudioUnitType_MusicDevice || type == kAudioUnitType_MusicEffect
@@ -430,8 +465,131 @@ HostedAudioUnit::HostedAudioUnit(PluginDescription description,
     readBusLayout();
     installCallbacks();
     buildParameters();
+    readPrograms();
     installListeners();
     readLatencyAndTail();
+}
+
+namespace
+{
+// The unit's factory presets, owned by the caller; null when it has none.
+eacp::CFRef<CFArrayRef> copyFactoryPresets(AudioUnit unit)
+{
+    auto presets = CFArrayRef {nullptr};
+    auto size = UInt32 {sizeof(presets)};
+
+    if (AudioUnitGetProperty(unit,
+                             kAudioUnitProperty_FactoryPresets,
+                             kAudioUnitScope_Global,
+                             0,
+                             &presets,
+                             &size)
+        != noErr)
+        return {};
+
+    return {presets};
+}
+
+// Each element is the address of an AUPreset the unit keeps.
+const AUPreset* presetAt(CFArrayRef presets, CFIndex index) noexcept
+{
+    return static_cast<const AUPreset*>(CFArrayGetValueAtIndex(presets, index));
+}
+} // namespace
+
+void HostedAudioUnit::readPrograms()
+{
+    const auto presets = copyFactoryPresets(instance);
+
+    if (!presets)
+        return;
+
+    for (auto i = CFIndex {0}; i < CFArrayGetCount(presets); ++i)
+    {
+        const auto* preset = presetAt(presets, i);
+
+        if (preset == nullptr)
+            continue;
+
+        presetNumbers.push_back(preset->presetNumber);
+        presetNames.push_back(preset->presetName != nullptr
+                                  ? eacp::Strings::toStdString(preset->presetName)
+                                  : std::string());
+    }
+}
+
+std::string HostedAudioUnit::programName(int index) const
+{
+    return index >= 0 && index < numPrograms()
+               ? presetNames[static_cast<size_t>(index)]
+               : std::string();
+}
+
+int HostedAudioUnit::currentProgram() const
+{
+    auto present = AUPreset {};
+    auto size = UInt32 {sizeof(present)};
+
+    if (presetNumbers.empty()
+        || AudioUnitGetProperty(instance,
+                                kAudioUnitProperty_PresentPreset,
+                                kAudioUnitScope_Global,
+                                0,
+                                &present,
+                                &size)
+               != noErr)
+        return -1;
+
+    // The caller owns the name.
+    const auto name = eacp::CFRef<CFStringRef> {present.presetName};
+
+    if (present.presetNumber < 0)
+        return -1;
+
+    const auto found =
+        std::find(presetNumbers.begin(), presetNumbers.end(), present.presetNumber);
+    return found != presetNumbers.end()
+               ? static_cast<int>(found - presetNumbers.begin())
+               : -1;
+}
+
+void HostedAudioUnit::setCurrentProgram(int index)
+{
+    if (index < 0 || index >= numPrograms())
+        return;
+
+    // The preset as the unit lists it, its own name included, found again by
+    // its number: the list may have been rebuilt since it was read.
+    const auto presets = copyFactoryPresets(instance);
+
+    if (!presets)
+        return;
+
+    for (auto i = CFIndex {0}; i < CFArrayGetCount(presets); ++i)
+    {
+        const auto* preset = presetAt(presets, i);
+
+        if (preset == nullptr
+            || preset->presetNumber != presetNumbers[static_cast<size_t>(index)])
+            continue;
+
+        auto chosen = *preset;
+        AudioUnitSetProperty(instance,
+                             kAudioUnitProperty_PresentPreset,
+                             kAudioUnitScope_Global,
+                             0,
+                             &chosen,
+                             sizeof(chosen));
+        break;
+    }
+
+    // Every value may have moved: the unit's view and the cache both re-read,
+    // as after a state load.
+    auto any = AudioUnitParameter {
+        instance, kAUParameterListener_AnyParameter, kAudioUnitScope_Global, 0};
+    AUParameterListenerNotify(nullptr, nullptr, &any);
+    refreshValues();
+    notifyHostParameterValuesChanged();
 }
 
 HostedAudioUnit::~HostedAudioUnit()
@@ -918,15 +1076,30 @@ bool HostedAudioUnit::acceptsLayout(const BusLayout& proposed) const
         != noErr)
         return false;
 
-    // -1 is any count, and -2 an independent one.
-    auto fits = [](SInt16 declared, int wanted)
-    { return declared < 0 || declared == static_cast<SInt16>(wanted); };
-
     for (const auto& entry: supported)
-        if (fits(entry.inChannels, wantedIn) && fits(entry.outChannels, wantedOut))
+        if (channelInfoFits(entry,
+                            wantedIn,
+                            wantedOut,
+                            !layout.inputs.empty(),
+                            !layout.outputs.empty()))
             return true;
 
     return false;
+}
+
+void HostedAudioUnit::reset() noexcept
+{
+    if (initialized)
+        AudioUnitReset(instance, kAudioUnitScope_Global, 0);
+}
+
+void HostedAudioUnit::release()
+{
+    if (instance == nullptr || !initialized)
+        return;
+
+    initialized = false;
+    AudioUnitUninitialize(instance);
 }
 
 void HostedAudioUnit::prepare(const ProcessSpec& spec)
@@ -954,8 +1127,16 @@ void HostedAudioUnit::prepare(const ProcessSpec& spec)
     renderSampleTime = 0;
     rewindFallbackPlayhead();
 
-    // Everything process() touches, sized here: the input pull's own memory
-    // for a unit that hands none, one block a channel per input bus.
+    // Everything process() touches, sized here: the scheduled events (see
+    // scheduledCapacity()), and the input pull's own memory for a unit that
+    // hands none, one block a channel per input bus.
+    auto numParams = static_cast<size_t>(storage.size());
+    scheduledEvents.assign(
+        numParams + ProcessContext::defaultParameterChangeCapacity,
+        AudioUnitParameterEvent {});
+    scheduledCount = 0;
+    writeStamp.assign(numParams, 0u);
+    writeSlot.assign(numParams, -1);
     scratch.assign(static_cast<size_t>(maxBlockSize), 0.f);
     inputScratch.resize(static_cast<size_t>(layout.inputs.size()));
 
@@ -1053,6 +1234,10 @@ void HostedAudioUnit::process(ProcessContext& context) noexcept
     blockPlayhead = playheadFor(context.playhead, numSamples, sampleRate.load());
 
     pushMidi(context);
+
+    // After the audio thread's own values, so at one offset the automation is
+    // the later event.
+    scheduleParameterChanges(context.paramChanges, numSamples);
     scheduleParameters();
 
     auto time = AudioTimeStamp();
@@ -1107,6 +1292,7 @@ void HostedAudioUnit::process(ProcessContext& context) noexcept
         anyScheduled.store(true, std::memory_order_release);
 
     scheduledCount = 0;
+    ++blockSerial;
     renderSampleTime += numSamples;
     currentContext = nullptr;
 }
@@ -1115,11 +1301,31 @@ bool HostedAudioUnit::setParameterFromAudioThread(int index,
                                                   float normalized) noexcept
 {
     if (index < 0 || index >= storage.size() || !std::isfinite(normalized)
-        || scheduledCount >= scheduledCapacity || !initialized)
+        || !initialized)
         return false;
 
     auto& param = *storage[index];
     auto plain = param.toPlain(std::clamp(normalized, 0.f, 1.f));
+    auto slot = static_cast<size_t>(index);
+
+    // A second value this block replaces the first, so one event per parameter
+    // is all the audio thread's values take.
+    if (writeStamp[slot] == blockSerial)
+    {
+        auto& event = scheduledEvents[static_cast<size_t>(writeSlot[slot])];
+        event.eventValues.immediate.value = plain;
+        param.store(plain);
+        return true;
+    }
+
+    if (scheduledCount >= scheduledCapacity())
+    {
+        countDroppedParameterChanges(1);
+        return false;
+    }
+
+    writeStamp[slot] = blockSerial;
+    writeSlot[slot] = scheduledCount;
 
     auto& event = scheduledEvents[static_cast<size_t>(scheduledCount++)];
     event.scope = kAudioUnitScope_Global;
@@ -1131,6 +1337,72 @@ bool HostedAudioUnit::setParameterFromAudioThread(int index,
 
     param.store(plain);
     return true;
+}
+
+// A step as an immediate event at its offset, a ramp as a ramped one from its
+// own start (negative when it began before the block, as the API allows) to its
+// last sample here, short of its parameter's next change; values in the unit's
+// plain range.
+void HostedAudioUnit::scheduleParameterChanges(const ParameterChanges& changes,
+                                               int numSamples) noexcept
+{
+    auto dropped = 0;
+
+    for (auto position = 0; position < changes.size(); ++position)
+    {
+        const auto& change = changes[position];
+
+        if (change.index < 0 || change.index >= storage.size()
+            || !std::isfinite(change.value) || !std::isfinite(change.previousValue))
+            continue;
+
+        auto first = 0;
+        auto last = 0;
+        changes.spanOf(position, numSamples, first, last);
+
+        if (last < first)
+            continue;
+
+        if (scheduledCount >= scheduledCapacity())
+        {
+            ++dropped;
+            continue;
+        }
+
+        auto& param = *storage[change.index];
+        auto plainOf = [&param](float normalized) noexcept
+        { return param.toPlain(std::clamp(normalized, 0.f, 1.f)); };
+
+        auto end = change.value;
+        auto& event = scheduledEvents[static_cast<size_t>(scheduledCount++)];
+        event.scope = kAudioUnitScope_Global;
+        event.element = 0;
+        event.parameter = param.parameterId();
+
+        if (change.rampSamples > 0)
+            end = change.valueAt(std::max(last, change.sampleOffset));
+
+        auto start = std::min(change.sampleOffset, first);
+
+        if (change.rampSamples <= 0 || last <= start)
+        {
+            event.eventType = kParameterEvent_Immediate;
+            event.eventValues.immediate.bufferOffset = static_cast<UInt32>(first);
+            event.eventValues.immediate.value = plainOf(end);
+        }
+        else
+        {
+            event.eventType = kParameterEvent_Ramped;
+            event.eventValues.ramp.startBufferOffset = static_cast<SInt32>(start);
+            event.eventValues.ramp.durationInFrames = static_cast<UInt32>(last - start);
+            event.eventValues.ramp.startValue = plainOf(change.previousValue);
+            event.eventValues.ramp.endValue = plainOf(end);
+        }
+
+        param.store(plainOf(end));
+    }
+
+    countDroppedParameterChanges(dropped);
 }
 
 void HostedAudioUnit::scheduleParameters() noexcept
@@ -1319,23 +1591,25 @@ void HostedAudioUnit::pushMidi(const ProcessContext& context) noexcept
         return;
 
     // The bytes are the core encoder's, so a value reaches the unit exactly as
-    // MakeASound's own decoders read it back (a bend centred on 8192).
+    // MakeASound's own decoders read it back (a bend centred on 8192). A SysEx
+    // goes whole, at any length, from the event or its buffer's arena.
     for (const auto& event: context.midiIn[0])
     {
-        auto bytes = MIDI::toBytes(event);
+        auto scratch = MIDI::RawBytes {};
+        auto bytes = MIDI::wireBytes(event, scratch);
 
-        if (bytes.size <= 0)
+        if (bytes.size() <= 0)
             continue;
 
-        if (bytes.data[0] == 0xf0 || bytes.size > 3)
+        if (bytes[0] == 0xf0 || bytes.size() > 3)
         {
             MusicDeviceSysEx(
-                instance, bytes.data.data(), static_cast<UInt32>(bytes.size));
+                instance, bytes.data(), static_cast<UInt32>(bytes.size()));
             continue;
         }
 
         auto byteAt = [&](int i) -> UInt32
-        { return i < bytes.size ? bytes.data[static_cast<std::size_t>(i)] : 0; };
+        { return i < bytes.size() ? bytes[i] : 0; };
 
         MusicDeviceMIDIEvent(instance,
                              byteAt(0),
@@ -1576,9 +1850,10 @@ void HostedAudioUnit::receiveMidi(int bus, const MIDIPacketList& packets) noexce
 
                 auto size = std::min(end + 1, static_cast<int>(packet->length)) - i;
 
-                if (size <= MIDI::SysEx::maxBytes
-                    && target.size() < target.capacity())
-                    target.add(MIDI::Event::sysEx(&packet->data[i], size, offset));
+                // Any length: past the inline size it is copied into the bus's
+                // arena, and a dump the arena cannot hold is dropped and counted.
+                if (target.size() < target.capacity())
+                    target.addSysEx(&packet->data[i], size, offset);
 
                 i += size;
                 continue;

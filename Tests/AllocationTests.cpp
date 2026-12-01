@@ -219,6 +219,52 @@ auto tAddFromRoom = test("Allocations/midiBufferMergesIntoRoomItAlreadyHas") = [
     check(destination.size() == 96);
 };
 
+auto tLongSysExArena =
+    test("Allocations/aLongSysExGoesThroughTheArenaOffTheHeap") = []
+{
+    // Past the inline size a dump is copied into the arena reserved up front;
+    // adding, referring, merging, sorting, encoding, overflowing and clearing all
+    // stay off the heap, the drop included.
+    auto dump = std::vector<std::uint8_t>(4000, 0x11);
+    dump.front() = 0xF0;
+    dump.back() = 0xF7;
+
+    auto source = MakeASound::MIDI::Buffer {};
+    source.reserve(16);
+    source.reserveSysEx(10000);
+
+    auto destination = MakeASound::MIDI::Buffer {};
+    destination.reserve(16);
+    destination.reserveSysEx(10000);
+
+    auto accepted = 0;
+    auto wireSize = 0;
+
+    auto count = allocationsIn(
+        [&]
+        {
+            source.clear();
+            destination.clear();
+            accepted += source.addSysEx(dump.data(), 4000, 8) ? 1 : 0;
+            accepted +=
+                source.add(Event::sysExReferring(dump.data(), 4000, 2)) ? 1 : 0;
+            source.add(Event::noteOn(0, 60, 1.f, 4));
+            source.sortByOffset();
+
+            destination.addFrom(source);
+            accepted += destination.addSysEx(dump.data(), 4000) ? 1 : 0;
+
+            auto scratch = MakeASound::MIDI::RawBytes {};
+            for (const auto& event: destination)
+                wireSize += MakeASound::MIDI::wireBytes(event, scratch).size();
+        });
+
+    check(count == 0);
+    check(accepted == 2 && destination.size() == 3);
+    check(destination.sysExDropped() == 1);
+    check(wireSize == 8000 + 3);
+};
+
 auto tAddFromGrowsOnce =
     test("Allocations/midiBufferMergeGrowsOnceForTheResult") = []
 {

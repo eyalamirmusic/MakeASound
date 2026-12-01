@@ -74,6 +74,31 @@ stays off), `acceptsLayout` asks it, `prepare` and `process` run it, and
 `PluginWrapper`, which adapts our plugins to a host, and it declines the added
 bypass (`wantsHostBypass()`).
 
+The lifecycle is `Processor`'s plus `release()`: `prepare()` (releasing first
+when prepared), `process()`, `reset()` (the audio thread's, between blocks: a
+VST3's `setProcessing(false)` then `(true)`, an AU's `AudioUnitReset` on the
+global scope, a CLAP plugin's `reset()`), and `release()` (the message
+thread's, JUCE's `releaseResources()`: a VST3's `setProcessing(false)`,
+`setActive(false)` and its audio buses off; an AU uninitialized; a CLAP plugin
+stopped and deactivated). `isPrepared()` says where it stands; released, it
+renders nothing and refuses `setParameterFromAudioThread` until the next
+`prepare()`.
+
+Layouts: `getBusLayout()` is the layout the plugin is in now. A host lays it out
+by handing `prepare()` a layout `acceptsLayout()` takes, the plugin's buses with
+other channel counts; a bus of 0 channels is off, and a VST3 aux bus it ships off
+is switched on by setting its `activeByDefault` in that layout.
+`supportedChannelCounts(isInput, bus, max)` lists what one bus takes (a main bus
+probed with the other side's main bus at the same count when it is turned down
+alone, as JUCE's `Bus::isLayoutSupported`), and `supportedLayouts(max)` every whole
+layout, the current one first. A VST3 answers through `setBusArrangements`, an
+Audio Unit through `kAudioUnitProperty_SupportedNumChannels` (its main buses
+only; `{-1, -1}` with input and output equal), a CLAP plugin through
+`clap.configurable-audio-ports` (`can_apply_configuration`, inactive only) or
+`clap.audio-ports-config` (whose entries `supportedLayouts` adds, and which may
+change the port count). VST3 and CLAP allow the question only while inactive, so
+ask a released plugin.
+
 Its `parameters()` are the plugin's, in its order, hidden ones left out. Each has
 the plugin's own id as its host id, any of the 32 bits (`hostedPluginIdentity()`),
 that id in decimal as its id, and the plugin's normalized range as its plain one
@@ -84,11 +109,39 @@ is the plugin's own). Text goes through the plugin
 `setParameterFromAudioThread` does the same from the audio thread, for a host's
 automation.
 
+**Automation.** `process()` forwards the context's `paramChanges` to the plugin
+at their sample offsets: indices into `parameters()`, normalized values, sorted,
+each change carrying its `previousValue` (as `PluginWrapper` fills them for our
+own plugins; a host building the list by hand fills it too). They go in after
+the block's `setParameterFromAudioThread` values and before the edits queued from
+the message thread, so at one offset an edit wins. A VST3 gets queue points in
+`inputParameterChanges`: VST3 joins a queue's points with lines from the value at
+sample -1, so a step is a point holding the previous value on the sample before
+it (unless a point is there already) and the new value at its offset, and a ramp
+its first and last samples here, cut short of its parameter's next change. An
+Audio Unit gets `AudioUnitScheduleParameters` events in its plain range: a step
+immediate at its offset, a ramp ramped from its own start (negative when it began
+in an earlier block) to its last sample here; a unit that does not schedule
+parameters itself (AUBase without `CanScheduleParameters`) applies them at the
+block's start. CLAP has no ramps, so a step is a `CLAP_EVENT_PARAM_VALUE` at its
+offset and a ramp one every `HostedPlugin::rampStepSamples` (32) along it and at
+its last sample, merged with the MIDI and sorted by time
+(`ParameterChanges::forEachStep`). Each touched parameter's cached value is its
+value at the block's end. The list is read, never cleared. Room is fixed in
+`prepare()` (VST3: `VST3ParameterChanges`, a pool sized for two points a change of
+a full list besides the other sources; AU: one event a parameter plus one a
+change; CLAP: two events a change), and what does not fit is counted in
+`takeDroppedParameterChanges()`, never dropped silently or allocated for; a CLAP
+ramp loses its middle steps before any change loses its final value.
+`ParameterChanges::forEachSegment` splits a block into sub-blocks for a plugin
+that reads its parameters once per sub-block.
+
 What only a host needs is on `HostedPlugin`:
 
 | call | thread | what |
 | --- | --- | --- |
-| `setParameterFromAudioThread(i, v)` | audio | a value for the next block, allocation-free |
+| `setParameterFromAudioThread(i, v)` | audio | a value for the next block at offset 0, allocation-free; a second one replaces the first |
+| `takeDroppedParameterChanges()` | any | automation values the format had no room for since the last call |
 | `syncEditorWithProcessor()` | message (UI timer) | values the processor reported, pushed to the plugin's own GUI; for CLAP, what the plugin asked of the main thread, run now |
 | `refreshParameterValue(i)` | message | re-read a value the plugin's GUI moved without saying (AU) |
 | `takeParameterInfoChanged()` | any | the plugin renamed parameters, already re-read in place |
@@ -129,10 +182,13 @@ state before anything asks for a view (some plugins read that state in
 `attached()`).
 
 MIDI reaches a VST3 as note, poly-pressure and SysEx events (`kDataEvent`,
-`kMidiSysEx`, F0 to F7, pointing at the block's own event), and controllers, bend,
-channel pressure and program change through `IMidiMapping`; what the plugin sends
-comes back into `midiOut`, SysEx up to `MIDI::SysEx::maxBytes` (a longer one is
-dropped, as the Audio Unit host drops it).
+`kMidiSysEx`, F0 to F7, pointing at the block's own event or its bus's SysEx
+arena), and controllers, bend, channel pressure and program change through
+`IMidiMapping`; what the plugin sends comes back into `midiOut`, SysEx of any
+length: past `MIDI::SysEx::inlineBytes` it is copied into the output bus's arena
+(`ProcessContext::defaultSysExCapacity` per bus), and a dump the arena cannot
+hold is dropped and counted in that bus's `sysExDropped()`. The Audio Unit and
+CLAP hosts carry SysEx the same way.
 
 `prepare()` hands the loaded plugin the `ProcessSpec`'s rate as it is, a `double`
 that need not be whole (VST3's `ProcessSetup::sampleRate` and `ProcessContext`, an
@@ -163,7 +219,9 @@ keeps its set while uninitialized: neither is a change.
 `syncEditorWithProcessor()` tells the unit's other listeners (its view) about
 values set from the audio thread, never the host's own. The state is
 `kAudioUnitProperty_ClassInfo` as a binary property list. Values from the audio
-thread go out as `AudioUnitScheduleParameters` events at the next render. A unit
+thread go out as `AudioUnitScheduleParameters` events at the next render, one
+event a parameter however often it is set, with the block's automation after
+them; the events are sized in `prepare()` (`scheduledCapacity()`). A unit
 with MIDI out lists its outputs (`kAudioUnitProperty_MIDIOutputCallbackInfo`) as
 `midiOutputs`, and what it sends through `kAudioUnitProperty_MIDIOutputCallback`
 during a render lands in the block's `midiOut`, each packet's time stamp its
@@ -183,8 +241,11 @@ share one `init()`, and `deinit()` runs after the last of them. The host offers 
 Linux only, `clap.posix-fd-support` (eacp's `FdWatcher`, `CLAPFdWatches-Linux.cpp`;
 MakeASound's own CLAP adapter registers its message loop's descriptor through it,
 or a timer without it). Ports are read when inactive: every CLAP port is
-processed, so each is `activeByDefault`, and `acceptsLayout` takes only the
-channel counts the plugin declares. A port whose `get()` fails keeps its slot, so
+processed, so each is `activeByDefault`, and `acceptsLayout` takes the channel
+counts the plugin declares, and others only through `clap.configurable-audio-ports`
+or `clap.audio-ports-config` (`prepare()` applies them inactive, then reads the
+ports back; the host offers `clap.audio-ports-config`'s `rescan`, and reads the
+entries whenever asked). A port whose `get()` fails keeps its slot, so
 indices stay the plugin's: a note port takes nothing, and an audio port, its
 channels unknown, fails the load (or, refused at a later `prepare()`, leaves the
 plugin inactive). Parameters keep CLAP's plain doubles
@@ -203,7 +264,8 @@ delivers the queued edits and any `request_flush` no block took. An edit the ful
 queue (1024) refuses is kept per parameter and sent at its latest value once
 there is room, and `loadState` discards edits still queued (a generation stamp),
 so none lands on the state just loaded. A block's events are the audio thread's own writes, then the
-queued edits, then the MIDI, sorted stably by time. MIDI goes in as note events
+context's `paramChanges` (see Automation above), then the queued edits, then the
+MIDI, sorted stably by time. MIDI goes in as note events
 (and pressure as a note expression) where the note port prefers the CLAP dialect,
 else as raw MIDI, SysEx as `CLAP_EVENT_MIDI_SYSEX`; the plugin's note, MIDI and
 SysEx events come back into `midiOut`, as many as the list holds (what does not

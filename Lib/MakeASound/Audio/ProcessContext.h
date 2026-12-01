@@ -44,11 +44,17 @@ struct ProcessContext
     static constexpr int defaultMidiCapacity = 1024;
     static constexpr int defaultParameterChangeCapacity = 1024;
 
+    // Bytes of SysEx past SysEx::inlineBytes that each declared MIDI bus holds per
+    // block (MIDI::Buffer's arena), as much as a device port assembles.
+    static constexpr int defaultSysExCapacity = 64 * 1024;
+
     // Host thread. Sizes the bus vectors to the layout and reserves every MIDI
-    // buffer, the stand-ins included, and paramChanges.
+    // buffer, the stand-ins included, and paramChanges. Only the declared buses
+    // get a SysEx arena: the stand-ins have none, so they drop a long SysEx.
     void prepare(const BusLayout& layout,
                  int midiCapacity = defaultMidiCapacity,
-                 int parameterChangeCapacity = defaultParameterChangeCapacity);
+                 int parameterChangeCapacity = defaultParameterChangeCapacity,
+                 int sysExCapacity = defaultSysExCapacity);
 
     // Every MIDI buffer, in and out, stand-ins included.
     void clearMidi() noexcept;

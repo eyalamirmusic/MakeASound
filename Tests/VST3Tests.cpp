@@ -1484,8 +1484,8 @@ auto tJuceOffThread =
         [&] { return host.handler.restartsWith(Vst::kParamValuesChanged) >= 2; }));
 };
 
-// The identity a description names (WP10.19, WP10.20): the class id and every
-// ParamID, MakeASound's unchanged and a JUCE build's for a port.
+// The identity a description names (its IdScheme and class overrides): the class
+// id and every ParamID, MakeASound's unchanged and a JUCE build's for a port.
 
 // JUCE's numbers, as JUCE 8.0.12 printed them (Tests/JuceIdentityTests.cpp).
 constexpr auto juceCutoffMasked = Vst::ParamID {798419949u};
@@ -1889,6 +1889,42 @@ auto tSysEx = test("VST3/aSysExRoundTrips") = []
     auto out = outputEvent(host, 0);
     check(out.type == Vst::Event::kDataEvent && out.sampleOffset == 3);
     check(out.data.type == Vst::DataEvent::kMidiSysEx && out.data.size == 6);
+    check(std::equal(bytes.begin(), bytes.end(), out.data.bytes));
+};
+
+// Past MIDI::SysEx::inlineBytes the dump is copied into the input bus's arena,
+// and the echo out of the output bus's.
+auto tLongSysEx = test("VST3/aLongSysExRoundTrips") = []
+{
+    auto host = AdapterHost<SynthPlugin> {};
+    auto bytes = std::vector<Steinberg::uint8>(300);
+
+    for (auto i = 0; i < static_cast<int>(bytes.size()); ++i)
+        bytes[static_cast<size_t>(i)] = static_cast<Steinberg::uint8>(i & 0x7f);
+
+    bytes.front() = 0xF0;
+    bytes.back() = 0xF7;
+
+    auto event = Vst::Event {};
+    event.type = Vst::Event::kDataEvent;
+    event.sampleOffset = 5;
+    event.data.type = Vst::DataEvent::kMidiSysEx;
+    event.data.size = static_cast<Steinberg::uint32>(bytes.size());
+    event.data.bytes = bytes.data();
+
+    host.addEvent(event);
+    host.fillBlock(blockSize);
+    host.run();
+
+    check(host.plugin().numEvents == 1);
+    const auto* sysEx = host.plugin().events[0].asSysEx();
+    check(sysEx != nullptr && sysEx->size == 300 && !sysEx->isInline());
+    check(sysEx != nullptr && sysEx->bytes() != bytes.data()
+          && std::equal(bytes.begin(), bytes.end(), sysEx->begin()));
+
+    auto out = outputEvent(host, 0);
+    check(out.type == Vst::Event::kDataEvent && out.sampleOffset == 5);
+    check(out.data.type == Vst::DataEvent::kMidiSysEx && out.data.size == 300);
     check(std::equal(bytes.begin(), bytes.end(), out.data.bytes));
 };
 

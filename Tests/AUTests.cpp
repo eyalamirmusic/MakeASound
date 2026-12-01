@@ -1758,6 +1758,32 @@ auto tSysEx = test("AU/sysExArrivesWhole") = []
     check(host.sent[0].is({0xF0, 0x7E, 0x7F, 0x06, 0x01, 0xF7}));
 };
 
+// Past MIDI::SysEx::inlineBytes: staged and pushed through the arenas, and out
+// through the callback whole.
+auto tLongSysEx = test("AU/aLongSysExArrivesWholeAndLeavesWhole") = []
+{
+    auto host = UnitHost<SynthPlugin>("Echo");
+    auto bytes = std::array<UInt8, 48> {};
+
+    for (auto i = 0; i < static_cast<int>(bytes.size()); ++i)
+        bytes[static_cast<size_t>(i)] = static_cast<UInt8>(i);
+
+    bytes.front() = 0xF0;
+    bytes.back() = 0xF7;
+
+    check(MusicDeviceSysEx(host.unit, bytes.data(), bytes.size()) == noErr);
+    check(host.render(maxBlock) == noErr);
+
+    check(host.plugin().numEvents == 1);
+    const auto* sysEx = host.plugin().events[0].asSysEx();
+    check(sysEx != nullptr && sysEx->size == 48 && !sysEx->isInline());
+    check(sysEx != nullptr
+          && std::equal(bytes.begin(), bytes.end(), sysEx->begin()));
+
+    check(host.sent.size() == 1 && host.sent[0].length == 48
+          && std::equal(bytes.begin(), bytes.end(), host.sent[0].bytes.begin()));
+};
+
 auto tMidiOut = test("AU/echoedEventsLeaveThroughTheCallbackAtTheirOffsets") = []
 {
     auto host = UnitHost<SynthPlugin>("Echo");

@@ -24,7 +24,10 @@ namespace MakeASound::AU
 namespace
 {
 constexpr auto maxPublishedChannels = 8;
-constexpr auto midiPacketBytes = 16 * 1024;
+
+// Room for a SysEx as long as a bus's arena holds, plus the list's headers; a
+// MIDIPacket's 16-bit length still caps one dump at 65535 bytes.
+constexpr auto midiPacketBytes = ProcessContext::defaultSysExCapacity + 1024;
 
 const ModuleDescription& thisModule()
 {
@@ -304,6 +307,10 @@ Adapter::~Adapter()
         closer.close();
 
     plugin().setHostEditListener(nullptr);
+
+    for (const auto& preset: factoryPresets)
+        if (preset.presetName != nullptr)
+            CFRelease(preset.presetName);
 }
 
 const PluginDescription* Adapter::describe(OSType subtype) noexcept
@@ -342,6 +349,7 @@ void Adapter::PostConstructor()
     MusicDeviceBase::PostConstructor();
 
     stagedMidi.reserveAtLeast(ProcessContext::defaultMidiCapacity);
+    stagedMidi.reserveSysEx(ProcessContext::defaultSysExCapacity);
     scheduled.reserveAtLeast(maxScheduledEvents);
     takenEvents.reserveAtLeast(maxScheduledEvents);
 
@@ -379,6 +387,63 @@ void Adapter::PostConstructor()
     // Every id now, so no SetParameterRT ever inserts on the render thread.
     mirrorParametersToHost();
     markAllToldHost();
+
+    // The programs, numbered by index, the current one the present preset.
+    for (auto i = 0; i < plugin().numPrograms(); ++i)
+    {
+        factoryPresets.push_back({static_cast<SInt32>(i), nullptr});
+        factoryPresets.back().presetName = makeCFString(plugin().programName(i));
+    }
+
+    if (auto current = plugin().currentProgram();
+        current >= 0 && current < static_cast<int>(factoryPresets.size()))
+        SetAFactoryPresetAsCurrent(factoryPresets[static_cast<size_t>(current)]);
+}
+
+OSStatus Adapter::GetPresets(CFArrayRef* outData) const
+{
+    if (factoryPresets.empty())
+        return kAudioUnitErr_InvalidProperty;
+
+    if (outData == nullptr)
+        return noErr;
+
+    // The array holds the presets' addresses, as the SDK's samples hand them
+    // out: the host reads each AUPreset through its pointer.
+    auto pointers = std::vector<const void*>();
+
+    for (const auto& preset: factoryPresets)
+        pointers.push_back(&preset);
+
+    *outData = CFArrayCreate(kCFAllocatorDefault,
+                             pointers.data(),
+                             static_cast<CFIndex>(pointers.size()),
+                             nullptr);
+    if (*outData == nullptr)
+        return kAudio_MemFullError;
+
+    return noErr;
+}
+
+OSStatus Adapter::NewFactoryPresetSet(const AUPreset& preset)
+{
+    const auto index = static_cast<int>(preset.presetNumber);
+
+    if (index < 0 || index >= static_cast<int>(factoryPresets.size()))
+        return kAudioUnitErr_InvalidPropertyValue;
+
+    try
+    {
+        plugin().setCurrentProgram(index);
+    }
+    catch (...)
+    {
+        return kAudioUnitErr_InvalidPropertyValue;
+    }
+
+    SetAFactoryPresetAsCurrent(factoryPresets[static_cast<size_t>(index)]);
+    parameterValuesChanged();
+    return noErr;
 }
 
 double Adapter::outputSampleRate()

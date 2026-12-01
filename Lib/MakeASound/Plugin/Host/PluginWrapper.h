@@ -151,8 +151,10 @@ public:
 
     void clearMidi() noexcept;
 
-    // False when the bus is unknown or full: the event is dropped rather than
-    // growing the buffer on the audio thread.
+    // False when the bus is unknown or full, or its SysEx arena cannot take a
+    // long SysEx: the event is dropped rather than growing the buffer on the
+    // audio thread. A long SysEx's bytes are copied, so they need only outlive
+    // the call.
     bool pushMidiIn(int bus, const MIDI::Event& event) noexcept;
 
     // Stable, so an adapter merging several host sources keeps a note-off ahead

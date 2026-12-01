@@ -69,6 +69,39 @@ auto tInstrument =
         check(busyBlocksAllocations(*plugin, blockSize) == 0);
 };
 
+// Automation on every parameter, steps and ramps (each ramp a run of steps),
+// as value events beside the audio thread's own values.
+auto tAutomation = test("Allocations/aHostedCLAPsAutomationTouchesNothing") = []
+{
+    const auto formats = DefaultFormats();
+
+    for (auto name: {"HostFixtureEffect", "HostFixtureInstrument"})
+    {
+        auto plugin = loadFixture(formats, name);
+
+        if (plugin != nullptr)
+            check(automationBlocksAllocations(*plugin, blockSize) == 0, name);
+    }
+};
+
+// Released and prepared again (deactivated, re-laid out, activated): automation,
+// a long dump and reset() between blocks, all in the room the prepares reserved.
+auto tLifecycle = test("Allocations/aReleasedAndPreparedCLAPTouchesNothing") = []
+{
+    const auto formats = DefaultFormats();
+
+    for (auto name: {"HostFixtureEffect", "HostFixtureInstrument"})
+    {
+        auto plugin = loadFixture(formats, name);
+
+        if (plugin == nullptr)
+            continue;
+
+        check(lifecycleBlocksAllocations(*plugin, blockSize) == 0, name);
+        check(plugin->isPrepared(), name);
+    }
+};
+
 auto tFirstBlock =
     test("Allocations/aHostedCLAPsFirstBlockStartsProcessingClean") = []
 {
@@ -128,6 +161,22 @@ auto tMidi = test("Allocations/aHostedCLAPInstrumentsMidiAndSysExTouchNothing") 
 
     check(count == 0);
     check(context.midiOut[0].size() == 5);
+};
+
+auto tLongSysEx =
+    test("Allocations/aHostedCLAPInstrumentsLongSysExTouchesNothing") = []
+{
+    const auto formats = DefaultFormats();
+    auto plugin = loadFixture(formats, "HostFixtureInstrument");
+    check(plugin != nullptr);
+
+    if (plugin == nullptr)
+        return;
+
+    // Past the inline size, through both buses' arenas.
+    auto echoed = 0;
+    check(longSysExBlocksAllocations(*plugin, blockSize, 4000, echoed) == 0);
+    check(echoed == 2);
 };
 } // namespace
 } // namespace HostingCLAPAllocationTests

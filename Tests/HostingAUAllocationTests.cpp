@@ -56,6 +56,36 @@ auto tEffect = test("Allocations/aHostedAudioUnitsBlockTouchesNothing") = []
     check(count == 0);
 };
 
+// Automation on every parameter, steps and ramps, as scheduled events beside
+// the audio thread's own values.
+auto tAutomation = test("Allocations/aHostedAudioUnitsAutomationTouchesNothing") = []
+{
+    for (auto code: {FourCC("Gain"), FourCC("Echo")})
+    {
+        auto unit = loadTestUnit(code);
+
+        if (unit != nullptr)
+            check(automationBlocksAllocations(*unit, blockSize) == 0);
+    }
+};
+
+// Uninitialized and initialized again: automation, a long dump and
+// AudioUnitReset between blocks, all in the room the prepares reserved.
+auto tLifecycle =
+    test("Allocations/aReleasedAndPreparedAudioUnitTouchesNothing") = []
+{
+    for (auto code: {FourCC("Gain"), FourCC("Echo")})
+    {
+        auto unit = loadTestUnit(code);
+
+        if (unit == nullptr)
+            continue;
+
+        check(lifecycleBlocksAllocations(*unit, blockSize) == 0);
+        check(unit->isPrepared());
+    }
+};
+
 auto tInstrument = test("Allocations/aHostedAudioUnitsMidiTouchesNothing") = []
 {
     auto unit = loadTestUnit("Echo");
@@ -93,6 +123,20 @@ auto tInstrument = test("Allocations/aHostedAudioUnitsMidiTouchesNothing") = []
 
     // The unit's MIDI out came back through the callback, inside the ban.
     check(context.midiOut.size() == 1 && context.midiOut[0].size() == 8);
+};
+
+auto tLongSysEx = test("Allocations/aHostedAudioUnitsLongSysExTouchesNothing") = []
+{
+    auto unit = loadTestUnit("Echo");
+
+    if (unit == nullptr)
+        return;
+
+    // MusicDeviceSysEx from the input bus's arena, and the echo back through the
+    // MIDI output callback into the output bus's.
+    auto echoed = 0;
+    check(longSysExBlocksAllocations(*unit, blockSize, 4000, echoed) == 0);
+    check(echoed == 2);
 };
 
 // A unit that pulls its input with no memory of its own, and tells its latency

@@ -244,7 +244,10 @@ int countOf(const Vector<std::string>& events, const std::string& wanted)
 //
 // No audio input, a stereo output, a note input preferring the CLAP dialect (or
 // `noteInputs` of them, `failNoteInput` refusing get()) and a note output. Its
-// state is "gain=<value>", its tail 480 samples.
+// state is "gain=<value>", its tail 480 samples. reset is [audio-thread & active];
+// on request it offers clap.configurable-audio-ports or clap.audio-ports-config
+// ([main-thread], applying or selecting only while inactive) over its output's
+// width.
 namespace Stub
 {
 constexpr auto gainId = clap_id {10};
@@ -298,6 +301,13 @@ CLAPEvent noteOn(int16_t channel, int16_t key, double velocity, uint32_t time)
     return event;
 }
 
+const char* portTypeFor(uint32_t channels)
+{
+    return channels == 1   ? CLAP_PORT_MONO
+           : channels == 2 ? CLAP_PORT_STEREO
+                           : nullptr;
+}
+
 struct Plugin
 {
     Plugin()
@@ -313,7 +323,7 @@ struct Plugin
         clap.start_processing = [](const clap_plugin* p)
         { return of(p).startProcessing(); };
         clap.stop_processing = [](const clap_plugin* p) { of(p).stopProcessing(); };
-        clap.reset = [](const clap_plugin*) {};
+        clap.reset = [](const clap_plugin* p) { of(p).reset(); };
         clap.process = [](const clap_plugin* p, const clap_process* data)
         { return of(p).process(*data); };
         clap.get_extension = [](const clap_plugin* p, const char* id)
@@ -361,8 +371,8 @@ struct Plugin
             info->id = 0;
             std::snprintf(info->name, sizeof info->name, "Out");
             info->flags = CLAP_AUDIO_PORT_IS_MAIN;
-            info->channel_count = 2;
-            info->port_type = CLAP_PORT_STEREO;
+            info->channel_count = of(p).outputChannels;
+            info->port_type = portTypeFor(of(p).outputChannels);
             info->in_place_pair = CLAP_INVALID_ID;
             return true;
         };
@@ -444,6 +454,70 @@ struct Plugin
             self.expect(self.onMain() || self.onAudio(),
                         "tail get off the main and audio threads");
             return uint32_t {480};
+        };
+
+        configurable.can_apply_configuration =
+            [](const clap_plugin* p,
+               const clap_audio_port_configuration_request* requests,
+               uint32_t count)
+        {
+            auto& self = of(p);
+            self.expectMain("can_apply_configuration");
+            self.expect(!self.active, "can_apply_configuration while active");
+            return self.takes(requests, count);
+        };
+        configurable.apply_configuration =
+            [](const clap_plugin* p,
+               const clap_audio_port_configuration_request* requests,
+               uint32_t count)
+        {
+            auto& self = of(p);
+            self.expectMain("apply_configuration");
+            self.expect(!self.active, "apply_configuration while active");
+
+            if (!self.takes(requests, count))
+                return false;
+
+            self.outputChannels = requests[0].channel_count;
+            self.calls.push_back("apply " + std::to_string(self.outputChannels));
+            return true;
+        };
+
+        portsConfig.count = [](const clap_plugin* p)
+        {
+            of(p).expectMain("config count");
+            return uint32_t {3};
+        };
+        portsConfig.get =
+            [](const clap_plugin* p, uint32_t index, clap_audio_ports_config* config)
+        {
+            of(p).expectMain("config get");
+
+            if (index >= 3)
+                return false;
+
+            const auto channels = std::array<uint32_t, 3> {1, 2, 4}[index];
+            *config = clap_audio_ports_config {};
+            config->id = channels;
+            std::snprintf(config->name, sizeof config->name, "%u out", channels);
+            config->output_port_count = 1;
+            config->has_main_output = true;
+            config->main_output_channel_count = channels;
+            config->main_output_port_type = portTypeFor(channels);
+            return true;
+        };
+        portsConfig.select = [](const clap_plugin* p, clap_id id)
+        {
+            auto& self = of(p);
+            self.expectMain("config select");
+            self.expect(!self.active, "config select while active");
+
+            if (id != 1 && id != 2 && id != 4)
+                return false;
+
+            self.outputChannels = id;
+            self.calls.push_back("select " + std::to_string(id));
+            return true;
         };
     }
 
@@ -574,6 +648,27 @@ struct Plugin
         return true;
     }
 
+    void reset()
+    {
+        expectAudio("reset");
+        expect(active, "reset while inactive");
+        calls.push_back("reset");
+    }
+
+    // The one request this stub takes: the output, mono or stereo, typed so.
+    bool takes(const clap_audio_port_configuration_request* requests,
+               uint32_t count) const
+    {
+        if (count != 1 || requests[0].is_input || requests[0].port_index != 0)
+            return false;
+
+        auto channels = requests[0].channel_count;
+        const auto* type = requests[0].port_type;
+
+        return (channels == 1 || channels == 2) && type != nullptr
+               && std::strcmp(type, portTypeFor(channels)) == 0;
+    }
+
     void stopProcessing()
     {
         expectAudio("stop_processing");
@@ -698,6 +793,13 @@ struct Plugin
 
         if (std::strcmp(id, CLAP_EXT_TAIL) == 0)
             return &tail;
+
+        if (offerConfigurable
+            && std::strcmp(id, CLAP_EXT_CONFIGURABLE_AUDIO_PORTS) == 0)
+            return &configurable;
+
+        if (offerConfigs && std::strcmp(id, CLAP_EXT_AUDIO_PORTS_CONFIG) == 0)
+            return &portsConfig;
 
         return nullptr;
     }
@@ -826,6 +928,16 @@ struct Plugin
     clap_plugin_latency latency {};
     clap_plugin_timer_support timers {};
     clap_plugin_tail tail {};
+    clap_plugin_configurable_audio_ports configurable {};
+    clap_plugin_audio_ports_config portsConfig {};
+
+    // The output's width, which either extension below changes.
+    uint32_t outputChannels = 2;
+
+    // clap.configurable-audio-ports, taking a mono or stereo output; and
+    // clap.audio-ports-config, entries of 1, 2 and 4 channels, each id its count.
+    bool offerConfigurable = false;
+    bool offerConfigs = false;
 
     const clap_host* host = nullptr;
 
@@ -1395,6 +1507,56 @@ auto tSysEx = test("HostedCLAP/sysExGoesInAndComesBackOut") = []
     check(last != nullptr && out[2].sampleOffset == 9);
     check(last != nullptr && last->size == MIDI::SysEx::maxBytes
           && last->data == longest);
+};
+
+// A dump past MIDI::SysEx::inlineBytes, from the input bus's arena through the
+// fixture's CLAP adapter and back into the output bus's arena; one too long for
+// the output arena is dropped and counted, and the rest of the block survives.
+auto tLongSysEx = test("HostedCLAP/aLongSysExGoesInAndComesBackOut") = []
+{
+    const auto formats = DefaultFormats();
+    auto plugin = load(formats, "HostFixtureInstrument");
+    auto block = Block(*plugin);
+
+    auto dump = std::vector<uint8_t>(1000);
+
+    for (auto i = 0; i < static_cast<int>(dump.size()); ++i)
+        dump[static_cast<size_t>(i)] = static_cast<uint8_t>(i & 0x7f);
+
+    dump.front() = 0xf0;
+    dump.back() = 0xf7;
+
+    auto& in = block.context.midiIn[0];
+    check(in.addSysEx(dump.data(), static_cast<int>(dump.size()), 4));
+    in.add(MIDI::Event::noteOn(0, 64, 0.5f, 6));
+    block.run();
+    in.clear();
+
+    const auto& out = block.context.midiOut[0];
+    check(out.size() == 2 && out.sysExDropped() == 0);
+
+    if (out.size() != 2)
+        return;
+
+    const auto* echoed = out[0].asSysEx();
+    check(echoed != nullptr && out[0].sampleOffset == 4);
+    check(echoed != nullptr && echoed->size == static_cast<int>(dump.size())
+          && std::equal(dump.begin(), dump.end(), echoed->begin()));
+    check(out[1].isNoteOn());
+
+    // An output bus whose arena is smaller than the dump.
+    auto small = MIDI::Buffer {};
+    small.reserveAtLeast(ProcessContext::defaultMidiCapacity);
+    small.reserveSysEx(100);
+    block.context.midiOut[0] = std::move(small);
+
+    check(in.addSysEx(dump.data(), static_cast<int>(dump.size()), 4));
+    in.add(MIDI::Event::noteOn(0, 65, 0.5f, 6));
+    block.run();
+    in.clear();
+
+    check(out.size() == 1 && out.sysExDropped() == 1);
+    check(out.size() == 1 && out[0].isNoteOn());
 };
 
 auto tTypedText = test("HostedCLAP/malformedTextAUserTypesNeverThrows") = []
@@ -2030,7 +2192,11 @@ auto tMidiFull = test("HostedCLAP/midiPastTheListsRoomIsDroppedWhole") = []
     block.run();
     stub.received.clear();
 
-    for (auto i = 0; i < ProcessContext::defaultMidiCapacity * 3; ++i)
+    // Past the whole list, the room it keeps for automation included.
+    constexpr auto sent = ProcessContext::defaultMidiCapacity * 6;
+    block.context.midiIn[0].reserveAtLeast(sent);
+
+    for (auto i = 0; i < sent; ++i)
         block.context.midiIn[0].add(MIDI::Event::noteOn(0, 60, 0.5f, i % blockSize));
 
     block.run();
@@ -2039,8 +2205,7 @@ auto tMidiFull = test("HostedCLAP/midiPastTheListsRoomIsDroppedWhole") = []
     // As many as fit, every one a whole note.
     check(static_cast<int>(stub.received.size())
           >= ProcessContext::defaultMidiCapacity);
-    check(static_cast<int>(stub.received.size())
-          < ProcessContext::defaultMidiCapacity * 3);
+    check(static_cast<int>(stub.received.size()) < sent);
 
     for (const auto& event: stub.received)
         check(event.header.type == CLAP_EVENT_NOTE_ON && event.note.key == 60);
@@ -2305,6 +2470,209 @@ auto tTimerModal =
 
         // Gone at the next service outside every tick.
         plugin->syncEditorWithProcessor();
+    }
+
+    Stub::checkClean(stub);
+};
+
+// ------------------------------------------------- release, reset and layouts
+
+auto tStubReset = test("HostedCLAP/aResetIsTheAudioThreadsWhileActive") = []
+{
+    auto stub = Stub::Plugin();
+
+    {
+        auto plugin = Stub::host(stub);
+
+        // Not active: nothing to reset.
+        plugin->reset();
+        check(stub.lifecycle() == "init");
+
+        auto block = Block(*plugin);
+        plugin->reset();
+        block.run();
+        plugin->reset();
+        check(stub.lifecycle() == "init activate reset start reset");
+        check(plugin->isPrepared());
+    }
+
+    Stub::checkClean(stub);
+};
+
+auto tStubRelease = test("HostedCLAP/aReleaseStopsAndDeactivatesUntilPrepared") = []
+{
+    auto stub = Stub::Plugin();
+
+    {
+        auto plugin = Stub::host(stub);
+        plugin->release();
+        check(stub.lifecycle() == "init");
+        check(!plugin->isPrepared());
+
+        auto block = Block(*plugin);
+        block.run();
+        check(plugin->isPrepared());
+
+        plugin->release();
+        check(stub.lifecycle() == "init activate start stop deactivate");
+        check(!plugin->isPrepared() && !plugin->isActive());
+        check(!plugin->setParameterFromAudioThread(0, 0.5f));
+
+        // No block reaches it, and the output is silence.
+        block.context.outputs[0].fill(1.f);
+        block.run();
+        check(stub.blocks == 1);
+        check(block.context.outputs[0][0][0] == 0.f);
+
+        // A second release, or a reset, has nothing to do.
+        plugin->release();
+        plugin->reset();
+        check(stub.lifecycle() == "init activate start stop deactivate");
+
+        plugin->prepare({.sampleRate = 48000.0,
+                         .maxBlockSize = blockSize,
+                         .layout = plugin->getBusLayout()});
+        block.run();
+        check(stub.blocks == 2);
+        check(stub.lifecycle()
+              == "init activate start stop deactivate activate start");
+    }
+
+    Stub::checkClean(stub);
+};
+
+auto tFixtureReset = test("HostedCLAP/aResetReachesThePlugin") = []
+{
+    const auto formats = DefaultFormats();
+    auto plugin = load(formats, "HostFixtureInstrument");
+    auto block = Block(*plugin);
+
+    block.context.midiIn[0].add(MIDI::Event::noteOn(0, 60, 0.5f, 0));
+    block.run();
+    block.context.midiIn[0].clear();
+
+    // Held until something lets it go.
+    block.run();
+    check(near(block.context.outputs[0][0][0], 0.8));
+
+    plugin->reset();
+    block.run();
+    check(block.context.outputs[0][0][0] == 0.f);
+
+    plugin->release();
+    check(!plugin->isPrepared());
+};
+
+auto tFixtureLayouts =
+    test("HostedCLAP/aPluginWithNoPortConfigurationsHasOneLayout") = []
+{
+    // MakeASound's own CLAP adapter offers neither configurable ports nor
+    // configurations, so its ports are the only layout.
+    const auto formats = DefaultFormats();
+    auto plugin = load(formats, "HostFixtureEffect");
+
+    check(plugin->supportedChannelCounts(true, 0) == Vector<int>({2}));
+    check(plugin->supportedChannelCounts(true, 1) == Vector<int>({1}));
+    check(plugin->supportedChannelCounts(false, 0) == Vector<int>({2}));
+
+    const auto layouts = plugin->supportedLayouts();
+    check(layouts.size() == 1);
+    check(!layouts.empty() && layouts[0] == plugin->getBusLayout());
+};
+
+auto tConfigurable =
+    test("HostedCLAP/configurablePortsAreAskedWhileInactiveAndApplied") = []
+{
+    auto stub = Stub::Plugin();
+    stub.offerConfigurable = true;
+
+    {
+        auto plugin = Stub::host(stub);
+
+        check(plugin->supportedChannelCounts(false, 0) == Vector<int>({1, 2}));
+
+        const auto layouts = plugin->supportedLayouts();
+        check(layouts.size() == 2);
+        check(!layouts.empty() && layouts[0] == plugin->getBusLayout());
+
+        auto mono = plugin->getBusLayout();
+        mono.outputs[0].numChannels = 1;
+        check(plugin->acceptsLayout(mono));
+
+        // Applied while inactive, then the ports read back.
+        auto block = Block(*plugin);
+        plugin->prepare(
+            {.sampleRate = 48000.0, .maxBlockSize = blockSize, .layout = mono});
+        check(plugin->getBusLayout().outputs[0].numChannels == 1);
+        check(stub.lifecycle() == "init activate deactivate apply 1 activate");
+
+        // Active, it may not be asked; released, it may.
+        auto stereo = plugin->getBusLayout();
+        stereo.outputs[0].numChannels = 2;
+        check(!plugin->acceptsLayout(stereo));
+        plugin->release();
+        check(plugin->acceptsLayout(stereo));
+
+        // What it holds needs no applying.
+        plugin->prepare({.sampleRate = 48000.0,
+                         .maxBlockSize = blockSize,
+                         .layout = plugin->getBusLayout()});
+        check(stub.lifecycle()
+              == "init activate deactivate apply 1 activate deactivate activate");
+
+        auto context = ProcessContext();
+        context.prepare(plugin->getBusLayout());
+        context.outputs[0].setSize(1, blockSize);
+        plugin->process(context);
+        check(stub.blocks == 1);
+        check(context.outputs[0][0][blockSize - 1] == 1.f);
+    }
+
+    Stub::checkClean(stub);
+};
+
+auto tConfigs = test("HostedCLAP/portConfigurationsAreListedAndSelected") = []
+{
+    auto stub = Stub::Plugin();
+    stub.offerConfigs = true;
+
+    {
+        auto plugin = Stub::host(stub);
+
+        // Each entry, the current one first.
+        const auto layouts = plugin->supportedLayouts();
+        check(layouts.size() == 3);
+        check(!layouts.empty() && layouts[0] == plugin->getBusLayout());
+
+        auto widths = std::set<int>();
+
+        for (const auto& layout: layouts)
+        {
+            check(plugin->acceptsLayout(layout));
+            widths.insert(layout.outputs[0].numChannels);
+        }
+
+        check(widths == std::set<int>({1, 2, 4}));
+
+        // An entry is asked for whether active or not, and selected inactive.
+        auto block = Block(*plugin);
+        auto quad = plugin->getBusLayout();
+        quad.outputs[0].numChannels = 4;
+        check(plugin->acceptsLayout(quad));
+
+        quad.outputs[0].numChannels = 3;
+        check(!plugin->acceptsLayout(quad));
+        plugin->prepare(
+            {.sampleRate = 48000.0, .maxBlockSize = blockSize, .layout = quad});
+        check(plugin->getBusLayout().outputs[0].numChannels == 2);
+        check(stub.lifecycle() == "init activate deactivate activate");
+
+        quad.outputs[0].numChannels = 4;
+        plugin->prepare(
+            {.sampleRate = 48000.0, .maxBlockSize = blockSize, .layout = quad});
+        check(plugin->getBusLayout().outputs[0].numChannels == 4);
+        check(stub.lifecycle()
+              == "init activate deactivate activate deactivate select 4 activate");
     }
 
     Stub::checkClean(stub);

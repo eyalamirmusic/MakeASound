@@ -42,11 +42,86 @@ struct HostInfo
 // each with the plugin's own id as its host id (hostedPluginIdentity()) and that
 // id in decimal as its id.
 //
+// The lifecycle is Processor's, plus release(): prepare() (which releases first
+// when prepared, so two in a row are legal), process(), reset() and release().
+// reset() is Processor's, on the audio thread between blocks, for a gap in the
+// stream: it drops the plugin's running state (tails, voices) and keeps the
+// spec, the layout and the parameters. A VST3 is told setProcessing(false) then
+// (true), the light flush its spec offers on that thread; an Audio Unit
+// AudioUnitReset() on its global scope; a CLAP plugin reset(). A no-op while not
+// prepared.
+//
+// Buses: getBusLayout() is the layout the plugin is in now, its default when
+// loaded, then what the last prepare() applied. A host lays it out by handing
+// prepare() a layout acceptsLayout() takes (supportedLayouts() lists them), the
+// plugin's buses in its order, only their channel counts asked for: names,
+// isMain and the bus count are the plugin's (a CLAP plugin's audio-ports-config
+// entries excepted, which may change the count). A bus with 0 channels is off. An
+// aux bus the plugin ships off (activeByDefault false) is switched on by setting
+// activeByDefault in the layout handed to prepare(), where a format can switch
+// buses (VST3's activateBus); a layout prepare() cannot apply leaves the current
+// one. For a VST3 and a CLAP plugin, ask acceptsLayout() while released: their
+// specs allow the question only while the plugin is inactive.
+//
+// process() forwards the context's paramChanges (indices into parameters(),
+// normalized, sorted, each change carrying its previousValue) to the plugin at
+// their sample offsets, after this block's setParameterFromAudioThread values
+// and before the edits queued from the message thread: VST3 as queue points
+// (a step as a point at its offset after one holding the previous value, a ramp
+// as its two ends), an Audio Unit as AudioUnitScheduleParameters events
+// (immediate or ramped), CLAP as CLAP_EVENT_PARAM_VALUE events (a ramp as a step
+// every rampStepSamples). The list is read, never cleared: it is the caller's.
+// What a format has no room for is counted, never dropped silently
+// (takeDroppedParameterChanges()).
+//
+// Programs are Plugin's numPrograms(), programName(), currentProgram() and
+// setCurrentProgram(), answered from the format, as JUCE's hosts read them, all
+// on the message thread: a VST3's program-change parameter and the IUnitInfo
+// program list of its unit; an Audio Unit's factory presets and present preset;
+// a CLAP plugin's presets of kind PLUGIN through its preset-discovery factory
+// and clap.preset-load. The names are read once (a list the plugin rebuilds
+// later is not re-read); selecting a program re-reads every parameter value and
+// tells the HostEditListener they moved. A plugin with none answers 0 and -1.
+//
 // The rest is here: the hooks only a host needs.
 class HostedPlugin : public Plugin
 {
 public:
+    // How many combinations supportedLayouts() asks acceptsLayout() at most.
+    static constexpr int maxLayoutProbes = 4096;
+
     explicit HostedPlugin(PluginDescription descriptionToUse);
+
+    // Message thread, never concurrently with process(): the opposite of
+    // prepare(), as JUCE's releaseResources(). The plugin stops and gives up
+    // what prepare() set up (a VST3 setProcessing(false), setActive(false) and
+    // its buses off; an Audio Unit uninitialized; a CLAP plugin
+    // stop_processing() and deactivate()), process() renders nothing (it clears
+    // the outputs only where the format already did) and
+    // setParameterFromAudioThread() refuses until the next prepare(). Its
+    // parameters, state and layout stay. A no-op while not prepared.
+    virtual void release() = 0;
+
+    // Whether the last prepare() left the plugin ready to process: false before
+    // the first, after release(), and after a prepare() the plugin turned down.
+    virtual bool isPrepared() const noexcept = 0;
+
+    // The channel counts from 0 (the bus off) to maxChannels, ascending, that
+    // acceptsLayout() takes for audio bus `bus` of one side with the rest of
+    // getBusLayout() as it is; for a main bus turned down alone, with the other
+    // side's main bus at the same count too (an effect whose input must match
+    // its output), as JUCE's Bus::isLayoutSupported asks. Empty for a bus out
+    // of range. Message thread.
+    Vector<int>
+        supportedChannelCounts(bool isInput, int bus, int maxChannels = 8) const;
+
+    // Whole layouts the plugin takes, getBusLayout() first, each one that
+    // acceptsLayout() takes and prepare() applies: every combination of the
+    // buses' supportedChannelCounts() that acceptsLayout() takes (at most
+    // maxLayoutProbes asked), and for a CLAP plugin each audio-ports-config
+    // entry too. An Audio Unit's answer is its SupportedNumChannels, which only
+    // the main buses vary over. Message thread.
+    virtual Vector<BusLayout> supportedLayouts(int maxChannels = 8) const;
 
     // The scanned description it was loaded from.
     const PluginDescription& description() const noexcept { return described; }
@@ -65,8 +140,9 @@ public:
     void setEditorFactory(HostedEditorFactory factoryToUse);
 
     // Audio thread, lock-free and allocation-free: a value for the next block,
-    // as a host's automation. False when the index is out of range or the plugin
-    // is not prepared.
+    // as a host's automation, at offset 0. False when the index is out of range,
+    // the plugin is not prepared, or (counted) the format has no room left in
+    // this block; a second value for one parameter replaces the first.
     virtual bool setParameterFromAudioThread(int index,
                                              float normalized) noexcept = 0;
 
@@ -116,6 +192,15 @@ public:
 
     bool takeLatencyChanged() noexcept override;
 
+    // A format with no ramps (CLAP) follows a ramp in paramChanges with a step
+    // this many samples apart, as pluginval's automation sub-blocks are long.
+    static constexpr int rampStepSamples = 32;
+
+    // How many automation values (paramChanges, setParameterFromAudioThread)
+    // the format had no room for since the last call, then zero. Any thread.
+    // A step past the room is lost; a ramp past it loses its middle first.
+    int takeDroppedParameterChanges() noexcept;
+
     // The transport the plugin sees in a block whose ProcessContext has no valid
     // playhead (an app with no transport). Defaults to stopped at 120 BPM in 4/4;
     // its sample position advances only while it says it is playing. Set it while
@@ -128,6 +213,9 @@ protected:
     void raiseParameterInfoChanged() noexcept;
     void raiseIoChanged() noexcept;
     void raiseLatencyChanged() noexcept;
+
+    // Audio thread: values the format could not deliver this block.
+    void countDroppedParameterChanges(int count) noexcept;
 
     // The playhead for a block: the context's when valid, else the fallback at
     // its own position, the musical one derived from the samples at its tempo,
@@ -148,6 +236,7 @@ private:
     std::atomic<bool> parameterInfoChanged {false};
     std::atomic<bool> ioChanged {false};
     std::atomic<bool> latencyChanged {false};
+    std::atomic<int> droppedParameterChanges {0};
 };
 
 // What loading a plugin produced: the plugin, or why there is none.

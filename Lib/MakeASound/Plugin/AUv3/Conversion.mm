@@ -49,13 +49,9 @@ std::optional<MIDI::Event> midiEvent(const AUMIDIEvent& event, int offset) noexc
         return std::nullopt;
 
     // A scheduled dump may arrive typed as plain MIDI; its first byte says.
+    // A SysEx's bytes run on past `data`'s three, within the host's event.
     if (event.eventType == AURenderEventMIDISysEx || event.data[0] == 0xf0)
-    {
-        if (event.length > MIDI::SysEx::maxBytes)
-            return std::nullopt;
-
-        return MIDI::Event::sysEx(event.data, event.length, offset);
-    }
+        return MIDI::Event::sysExReferring(event.data, event.length, offset);
 
     return MIDI::convertMidi(event.data, std::min<int>(event.length, 3), offset);
 }

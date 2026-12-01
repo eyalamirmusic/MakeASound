@@ -27,8 +27,8 @@ enum class ScanMode
 //
 // A plain message-thread object with no thread of its own: all its state moves
 // inside poll(), and every callback fires from whoever called it. A console
-// tool or a test drives poll() in a loop; a GUI app lets setAutoPoll(true) drive
-// it from an eacp timer.
+// tool or a test drives poll() in a loop, sleeping in waitForActivity(); a GUI
+// app lets setAutoPoll(true) drive it from an eacp timer.
 //
 // Every target produces exactly one ModuleScan, whatever happened:
 //
@@ -69,6 +69,12 @@ public:
     // Reaps finished jobs, kills overdue ones and launches replacements. Cheap
     // and safe when nothing is running.
     void poll();
+
+    // Blocks until poll() has something to do, or for at most `timeoutMs`: a
+    // worker ended or came due for its watchdog, an in-process scan finished,
+    // or a target can start (WorkerPool::waitForActivity). Returns at once,
+    // false, when no run is in flight. A console loop calls it between polls.
+    bool waitForActivity(int timeoutMs);
 
     // Drives poll() from an eacp timer on the message thread. Off by default: a
     // console tool or a test has no loop for the timer to tick on, and a timer
