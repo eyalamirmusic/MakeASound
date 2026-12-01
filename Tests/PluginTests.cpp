@@ -10,14 +10,13 @@
 #include <NanoTest/NanoTest.h>
 
 #include <eacp/Core/Threads/EventLoop.h>
+#include <eacp/Core/Threads/TaskSemaphore.h>
+#include <eacp/Core/Threads/Thread.h>
 
 #include <atomic>
-#include <chrono>
 #include <cmath>
-#include <future>
 #include <stdexcept>
 #include <string>
-#include <thread>
 #include <vector>
 
 namespace MakeASound
@@ -162,8 +161,8 @@ std::string sessionDocument(float gain, const std::string& preset)
 
 void loadOffMessageThread(PluginWrapper& wrapper, const std::string& document)
 {
-    auto host =
-        std::thread([&] { wrapper.loadState(document, StateContext::Session); });
+    auto host = eacp::Threads::Thread(
+        [&] { wrapper.loadState(document, StateContext::Session); });
     host.join();
 }
 
@@ -502,8 +501,8 @@ auto tDeferredLoad = test("Plugin/loadStateAppliesParametersNowAndTheRestLater")
     auto wrapper = makeWrapper();
     auto& plugin = pluginOf<GainPlugin>(wrapper);
 
-    auto host =
-        std::thread([&] { wrapper.loadState(document, StateContext::Session); });
+    auto host = eacp::Threads::Thread(
+        [&] { wrapper.loadState(document, StateContext::Session); });
     host.join();
 
     check(near(plugin.params.gain.get(), 6.f));
@@ -518,8 +517,8 @@ auto tLoadPastTeardown = test("Plugin/aLoadQueuedPastTeardownDrops") = []
 
     {
         auto wrapper = makeWrapper<CountingGainPlugin>();
-        auto host =
-            std::thread([&] { wrapper.loadState(document, StateContext::Session); });
+        auto host = eacp::Threads::Thread(
+            [&] { wrapper.loadState(document, StateContext::Session); });
         host.join();
     }
 
@@ -527,8 +526,8 @@ auto tLoadPastTeardown = test("Plugin/aLoadQueuedPastTeardownDrops") = []
     check(deferredLoads == 0);
 
     auto alive = makeWrapper<CountingGainPlugin>();
-    auto host =
-        std::thread([&] { alive.loadState(document, StateContext::Session); });
+    auto host = eacp::Threads::Thread(
+        [&] { alive.loadState(document, StateContext::Session); });
     host.join();
 
     check(pumpUntil([] { return deferredLoads == 1; }));
@@ -548,7 +547,7 @@ auto tTrackInfo = test("Plugin/trackInfoReachesThePluginOnTheMessageThread") = [
     check(plugin.trackInfoHeard == plugin.trackInfo());
 
     // Off the message thread it is queued there.
-    auto host = std::thread(
+    auto host = eacp::Threads::Thread(
         [&] { wrapper.setTrackInfo({.isValid = true, .name = "Bass"}); });
     host.join();
     check(plugin.trackInfo().name == "Lead Vocal");
@@ -562,7 +561,7 @@ auto tTrackInfoPastTeardown = test("Plugin/trackInfoQueuedPastTeardownDrops") = 
 {
     {
         auto wrapper = makeWrapper();
-        auto host = std::thread(
+        auto host = eacp::Threads::Thread(
             [&] { wrapper.setTrackInfo({.isValid = true, .name = "Gone"}); });
         host.join();
     }
@@ -632,14 +631,20 @@ auto tSaveOffMessageThread =
     wrapper.setParameter(0, 3.f);
 
     // Nothing pumps the message thread here, so a save that marshalled would hang.
-    auto saving =
-        std::async(std::launch::async,
-                   [&] { return wrapper.saveState(StateContext::Session); });
+    auto saved = std::string();
+    auto done = eacp::Threads::BinarySemaphore();
+    auto saving = eacp::Threads::Thread(
+        [&]
+        {
+            saved = wrapper.saveState(StateContext::Session);
+            done.release();
+        });
 
-    check(saving.wait_for(std::chrono::seconds(5)) == std::future_status::ready);
+    check(done.tryAcquireFor(eacp::Time::MS {5000}));
+    saving.join();
 
     auto loaded = makeWrapper();
-    loaded.loadState(saving.get(), StateContext::Session);
+    loaded.loadState(saved, StateContext::Session);
     check(near(pluginOf<GainPlugin>(loaded).params.gain.get(), 3.f));
     check(pluginOf<GainPlugin>(loaded).state.preset == "Snapshot");
 };
@@ -653,17 +658,19 @@ auto tPresetOffMessageThread =
     plugin.state.markChanged();
     wrapper.setParameter(4, 0.9f);
 
-    auto saving =
-        std::async(std::launch::async,
-                   [&]
-                   {
-                       return std::pair {wrapper.saveState(StateContext::Preset),
-                                         wrapper.saveState(StateContext::Session)};
-                   });
+    auto preset = std::string();
+    auto session = std::string();
+    auto done = eacp::Threads::BinarySemaphore();
+    auto saving = eacp::Threads::Thread(
+        [&]
+        {
+            preset = wrapper.saveState(StateContext::Preset);
+            session = wrapper.saveState(StateContext::Session);
+            done.release();
+        });
 
-    check(saving.wait_for(std::chrono::seconds(5)) == std::future_status::ready);
-
-    auto [preset, session] = saving.get();
+    check(done.tryAcquireFor(eacp::Time::MS {5000}));
+    saving.join();
     check(!contains(preset, "Width"));
     check(contains(preset, R"("preset":"Shared")"));
     check(contains(session, R"("Width":0.9)"));
@@ -673,28 +680,26 @@ auto tThrowingSave = test("Plugin/aThrowingMarshalledSaveReachesTheCaller") = []
 {
     auto wrapper = makeWrapper<ThrowingPlugin>();
 
-    auto saving = std::async(std::launch::async,
-                             [&]
-                             {
-                                 try
-                                 {
-                                     wrapper.saveState(StateContext::Session);
-                                 }
-                                 catch (const std::runtime_error&)
-                                 {
-                                     return true;
-                                 }
-
-                                 return false;
-                             });
-
-    check(pumpUntil(
+    auto caught = false;
+    auto done = std::atomic<bool> {false};
+    auto saving = eacp::Threads::Thread(
         [&]
         {
-            return saving.wait_for(std::chrono::seconds(0))
-                   == std::future_status::ready;
-        }));
-    check(saving.get());
+            try
+            {
+                wrapper.saveState(StateContext::Session);
+            }
+            catch (const std::runtime_error&)
+            {
+                caught = true;
+            }
+
+            done = true;
+        });
+
+    check(pumpUntil([&] { return done.load(); }));
+    saving.join();
+    check(caught);
 };
 
 auto tDetached = test("Plugin/busesAreDetachedAfterEveryBlock") = []
@@ -2134,7 +2139,7 @@ auto tForeignDeferred = test("Plugin/aForeignStateFromAnotherThreadLoadsLater") 
     {
         // The bytes go before the load runs: the wrapper keeps its own copy.
         auto bytes = std::string {legacyBlob};
-        auto host = std::thread(
+        auto host = eacp::Threads::Thread(
             [&] { taken = wrapper.loadForeignState(foreignState(bytes, true)); });
         host.join();
     }
@@ -2160,8 +2165,8 @@ auto tForeignThenNative =
     auto wrapper = makeWrapper<LegacyEffect>();
     auto& plugin = pluginOf<LegacyEffect>(wrapper);
 
-    auto host =
-        std::thread([&] { wrapper.loadForeignState(foreignState(legacyBlob)); });
+    auto host = eacp::Threads::Thread(
+        [&] { wrapper.loadForeignState(foreignState(legacyBlob)); });
     host.join();
 
     wrapper.loadState(document, StateContext::Session);
@@ -2178,8 +2183,8 @@ auto tNativeThenForeign = test("Plugin/aForeignStateDropsAQueuedNativeLoad") = [
     auto wrapper = makeWrapper<LegacyEffect>();
     auto& plugin = pluginOf<LegacyEffect>(wrapper);
 
-    auto host =
-        std::thread([&] { wrapper.loadState(document, StateContext::Session); });
+    auto host = eacp::Threads::Thread(
+        [&] { wrapper.loadState(document, StateContext::Session); });
     host.join();
     check(near(plugin.params.cutoff.get(), 100.f));
 
@@ -2199,8 +2204,8 @@ auto tForeignTwice = test("Plugin/onlyTheLatestQueuedForeignStateRuns") = []
 
     for (const auto* bytes: {&legacyBlob, &second})
     {
-        auto host =
-            std::thread([&] { wrapper.loadForeignState(foreignState(*bytes)); });
+        auto host = eacp::Threads::Thread(
+            [&] { wrapper.loadForeignState(foreignState(*bytes)); });
         host.join();
     }
 
@@ -2217,8 +2222,8 @@ auto tForeignTeardown = test("Plugin/aForeignStateQueuedPastTeardownDrops") = []
 
     {
         auto wrapper = makeWrapper<LegacyEffect>();
-        auto host =
-            std::thread([&] { wrapper.loadForeignState(foreignState(legacyBlob)); });
+        auto host = eacp::Threads::Thread(
+            [&] { wrapper.loadForeignState(foreignState(legacyBlob)); });
         host.join();
     }
 
@@ -2373,8 +2378,8 @@ auto tQuietLoad = test("Plugin/aLoadAndItsRestagingNeverDirtyTheHost") = []
 
     // A load from the host's own thread, whose rest runs here later.
     auto document = restagingDocument("Lead");
-    auto host =
-        std::thread([&] { wrapper.loadState(document, StateContext::Session); });
+    auto host = eacp::Threads::Thread(
+        [&] { wrapper.loadState(document, StateContext::Session); });
     host.join();
 
     check(pumpUntil([&] { return plugin.state.preset == "Lead"; }));
@@ -2404,8 +2409,8 @@ auto tQuietSave = test("Plugin/aSaveThatCapturesStateNeverDirtiesTheHost") = []
 
     // Off the message thread the host reads the snapshot, which holds it too.
     auto offThread = std::string();
-    auto host =
-        std::thread([&] { offThread = wrapper.saveState(StateContext::Session); });
+    auto host = eacp::Threads::Thread(
+        [&] { offThread = wrapper.saveState(StateContext::Session); });
     host.join();
     check(contains(offThread, R"("captured":"Capture 2")"));
 

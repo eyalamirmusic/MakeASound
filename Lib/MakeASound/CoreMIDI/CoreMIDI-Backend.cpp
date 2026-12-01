@@ -1,5 +1,7 @@
 #include "CoreMIDI-Backend.h"
 
+#include <eacp/Core/Apple/CFStrings.h>
+
 #include <mach/mach_time.h>
 
 #include <algorithm>
@@ -41,24 +43,6 @@ std::int64_t machToNanos(std::int64_t ticks)
     return (ticks / denom) * numer + (ticks % denom) * numer / denom;
 }
 
-std::string toStdString(CFStringRef value)
-{
-    if (value == nullptr)
-        return {};
-
-    auto length = CFStringGetLength(value);
-    auto capacity =
-        CFStringGetMaximumSizeForEncoding(length, kCFStringEncodingUTF8) + 1;
-
-    auto buffer = std::string(static_cast<std::size_t>(capacity), '\0');
-
-    if (!CFStringGetCString(value, buffer.data(), capacity, kCFStringEncodingUTF8))
-        return {};
-
-    buffer.resize(std::strlen(buffer.c_str()));
-    return buffer;
-}
-
 // MIDIObjectGetStringProperty hands back a +1 reference, so every read owns one.
 std::string getStringProperty(MIDIObjectRef object, CFStringRef property)
 {
@@ -70,12 +54,8 @@ std::string getStringProperty(MIDIObjectRef object, CFStringRef property)
     if (MIDIObjectGetStringProperty(object, property, &value) != noErr)
         return {};
 
-    auto result = toStdString(value);
-
-    if (value != nullptr)
-        CFRelease(value);
-
-    return result;
+    auto owned = eacp::CFRef<CFStringRef> {value};
+    return eacp::Strings::toStdString(owned);
 }
 
 std::string trim(std::string text)

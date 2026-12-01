@@ -34,13 +34,10 @@ else ()
     target_sources(MakeASoundPlugin PRIVATE Realtime/MessageThread-Default.cpp)
 endif ()
 
-# hostProcessName(): the executable's name, however the platform tells it.
-if (APPLE)
-    target_sources(MakeASoundPlugin PRIVATE Core/HostProcess-Apple.cpp)
-elseif (WIN32)
-    target_sources(MakeASoundPlugin PRIVATE Core/HostProcess-Windows.cpp)
-elseif (CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    target_sources(MakeASoundPlugin PRIVATE Core/HostProcess-Linux.cpp)
+# hostProcessName(): the executable's name, from eacp. Android answers empty,
+# because a zygote child's executable is app_process, and eacp names the .so.
+if (APPLE OR WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_sources(MakeASoundPlugin PRIVATE Core/HostProcess.cpp)
 else ()
     target_sources(MakeASoundPlugin PRIVATE Core/HostProcess-Default.cpp)
 endif ()

@@ -9,9 +9,10 @@
 
 #include <NanoTest/NanoTest.h>
 
+#include <eacp/Core/Threads/Thread.h>
+
 #include <array>
 #include <atomic>
-#include <thread>
 
 namespace MiniAudioNotificationTests
 {
@@ -71,7 +72,7 @@ auto tSwapWhileNotifying =
     auto finished = std::atomic<bool> {false};
 
     // The host's thread, setting and clearing the callback as fast as it can.
-    auto swapper = std::thread(
+    auto swapper = eacp::Threads::Thread(
         [&]
         {
             while (!finished)

@@ -7,8 +7,10 @@
 #include <ScanProtocol/ScanWorker.h>
 
 #include "HostFixtureCopies.h"
+#include "TestFiles.h"
 
 #include <eacp/Core/Utils/FilePath.h>
+#include <eacp/Core/Utils/Time.h>
 
 #include <NanoTest/NanoTest.h>
 
@@ -16,7 +18,6 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
-#include <thread>
 
 #ifndef MAKEASOUND_HOST_FIXTURE_VST3_DIR
 #error "MAKEASOUND_HOST_FIXTURE_VST3_DIR must name the fixtures' VST3 folder"
@@ -43,10 +44,7 @@ std::string fixture(const char* name)
 
 fs::path freshFolder(const char* name)
 {
-    auto folder = fs::temp_directory_path() / "MakeASoundHostingVST3Tests" / name;
-    fs::remove_all(folder);
-    fs::create_directories(folder);
-    return folder;
+    return TestFiles::freshFolder("MakeASoundHostingVST3Tests", name);
 }
 
 struct DefaultFormats : FormatManager
@@ -73,7 +71,7 @@ bool pumpUntilFinished(Runner& runner, int budgetMs = 60000)
                   < std::chrono::milliseconds(budgetMs))
     {
         runner.poll();
-        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        eacp::Time::sleepMS(2);
     }
 
     return !runner.isRunning();
@@ -205,7 +203,8 @@ auto tWorkerNonAscii =
     const auto target = HostFixtureCopies::copyIntoNonAsciiFolder(
         MAKEASOUND_HOST_FIXTURE_VST3_DIR,
         "HostFixtureEffect",
-        fs::temp_directory_path() / "MakeASoundHostingVST3Tests" / "workerArgv");
+        eacp::toStdPath(eacp::FilePath::tempDirectory())
+            / "MakeASoundHostingVST3Tests" / "workerArgv");
     const auto scan = scanThroughWorker(formats, target);
 
     check(scan.error.empty());

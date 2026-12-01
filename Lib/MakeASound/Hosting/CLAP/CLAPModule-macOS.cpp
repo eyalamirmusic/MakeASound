@@ -2,6 +2,8 @@
 
 #include <clap/entry.h>
 
+#include <eacp/Core/Apple/CFStrings.h>
+
 #include <CoreFoundation/CoreFoundation.h>
 
 namespace MakeASound::Hosting
@@ -18,35 +20,13 @@ struct CLAPModule::Library
 
 namespace
 {
-std::string utf8Of(CFStringRef text)
-{
-    if (text == nullptr)
-        return {};
-
-    const auto length = CFStringGetLength(text);
-    const auto capacity =
-        CFStringGetMaximumSizeForEncoding(length, kCFStringEncodingUTF8) + 1;
-    auto buffer = std::string(static_cast<size_t>(capacity), '\0');
-
-    if (!CFStringGetCString(text, buffer.data(), capacity, kCFStringEncodingUTF8))
-        return {};
-
-    buffer.resize(std::char_traits<char>::length(buffer.c_str()));
-    return buffer;
-}
-
 std::string textOfError(CFErrorRef error)
 {
     if (error == nullptr)
         return {};
 
-    auto* description = CFErrorCopyDescription(error);
-    auto text = utf8Of(description);
-
-    if (description != nullptr)
-        CFRelease(description);
-
-    return text;
+    auto description = eacp::CFRef<CFStringRef> {CFErrorCopyDescription(error)};
+    return eacp::Strings::toStdString(description);
 }
 } // namespace
 

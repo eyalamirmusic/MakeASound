@@ -20,13 +20,12 @@
 #include <eacp/Core/App/App.h>
 #include <eacp/Core/App/Args.h>
 #include <eacp/Core/Utils/Strings.h>
+#include <eacp/Core/Utils/Time.h>
 
 #include <ResEmbed/ResEmbed.h>
 
-#include <chrono>
 #include <cstdio>
 #include <string>
-#include <thread>
 
 using namespace MakeASound;
 using namespace MakeASound::Hosting;
@@ -131,7 +130,7 @@ int sweep(const FormatManager& formats, ScanSessionOptions options)
     while (session.isRunning())
     {
         session.poll();
-        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        eacp::Time::sleepMS(5);
     }
 
     return saved ? exitOk : exitDatabaseNotWritten;

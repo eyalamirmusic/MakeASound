@@ -2,6 +2,8 @@
 #include "../Compat/JuceIdentity.h"
 #include "../Core/IdentityPolicy.h"
 
+#include <eacp/Core/Apple/CFStrings.h>
+
 #include <algorithm>
 #include <cmath>
 
@@ -53,24 +55,7 @@ CFStringRef makeCFString(std::string_view text)
 
 std::string toUtf8(CFStringRef text)
 {
-    if (text == nullptr)
-        return {};
-
-    auto range = CFRangeMake(0, CFStringGetLength(text));
-    auto size = CFIndex {};
-    CFStringGetBytes(
-        text, range, kCFStringEncodingUTF8, '?', false, nullptr, 0, &size);
-
-    auto result = std::string(static_cast<size_t>(size), '\0');
-    CFStringGetBytes(text,
-                     range,
-                     kCFStringEncodingUTF8,
-                     '?',
-                     false,
-                     reinterpret_cast<UInt8*>(result.data()),
-                     size,
-                     nullptr);
-    return result;
+    return eacp::Strings::toStdString(text);
 }
 
 void fillParameterInfo(const ParameterList::Entry& entry,

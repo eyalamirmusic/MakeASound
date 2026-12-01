@@ -15,6 +15,8 @@
 
 #include <eacp/Core/Threads/EventLoop.h>
 #include <eacp/Core/Utils/Format.h>
+#include <eacp/Core/Threads/Thread.h>
+#include <eacp/Core/Threads/ThreadUtils.h>
 
 #include <algorithm>
 #include <array>
@@ -23,7 +25,6 @@
 #include <chrono>
 #include <cmath>
 #include <set>
-#include <thread>
 
 // The test binary's bundle id, as ModuleId.cpp defines a module's. Outside the
 // file's namespace, which does not enclose MakeASound::AAX.
@@ -729,7 +730,7 @@ auto tSaveOffThread = test("AAX/aSaveFromAWorkerReturnsWhileTheMainThreadSpins")
     auto result = AAX_Result {AAX_ERROR_UNIMPLEMENTED};
     auto done = std::atomic<bool> {false};
 
-    auto saver = std::thread(
+    auto saver = eacp::Threads::Thread(
         [&]
         {
             auto size = uint32_t {};
@@ -748,7 +749,7 @@ auto tSaveOffThread = test("AAX/aSaveFromAWorkerReturnsWhileTheMainThreadSpins")
     auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
 
     while (!done && std::chrono::steady_clock::now() < deadline)
-        std::this_thread::yield();
+        eacp::Threads::yieldCurrentThread();
 
     check(done.load());
     saver.join();
@@ -889,7 +890,7 @@ auto tJuceOffThread = test("AAX/aJuceChunkFromAWorkerLoadsOnTheMessageThread") =
     auto chunk = chunkOf(Format::juceChunkId, JuceFixtures::blob());
 
     auto result = AAX_Result {AAX_ERROR_UNIMPLEMENTED};
-    auto loader = std::thread(
+    auto loader = eacp::Threads::Thread(
         [&]
         { result = target.adapter->SetChunk(Format::juceChunkId, &chunk.get()); });
     loader.join();

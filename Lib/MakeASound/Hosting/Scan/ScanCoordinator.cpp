@@ -2,6 +2,7 @@
 #include "Scanner.h"
 
 #include <eacp/Core/Process/Process.h>
+#include <eacp/Core/Threads/Thread.h>
 #include <eacp/Core/Threads/Timer.h>
 
 #include <algorithm>
@@ -9,7 +10,6 @@
 #include <chrono>
 #include <memory>
 #include <optional>
-#include <thread>
 
 namespace MakeASound::Hosting
 {
@@ -26,7 +26,7 @@ std::int64_t nowMs()
 
 int defaultScanJobCount()
 {
-    const auto cores = static_cast<int>(std::thread::hardware_concurrency());
+    const auto cores = eacp::Threads::hardwareConcurrency();
 
     return std::clamp(cores, 1, 8);
 }
@@ -48,7 +48,7 @@ struct ScanCoordinator::Impl
         std::int64_t startedAtMs = 0;
         std::shared_ptr<eacp::Processes::Process> process;
         std::shared_ptr<InProcessState> inProcess;
-        std::shared_ptr<std::thread> thread;
+        std::shared_ptr<eacp::Threads::Thread> thread;
     };
 
     Impl(ScanCoordinator& ownerToUse, const FormatManager& formatsToUse)
@@ -166,7 +166,7 @@ struct ScanCoordinator::Impl
                 job.process->kill();
 
             // An in-process scan is inside plugin code with no way in.
-            if (job.thread != nullptr && job.thread->joinable())
+            if (job.thread != nullptr && job.thread->isJoinable())
                 job.thread->join();
         }
 
@@ -214,7 +214,7 @@ struct ScanCoordinator::Impl
         auto state = std::make_shared<InProcessState>();
         job.inProcess = state;
 
-        job.thread = std::make_shared<std::thread>(
+        job.thread = std::make_shared<eacp::Threads::Thread>(
             [this, state, target = job.target]
             {
                 try
@@ -238,7 +238,8 @@ struct ScanCoordinator::Impl
                 }
 
                 state->finished.store(true, std::memory_order_release);
-            });
+            },
+            eacp::Threads::ThreadOptions {.name = "MakeASound Scan"});
     }
 
     ModuleScan crashedHere(const std::string& target, std::string error) const

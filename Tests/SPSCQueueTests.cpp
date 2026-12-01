@@ -8,8 +8,9 @@
 
 #include <NanoTest/NanoTest.h>
 
+#include <eacp/Core/Threads/Thread.h>
+
 #include <atomic>
-#include <thread>
 
 namespace SPSCQueueTests
 {
@@ -135,7 +136,7 @@ auto tConcurrent =
     std::atomic<bool> ok {true};
     std::atomic<int> receivedCount {0};
 
-    auto consumer = std::thread(
+    auto consumer = eacp::Threads::Thread(
         [&]
         {
             auto expected = 0;
@@ -185,7 +186,7 @@ auto tConcurrentTiny =
     std::atomic<bool> ok {true};
     std::atomic<int> receivedCount {0};
 
-    auto consumer = std::thread(
+    auto consumer = eacp::Threads::Thread(
         [&]
         {
             auto expected = 0;

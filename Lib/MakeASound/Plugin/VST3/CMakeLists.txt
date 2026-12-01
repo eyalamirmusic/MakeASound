@@ -13,7 +13,7 @@ add_library(MakeASoundVST3 STATIC
         Stream.cpp
         Factory.cpp)
 
-target_link_libraries(MakeASoundVST3 PUBLIC MakeASoundPlugin vst3sdk)
+target_link_libraries(MakeASoundVST3 PUBLIC MakeASoundPlugin vst3sdk PRIVATE eacp-core)
 
 # One TU per platform for what differs: the view type and scaling the host hands
 # over, and the run loop it can lend (Linux's IRunLoop; nothing elsewhere).

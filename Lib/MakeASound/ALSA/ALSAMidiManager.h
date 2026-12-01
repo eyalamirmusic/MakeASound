@@ -4,11 +4,11 @@
 #include "../MIDI/MidiBackendWithInputs.h"
 #include "../Realtime/SPSCQueue.h"
 
+#include <eacp/Core/Threads/Mutex.h>
+#include <eacp/Core/Threads/Thread.h>
+
 #include <atomic>
-#include <condition_variable>
-#include <mutex>
 #include <optional>
-#include <thread>
 
 namespace MakeASound::ALSA
 {
@@ -157,17 +157,24 @@ private:
     SPSCQueue<MidiNotification, hotplugCapacity> hotplug;
 
     WakeFd wake;
-    std::thread inputThread;
+    eacp::Threads::Thread inputThread {
+        eacp::Threads::ThreadOptions {.name = "ALSA MIDI In"}};
 
     // Where notifyHost is called from, so the input thread never takes its lock.
-    std::thread sweeper;
+    eacp::Threads::Thread sweeper {
+        eacp::Threads::ThreadOptions {.name = "ALSA MIDI Sweep"}};
 
     std::atomic<bool> running {false};
     std::atomic<bool> parkRequested {false};
     std::atomic<bool> parked {false};
 
-    std::mutex sweepMutex;
-    std::condition_variable sweepSignal;
+    // Carries the park handshake both ways: parked to the host, resumed to the
+    // input thread.
+    eacp::Threads::Mutex parkMutex;
+    eacp::Threads::ConditionVariable parkSignal;
+
+    eacp::Threads::Mutex sweepMutex;
+    eacp::Threads::ConditionVariable sweepSignal;
 
     // Where the queue's own clock reads zero, on the clock `epoch` is on.
     MidiTimePoint queueEpoch;

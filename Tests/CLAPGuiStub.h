@@ -13,6 +13,7 @@
 #include <MakeASound/Hosting/CLAP/CLAPHostedPlugin.h>
 
 #include <eacp/Core/Threads/ThreadUtils.h>
+#include <eacp/Core/Threads/Thread.h>
 
 #include <NanoTest/NanoTest.h>
 
@@ -23,7 +24,6 @@
 #include <cstring>
 #include <functional>
 #include <string>
-#include <thread>
 #include <utility>
 #include <vector>
 
@@ -375,7 +375,7 @@ struct Plugin
     auto fromAnotherThread(Call call)
     {
         auto result = decltype(call()) {};
-        auto worker = std::thread([&] { result = call(); });
+        auto worker = eacp::Threads::Thread([&] { result = call(); });
         worker.join();
         return result;
     }

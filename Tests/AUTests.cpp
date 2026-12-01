@@ -13,6 +13,8 @@
 #include <NanoTest/NanoTest.h>
 
 #include <eacp/Core/Threads/EventLoop.h>
+#include <eacp/Core/Threads/Thread.h>
+#include <eacp/Core/Threads/ThreadUtils.h>
 
 #include <objc/runtime.h>
 
@@ -23,7 +25,6 @@
 #include <cmath>
 #include <optional>
 #include <string>
-#include <thread>
 
 namespace AUTests
 {
@@ -1604,7 +1605,7 @@ auto tSaveOffThread = test("AU/aSaveFromAWorkerReturnsWhileTheMainThreadSpins") 
     auto result = OSStatus {-1};
     auto done = std::atomic<bool> {false};
 
-    auto saver = std::thread(
+    auto saver = eacp::Threads::Thread(
         [&]
         {
             auto size = UInt32 {sizeof(info)};
@@ -1620,7 +1621,7 @@ auto tSaveOffThread = test("AU/aSaveFromAWorkerReturnsWhileTheMainThreadSpins") 
     auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
 
     while (!done && std::chrono::steady_clock::now() < deadline)
-        std::this_thread::yield();
+        eacp::Threads::yieldCurrentThread();
 
     check(done.load());
     saver.join();
@@ -1664,7 +1665,7 @@ auto tMidiFromAnotherThread = test("AU/midiFromAnotherThreadIsNeverLost") = []
     constexpr auto numEvents = 200;
     auto done = std::atomic<bool> {false};
 
-    auto sender = std::thread(
+    auto sender = eacp::Threads::Thread(
         [&]
         {
             for (auto i = 0; i < numEvents; ++i)
@@ -1672,7 +1673,7 @@ auto tMidiFromAnotherThread = test("AU/midiFromAnotherThreadIsNeverLost") = []
                 MusicDeviceMIDIEvent(host.unit, 0xB0, 1, i % 128, 0);
 
                 if (i % 8 == 0)
-                    std::this_thread::yield();
+                    eacp::Threads::yieldCurrentThread();
             }
 
             done = true;
@@ -2542,7 +2543,8 @@ auto tRestorePosted =
     check(target.hostWrites(gainId, -7.f) == noErr);
 
     auto status = OSStatus {-1};
-    std::thread([&] { status = restoreClassInfo(target, info.value); }).join();
+    eacp::Threads::Thread([&] { status = restoreClassInfo(target, info.value); })
+        .join();
     check(status == noErr);
     check(near(target.hostValue(gainId), -12.f));
 
@@ -2800,8 +2802,8 @@ auto tJuceOffThread =
 
     auto target = UnitHost<FixturePlugin>("Gain");
     auto result = OSStatus {-1};
-    auto loader =
-        std::thread([&] { result = restoreClassInfo(target, info.value); });
+    auto loader = eacp::Threads::Thread(
+        [&] { result = restoreClassInfo(target, info.value); });
     loader.join();
 
     check(result == noErr);
@@ -3531,7 +3533,8 @@ auto tPlugAsNativeOffThread =
 
     auto target = UnitHost<PlainSVFPort>(plugPortComponentFor("Pnsv"));
     auto status = OSStatus {-1};
-    std::thread([&] { status = restoreClassInfo(target, info.value); }).join();
+    eacp::Threads::Thread([&] { status = restoreClassInfo(target, info.value); })
+        .join();
     check(status == noErr);
     check(TamberPlugFixtures::holdsSVFValues(target.plugin().params));
     check(near(target.hostValue(1), 0.4f));
@@ -3539,7 +3542,7 @@ auto tPlugAsNativeOffThread =
 
     auto saved = CFPropertyListRef {};
     auto saveStatus = OSStatus {-1};
-    std::thread(
+    eacp::Threads::Thread(
         [&]
         {
             auto size = UInt32 {sizeof(saved)};

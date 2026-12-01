@@ -9,12 +9,13 @@
 
 #include <dispatch/dispatch.h>
 
+#include <eacp/Core/Threads/Mutex.h>
+
 #include <algorithm>
 #include <atomic>
 #include <cassert>
 #include <cstdint>
 #include <limits>
-#include <mutex>
 #include <utility>
 
 namespace MakeASound::AU
@@ -169,7 +170,7 @@ public:
             return;
 
         {
-            auto lock = std::lock_guard {target->lock};
+            auto lock = eacp::Threads::ScopedLock(target->lock);
             target->adapter = nullptr;
         }
 
@@ -183,14 +184,14 @@ public:
 private:
     struct Target
     {
-        std::mutex lock;
+        eacp::Threads::Mutex lock;
         Adapter* adapter = nullptr;
     };
 
     static void fire(void* context)
     {
         auto* shared = static_cast<Target*>(context);
-        auto lock = std::lock_guard {shared->lock};
+        auto lock = eacp::Threads::ScopedLock(shared->lock);
 
         if (shared->adapter != nullptr)
             shared->adapter->postMovedParameters();

@@ -8,8 +8,11 @@
 
 #include <ScanProtocol/ScanWorker.h>
 
+#include "TestFiles.h"
+
 #include <eacp/Core/Utils/Environment.h>
 #include <eacp/Core/Utils/FilePath.h>
+#include <eacp/Core/Utils/Time.h>
 
 #include <NanoTest/NanoTest.h>
 
@@ -19,7 +22,6 @@
 #include <iterator>
 #include <optional>
 #include <string>
-#include <thread>
 
 #ifndef MAKEASOUND_HOST_FIXTURE_CLAP_DIR
 #error "MAKEASOUND_HOST_FIXTURE_CLAP_DIR must name the fixtures' CLAP folder"
@@ -54,10 +56,7 @@ std::string fixture(const char* name)
 
 fs::path freshFolder(const char* name)
 {
-    auto folder = fs::temp_directory_path() / "MakeASoundHostingCLAPTests" / name;
-    fs::remove_all(folder);
-    fs::create_directories(folder);
-    return folder;
+    return TestFiles::freshFolder("MakeASoundHostingCLAPTests", name);
 }
 
 struct DefaultFormats : FormatManager
@@ -110,7 +109,7 @@ bool pumpUntilFinished(Runner& runner, int budgetMs = 60000)
                   < std::chrono::milliseconds(budgetMs))
     {
         runner.poll();
-        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        eacp::Time::sleepMS(2);
     }
 
     return !runner.isRunning();

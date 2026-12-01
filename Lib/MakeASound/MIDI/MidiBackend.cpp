@@ -31,7 +31,7 @@ void MidiBackend::setIgnoredTypes(bool clock, bool activeSense)
 
 void MidiBackend::setNotificationCallback(const MidiNotificationCallback& cb)
 {
-    auto lock = std::lock_guard(notificationMutex);
+    auto lock = eacp::Threads::ScopedLock(notificationMutex);
     notificationCallback = cb;
 }
 
@@ -40,7 +40,7 @@ void MidiBackend::notifyHost(MidiNotification notification)
     auto callback = MidiNotificationCallback {};
 
     {
-        auto lock = std::lock_guard(notificationMutex);
+        auto lock = eacp::Threads::ScopedLock(notificationMutex);
 
         if (pendingNotifications.size() < kMaxPendingNotifications)
             pendingNotifications.add(notification);
@@ -56,7 +56,7 @@ void MidiBackend::notifyHost(MidiNotification notification)
 
 Vector<MidiNotification> MidiBackend::takeNotifications()
 {
-    auto lock = std::lock_guard(notificationMutex);
+    auto lock = eacp::Threads::ScopedLock(notificationMutex);
 
     // A copy rather than a move, so the queue keeps the capacity it was given.
     auto taken = pendingNotifications;

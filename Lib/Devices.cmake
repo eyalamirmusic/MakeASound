@@ -34,12 +34,9 @@ elseif(APPLE)
 elseif(ANDROID)
     # Android's session is the RECORD_AUDIO runtime permission, which eacp-core
     # asks the activity for.
-    find_package(eacp REQUIRED)
-
     target_sources(MakeASound PRIVATE
             MakeASound/Devices/DeviceQueries.cpp
             MakeASound/Devices/AudioSession-Android.cpp)
-    target_link_libraries(MakeASound PRIVATE eacp-core)
 else()
     target_sources(MakeASound PRIVATE
             MakeASound/Devices/DeviceQueries.cpp
@@ -132,8 +129,13 @@ else ()
 endif ()
 
 # The core PUBLIC, so everything that linked MakeASound for the vocabulary still
-# gets it from here.
-target_link_libraries(MakeASound PUBLIC MakeASoundCore PRIVATE miniaudio)
+# gets it from here. eacp-core PRIVATE: its strings, threads and Android
+# permissions back the backends, and no eacp type reaches a public header.
+find_package(eacp REQUIRED)
+
+target_link_libraries(MakeASound
+        PUBLIC MakeASoundCore
+        PRIVATE miniaudio eacp-core)
 
 if (MAKEASOUND_UNITY_BUILD)
     set_target_properties(MakeASound PROPERTIES UNITY_BUILD ON)
