@@ -151,6 +151,8 @@ auto tListTests = test("MSValidatorTool/listTestsShowsTheCatalogue") = []
                    "Ensuring that the locale does not change during execution"));
     check(contains(run.output(),
                    "Process called with a larger than prepared block size"));
+    check(contains(run.output(), "Basic bus"));
+    check(contains(run.output(), "Bus layout processing"));
     check(contains(run.output(), "not at this strictness"));
     check(contains(run.output(), "auval"));
     check(contains(run.output(), "vst3 validator  external: every VST3"));

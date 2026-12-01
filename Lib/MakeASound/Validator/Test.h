@@ -31,7 +31,10 @@ struct LevelNote
 };
 
 // One validation test: pluginval's name and level, so a --disabled-tests list
-// and a strictness carry over, what it needs, and its body.
+// and a strictness carry over, what it needs, and its body. Every member a
+// catalogue entry may leave out has a default member initializer, `{}` included:
+// gcc's -Wmissing-field-initializers flags a designated initializer that omits
+// a member without one.
 struct Test
 {
     // pluginval's name where pluginval has the test.
@@ -46,14 +49,14 @@ struct Test
     bool needsGui = false;
 
     // The formats it applies to; empty for every one.
-    Vector<PluginFormat> formats;
+    Vector<PluginFormat> formats {};
 
-    std::string description;
-    Vector<LevelNote> levelNotes;
+    std::string description {};
+    Vector<LevelNote> levelNotes {};
 
     // Runs the test against TestContext's plugin, reporting through it. May
     // throw: the Runner reports that as an error.
-    std::function<void(TestContext&)> run;
+    std::function<void(TestContext&)> run {};
 
     bool appliesTo(PluginFormat format) const;
 

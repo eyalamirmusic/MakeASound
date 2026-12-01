@@ -1,5 +1,6 @@
 // The validator library over the Audio Unit fixtures (Tests/HostFixtures, macOS):
-// every core test passes on the effect and the instrument at strictness 10.
+// every core test passes on the effect and the instrument at strictness 10, and
+// the bus tests see the effect's SupportedNumChannels.
 //
 // The validator loads through its FormatManager, and AUFormat would look the
 // component up in the registry, which a test must never do for a fixture. So the
@@ -20,6 +21,7 @@
 #include <filesystem>
 #include <map>
 #include <string>
+#include <string_view>
 
 #ifndef MAKEASOUND_HOST_FIXTURE_AU_DIR
 #error "MAKEASOUND_HOST_FIXTURE_AU_DIR must name the fixtures' AU folder"
@@ -137,6 +139,15 @@ Hosting::PluginDescription describeFixture(const Fixture& fixture)
 
     return description;
 }
+
+bool mentions(const Validator::TestResult& result, std::string_view text)
+{
+    for (const auto& line: result.messages)
+        if (line.find(text) != std::string::npos)
+            return true;
+
+    return false;
+}
 } // namespace
 
 auto tEffect = test("ValidatorAU/everyCoreTestPassesOnTheAUEffect") = []
@@ -149,6 +160,43 @@ auto tInstrument = test("ValidatorAU/everyCoreTestPassesOnTheAUInstrument") = []
 {
     const auto formats = FixtureFormats();
     checkAllPass(validate(formats, describeFixture(instrumentFixture)));
+};
+
+// The bus tests over the effect as an Audio Unit, whose answer is its
+// SupportedNumChannels (main buses of one or two channels, in equal to out)
+// and whose sidechain element can be neither reshaped nor switched off: its
+// input lists mono and stereo for the main bus and mono (its one count) for
+// the sidechain, disabling the sidechain is refused (a warning), and of the 13
+// layouts it takes its own and the two with equal main buses and a mono
+// sidechain.
+auto tBuses = test("ValidatorAU/theBusTestsSeeTheMainBusCounts") = []
+{
+    const auto formats = FixtureFormats();
+    const auto catalogue = Validator::coreTests();
+
+    auto job = Validator::Job {.test = "Basic bus",
+                               .plugin = describeFixture(effectFixture),
+                               .options = strictOptions(),
+                               .seed = 42};
+    const auto basic = Validator::runJob(job, catalogue, formats);
+
+    if (basic.status != Validator::Status::passed)
+        printResult(basic);
+
+    check(basic.status == Validator::Status::passed);
+    check(mentions(basic, "\tNamed layouts: Mono, Stereo, Mono"));
+    check(mentions(basic, "\tDiscrete layouts: Discrete #1, Discrete #2"));
+    check(mentions(basic, "Main bus num output channels: 2"));
+    check(mentions(basic, "!!! WARNING: Disabling non-main buses failed"));
+
+    job.test = "Bus layout processing";
+    const auto processing = Validator::runJob(job, catalogue, formats);
+
+    if (processing.status != Validator::Status::passed)
+        printResult(processing);
+
+    check(processing.status == Validator::Status::passed);
+    check(mentions(processing, "Layouts tested: 13, accepted by setBusesLayout: 3"));
 };
 
 } // namespace ValidatorAUTests

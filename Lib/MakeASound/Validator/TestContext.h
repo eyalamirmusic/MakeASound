@@ -92,6 +92,14 @@ public:
     ProcessContext
         prepareToProcess(Plugin& plugin, double sampleRate, int blockSize);
 
+    // The same with the plugin prepared for `layout` (one its acceptsLayout()
+    // takes), and the context over the layout the plugin is in afterwards,
+    // which is the current one where prepare() could not apply `layout`.
+    ProcessContext prepareToProcess(Plugin& plugin,
+                                    double sampleRate,
+                                    int blockSize,
+                                    const BusLayout& layout);
+
     // Every input bus of `context` filled with this test's noise.
     void fillNoise(ProcessContext& context) noexcept;
 

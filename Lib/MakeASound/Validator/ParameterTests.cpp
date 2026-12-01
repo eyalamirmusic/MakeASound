@@ -91,13 +91,13 @@ struct Sequences
 // Fixed, as plan.md says: pluginval's subnormal check above 5 calls countInfs,
 // so it never fails on subnormals; this one counts them.
 //
-// Divergences the hosting library forces: no release, so a second prepare()
-// stands in for releaseResources() + prepareToPlay(), as in "Audio processing";
-// pluginval's setValue from its test thread reaches a hosted VST3 at offset 0
-// of the next block, which is setParameterFromAudioThread here (an Audio Unit's
-// is an immediate scheduled event, a CLAP's a param event at 0), called on the
-// thread that processes, as pluginval's. pluginval's buffer is in place; here
-// the inputs take the noise and the outputs are checked.
+// The releases are pluginval's (release(), JUCE's releaseResources()), the
+// first a no-op on this test's fresh instance. Divergences the hosting library
+// forces: pluginval's setValue from its test thread reaches a hosted VST3 at
+// offset 0 of the next block, which is setParameterFromAudioThread here (an
+// Audio Unit's is an immediate scheduled event, a CLAP's a param event at 0),
+// called on the thread that processes, as pluginval's. pluginval's buffer is
+// in place; here the inputs take the noise and the outputs are checked.
 void automation(TestContext& test)
 {
     const auto& rates = test.options().sampleRates;
@@ -115,6 +115,7 @@ void automation(TestContext& test)
     constexpr auto subBlockSize = 32;
     constexpr auto noteOffset = std::min(10, subBlockSize);
 
+    plugin.release();
     test.prepareToProcess(plugin, rates[0], sizes[0]);
 
     auto sequences = Sequences(test);
@@ -128,9 +129,12 @@ void automation(TestContext& test)
                 return;
 
             const auto spec = describeSpec(sampleRate, blockSize);
-            test.logVerbose("Testing with " + spec + " and sub-block size "
-                            + std::to_string(subBlockSize));
+            test.log("Testing with sample rate "
+                     + std::to_string(static_cast<int>(std::lround(sampleRate)))
+                     + " and block size " + std::to_string(blockSize)
+                     + " and sub-block size " + std::to_string(subBlockSize));
 
+            plugin.release();
             auto whole = test.prepareToProcess(plugin, sampleRate, blockSize);
 
             // Refers to a sub-range of `whole` per sub-block; owns no audio.
@@ -320,9 +324,9 @@ struct Handshake
 // as the plugin's own UI would, sets every automatable parameter but the bypass
 // to a random value 500 times (setValueNotifyingHost: a host-side setValue on
 // the message thread here, which a hosted VST3 sends to its controller and its
-// processor); the plugin prepared at 44100 Hz for 32 samples; a note channel
-// and number drawn from r; once that call has started, 500 blocks of 32, each
-// after every parameter takes a value from r on the audio thread
+// processor); the plugin released and prepared at 44100 Hz for 32 samples; a
+// note channel and number drawn from r; once that call has started, 500 blocks
+// of 32, each after every parameter takes a value from r on the audio thread
 // (setParameterFromAudioThread), a note on in the first and off in the last
 // for an instrument; then a wait for the message thread's loop to end. It
 // expects nothing: a plugin passes by surviving, as under pluginval.
@@ -332,8 +336,8 @@ struct Handshake
 // before the prepare and nothing actually overlaps (an AU and a CLAP it
 // prepares on its own thread, concurrently). Here the body is on the message
 // thread, so the prepare comes first and the loop always runs while the audio
-// thread processes, which is what the test means to exercise. No release (a
-// second prepare() is the closest), as in "Automation".
+// thread processes, which is what the test means to exercise. The release
+// before the prepare is pluginval's (a no-op on this test's fresh instance).
 void parameterThreadSafety(TestContext& test)
 {
     auto& plugin = test.plugin();
@@ -349,6 +353,7 @@ void parameterThreadSafety(TestContext& test)
     auto& r = sequences.r;
     auto threadRandom = r;
 
+    plugin.release();
     auto context = test.prepareToProcess(plugin, 44100.0, blockSize);
 
     const auto noteChannel = r.nextInt(16);

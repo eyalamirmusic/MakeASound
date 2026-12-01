@@ -1,5 +1,6 @@
 #include "CoreTests.h"
 #include "AllocationCheck.h"
+#include "BusTests.h"
 #include "ParameterTests.h"
 #include "ProcessingTests.h"
 #include "Signal.h"
@@ -23,12 +24,6 @@ std::int64_t elapsedMs(Clock::time_point start)
     return std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now()
                                                                  - start)
         .count();
-}
-
-std::string describeSpec(double sampleRate, int blockSize)
-{
-    return std::to_string(static_cast<int>(std::lround(sampleRate))) + " Hz, "
-           + std::to_string(blockSize) + " samples";
 }
 
 // The first rate and block size the run asks for, the spec of the tests that
@@ -316,46 +311,6 @@ void automatableParameters(TestContext& test)
              + std::to_string(automatable) + " automatable");
 }
 
-void audioProcessing(TestContext& test)
-{
-    auto& plugin = test.plugin();
-    constexpr auto numBlocks = 10;
-
-    for (auto sampleRate: test.options().sampleRates)
-    {
-        for (auto blockSize: test.options().blockSizes)
-        {
-            if (test.expired())
-                return;
-
-            const auto spec = describeSpec(sampleRate, blockSize);
-            test.logVerbose("Testing with " + spec);
-
-            auto context = test.prepareToProcess(plugin, sampleRate, blockSize);
-            auto bad = BadSamples();
-
-            test.onAudioThread(
-                [&]
-                {
-                    for (auto block = 0; block < numBlocks; ++block)
-                    {
-                        runBlock(test, plugin, context, block, numBlocks - 1);
-                        bad.count(context);
-                    }
-                });
-
-            test.expect(bad.nans == 0,
-                        std::to_string(bad.nans) + " NaN samples out at " + spec);
-            test.expect(bad.infs == 0,
-                        std::to_string(bad.infs) + " infinite samples out at "
-                            + spec);
-            test.expect(bad.subnormals == 0,
-                        std::to_string(bad.subnormals) + " subnormal samples out at "
-                            + spec);
-        }
-    }
-}
-
 void fuzzParameters(TestContext& test)
 {
     auto& plugin = test.plugin();
@@ -624,16 +579,7 @@ Catalogue coreTests()
                               "verbose run logs each one.",
                .run = automatableParameters});
 
-    tests.add({.name = "Audio processing",
-               .level = 3,
-               .thread = TestThread::background,
-               .description =
-                   "Prepares at every sample rate with every block size and "
-                   "processes 10 blocks of seeded noise (a note on and off for a "
-                   "plugin that takes notes); no NaN, infinite or subnormal "
-                   "sample may come out.",
-               .run = audioProcessing});
-
+    tests.add(audioProcessingTest());
     tests.add(nonReleasingAudioProcessingTest());
 
     tests.add({.name = "Fuzz parameters",
@@ -679,6 +625,11 @@ Catalogue coreTests()
 
     // pluginval's LocaleTest.cpp registers after BasicTests.cpp.
     tests.add(localeTest());
+
+    // "Basic bus" and "Bus layout processing": BusTests.cpp registers after
+    // LocaleTest.cpp.
+    for (auto& test: busTests())
+        tests.add(std::move(test));
 
     tests.add({.name = "Allocations during process",
                .level = 9,

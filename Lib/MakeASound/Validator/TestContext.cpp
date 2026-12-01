@@ -147,18 +147,27 @@ bool TestContext::waitFor(const std::function<bool()>& ready, int timeoutMs)
 ProcessContext
     TestContext::prepareToProcess(Plugin& target, double sampleRate, int blockSize)
 {
-    auto context = ProcessContext();
-    const auto layout = target.getBusLayout();
-    context.prepare(layout);
+    return prepareToProcess(target, sampleRate, blockSize, target.getBusLayout());
+}
 
-    for (auto i = 0; i < layout.inputs.size(); ++i)
-        context.inputs[i].setSize(layout.inputs[i].numChannels, blockSize);
-
-    for (auto i = 0; i < layout.outputs.size(); ++i)
-        context.outputs[i].setSize(layout.outputs[i].numChannels, blockSize);
-
+ProcessContext TestContext::prepareToProcess(Plugin& target,
+                                             double sampleRate,
+                                             int blockSize,
+                                             const BusLayout& layout)
+{
     target.prepare(
         {.sampleRate = sampleRate, .maxBlockSize = blockSize, .layout = layout});
+
+    auto context = ProcessContext();
+    const auto applied = target.getBusLayout();
+    context.prepare(applied);
+
+    for (auto i = 0; i < applied.inputs.size(); ++i)
+        context.inputs[i].setSize(applied.inputs[i].numChannels, blockSize);
+
+    for (auto i = 0; i < applied.outputs.size(); ++i)
+        context.outputs[i].setSize(applied.outputs[i].numChannels, blockSize);
+
     return context;
 }
 

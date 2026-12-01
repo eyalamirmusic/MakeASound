@@ -52,27 +52,27 @@ struct BadSamples
     int subnormals = 0;
 };
 
-// pluginval's (BasicTests.cpp, AudioProcessingTest::runAudioProcessingTest with
-// callReleaseResourcesBeforeSampleRateChange false, which is all of
-// NonReleasingAudioProcessingTest): prepared once at the first rate and block
-// size, then for every rate with every block size a prepare with no release
-// before it, a note drawn from the test's sequence (a channel, then a number,
-// drawn for every plugin), and 10 blocks of noise; for an instrument the note
-// on at sample min(10, block size) of the first block and its note off at 0 of
-// the last, velocity 0.5. No NaN, infinite or subnormal sample may come out.
+// pluginval's AudioProcessingTest::runAudioProcessingTest (BasicTests.cpp), the
+// body of both "Audio processing" (releaseBeforePrepare true) and
+// "Non-releasing audio processing" (false): prepared once at the first rate and
+// block size, then for every rate with every block size a prepare, after a
+// release() or not, a note drawn from the test's sequence (a channel, then a
+// number, drawn for every plugin), and 10 blocks of noise; for an instrument
+// the note on at sample min(10, block size) of the first block and its note off
+// at 0 of the last, velocity 0.5. No NaN, infinite or subnormal sample may come
+// out.
 //
-// The release pluginval leaves out is one the hosting library has no call for
-// (plan.md, "Hosting gaps"): every prepare() here already stops a prepared
-// plugin first, as JUCE's prepareToPlay does when it is called twice (a VST3
-// deactivated, an Audio Unit released and uninitialised). What JUCE adds, and
-// this test does too, is its VST3 host skipping a prepare at the rate and the
-// block size the active plugin already has, so the first spec runs on from the
-// first prepare without a reset. Its Audio Unit host never skips one, and a
-// CLAP plugin, which JUCE does not host, is deactivated and activated again as
-// the CLAP host must. Unlike pluginval, the noise is the test's seeded
-// sequence, and the buffers are the plugin's own buses rather than one shared
-// in place.
-void nonReleasingAudioProcessing(TestContext& test)
+// Without the release, a prepare() still stops a prepared plugin first, as
+// JUCE's prepareToPlay does when it is called twice (a VST3 deactivated, an
+// Audio Unit uninitialised). What JUCE adds, and this does too, is its VST3
+// host skipping a prepare at the rate and the block size the active plugin
+// already has, so the first spec runs on from the first prepare without a
+// reset; after a release the plugin is inactive and nothing is skipped. Its
+// Audio Unit host never skips one, and a CLAP plugin, which JUCE does not host,
+// is deactivated and activated again as the CLAP host must. Unlike pluginval,
+// the noise is the test's seeded sequence, and the buffers are the plugin's own
+// buses rather than one shared in place.
+void runAudioProcessing(TestContext& test, bool releaseBeforePrepare)
 {
     auto& plugin = test.plugin();
     const auto& rates = test.options().sampleRates;
@@ -81,7 +81,8 @@ void nonReleasingAudioProcessing(TestContext& test)
     if (rates.empty() || sizes.empty())
         test.skip("no sample rate or block size to test");
 
-    const auto skipsSameSpec = test.description().format == PluginFormat::VST3;
+    const auto skipsSameSpec =
+        !releaseBeforePrepare && test.description().format == PluginFormat::VST3;
     const auto instrument = test.description().isInstrument();
     constexpr auto numBlocks = 10;
 
@@ -100,6 +101,9 @@ void nonReleasingAudioProcessing(TestContext& test)
                               + std::to_string(blockSize) + " samples";
             test.log("Testing with sample rate " + describeRate(sampleRate)
                      + " and block size " + std::to_string(blockSize));
+
+            if (releaseBeforePrepare)
+                plugin.release();
 
             if (!skipsSameSpec || sampleRate != preparedRate
                 || blockSize != preparedSize)
@@ -154,6 +158,16 @@ void nonReleasingAudioProcessing(TestContext& test)
                             + spec);
         }
     }
+}
+
+void audioProcessing(TestContext& test)
+{
+    runAudioProcessing(test, true);
+}
+
+void nonReleasingAudioProcessing(TestContext& test)
+{
+    runAudioProcessing(test, false);
 }
 
 // pluginval's (LocaleTest.cpp), without the editor: the C locale, as
@@ -242,6 +256,19 @@ void largerThanPreparedBlockSize(TestContext& test)
 }
 } // namespace Processing
 } // namespace
+
+Test audioProcessingTest()
+{
+    return {.name = "Audio processing",
+            .level = 3,
+            .thread = TestThread::background,
+            .description =
+                "Prepares at every sample rate with every block size, releasing "
+                "the plugin before each prepare, and processes 10 blocks of "
+                "seeded noise (a random note on and off for an instrument); no "
+                "NaN, infinite or subnormal sample may come out.",
+            .run = Processing::audioProcessing};
+}
 
 Test nonReleasingAudioProcessingTest()
 {

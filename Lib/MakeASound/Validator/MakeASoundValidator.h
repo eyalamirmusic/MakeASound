@@ -17,3 +17,4 @@
 #include "CoreTests.h"
 #include "ParameterTests.h"
 #include "ProcessingTests.h"
+#include "BusTests.h"

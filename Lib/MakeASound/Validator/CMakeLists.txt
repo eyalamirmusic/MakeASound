@@ -18,6 +18,7 @@ find_package(ScopedMemoryAllocations REQUIRED)
 
 add_library(MakeASoundValidator STATIC
         AllocationCheck.cpp
+        BusTests.cpp
         CoreTests.cpp
         Events.cpp
         Locale.cpp

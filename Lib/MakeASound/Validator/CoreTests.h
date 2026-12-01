@@ -14,8 +14,9 @@ namespace MakeASound::Validator
 //   Plugin info                   1  what the plugin says it is
 //   Plugin state                  2  save, randomise, restore
 //   Automatable Parameters        2  every parameter's info and range
-//   Audio processing              3  every rate with every block size: no NaN,
-//                                    infinity or subnormal out
+//   Audio processing              3  every rate with every block size, released
+//                                    between: no NaN, infinity or subnormal out
+//                                    (ProcessingTests.h)
 //   Non-releasing audio           6  the same with no release between
 //   processing                       prepares (ProcessingTests.h)
 //   Fuzz parameters               6  random values while processing
@@ -29,6 +30,9 @@ namespace MakeASound::Validator
 //   Parameter thread safety       7  }
 //   Ensuring that the locale does 1  the C locale unchanged by a load and
 //   not change during execution      processing (ProcessingTests.h)
+//   Basic bus                     4  } the counts each bus takes listed, and
+//   Bus layout processing         4  } processing in every mono, stereo or
+//                                    } off combination taken (BusTests.h)
 //   Allocations during process    9  no heap activity in process()
 //                                    (ScopedMemoryAllocations; skipped with the
 //                                    reason where this process cannot tell)

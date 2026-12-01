@@ -1,8 +1,8 @@
 // The validator library over the VST3 fixture plugins (Tests/HostFixtures): every
 // core test passes on the effect and the instrument at strictness 10, catches
 // the NaN, swapped-state, raw-switch, locale and NaN-under-automation fixtures'
-// bugs and passes the dependent-state one, and the Runner's events, skips and
-// errors behave.
+// bugs and passes the dependent-state one, lists and processes the effect's bus
+// layouts, and the Runner's events, skips and errors behave.
 
 #include "ValidatorTestHelpers.h"
 
@@ -316,9 +316,10 @@ auto tParameterCatalogue =
 };
 
 // The catalogue's order. The tests added beside pluginval's sit where pluginval
-// 286684f runs them (BasicTests.cpp's in registration order, then LocaleTest.cpp's,
-// then ExtremeTests.cpp's); pluginval runs "Automatable Parameters" after
-// "Automation" and "Fuzz parameters" last, which this order does not yet follow.
+// 286684f runs them (BasicTests.cpp's in registration order, then
+// LocaleTest.cpp's, BusTests.cpp's, then ExtremeTests.cpp's); pluginval runs
+// "Automatable Parameters" after "Automation" and "Fuzz parameters" last, which
+// this order does not yet follow.
 auto tCatalogueOrder = test("Validator/theCoreTestsKeepTheirOrder") = []
 {
     const auto expected = Vector<std::string> {
@@ -336,6 +337,8 @@ auto tCatalogueOrder = test("Validator/theCoreTestsKeepTheirOrder") = []
         "Parameters",
         "Parameter thread safety",
         "Ensuring that the locale does not change during execution",
+        "Basic bus",
+        "Bus layout processing",
         "Allocations during process",
         "Process called with a larger than prepared block size"};
 
@@ -507,6 +510,163 @@ auto tLargerBlock =
     auto low = jobFor(name, describe(formats, vst3Fixture("HostFixtureEffect")));
     low.options.strictness = 7;
     check(runJob(low, catalogue, formats).status == Status::skipped);
+};
+
+// pluginval's "Audio processing" releases the plugin before every prepare and
+// logs every spec, the first included; the NaN fixture fails it at each one.
+auto tAudioProcessingSpecs =
+    test("Validator/audioProcessingLogsEverySpecItPreparesAfterARelease") = []
+{
+    const auto formats = DefaultFormats();
+    const auto catalogue = coreTests();
+
+    for (const auto& path:
+         {vst3Fixture("HostFixtureEffect"), vst3Fixture("HostFixtureInstrument")})
+    {
+        const auto result = runJob(
+            jobFor("Audio processing", describe(formats, path)), catalogue, formats);
+
+        if (result.status != Status::passed)
+            printResult(result);
+
+        check(result.status == Status::passed);
+        check(mentions(result, "Testing with sample rate 44100 and block size 64"));
+        check(mentions(result, "Testing with sample rate 96000 and block size 512"));
+    }
+
+    const auto broken =
+        runJob(jobFor("Audio processing",
+                      describe(formats, brokenFixture("HostFixtureBrokenNaN"))),
+               catalogue,
+               formats);
+    check(broken.status == Status::failed);
+    check(mentions(broken, "NaN samples out at 44100 Hz, 64 samples"));
+    check(mentions(broken, "NaN samples out at 96000 Hz, 512 samples"));
+};
+
+// pluginval's bus tests are in the catalogue under its names and level, after
+// the locale test and before the allocation check, and do not run below 4.
+auto tBusCatalogue = test("Validator/theBusTestsAreCataloguedAtPluginvalsLevel") = []
+{
+    const auto catalogue = coreTests();
+    const auto* basic = findTest(catalogue, "Basic bus");
+    const auto* processing = findTest(catalogue, "Bus layout processing");
+
+    check(basic != nullptr && basic->level == 4);
+    check(processing != nullptr && processing->level == 4);
+
+    if (basic == nullptr || processing == nullptr)
+        return;
+
+    check(basic < processing);
+    check(basic > findTest(catalogue,
+                           "Ensuring that the locale does not change during "
+                           "execution"));
+    check(processing < findTest(catalogue, "Allocations during process"));
+
+    const auto formats = DefaultFormats();
+    const auto plugin = describe(formats, vst3Fixture("HostFixtureEffect"));
+
+    for (const auto* name: {"Basic bus", "Bus layout processing"})
+    {
+        auto low = jobFor(name, plugin);
+        low.options.strictness = 3;
+        check(runJob(low, catalogue, formats).status == Status::skipped);
+    }
+};
+
+// "Basic bus" over the VST3 effect, whose main buses take one or two channels
+// (in equal to out) and whose sidechain, shipped off, takes none to two: each
+// input bus lists mono and stereo, the output mono and stereo; enabling every
+// bus and disabling the sidechain both work, and the starting layout comes
+// back. The instrument has no input and takes only its stereo output.
+auto tBasicBus = test("Validator/basicBusListsTheLayoutsTheBusesTake") = []
+{
+    const auto formats = DefaultFormats();
+    const auto catalogue = coreTests();
+
+    const auto effect = runJob(
+        jobFor("Basic bus", describe(formats, vst3Fixture("HostFixtureEffect"))),
+        catalogue,
+        formats);
+
+    if (effect.status != Status::passed)
+        printResult(effect);
+
+    check(effect.status == Status::passed);
+    check(effect.failures == 0);
+    check(mentions(effect, "Inputs:"));
+    check(mentions(effect, "\tNamed layouts: Mono, Stereo, Mono, Stereo"));
+    check(mentions(effect,
+                   "\tDiscrete layouts: Discrete #1, Discrete #2, Discrete #1, "
+                   "Discrete #2"));
+    check(mentions(effect, "Outputs:"));
+    check(mentions(effect, "\tNamed layouts: Mono, Stereo"));
+    check(mentions(effect, "Main bus num input channels: 2"));
+    check(mentions(effect, "Main bus num output channels: 2"));
+    check(!mentions(effect, "WARNING"));
+
+    const auto instrument = runJob(
+        jobFor("Basic bus", describe(formats, vst3Fixture("HostFixtureInstrument"))),
+        catalogue,
+        formats);
+
+    if (instrument.status != Status::passed)
+        printResult(instrument);
+
+    check(instrument.status == Status::passed);
+    check(mentions(instrument, "\tNamed layouts: None"));
+    check(mentions(instrument, "\tNamed layouts: Stereo"));
+    check(mentions(instrument, "\tDiscrete layouts: Discrete #2"));
+    check(mentions(instrument, "Main bus num input channels: 0"));
+};
+
+// "Bus layout processing" over the VST3 fixtures: the effect's three buses give
+// its own layout and 12 combinations (the main buses never off), of which it
+// takes its own and the 6 with the main buses equal; the instrument's one
+// output gives its own and mono and stereo, of which it takes stereo twice.
+// Each layout taken is processed; the plugin passes by surviving them, the
+// NaN fixture too, as under pluginval, which checks no sample.
+auto tBusLayoutProcessing =
+    test("Validator/busLayoutProcessingTriesEveryMonoStereoOrOffCombination") = []
+{
+    const auto formats = DefaultFormats();
+    const auto catalogue = coreTests();
+
+    auto job = jobFor("Bus layout processing",
+                      describe(formats, vst3Fixture("HostFixtureEffect")));
+    job.options.verbose = true;
+    const auto effect = runJob(job, catalogue, formats);
+
+    if (effect.status != Status::passed)
+        printResult(effect);
+
+    check(effect.status == Status::passed);
+    check(mentions(effect, "Total candidate layouts to test: 13"));
+    check(mentions(effect, "Layouts tested: 13, accepted by setBusesLayout: 7"));
+    check(mentions(effect, "Trying layout: in [Stereo, Disabled] out [Stereo]"));
+    check(mentions(effect, "Trying layout: in [Mono, Stereo] out [Mono]"));
+    check(mentions(effect, "setBusesLayout() rejected the layout"));
+    check(!mentions(effect, "prepare() kept the layout"));
+
+    const auto instrument =
+        runJob(jobFor("Bus layout processing",
+                      describe(formats, vst3Fixture("HostFixtureInstrument"))),
+               catalogue,
+               formats);
+
+    if (instrument.status != Status::passed)
+        printResult(instrument);
+
+    check(instrument.status == Status::passed);
+    check(mentions(instrument, "Layouts tested: 3, accepted by setBusesLayout: 2"));
+
+    const auto broken =
+        runJob(jobFor("Bus layout processing",
+                      describe(formats, brokenFixture("HostFixtureBrokenNaN"))),
+               catalogue,
+               formats);
+    check(broken.status == Status::passed);
 };
 
 // pluginval's locale check, without the editor: a plugin whose creation changes
