@@ -12,6 +12,15 @@
 namespace MakeASound::MSValidator
 {
 
+// MSValidator's strictness when none is given (the command line, list-tests and
+// the window): 10, every test at its most thorough, not pluginval's 5, which
+// stays Validator::Options' own default.
+inline constexpr auto defaultStrictness = 10;
+
+// Validator::Options as MSValidator defaults them: defaultStrictness, and the
+// library's defaults for the rest.
+Validator::Options defaultValidationOptions();
+
 // Where each job runs.
 enum class RunMode
 {
@@ -35,8 +44,9 @@ std::optional<RunMode> runModeNamed(std::string_view name);
 // Everything a validate command line says.
 struct ToolOptions
 {
-    // pluginval's options, under its meanings; the seed resolved by the caller.
-    Validator::Options validation;
+    // pluginval's options, under its meanings, at defaultStrictness unless
+    // given; the seed resolved by the caller.
+    Validator::Options validation = defaultValidationOptions();
 
     // Bundles, folders and Audio Unit identifiers.
     Vector<std::string> paths;
@@ -89,14 +99,13 @@ std::optional<Vector<int>> parseWholeNumberList(std::string_view text);
 // with '#' are ignored.
 Vector<std::string> parseDisabledTests(std::string_view text);
 
-// "auval,aaxval,vst3validator" ("vst3 validator" too), "none" or "" (none).
+// "auval,aaxval", "none" or "" (none).
 std::optional<ExternalSelection> parseExternals(std::string_view text);
 
 // Every item of a comma-separated list, trimmed, empty ones dropped.
 Vector<std::string> splitList(std::string_view text, char separator = ',');
 
-// What --tests may name: every core test, then auval, aaxval and the vst3
-// validator, in that order.
+// What --tests may name: every core test, then auval and aaxval, in that order.
 Vector<std::string> validTestNames();
 
 // Spells each of `names` as validTestNames() does (a name matches in any case),

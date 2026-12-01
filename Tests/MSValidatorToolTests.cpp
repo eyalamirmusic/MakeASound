@@ -147,6 +147,7 @@ auto tBadArguments = test("MSValidatorTool/badArgumentsExitWithTwo") = []
     check(runTool({"--random-seed", "0xZZ", effect()}).exitCode() == 2);
     check(runTool({"--strictness-level", "11", effect()}).exitCode() == 2);
     check(runTool({"--external", "pluginval", effect()}).exitCode() == 2);
+    check(runTool({"--external", "vst3validator", effect()}).exitCode() == 2);
     check(runTool({"--makeasound-validate", "not a request"}).exitCode() == 2);
 };
 
@@ -176,73 +177,14 @@ auto tListTests = test("MSValidatorTool/listTestsShowsTheCatalogue") = []
     check(contains(run.output(), ", GUI"));
     check(contains(run.output(), "not at this strictness"));
     check(contains(run.output(), "auval"));
-    check(contains(run.output(), "vst3 validator  external: every VST3"));
-};
+    check(contains(run.output(), "aaxval"));
 
-// Steinberg's validator over the clean effect, as pluginval runs it at
-// strictness 5 (no -e), beside the core tests: the run's only external.
-auto tVST3Validator = test("MSValidatorTool/theVST3ValidatorPassesTheCleanEffect") = []
-{
-    const auto json = caseFolder("vst3-validator") / "report.json";
-    const auto run = runTool({"--strictness-level",
-                              "5",
-                              "--sample-rates",
-                              "44100",
-                              "--block-sizes",
-                              "64",
-                              "--external",
-                              "vst3validator",
-                              "--json-results",
-                              json.string(),
-                              effect()});
-    const auto report = readJson(json);
-
-    if (run.exitCode() != 0)
-        printRun(run);
-
-    check(run.exitCode() == 0);
-    check(statusOf(report, "vst3 validator") == "passed",
-          messagesOf(report, "vst3 validator"));
-    check(contains(messagesOf(report, "vst3 validator"), "exited with code: 0"));
-    check(statusOf(report, "Plugin info") == "passed");
-};
-
-// Left out with --no-external, below its level (5, as pluginval's), and when
-// --disabled-tests names it.
-auto tVST3ValidatorExcluded = test("MSValidatorTool/theVST3ValidatorIsLeftOutWhenAsked") = []
-{
-    auto runWith = [](const std::string& name, const Vector<std::string>& more)
-    {
-        const auto json = caseFolder(name) / "report.json";
-        auto arguments = Vector<std::string> {"--sample-rates",
-                                              "44100",
-                                              "--block-sizes",
-                                              "64",
-                                              "--json-results",
-                                              json.string()};
-
-        for (const auto& argument: more)
-            arguments.add(argument);
-
-        arguments.add(effect());
-        const auto run = runTool(arguments);
-
-        check(run.exitCode() == 0);
-        return readJson(json);
-    };
-
-    const auto noExternal =
-        runWith("vst3-validator-off", {"--strictness-level", "5", "--no-external"});
-    check(testIn(noExternal, "vst3 validator") == nullptr);
-    check(statusOf(noExternal, "Plugin info") == "passed");
-
-    const auto belowLevel = runWith("vst3-validator-level", {"--strictness-level", "4"});
-    check(testIn(belowLevel, "vst3 validator") == nullptr);
-
-    const auto disabled = runWith(
-        "vst3-validator-disabled",
-        {"--strictness-level", "5", "--disabled-tests", "vst3 validator"});
-    check(testIn(disabled, "vst3 validator") == nullptr);
+    // Strictness 10 by default, where every test runs.
+    const auto byDefault = runTool({"list-tests"});
+    check(byDefault.exitCode() == 0);
+    check(contains(byDefault.output(), "Editor stress"));
+    check(!contains(byDefault.output(), "not at this strictness"),
+          byDefault.output());
 };
 
 // The editor tests through the tool, over the instrument at strictness 5 in each

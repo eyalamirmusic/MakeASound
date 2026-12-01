@@ -13,7 +13,8 @@ aaxval run alongside our own tests as jobs. A new tool, `Tools/MSValidator`, bes
 
 ## What we match: pluginval v2.0.0 (@286684f)
 
-About 30 tests over strictness 1 to 10 (default 5, CI usually 10), under the same
+About 30 tests over strictness 1 to 10 (pluginval's default 5, CI usually 10;
+MSValidator's default is 10), under the same
 names and levels, so a `--disabled-tests` list carries over. JUnit and JSON reports
 in its schema: JUnit `<testsuites name=…>` with `classname="pluginval.validate"`
 testcases; JSON `pluginval_version`, `command`, `target`, `start_time`,
@@ -37,8 +38,8 @@ no CLAP or AAX.
   `expect`/`log`, the deadline and the spec; `Runner` runs one job (test × plugin
   × seed × repeat) in this process into an event stream; a `Scheduler` takes jobs
   to a worker pool and aggregates; `Report` writes JUnit, pluginval JSON and a
-  text log; `External/` wraps auval, aaxval and Steinberg's VST3 validator as
-  jobs, reusing `MakeASoundPluginval`'s runners.
+  text log; `External/` wraps auval and aaxval as jobs (Steinberg's VST3
+  validator was one too, until removed at the user's request), reusing `MakeASoundPluginval`'s runners.
 - `Tools/MSValidator`: one binary that is the GUI, the CLI and its own worker
   (`--makeasound-validate …`), the worker streaming `MAKEASOUND_VALIDATE:` JSON
   lines, so a crash keeps the partial log and is pinned on one test.
@@ -283,6 +284,16 @@ on Linux.
      fails ("Scan Programs": "Programlist 000 (id=0): No name"); Pro-C 2
      fails the same way in about one run of four, flaky inside Steinberg's
      validator itself; Serum 2, Gain and Synth pass.
+     (Removed since, at the user's request: see phase 4.) Before the
+     removal it was checked against Steinberg's own `validator` target built
+     from the full vst3sdk at the same tag (identical verdicts and timings):
+     most JUCE plugins failed it genuinely ("Scan Programs": one program
+     with no name; often "Parameter Bypass persistence"), as under pluginval
+     at 5 and up, and the slow ones were slow inside the plugin (Beat
+     Scholar spent 19 of its 26 s in "Process Format", in setActive at
+     384 kHz and 1.23 MHz; 86 s with `-e`).
+   - Done: the CLI's "to repeat this run" line and the reports' `command`
+     quote each argument (`quoteArgument`).
    - Done: `WorkerPool::waitForActivity(timeoutMs)` blocks until a whole
      line, an exit (a thread per child waits on it), a timeout or stop grace
      coming due, a launchable job or `wake()`; the `Scheduler` run loop
@@ -433,9 +444,8 @@ on Linux.
    - Open decision: the state tests set unsnapped values (between steps),
      as JUCE's hosted `setValue` does; kept for parity, though a host
      would snap them.
-   - Open decision: the vst3 validator runs once per class (Serum 2's two
-     classes cost 3.5 s each over the same module); `-cid` would test one
-     class per run. Kept per class, as pluginval.
+   - Closed: how often the vst3 validator runs per module. It was removed
+     at the user's request (phase 4).
    - Open decision: the default run mode. With the tests in milliseconds,
      per-plugin ties or beats per-test in every row but Serum 2 at 10;
      per-test keeps the crash isolation.
@@ -1033,6 +1043,36 @@ on Linux.
      as they are (`PluginPicker-macOS.mm`). `MSValidatorUI` links the core
      INTERFACE, so the interposers stay in the executable. Tested by
      `MSValidatorGuiModel/*` (and its CLAP case over `HostFixturePair`).
+   - Removed at the user's request: "vst3 validator", Steinberg's VST 3
+     validator as an external job (phase 3), with everything that served
+     it: `Tools/MSValidator/VST3Validator.cmake` and its CPM fetch of the
+     vst3sdk umbrella's `public.sdk`, the `vst3validator` executable built
+     beside MSValidator, `MSVALIDATOR_VST3_VALIDATOR_NAME`, the scheduler's
+     and session's job, `ExternalSelection::vst3Validator`,
+     `--external vst3validator` (now rejected) and the name in `--tests`,
+     `--disabled-tests` and `list-tests`, the help text, and its tests. An
+     uncommitted follow-up never landed with it: `-cid <classId>` per
+     class's job and the failed checks named in the FAILED line
+     (`vst3ValidatorFailedChecks`). Only its unrelated part stays: the CLI's
+     repro command and the reports' `command` quote each argument
+     (`quoteArgument`). The vendored `vst3sdk-hosting` is untouched (the
+     hosting library and the VST3 suites use it). The test counts above that
+     add one for a VST3 no longer do; MSValidator's externals are auval and
+     aaxval.
+   - MSValidator's default strictness is 10 (`defaultStrictness` in
+     `ToolOptions.h`): the command line, `list-tests` and the window's
+     popup, so the repro command and `argumentsFor` write
+     `--strictness-level` only when it is not 10. pluginval's 5 stays
+     `Validator::Options`' own default. A plain run now adds the ten tests
+     above 5: "Non-releasing audio processing", "Fuzz parameters", "Plugin
+     state restoration" and "Editor stress" (6), "Parameters", "Parameter
+     thread safety" and "Background thread state" (7), "Discrete parameter
+     state restoration" and "Process called with a larger than prepared
+     block size" (8), "Allocations during process" (9). And the stricter
+     modes: subnormals fail "Automation" (from 6), "Editor Automation" runs
+     1000 blocks, not 100 (from 6), two-state parameters take values
+     between their states (from 8), and "Plugin state restoration" expects
+     the state saved after a restore byte-identical (from 8).
    - R6: verification on macOS, Linux and Windows.
    - Afterwards: upstream the progress bar to eacp.
 5. CI adoption, next to pluginval until the results agree.

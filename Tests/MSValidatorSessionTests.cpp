@@ -53,7 +53,7 @@ ToolOptions quickOptions(const Vector<std::string>& paths, RunMode mode)
     options.paths = paths;
     options.mode = mode;
     options.jobs = 2;
-    options.externals = {.auval = false, .aaxval = false, .vst3Validator = false};
+    options.externals = {.auval = false, .aaxval = false};
     options.validation.strictness = 5;
     options.validation.seed = 0x2026;
     options.validation.skipGuiTests = true;

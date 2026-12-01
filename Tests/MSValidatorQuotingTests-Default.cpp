@@ -23,7 +23,7 @@ auto tShell = test("MSValidatorCommandLine/aShellReadsTheQuotedArgumentsBack") =
                                                 "It's",
                                                 "\"double\"",
                                                 "$HOME `x` \\ * ? ; & | < > ( ) ~ #",
-                                                "vst3 validator",
+                                                "Plugin info",
                                                 "a,b:c=d"};
 
     // printf repeats its format for every argument, so each lands on a line.

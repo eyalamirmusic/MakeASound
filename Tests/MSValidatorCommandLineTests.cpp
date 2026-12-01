@@ -60,7 +60,6 @@ void checkSame(const ToolOptions& a, const ToolOptions& b)
     check(a.failFast == b.failFast, "fail fast");
     check(a.externals.auval == b.externals.auval, "auval");
     check(a.externals.aaxval == b.externals.aaxval, "aaxval");
-    check(a.externals.vst3Validator == b.externals.vst3Validator, "vst3 validator");
     check(a.tests == b.tests, "tests");
     check(a.aaxTools == b.aaxTools, "aax tools");
     check(a.outputDir == b.outputDir, "output dir");
@@ -97,8 +96,8 @@ auto tRoundTrip = test("MSValidatorCommandLine/everyOptionRoundTrips") = []
     options.jobs = Hosting::defaultWorkerJobCount() + 3;
     options.maxPerPlugin = 2;
     options.failFast = true;
-    options.externals = {.auval = true, .aaxval = false, .vst3Validator = true};
-    options.tests = {"vst3 validator", "Plugin info"};
+    options.externals = {.auval = true, .aaxval = false};
+    options.tests = {"auval", "Plugin info"};
     options.aaxTools = "/tools/aax validator";
     options.outputDir = "/out dir";
     options.junitXml = "/out dir/junit.xml";
@@ -107,7 +106,7 @@ auto tRoundTrip = test("MSValidatorCommandLine/everyOptionRoundTrips") = []
     checkSame(options, parsed(argumentsFor(options)));
 
     // None of the externals is --no-external.
-    options.externals = {.auval = false, .aaxval = false, .vst3Validator = false};
+    options.externals = {.auval = false, .aaxval = false};
     const auto none = argumentsFor(options);
     check(contains(none, "--no-external"));
     checkSame(options, parsed(none));
@@ -118,6 +117,10 @@ auto tDefaults = test("MSValidatorCommandLine/theDefaultsWriteOnlyThePlugins") =
     auto options = ToolOptions();
     options.jobs = Hosting::defaultWorkerJobCount();
     options.paths = {"a.vst3"};
+
+    // MSValidator's strictness is 10 unless given, not pluginval's 5.
+    check(options.validation.strictness == 10);
+    check(parsed({"a.vst3"}).validation.strictness == 10);
 
     const auto arguments = argumentsFor(options);
     check(arguments.size() == 1 && arguments[0] == "a.vst3");
@@ -138,8 +141,8 @@ auto tTestsFlag = test("MSValidatorCommandLine/testsTakesTestNamesInAnyCase") = 
 
     const auto valid = validTestNames();
     check(contains(valid, "Audio processing"));
-    check(contains(valid, "auval") && contains(valid, "aaxval")
-          && contains(valid, "vst3 validator"));
+    check(contains(valid, "auval") && contains(valid, "aaxval"));
+    check(!contains(valid, "vst3 validator"));
 };
 
 auto tUnknownTest =
@@ -151,7 +154,7 @@ auto tUnknownTest =
     check(!result.options.has_value());
     check(contains(result.problem, "'No such'"), result.problem);
     check(contains(result.problem, "Open plugin (cold)"), result.problem);
-    check(contains(result.problem, "vst3 validator"), result.problem);
+    check(contains(result.problem, "aaxval"), result.problem);
 };
 
 auto tQuoting = test("MSValidatorCommandLine/plainArgumentsAreNotQuoted") = []

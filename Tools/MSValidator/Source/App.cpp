@@ -128,7 +128,7 @@ void printResult(const Hosting::PluginDescription& plugin,
 
 int listTests(const Vector<std::string>& arguments)
 {
-    auto strictness = 5;
+    auto strictness = defaultStrictness;
     auto cli = eacp::Args::Parser {
         "MSValidator list-tests", "Lists the tests, and which run at a strictness."};
     cli.option("--strictness-level", strictness, "1 to 10").atLeast(1).atMost(10);
@@ -158,14 +158,6 @@ int listTests(const Vector<std::string>& arguments)
 
     Console::print("auval      external: every Audio Unit, on macOS");
     Console::print("aaxval     external: every .aaxplugin, with --aax-tools");
-
-    if (strictness < vst3ValidatorLevel)
-        Console::print("vst3 validator  external, level 5  (not at this strictness)");
-    else if (strictness == vst3ValidatorLevel)
-        Console::print("vst3 validator  external: every VST3, Steinberg's validator");
-    else
-        Console::print("vst3 validator  external: every VST3, Steinberg's validator "
-                       "with its extensive tests (-e)");
     return exitAllPassed;
 }
 
@@ -254,8 +246,13 @@ int validate(const Vector<std::string>& arguments,
 
     auto& tool = line.tool;
 
-    // As given; the session adds the seed it picks when none was.
-    tool.command = "MSValidator " + Strings::join(arguments, " ");
+    // As given, each argument quoted so the line pastes back into a shell
+    // ("Plugin info", a path with spaces); the session adds the seed it
+    // picks when none was.
+    tool.command = "MSValidator";
+
+    for (const auto& argument: arguments)
+        tool.command += " " + quoteArgument(argument);
 
     if (tool.paths.empty())
         return cli.fail("nothing to validate");

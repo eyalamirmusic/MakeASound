@@ -28,7 +28,7 @@ namespace MakeASound::MSValidator
 // options menu. Everything else is the command line's default.
 struct RunSettings
 {
-    int strictness = 5;
+    int strictness = defaultStrictness;
 
     // 0 picks a fresh seed for each run.
     std::int64_t seed = 0;

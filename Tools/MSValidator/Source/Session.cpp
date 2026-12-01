@@ -388,47 +388,11 @@ struct Session::Impl
         settings.executable =
             executable.empty() ? Hosting::currentExecutablePath() : executable;
         settings.aaxTools = tool.aaxTools;
-        settings.vst3Validator = vst3ValidatorExecutable().value_or("");
-        settings.strictness = options.strictness;
-        settings.verbose = options.verbose;
         settings.editors = editors;
 
         scheduler = EA::makeOwned<Scheduler>(formats, catalogue, settings);
         scheduler->addJobs(jobs);
         connectScheduler();
-
-        // Steinberg's validator, where pluginval runs it: over every VST3 at
-        // strictness 5 and up, unless disabled by name. A build without the
-        // validator beside it reports the test as skipped.
-        if (tool.externals.vst3Validator && options.strictness >= vst3ValidatorLevel
-            && !Validator::isDisabled(options, vst3ValidatorTestName)
-            && isSelected(tool, vst3ValidatorTestName))
-        {
-            for (const auto& plugin: discovered.plugins)
-            {
-                if (plugin.format != PluginFormat::VST3)
-                    continue;
-
-                if (settings.vst3Validator.empty())
-                    report.reportFor(plugin).results.add(
-                        setupSkip(vst3ValidatorTestName,
-                                  "skipped: this MSValidator has no VST 3 validator "
-                                  "(vst3validator) beside it"));
-                else
-                {
-                    scheduler->addVST3Validator(plugin, options.seed);
-                    ++externalJobCount;
-
-                    if (vst3ValidatorJob(plugin,
-                                         settings.vst3Validator,
-                                         settings.strictness,
-                                         settings.verbose,
-                                         settings.externalTimeoutMs)
-                            .has_value())
-                        expect(plugin, vst3ValidatorTestName, 0);
-                }
-            }
-        }
 
         if (tool.externals.auval && isSelected(tool, auvalTestName))
         {

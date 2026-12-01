@@ -273,10 +273,11 @@ auto tOptions = test("MSValidatorGuiModel/runSettingsBecomeToolOptions") = []
 
     // The defaults are the command line's.
     const auto defaults = toolOptionsFor(RunSettings(), plugin);
-    check(defaults.validation.strictness == 5);
+    check(defaults.validation.strictness == 10);
+    check(defaults.validation.strictness == ToolOptions().validation.strictness);
     check(defaults.validation.seed == 0);
     check(defaults.jobs == Hosting::defaultWorkerJobCount());
-    check(defaults.externals.auval && defaults.externals.vst3Validator);
+    check(defaults.externals.auval && defaults.externals.aaxval);
 };
 
 auto tText = test("MSValidatorGuiModel/durationsAndSeedsAsShown") = []

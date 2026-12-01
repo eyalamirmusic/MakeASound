@@ -54,11 +54,6 @@ commit it pins, `586dc5e` for 3.8.1), bump this note and rebuild
 `MakeASoundTests`, whose `VST3SDKTests.cpp` links the target, whose `VST3/`
 suites link `vst3sdk-hosting`, and whose hosting suites load modules through it.
 Then apply the local changes below again, unless the new tag has its own fix.
-Bump the tag in `Tools/MSValidator/VST3Validator.cmake` too: Steinberg's
-validator, which MSValidator runs as its "vst3 validator" job, is built there
-over these targets from the rest of `public.sdk` (the validator sample, the test
-suite and the hosting files left out here), fetched at the same tag, so the
-headers both copies hold must stay one commit's.
 
 ### Local changes
 

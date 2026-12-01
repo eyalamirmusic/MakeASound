@@ -56,9 +56,6 @@ std::string externalsText(const ExternalSelection& externals)
     if (externals.aaxval)
         items.add("aaxval");
 
-    if (externals.vst3Validator)
-        items.add("vst3validator");
-
     return Strings::join(items, ",");
 }
 
@@ -131,10 +128,10 @@ void declareOptions(eacp::Args::Parser& cli, CommandLineInput& line)
     cli.flag("--fail-fast", tool.failFast, "skip the rest after a failure");
     cli.flag("--no-external",
              line.noExternal,
-             "run no external validator (auval, aaxval, vst3 validator)");
+             "run no external validator (auval, aaxval)");
     cli.option("--external", line.externals, "the external validators to run")
-        .hint("<auval,aaxval,vst3validator>")
-        .defaultText("auval,aaxval,vst3validator");
+        .hint("<auval,aaxval>")
+        .defaultText("auval,aaxval");
     cli.option("--aax-tools",
                tool.aaxTools,
                "your unpacked AAX Validator folder, holding CommandLineTools/dsh")
@@ -196,13 +193,13 @@ std::string finishOptions(CommandLineInput& line)
         return problem;
 
     if (line.noExternal)
-        tool.externals = {.auval = false, .aaxval = false, .vst3Validator = false};
+        tool.externals = {.auval = false, .aaxval = false};
     else if (!line.externals.empty())
     {
         const auto externals = parseExternals(line.externals);
 
         if (!externals.has_value())
-            return "--external must list auval, aaxval and/or vst3validator, not '"
+            return "--external must list auval and/or aaxval, not '"
                    + line.externals + "'";
 
         tool.externals = *externals;
@@ -300,9 +297,9 @@ Vector<std::string> argumentsFor(const ToolOptions& options)
 
     const auto& externals = options.externals;
 
-    if (!externals.auval && !externals.aaxval && !externals.vst3Validator)
+    if (!externals.auval && !externals.aaxval)
         arguments.add("--no-external");
-    else if (!externals.auval || !externals.aaxval || !externals.vst3Validator)
+    else if (!externals.auval || !externals.aaxval)
         addOption(arguments, "--external", externalsText(externals));
 
     if (!options.aaxTools.empty())

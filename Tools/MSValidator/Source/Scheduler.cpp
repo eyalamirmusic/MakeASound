@@ -31,8 +31,7 @@ enum class UnitKind
 {
     validate, // our tests, in a worker of ours
     auval, // /usr/bin/auval itself
-    aaxval, // our aaxval worker mode
-    vst3validator // Steinberg's validator itself
+    aaxval // our aaxval worker mode
 };
 
 std::string_view externalName(UnitKind kind) noexcept
@@ -43,8 +42,6 @@ std::string_view externalName(UnitKind kind) noexcept
             return auvalTestName;
         case UnitKind::aaxval:
             return aaxvalTestName;
-        case UnitKind::vst3validator:
-            return vst3ValidatorTestName;
         case UnitKind::validate:
             break;
     }
@@ -441,15 +438,6 @@ struct Scheduler::Impl
                           .value_or(Hosting::WorkerJob());
                 break;
 
-            case UnitKind::vst3validator:
-                job = vst3ValidatorJob(unit.plugin,
-                                       settings.vst3Validator,
-                                       settings.strictness,
-                                       settings.verbose,
-                                       settings.externalTimeoutMs)
-                          .value_or(Hosting::WorkerJob());
-                break;
-
             case UnitKind::aaxval:
                 job.executable = settings.executable;
                 job.arguments = {std::string(aaxvalArgument),
@@ -517,8 +505,7 @@ struct Scheduler::Impl
         const auto plugin = worker.unit.plugin;
         auto event = std::optional<Validator::Event>();
 
-        if (worker.unit.kind != UnitKind::auval
-            && worker.unit.kind != UnitKind::vst3validator)
+        if (worker.unit.kind != UnitKind::auval)
             event = decodeEventLine(line);
 
         if (!event.has_value())
@@ -751,13 +738,6 @@ struct Scheduler::Impl
                                   settings.externalTimeoutMs));
                 return;
 
-            case UnitKind::vst3validator:
-                report(worker.unit.plugin,
-                       judgeVST3Validator(result,
-                                          worker.unit.jobs[0].seed,
-                                          settings.externalTimeoutMs));
-                return;
-
             case UnitKind::aaxval:
                 aaxRunning = false;
                 settleDeadWorker(worker, result, settings.externalTimeoutMs);
@@ -967,20 +947,6 @@ void Scheduler::addAAXVal(const Hosting::PluginDescription& plugin,
                           std::int64_t seed)
 {
     impl->addExternal(UnitKind::aaxval, plugin, seed);
-}
-
-void Scheduler::addVST3Validator(const Hosting::PluginDescription& plugin,
-                                 std::int64_t seed)
-{
-    const auto& settings = impl->settings;
-
-    if (vst3ValidatorJob(plugin,
-                         settings.vst3Validator,
-                         settings.strictness,
-                         settings.verbose,
-                         settings.externalTimeoutMs)
-            .has_value())
-        impl->addExternal(UnitKind::vst3validator, plugin, seed);
 }
 
 void Scheduler::start()
