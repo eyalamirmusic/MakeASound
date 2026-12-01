@@ -105,6 +105,15 @@ BoolParam* Plugin::activeHostBypass() const noexcept
     return hostBypass.get();
 }
 
+std::string Plugin::programName(int) const
+{
+    return {};
+}
+
+void Plugin::setCurrentProgram(int)
+{
+}
+
 std::string Plugin::saveState(StateContext)
 {
     return {};

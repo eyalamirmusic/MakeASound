@@ -1,0 +1,14 @@
+Every test's seed derives from the run's (--random-seed), printed at the start and in the reports, so one seed repeats a whole run.
+
+Editor tests open each plugin's editor in a window of its own (--skip-gui-tests leaves them out). Where no window can show (Linux without an X11 DISPLAY, Windows' session 0, as over the stock sshd), they open none and treat every plugin as one with no editor, and the run says why.
+
+External validators: auval runs over every Audio Unit (registered ones: nothing is installed for it).
+
+Worker modes, for this binary relaunched (one MAKEASOUND_VALIDATE: line per event):
+  Stressor --makeasound-validate <request>
+  Stressor --makeasound-scan <target>
+
+Exit codes:
+  0  every test passed (or was skipped)
+  1  a test failed or errored, or a plugin could not be scanned
+  2  the arguments made no sense

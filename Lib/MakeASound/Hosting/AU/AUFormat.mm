@@ -1,5 +1,6 @@
 #include "AUFormat.h"
 #include "HostedAudioUnit.h"
+#include "../../Plugin/Realtime/MessageThread.h"
 
 #include <eacp/Core/Apple/CFStrings.h>
 #include <eacp/Core/Threads/EventLoop.h>
@@ -201,6 +202,7 @@ struct InstantiateState
     OSStatus status = noErr;
     bool finished = false;
     bool abandoned = false;
+    MessageThreadWait wait;
 };
 
 // The asynchronous form, the only one that can create an AUv3 in another
@@ -230,11 +232,12 @@ std::shared_ptr<InstantiateState>
                            state->instance = instance;
                            state->status = status;
                            state->finished = true;
+                           state->wait.wake();
                          });
         });
 
-    eacp::Threads::runEventLoopUntil([state] { return state->finished; },
-                                     instantiateTimeout);
+    state->wait.until([state] { return state->finished; },
+                      static_cast<int>(instantiateTimeout.count));
 
     if (!state->finished)
         state->abandoned = true;

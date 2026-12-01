@@ -870,7 +870,7 @@ void DeviceManager::notifyHost(DeviceNotification notification)
     // Set even with no callback registered — the next audio callback consumes it.
     notificationPending = true;
 
-    auto callback = std::shared_ptr<const NotificationCallback> {};
+    auto hostCallback = std::shared_ptr<const NotificationCallback> {};
 
     {
         auto lock = eacp::Threads::ScopedLock(notificationMutex);
@@ -881,11 +881,11 @@ void DeviceManager::notifyHost(DeviceNotification notification)
         // A copy, so the host's callback runs with nothing held: it is free to call
         // back into the manager from inside it, and to replace or clear itself,
         // which this copy outlives.
-        callback = notificationCallback;
+        hostCallback = notificationCallback;
     }
 
-    if (callback)
-        (*callback)(notification);
+    if (hostCallback)
+        (*hostCallback)(notification);
 }
 
 Vector<DeviceNotification> DeviceManager::takeNotifications()

@@ -188,6 +188,31 @@ public:
     // Editor::view(). Message thread.
     virtual OwningPointer<Editor> createEditor() { return {}; }
 
+    // Programs: the plugin's factory presets, as JUCE's AudioProcessor programs,
+    // counted from 0. None by default. A plugin with some publishes them in
+    // every format that has room: a VST3 as the root unit's IUnitInfo program
+    // list with its program-change parameter, JUCE's 'prst', once there are two
+    // or more (as JUCE's wrapper adds it, so a JUCE port keeps its parameter
+    // set); an Audio Unit as kAudioUnitProperty_FactoryPresets, numbered by
+    // index, with PresentPreset selecting; CLAP as clap.preset-load over the
+    // module's clap.preset-discovery-factory (one location of kind PLUGIN, the
+    // index in decimal as each preset's load key, the names read off an
+    // instance the provider makes). AUv3, AAX and the standalone publish none
+    // yet. A hosted plugin answers these from the format (HostedPlugin).
+    // Message thread.
+    virtual int numPrograms() const { return 0; }
+
+    // The program's name; empty for an index out of range.
+    virtual std::string programName(int index) const;
+
+    // The program selected now, or -1 when none is (or the format cannot tell).
+    virtual int currentProgram() const { return -1; }
+
+    // Selects program `index`, setting whatever parameters and state it holds;
+    // an index out of range does nothing. The adapters then tell the host every
+    // value moved, as notifyHostParameterValuesChanged() does.
+    virtual void setCurrentProgram(int index);
+
     // The plugin's whole document, on the message thread.
     virtual std::string saveState(StateContext context);
     virtual void loadState(std::string_view data, StateContext context);

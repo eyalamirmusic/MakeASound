@@ -136,12 +136,14 @@ Error MidiManager::sendMessage(const std::uint8_t* bytes, std::size_t size)
 
 Error MidiManager::sendMessage(const MIDI::Event& event)
 {
-    auto raw = MIDI::toBytes(event);
+    // A SysEx goes whole, at any length (a long one from a Buffer's arena).
+    auto scratch = MIDI::RawBytes {};
+    auto bytes = MIDI::wireBytes(event, scratch);
 
-    if (raw.size == 0)
+    if (bytes.size() == 0)
         return Error::INVALID_PARAMETER;
 
-    return pimpl->sendMessage(raw.data.data(), static_cast<std::size_t>(raw.size));
+    return pimpl->sendMessage(bytes.data(), bytes.getSize());
 }
 
 void MidiManager::setNotificationCallback(const MidiNotificationCallback& cb) const

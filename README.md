@@ -49,7 +49,7 @@ A C++20 library for platform-agnostic audio, MIDI and audio plugins.
 - Custom editors with a size policy (min, max, aspect ratio), or a generic parameter editor.
 - A standalone app with device and MIDI settings, a computer keyboard, and settings kept across launches, or a windowless host for an app of your own.
 - Compatibility profiles that keep the parameter ids and state of plugins ported from JUCE or Tamber Plug.
-- Example plugins pass pluginval at strictness 10, `auval -strict` and Avid's AAX Validator.
+- Example plugins pass Stressor at strictness 10, `auval -strict` and Avid's AAX Validator.
 
 **Hosting** (`MakeASoundHosting`, macOS, Windows and Linux)
 
@@ -58,7 +58,7 @@ A C++20 library for platform-agnostic audio, MIDI and audio plugins.
 
 **Tools**
 
-- `PluginValidator` runs pluginval, auval or your own copy of Avid's validator over built bundles.
+- `Stressor` validates VST3, CLAP and Audio Unit plugins with its own tests, each in a worker process, plus auval as a job of the same run.
 - `AUv3Probe` loads AUv3 extensions in the iOS simulator.
 
 ## Requirements
@@ -78,7 +78,7 @@ ctest --test-dir build --output-on-failure
 
 ./build/Apps/Example/Example      # streams white noise for 2 seconds
 ./build/Apps/MidiDemo/MidiDemo    # opens virtual MIDI ports and sends notes
-./build/Tools/PluginValidator/PluginValidator build/VST3 build/AU
+./build/Tools/Stressor/Stressor build/VST3 build/CLAP   # CLAP with -DMAKEASOUND_BUILD_CLAP=ON
 ```
 
 Plug-in builds are copied into the user's plug-in folder; pass `-DMAKEASOUND_INSTALL_PLUGINS=OFF` to skip that.
@@ -125,7 +125,7 @@ from the terminal (`installDebug` puts it on a device). Its manifest asks for
 `RECORD_AUDIO` unless the plugin passes `NO_AUDIO_INPUT`, and the app asks for
 the permission when it first opens an input. MIDI is the null backend.
 
-Main options: `MAKEASOUND_BUILD_DEVICES`, `MAKEASOUND_MIDI_BACKEND` (`Auto` or `Null`), `MAKEASOUND_BUILD_PLUGIN`, `MAKEASOUND_BUILD_HOSTING`, `MAKEASOUND_BUILD_AAX`, `MAKEASOUND_BUILD_CLAP`, `MAKEASOUND_INSTALL_PLUGINS`, `MAKEASOUND_IOS_TEAM`.
+Main options: `MAKEASOUND_BUILD_DEVICES`, `MAKEASOUND_MIDI_BACKEND` (`Auto` or `Null`), `MAKEASOUND_BUILD_PLUGIN`, `MAKEASOUND_BUILD_HOSTING`, `MAKEASOUND_BUILD_VALIDATOR`, `MAKEASOUND_BUILD_AAX`, `MAKEASOUND_BUILD_CLAP`, `MAKEASOUND_INSTALL_PLUGINS`, `MAKEASOUND_IOS_TEAM`.
 
 ## Using it in your project
 

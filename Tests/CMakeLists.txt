@@ -334,7 +334,7 @@ if (MAKEASOUND_BUILD_PLUGIN)
 
         list(APPEND MAKEASOUND_TEST_SOURCES
                 HostingCacheTests.cpp HostingJuceCompatTests.cpp HostingScanTests.cpp
-                HostingVST3StringsTests.cpp)
+                HostingVST3StringsTests.cpp HostingWorkerPoolTests.cpp)
         list(APPEND MAKEASOUND_TEST_TARGETS MakeASoundHosting MakeASoundScanProtocol)
 
         # The spellings of one Windows path that the cache must treat as one, and
@@ -353,16 +353,18 @@ if (MAKEASOUND_BUILD_PLUGIN)
         endif ()
 
         # A stand-in scan worker whose misbehaviour the command line picks
-        # (crash, abort, hang, garbage, the old marker), for the scan suites.
+        # (crash, abort, hang, garbage, the old marker), for the scan suites, and
+        # the streaming, faulting and spawning modes the worker pool's suite uses.
         add_executable(FakeScanWorker FakeScanWorker.cpp)
         makeasound_enable_hosting(FakeScanWorker)
-        target_link_libraries(FakeScanWorker PRIVATE
-                MakeASoundScanProtocol eacp-core)
+        target_link_libraries(FakeScanWorker PRIVATE MakeASoundScanProtocol eacp-core)
 
         # Its abort, and the crash fixture's, must end the process rather than
-        # open a dialog no CI runner dismisses.
+        # open a dialog no CI runner dismisses; and its stdout is binary, so the
+        # pool suite sees the bytes it prints.
         if (WIN32)
-            target_sources(FakeScanWorker PRIVATE AssertReporting-Windows.cpp)
+            target_sources(FakeScanWorker PRIVATE AssertReporting-Windows.cpp
+                    BinaryStdout-Windows.cpp)
         endif ()
         set_makeasound_target_settings(FakeScanWorker)
         _makeasound_test_unity(FakeScanWorker)
@@ -371,14 +373,16 @@ if (MAKEASOUND_BUILD_PLUGIN)
         # Real VST3 modules to scan: the fixtures, built beside the suite.
         if (TARGET MakeASoundVST3)
             add_subdirectory(HostFixtures)
-            list(APPEND MAKEASOUND_TEST_SOURCES HostingVST3ScanTests.cpp HostedVST3Tests.cpp)
+            list(APPEND MAKEASOUND_TEST_SOURCES HostingVST3ScanTests.cpp HostedVST3Tests.cpp
+                    HostedAutomationTests.cpp HostedProgramsTests.cpp)
             set(MAKEASOUND_TEST_HOST_FIXTURES ON)
 
             # The same fixtures as CLAP modules, where the hosting library scans
             # CLAP (the clap headers are there) and the adapter builds them.
             if (TARGET MakeASoundCLAP AND TARGET clap)
                 list(APPEND MAKEASOUND_TEST_SOURCES HostingCLAPScanTests.cpp
-                        HostedCLAPTests.cpp)
+                        HostedCLAPTests.cpp HostedCLAPAutomationTests.cpp
+                        HostedCLAPProgramsTests.cpp)
                 set(MAKEASOUND_TEST_HOST_FIXTURES_CLAP ON)
 
                 # clap.posix-fd-support, which the host offers on Linux only.
@@ -460,6 +464,11 @@ if (MAKEASOUND_BUILD_PLUGIN)
 
             if (TARGET MakeASoundAU)
                 list(APPEND MAKEASOUND_TEST_SOURCES HostedAUTests.cpp)
+
+                if (MAKEASOUND_TEST_HOST_FIXTURES)
+                    list(APPEND MAKEASOUND_TEST_SOURCES HostedAUAutomationTests.cpp
+                            HostedAUProgramsTests.cpp)
+                endif ()
             endif ()
 
             # Hosted editors embedded in a plain NSView.
@@ -473,12 +482,97 @@ if (MAKEASOUND_BUILD_PLUGIN)
         endif ()
     endif ()
 
-    # pluginval and auval over the example bundles, run only when MAKEASOUND_PLUGINVAL
-    # is set.
-    if (TARGET MakeASoundPluginval AND TARGET MakeASoundVST3)
-        list(APPEND MAKEASOUND_TEST_SOURCES PluginvalTests.cpp)
-        list(APPEND MAKEASOUND_TEST_TARGETS MakeASoundPluginval)
-        set(MAKEASOUND_TEST_PLUGINVAL ON)
+    # The validator library: its parts that need no plugin, and its core tests
+    # over the fixtures (VST3, CLAP where built, and on macOS the Audio Units,
+    # registered in process) and the fixtures broken on purpose.
+    if (TARGET MakeASoundValidator)
+        list(APPEND MAKEASOUND_TEST_SOURCES ValidatorReportTests.cpp)
+        list(APPEND MAKEASOUND_TEST_TARGETS MakeASoundValidator)
+        # Stressor's Scheduler driven directly, over a stand-in worker that
+        # passes, fails, crashes, hangs or dies at exit as each job's name says:
+        # no plugin, so no fixtures needed.
+        if (TARGET StressorCore)
+            list(APPEND MAKEASOUND_TEST_SOURCES SchedulerTests.cpp)
+            list(APPEND MAKEASOUND_TEST_TARGETS StressorCore)
+
+            # Its command line, parsed and written back, without a run; the
+            # POSIX quoting read back by /bin/sh.
+            list(APPEND MAKEASOUND_TEST_SOURCES StressorCommandLineTests.cpp)
+
+            if (NOT WIN32)
+                list(APPEND MAKEASOUND_TEST_SOURCES StressorQuotingTests-Default.cpp)
+            endif ()
+
+            add_executable(FakeValidateWorker FakeValidateWorker.cpp)
+            target_link_libraries(FakeValidateWorker PRIVATE MakeASoundHosting eacp-core)
+
+            # Its fault must end the process rather than open a dialog.
+            if (WIN32)
+                target_sources(FakeValidateWorker PRIVATE AssertReporting-Windows.cpp)
+            endif ()
+            set_makeasound_target_settings(FakeValidateWorker)
+            _makeasound_test_unity(FakeValidateWorker)
+            set(MAKEASOUND_TEST_SCHEDULER ON)
+
+            # `Stressor gui`: its command line, and the window's progress
+            # bar with no window (StressorUI, where eacp's UI is built).
+            list(APPEND MAKEASOUND_TEST_SOURCES StressorGuiTests.cpp)
+
+            if (TARGET StressorUI AND TARGET eacp-ui)
+                list(APPEND MAKEASOUND_TEST_SOURCES StressorUITests.cpp)
+                list(APPEND MAKEASOUND_TEST_TARGETS StressorUI)
+            endif ()
+        endif ()
+
+        if (MAKEASOUND_TEST_HOST_FIXTURES)
+            list(APPEND MAKEASOUND_TEST_SOURCES ValidatorTests.cpp)
+            set(MAKEASOUND_TEST_VALIDATOR_FIXTURES ON)
+
+            if (MAKEASOUND_TEST_HOST_FIXTURES_CLAP)
+                list(APPEND MAKEASOUND_TEST_SOURCES ValidatorCLAPTests.cpp)
+            endif ()
+
+            if (APPLE AND TARGET HostFixtureEffect-AU)
+                list(APPEND MAKEASOUND_TEST_SOURCES ValidatorAUTests.cpp)
+            endif ()
+
+            # The editor tests with real windows, through Stressor's own
+            # editor support (StressorEditors); they skip where no window
+            # can show.
+            if (TARGET StressorEditors)
+                list(APPEND MAKEASOUND_TEST_SOURCES ValidatorEditorTests.cpp)
+                list(APPEND MAKEASOUND_TEST_TARGETS StressorEditors)
+
+                if (MAKEASOUND_TEST_HOST_FIXTURES_CLAP)
+                    list(APPEND MAKEASOUND_TEST_SOURCES ValidatorEditorCLAPTests.cpp)
+                endif ()
+            endif ()
+
+            # Tools/Stressor run as a program over the fixtures: its run
+            # modes, workers that crash and hang, reports and exit codes; on
+            # macOS auval over Apple's own delay.
+            if (TARGET Stressor)
+                list(APPEND MAKEASOUND_TEST_SOURCES StressorToolTests.cpp)
+                set(MAKEASOUND_TEST_STRESSOR ON)
+
+                # Its Session and pollable scanner driven directly, with the
+                # tool as their workers.
+                list(APPEND MAKEASOUND_TEST_SOURCES StressorSessionTests.cpp)
+
+                # The window's model (GuiModel) with no window, the tool as its
+                # workers; over the two-plugin CLAP module where it is built.
+                list(APPEND MAKEASOUND_TEST_SOURCES StressorGuiModelTests.cpp)
+
+                if (MAKEASOUND_TEST_HOST_FIXTURES_CLAP)
+                    list(APPEND MAKEASOUND_TEST_SOURCES
+                            StressorGuiModelCLAPTests.cpp)
+                endif ()
+
+                if (APPLE)
+                    list(APPEND MAKEASOUND_TEST_SOURCES StressorToolTests-macOS.cpp)
+                endif ()
+            endif ()
+        endif ()
     endif ()
 
     # makeasound_add_plugin's bundle identifiers: CMake-level cases, and on macOS
@@ -585,6 +679,11 @@ if (APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
         list(APPEND MAKEASOUND_TEST_SOURCES HostingAUAllocationTests.cpp)
     endif ()
 
+    # The validator's own allocation check, which this binary makes live.
+    if (MAKEASOUND_TEST_VALIDATOR_FIXTURES)
+        list(APPEND MAKEASOUND_TEST_SOURCES ValidatorAllocationTests.cpp)
+    endif ()
+
     # The same drivers over the example plugins, one executable each, through
     # the function a consumer calls (CMake/MakeASoundAllocationTests.cmake).
     if (MAKEASOUND_BUILD_PLUGIN)
@@ -648,9 +747,20 @@ if (MAKEASOUND_TEST_HOST_FIXTURES)
     target_compile_definitions(MakeASoundTests PRIVATE
             MAKEASOUND_HOST_FIXTURE_VST3_DIR="${MAKEASOUND_HOST_FIXTURE_VST3_DIR}")
 
+    # The automation fixture, in every format it builds as.
+    add_dependencies(MakeASoundTests HostFixtureAutomation-VST3)
+    target_compile_definitions(MakeASoundTests PRIVATE
+            MAKEASOUND_HOST_FIXTURE_AUTOMATION_DIR="${MAKEASOUND_HOST_FIXTURE_AUTOMATION_DIR}")
+
+    # The programs fixture, likewise.
+    add_dependencies(MakeASoundTests HostFixturePrograms-VST3)
+    target_compile_definitions(MakeASoundTests PRIVATE
+            MAKEASOUND_HOST_FIXTURE_PROGRAMS_DIR="${MAKEASOUND_HOST_FIXTURE_PROGRAMS_DIR}")
+
     if (TARGET HostFixtureEffect-AU)
         add_dependencies(MakeASoundTests
-                HostFixtureEffect-AU HostFixtureInstrument-AU)
+                HostFixtureEffect-AU HostFixtureInstrument-AU
+                HostFixtureAutomation-AU HostFixturePrograms-AU)
         target_compile_definitions(MakeASoundTests PRIVATE
                 MAKEASOUND_HOST_FIXTURE_AU_DIR="${MAKEASOUND_HOST_FIXTURE_AU_DIR}")
     endif ()
@@ -659,7 +769,8 @@ endif ()
 if (MAKEASOUND_TEST_HOST_FIXTURES_CLAP)
     add_dependencies(MakeASoundTests
             HostFixtureEffect-CLAP HostFixtureInstrument-CLAP
-            HostFixtureScanCrash-CLAP HostFixtureScanHang-CLAP HostFixturePair-CLAP)
+            HostFixtureScanCrash-CLAP HostFixtureScanHang-CLAP HostFixturePair-CLAP
+            HostFixtureAutomation-CLAP HostFixturePrograms-CLAP)
     target_compile_definitions(MakeASoundTests PRIVATE
             MAKEASOUND_HOST_FIXTURE_CLAP_DIR="${MAKEASOUND_HOST_FIXTURE_CLAP_DIR}")
 
@@ -672,6 +783,30 @@ if (MAKEASOUND_TEST_HOST_FIXTURES_CLAP)
         target_compile_definitions(MakeASoundTests PRIVATE
                 MAKEASOUND_HOST_FIXTURE_CLAP_HAS_EDITOR=0)
     endif ()
+endif ()
+
+if (MAKEASOUND_TEST_VALIDATOR_FIXTURES)
+    add_dependencies(MakeASoundTests
+            HostFixtureBrokenNaN-VST3 HostFixtureBrokenAllocates-VST3
+            HostFixtureBrokenState-VST3 HostFixtureBrokenDiscrete-VST3
+            HostFixtureBrokenLocale-VST3 HostFixtureDependentState-VST3
+            HostFixtureBrokenAutomation-VST3)
+    target_compile_definitions(MakeASoundTests PRIVATE
+            MAKEASOUND_HOST_FIXTURE_BROKEN_DIR="${MAKEASOUND_HOST_FIXTURE_BROKEN_DIR}")
+endif ()
+
+if (MAKEASOUND_TEST_SCHEDULER)
+    add_dependencies(MakeASoundTests FakeValidateWorker)
+    target_compile_definitions(MakeASoundTests PRIVATE
+            MAKEASOUND_FAKE_VALIDATE_WORKER="$<TARGET_FILE:FakeValidateWorker>")
+endif ()
+
+if (MAKEASOUND_TEST_STRESSOR)
+    add_dependencies(MakeASoundTests Stressor
+            HostFixtureBrokenCrash-VST3 HostFixtureBrokenHang-VST3
+            HostFixtureBrokenExitCrash-VST3)
+    target_compile_definitions(MakeASoundTests PRIVATE
+            MAKEASOUND_STRESSOR="$<TARGET_FILE:Stressor>")
 endif ()
 
 if (MAKEASOUND_BUNDLE_ID_FIXTURES)
@@ -697,14 +832,4 @@ endif ()
 if (MAKEASOUND_TEST_IDENTITY)
     target_compile_definitions(MakeASoundTests PRIVATE
             MAKEASOUND_TEST_IDENTITY_DIR="${CMAKE_CURRENT_SOURCE_DIR}/Identity")
-endif ()
-
-if (MAKEASOUND_TEST_PLUGINVAL)
-    target_compile_definitions(MakeASoundTests PRIVATE
-            MAKEASOUND_VST3_DIR="${CMAKE_BINARY_DIR}/VST3")
-
-    if (TARGET MakeASoundAU)
-        target_compile_definitions(MakeASoundTests PRIVATE
-                MAKEASOUND_AU_DIR="${CMAKE_BINARY_DIR}/AU")
-    endif ()
 endif ()

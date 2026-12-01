@@ -39,7 +39,9 @@ add_library(MakeASoundHosting STATIC
         VST3/VST3Format.cpp
         VST3/VST3HostedParameter.cpp
         VST3/VST3HostedPlugin.cpp
-        VST3/VST3Strings.cpp)
+        VST3/VST3ParameterChanges.cpp
+        VST3/VST3Strings.cpp
+        Workers/WorkerPool.cpp)
 
 # One TU per platform for what differs; CMake picks it, no #if does.
 if (APPLE)
@@ -51,7 +53,8 @@ if (APPLE)
             PathText-Default.cpp
             Scan/StampClock-Default.cpp
             Scan/WorkerProcess-macOS.cpp
-            VST3/VST3Folders-macOS.cpp)
+            VST3/VST3Folders-macOS.cpp
+            Workers/WorkerExit-Default.cpp)
 
     target_compile_options(MakeASoundHosting PRIVATE
             $<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>)
@@ -65,7 +68,8 @@ elseif (WIN32)
             PathText-Windows.cpp
             Scan/StampClock-Default.cpp
             Scan/WorkerProcess-Windows.cpp
-            VST3/VST3Folders-Windows.cpp)
+            VST3/VST3Folders-Windows.cpp
+            Workers/WorkerExit-Windows.cpp)
 
     # On the target, so windows.h leaves no min/max macros in a unity chunk.
     target_compile_definitions(MakeASoundHosting PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
@@ -75,7 +79,8 @@ else ()
             PathText-Default.cpp
             Scan/StampClock-Linux.cpp
             Scan/WorkerProcess-Linux.cpp
-            VST3/VST3Folders-Linux.cpp)
+            VST3/VST3Folders-Linux.cpp
+            Workers/WorkerExit-Default.cpp)
 endif ()
 
 # The run loop a Linux plugin asks its host for, over eacp's loop; VST3 names
@@ -99,6 +104,7 @@ if (MAKEASOUND_BUILD_CLAP AND TARGET clap)
             CLAP/CLAPHostedParameter.cpp
             CLAP/CLAPHostedPlugin.cpp
             CLAP/CLAPModule.cpp
+            CLAP/CLAPPresets.cpp
             CLAP/CLAPStreams.cpp
             DefaultFormatsCLAP-On.cpp)
 

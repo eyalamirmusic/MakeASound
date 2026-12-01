@@ -15,6 +15,7 @@ add_library(MakeASoundCLAP STATIC
         Factory.cpp
         Params.cpp
         Ports.cpp
+        Presets.cpp
         State.cpp)
 
 target_link_libraries(MakeASoundCLAP PUBLIC MakeASoundPlugin clap)

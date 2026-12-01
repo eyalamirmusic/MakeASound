@@ -12,6 +12,7 @@
 #include <atomic>
 #include <functional>
 #include <memory>
+#include <vector>
 
 namespace MakeASound::AU
 {
@@ -119,6 +120,15 @@ public:
 
     OSStatus SaveState(CFPropertyListRef* outData) override;
     OSStatus RestoreState(CFPropertyListRef plist) override;
+
+    // kAudioUnitProperty_FactoryPresets: the plugin's programs, each numbered by
+    // its index and named as the plugin named it when the unit was made. None,
+    // and the property is not in use, as the SDK's default.
+    OSStatus GetPresets(CFArrayRef* outData) const override;
+
+    // A PresentPreset of number >= 0: the plugin selects that program, which
+    // becomes the present preset, and the host hears every value moved.
+    OSStatus NewFactoryPresetSet(const AUPreset& preset) override;
 
     OSStatus Render(AudioUnitRenderActionFlags& flags,
                     const AudioTimeStamp& timestamp,
@@ -296,6 +306,11 @@ private:
 
     // Handed to the host by SupportedNumChannels, so it outlives the call.
     Vector<AUChannelInfo> channelInfos;
+
+    // The plugin's programs as presets, read in PostConstructor; the array
+    // GetPresets hands out points into them. Their names are owned here and
+    // released by the destructor.
+    std::vector<AUPreset> factoryPresets;
 
     Vector<Vector<const float*>> inputTables;
     Vector<Vector<float*>> outputTables;

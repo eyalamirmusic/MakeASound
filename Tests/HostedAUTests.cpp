@@ -1020,6 +1020,40 @@ auto tMidiOut = test("HostedAU/midiGoesInAndComesBackOut") = []
           && block.context.midiOut[0][1].sampleOffset == 12);
 };
 
+// A dump past MIDI::SysEx::inlineBytes goes in through MusicDeviceSysEx from the
+// input bus's arena and comes back through the MIDI output callback into the
+// output bus's arena.
+auto tLongSysEx = test("HostedAU/aLongSysExGoesInAndComesBackOut") = []
+{
+    auto plugin =
+        loadFixtureUnit("HostFixtureInstrument", kAudioUnitType_MusicDevice, "HfIn");
+
+    if (plugin == nullptr)
+        return;
+
+    auto block = Block(*plugin);
+    auto dump = std::vector<std::uint8_t>(1000);
+
+    for (auto i = 0; i < static_cast<int>(dump.size()); ++i)
+        dump[static_cast<std::size_t>(i)] = static_cast<std::uint8_t>(i & 0x7f);
+
+    dump.front() = 0xf0;
+    dump.back() = 0xf7;
+
+    auto& in = block.context.midiIn[0];
+    check(in.addSysEx(dump.data(), static_cast<int>(dump.size())));
+    block.run();
+    in.clear();
+
+    const auto& out = block.context.midiOut[0];
+    check(out.size() == 1 && out.sysExDropped() == 0);
+
+    const auto* echoed = out.size() == 1 ? out[0].asSysEx() : nullptr;
+    check(echoed != nullptr && echoed->size == static_cast<int>(dump.size()));
+    check(echoed != nullptr
+          && std::equal(dump.begin(), dump.end(), echoed->begin()));
+};
+
 auto tState = test("HostedAU/theStateRoundTripsThroughAFreshUnit") = []
 {
     auto source = loadTestUnit("Gain");
@@ -1961,6 +1995,151 @@ auto tToldOnAdd = test("HostedAU/aRenameToldAsTheHostStartsListeningIsReadBack")
           "a rename told as the host added its listener was never read back");
     check(plugin.parameters().entry(0).displayName == "Renamed");
     check(plugin.takeParameterInfoChanged());
+};
+
+// ------------------------------------------------- release, reset and layouts
+
+auto tReset = test("HostedAU/aResetReachesTheUnit") = []
+{
+    auto plugin =
+        loadFixtureUnit("HostFixtureInstrument", kAudioUnitType_MusicDevice, "HfIn");
+
+    if (plugin == nullptr)
+        return;
+
+    auto block = Block(*plugin);
+    block.context.midiIn[0].add(MIDI::Event::noteOn(0, 60, 0.5f, 0));
+    block.run();
+    block.context.midiIn[0].clear();
+
+    // Held until something lets it go.
+    block.run();
+    check(near(block.context.outputs[0][0][0], 0.8f));
+
+    // AudioUnitReset, which the fixture's adapter carries out at the next render.
+    plugin->reset();
+    block.run();
+    check(block.context.outputs[0][0][0] == 0.f);
+    check(plugin->isPrepared());
+};
+
+auto tRelease = test("HostedAU/aReleasedUnitIsUninitializedUntilPrepared") = []
+{
+    auto plugin =
+        loadFixtureUnit("HostFixtureInstrument", kAudioUnitType_MusicDevice, "HfIn");
+
+    if (plugin == nullptr)
+        return;
+
+    auto* unit = dynamic_cast<HostedAudioUnit*>(plugin.get());
+    check(unit != nullptr);
+
+    if (unit == nullptr)
+        return;
+
+    plugin->release();
+    check(!plugin->isPrepared());
+
+    auto block = Block(*plugin);
+    check(plugin->isPrepared() && unit->isInitialized());
+
+    plugin->release();
+    check(!plugin->isPrepared() && !unit->isInitialized());
+    check(!plugin->setParameterFromAudioThread(0, 0.5f));
+    plugin->reset();
+
+    block.context.midiIn[0].add(MIDI::Event::noteOn(0, 60, 0.5f, 0));
+    block.run();
+    check(!near(block.context.outputs[0][0][0], 0.8f));
+
+    plugin->release();
+    plugin->prepare({48000.0, blockSize, plugin->getBusLayout()});
+    check(plugin->isPrepared() && unit->isInitialized());
+    block.run();
+    block.context.midiIn[0].clear();
+    check(near(block.context.outputs[0][0][0], 0.8f));
+};
+
+auto tLayouts = test("HostedAU/theLayoutsAUnitTakesAreItsSupportedNumChannels") = []
+{
+    auto plugin = loadFixtureEffect();
+
+    if (plugin == nullptr)
+        return;
+
+    // {1, 1} and {2, 2}, as the fixture's adapter publishes them; the sidechain
+    // element keeps its format.
+    check(plugin->supportedChannelCounts(true, 0) == Vector<int>({1, 2}));
+    check(plugin->supportedChannelCounts(false, 0) == Vector<int>({1, 2}));
+    check(plugin->supportedChannelCounts(true, 1) == Vector<int>({1}));
+    check(plugin->supportedChannelCounts(true, 2).empty());
+
+    const auto layouts = plugin->supportedLayouts();
+    check(layouts.size() == 2);
+    check(!layouts.empty() && layouts[0] == plugin->getBusLayout());
+
+    for (const auto& layout: layouts)
+        check(plugin->acceptsLayout(layout)
+              && layout.inputs[0].numChannels == layout.outputs[0].numChannels);
+
+    auto mono = plugin->getBusLayout();
+    mono.inputs[0].numChannels = 1;
+    mono.outputs[0].numChannels = 1;
+    plugin->prepare({48000.0, blockSize, mono});
+    check(plugin->isPrepared());
+    check(plugin->getBusLayout().inputs[0].numChannels == 1);
+    check(plugin->getBusLayout().outputs[0].numChannels == 1);
+
+    auto context = ProcessContext();
+    context.prepare(plugin->getBusLayout());
+    context.inputs[0].setSize(1, blockSize);
+    context.outputs[0].setSize(1, blockSize);
+
+    for (auto& sample: context.inputs[0][0])
+        sample = 0.5f;
+
+    plugin->process(context);
+    check(near(context.outputs[0][0][blockSize - 1], 0.5f));
+
+    // Not a pair it publishes: what it has stays.
+    auto lopsided = plugin->getBusLayout();
+    lopsided.outputs[0].numChannels = 2;
+    check(!plugin->acceptsLayout(lopsided));
+    plugin->prepare({48000.0, blockSize, lopsided});
+    check(plugin->getBusLayout().outputs[0].numChannels == 1);
+};
+
+auto tAppleLayouts = test("HostedAU/applesDelayListsOnlyLayoutsItTakes") = []
+{
+    const auto formats = DefaultFormats();
+    auto scan = formats.scanTarget("aufx:dely:appl").scan;
+    check(scan.classes.size() == 1);
+
+    if (scan.classes.empty())
+        return;
+
+    auto loaded = formats.load(scan.classes[0]);
+
+    if (loaded.plugin == nullptr)
+        return;
+
+    auto& plugin = *loaded.plugin;
+    const auto layouts = plugin.supportedLayouts();
+    check(!layouts.empty() && layouts[0] == plugin.getBusLayout());
+
+    for (const auto& layout: layouts)
+        check(plugin.acceptsLayout(layout));
+
+    // Released and prepared again at each, it initializes.
+    for (const auto& layout: layouts)
+    {
+        plugin.release();
+        plugin.prepare({48000.0, blockSize, layout});
+        check(plugin.isPrepared());
+    }
+
+    plugin.release();
+    check(!plugin.isPrepared());
 };
 } // namespace
 } // namespace HostedAUTests

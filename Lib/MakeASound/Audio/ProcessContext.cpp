@@ -12,7 +12,8 @@ int roundSampleRate(double sampleRate) noexcept
 
 void ProcessContext::prepare(const BusLayout& layout,
                              int midiCapacity,
-                             int parameterChangeCapacity)
+                             int parameterChangeCapacity,
+                             int sysExCapacity)
 {
     paramChanges.reserveAtLeast(parameterChangeCapacity);
     paramChanges.clear();
@@ -23,10 +24,16 @@ void ProcessContext::prepare(const BusLayout& layout,
     midiOut.resize(layout.midiOutputs.size());
 
     for (auto& buffer: midiIn)
+    {
         buffer.reserveAtLeast(midiCapacity);
+        buffer.reserveSysEx(sysExCapacity);
+    }
 
     for (auto& buffer: midiOut)
+    {
         buffer.reserveAtLeast(midiCapacity);
+        buffer.reserveSysEx(sysExCapacity);
+    }
 
     detachedMidiIn.reserveAtLeast(midiCapacity);
     detachedMidiOut.reserveAtLeast(midiCapacity);

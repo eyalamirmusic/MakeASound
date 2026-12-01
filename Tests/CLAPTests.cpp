@@ -875,11 +875,16 @@ auto tMidi = test("CLAP/notesAndMidiReachThePluginAndEchoBack") = []
     }
 };
 
-auto tSysEx = test("CLAP/aSysExRoundTripsAndAnOversizedOneIsDropped") = []
+// A dump past the inline size travels through the buses' arenas, both ways.
+auto tSysEx = test("CLAP/aSysExRoundTripsAtAnyLength") = []
 {
     auto host = PluginHost<SynthPlugin> {};
     auto bytes = std::array<uint8_t, 6> {0xF0, 0x7E, 0x7F, 0x06, 0x01, 0xF7};
-    auto large = std::array<uint8_t, 40> {};
+    auto large = std::array<uint8_t, 300> {};
+
+    for (auto i = 0; i < static_cast<int>(large.size()); ++i)
+        large[static_cast<size_t>(i)] = static_cast<uint8_t>(i & 0x7f);
+
     large.front() = 0xF0;
     large.back() = 0xF7;
 
@@ -888,19 +893,25 @@ auto tSysEx = test("CLAP/aSysExRoundTripsAndAnOversizedOneIsDropped") = []
     host.fillBlock(blockSize);
     host.run();
 
-    check(host.plugin().numEvents == 1);
+    check(host.plugin().numEvents == 2);
     const auto* sysEx = host.plugin().events[0].asSysEx();
     check(sysEx != nullptr && sysEx->size == 6);
     check(sysEx != nullptr
-          && std::equal(bytes.begin(), bytes.end(), sysEx->data.begin()));
+          && std::equal(bytes.begin(), bytes.end(), sysEx->begin()));
+
+    const auto* dump = host.plugin().events[1].asSysEx();
+    check(dump != nullptr && dump->size == static_cast<int>(large.size()));
+    check(dump != nullptr && std::equal(large.begin(), large.end(), dump->begin()));
 
     auto out = host.out.ofType(CLAP_EVENT_MIDI_SYSEX);
-    check(out.size() == 1);
+    check(out.size() == 2);
 
-    if (out.size() == 1)
+    if (out.size() == 2)
     {
         check(out[0]->header.time == 3 && out[0]->sysEx.size == 6);
         check(std::equal(bytes.begin(), bytes.end(), out[0]->sysEx.buffer));
+        check(out[1]->header.time == 4 && out[1]->sysEx.size == large.size());
+        check(std::equal(large.begin(), large.end(), out[1]->sysEx.buffer));
     }
 };
 
@@ -952,7 +963,7 @@ auto tTrackInfo = test("CLAP/theHostsTrackInfoReachesThePlugin") = []
 
     auto info = clap_track_info {};
     info.flags = CLAP_TRACK_INFO_HAS_TRACK_NAME | CLAP_TRACK_INFO_HAS_TRACK_COLOR;
-    std::strcpy(info.name, "Lead Vocal");
+    std::string_view {"Lead Vocal"}.copy(info.name, sizeof(info.name) - 1);
     info.color = {255, 10, 20, 30};
     host.host.track = info;
 

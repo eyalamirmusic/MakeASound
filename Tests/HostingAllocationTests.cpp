@@ -79,6 +79,42 @@ auto tEffect = test("Allocations/aHostedEffectsBlockTouchesNothing") = []
     check(count == 0);
 };
 
+// Automation on every parameter, steps and ramps, as queue points beside the
+// audio thread's own values, then the whole busy block.
+auto tAutomation = test("Allocations/aHostedVST3sAutomationTouchesNothing") = []
+{
+    const auto formats = DefaultFormats();
+
+    for (auto name: {"HostFixtureEffect", "HostFixtureInstrument"})
+    {
+        auto plugin = loadFixture(formats, name);
+
+        if (plugin == nullptr)
+            continue;
+
+        check(automationBlocksAllocations(*plugin, blockSize) == 0, name);
+        check(busyBlocksAllocations(*plugin, blockSize) == 0, name);
+    }
+};
+
+// Released and prepared again: automation, a long dump and reset() between
+// blocks, all in the room the prepares reserved.
+auto tLifecycle = test("Allocations/aReleasedAndPreparedVST3TouchesNothing") = []
+{
+    const auto formats = DefaultFormats();
+
+    for (auto name: {"HostFixtureEffect", "HostFixtureInstrument"})
+    {
+        auto plugin = loadFixture(formats, name);
+
+        if (plugin == nullptr)
+            continue;
+
+        check(lifecycleBlocksAllocations(*plugin, blockSize) == 0, name);
+        check(plugin->isPrepared(), name);
+    }
+};
+
 auto tInstrument = test("Allocations/aHostedInstrumentsMidiTouchesNothing") = []
 {
     const auto formats = DefaultFormats();
@@ -139,6 +175,21 @@ auto tSysEx = test("Allocations/aHostedVST3sSysExTouchesNothing") = []
     // Both ways, the longest a MIDI::Event holds included.
     check(count == 0);
     check(context.midiOut[0].size() == 2);
+};
+
+auto tLongSysEx = test("Allocations/aHostedVST3sLongSysExTouchesNothing") = []
+{
+    const auto formats = DefaultFormats();
+    auto plugin = loadFixture(formats, "HostFixtureInstrument");
+    check(plugin != nullptr);
+
+    if (plugin == nullptr)
+        return;
+
+    // Past the inline size, through both buses' arenas.
+    auto echoed = 0;
+    check(longSysExBlocksAllocations(*plugin, blockSize, 4000, echoed) == 0);
+    check(echoed == 2);
 };
 } // namespace
 } // namespace HostingAllocationTests

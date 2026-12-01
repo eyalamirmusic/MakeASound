@@ -1,5 +1,6 @@
 // HostFixtureEffect: a stereo effect with a mono sidechain that starts off, for
-// the hosting suites to load. It passes its main input through and has
+// the hosting suites to load. It also takes mono main buses and a stereo or no
+// sidechain (acceptsLayout). It passes its main input through and has
 //
 //   Cutoff         a skewed range with a unit, for text through the controller
 //   Latency        its own latency in samples, so a host sees it change
@@ -81,6 +82,21 @@ struct EffectPlugin : StatePlugin<State<EffectParams>>
                            .isMain = false,
                            .activeByDefault = false});
         return layout;
+    }
+
+    // More than one layout, for a host to list and switch between: main buses
+    // of one or two channels, the input's the output's, and a sidechain of one
+    // or two, or off.
+    bool acceptsLayout(const BusLayout& proposed) const override
+    {
+        auto width = proposed.getMainInputChannels();
+
+        return proposed.inputs.size() == 2 && proposed.outputs.size() == 1
+               && (width == 1 || width == 2)
+               && proposed.getMainOutputChannels() == width
+               && proposed.inputs[1].numChannels >= 0
+               && proposed.inputs[1].numChannels <= 2 && proposed.midiInputs.empty()
+               && proposed.midiOutputs.empty();
     }
 
     int latencySamples() const noexcept override { return params.latency.get(); }

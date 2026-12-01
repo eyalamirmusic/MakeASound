@@ -9,14 +9,18 @@
 #include "CLAPEvents.h"
 #include "CLAPFdWatches.h"
 #include "CLAPHostedParameter.h"
+#include "CLAPPresets.h"
 
+#include <clap/ext/audio-ports-config.h>
 #include <clap/ext/audio-ports.h>
+#include <clap/ext/configurable-audio-ports.h>
 #include <clap/ext/gui.h>
 #include <clap/ext/latency.h>
 #include <clap/ext/log.h>
 #include <clap/ext/note-ports.h>
 #include <clap/ext/params.h>
 #include <clap/ext/posix-fd-support.h>
+#include <clap/ext/preset-load.h>
 #include <clap/ext/state-context.h>
 #include <clap/ext/state.h>
 #include <clap/ext/tail.h>
@@ -145,12 +149,35 @@ public:
 
     BusLayout getBusLayout() const override { return layout; }
 
-    // A CLAP plugin's ports are its own, channel counts included: only the
-    // layout it declares is accepted.
+    // The layout the ports have now; while inactive, one clap.configurable-audio-
+    // ports' can_apply_configuration() takes (every port asked for, mono and
+    // stereo typed so); or one of clap.audio-ports-config's entries: the same
+    // port counts and main channel counts, and each other port's count where
+    // clap.audio-ports-config-info tells it. A plugin with neither takes only
+    // the layout it has. Ports cannot be switched off (no audio-ports-
+    // activation), so a port of 0 channels is only what the plugin says of it.
     bool acceptsLayout(const BusLayout& proposed) const override;
 
+    // HostedPlugin's, plus every clap.audio-ports-config entry it can describe.
+    Vector<BusLayout> supportedLayouts(int maxChannels = 8) const override;
+
+    // A layout other than the ports' own is applied while inactive, through
+    // apply_configuration(), else by selecting the entry acceptsLayout()
+    // matched; the ports are read back after either.
     void prepare(const ProcessSpec& spec) override;
     void process(ProcessContext& context) noexcept override;
+
+    // clap_plugin::reset() as the audio thread, while active.
+    void reset() noexcept override;
+
+    // stop_processing() and deactivate(), process() held off; the edits queued
+    // for a block go out through a flush.
+    void release() override;
+
+    bool isPrepared() const noexcept override
+    {
+        return prepared.load(std::memory_order_seq_cst);
+    }
 
     int latencySamples() const noexcept override;
 
@@ -179,6 +206,20 @@ public:
 
     // Re-reads the value through clap.params. Message thread.
     void refreshParameterValue(int index) override;
+
+    // Programs are the presets the module's clap.preset-discovery-factory
+    // reports for this plugin in locations of kind PLUGIN (discoverCLAPPresets(),
+    // asked once, the first time a program is), loaded through
+    // clap.preset-load; none for a plugin without preset-load. The current one
+    // is the last such preset loaded, by this host or as the plugin reported
+    // through the host's preset-load loaded(), else -1. Selecting one loads it
+    // (from_location), drops the edits still queued as a state load does, and
+    // re-reads every value. Presets in files on disk are not listed. Message
+    // thread.
+    int numPrograms() const override;
+    std::string programName(int index) const override;
+    int currentProgram() const override;
+    void setCurrentProgram(int index) override;
 
     const clap_plugin* clapPlugin() const noexcept { return plugin; }
     const clap_host* clapHost() const noexcept { return &host; }
@@ -278,6 +319,18 @@ private:
     // False when an audio port was refused, since its channels are unknown: the
     // plugin is then not activated.
     bool readBusLayout();
+
+    // The clap.audio-ports-config entry whose ports are `proposed`, or
+    // CLAP_INVALID_ID.
+    clap_id configFor(const BusLayout& proposed) const;
+
+    // An entry as a layout, its MIDI the current one's; false when an entry
+    // with other port counts cannot be described (no config-info).
+    bool layoutOfConfig(const clap_audio_ports_config& config,
+                        BusLayout& configLayout) const;
+
+    // Asks for `wanted` while inactive, before the ports are read again.
+    void applyLayout(const BusLayout& wanted);
     void readNotePorts();
     void buildParameters();
     void sizeBuffers();
@@ -331,6 +384,7 @@ private:
 
     void bindAudio(ProcessContext& context, int numSamples) noexcept;
     void drainEdits() noexcept;
+    void pushParameterChanges(const ParameterChanges& changes, int numSamples) noexcept;
     void pushMidi(ProcessContext& context, int numSamples) noexcept;
     void fillTransport(const Playhead& playhead) noexcept;
     void readOutputEvents(ProcessContext& context, int numSamples) noexcept;
@@ -353,10 +407,12 @@ private:
     clap_host_latency hostLatency {};
     clap_host_tail hostTail {};
     clap_host_audio_ports hostAudioPorts {};
+    clap_host_audio_ports_config hostPortsConfig {};
     clap_host_note_ports hostNotePorts {};
     clap_host_timer_support hostTimers {};
     clap_host_posix_fd_support hostFds {};
     clap_host_gui hostGui {};
+    clap_host_preset_load hostPresetLoad {};
 
     const clap_plugin* plugin = nullptr;
 
@@ -368,10 +424,21 @@ private:
     const clap_plugin_state* state = nullptr;
     const clap_plugin_state_context* stateContext = nullptr;
     const clap_plugin_audio_ports* audioPorts = nullptr;
+    const clap_plugin_audio_ports_config* portsConfig = nullptr;
+    const clap_plugin_audio_ports_config_info* portsConfigInfo = nullptr;
+    const clap_plugin_configurable_audio_ports* configurablePorts = nullptr;
     const clap_plugin_note_ports* notePorts = nullptr;
     const clap_plugin_latency* latency = nullptr;
     const clap_plugin_tail* tail = nullptr;
     const clap_plugin_gui* gui = nullptr;
+    const clap_plugin_preset_load* presetLoad = nullptr;
+
+    // The programs (discoverCLAPPresets()), read the first time they are
+    // asked, and the load key of the one loaded last, empty for none.
+    const Vector<CLAPPreset>& presets() const;
+    mutable Vector<CLAPPreset> discoveredPresets;
+    mutable bool presetsDiscovered = false;
+    std::string loadedPresetKey;
 
     // Asked again when the plugin first registers a timer or a descriptor, which
     // it may do inside its init().

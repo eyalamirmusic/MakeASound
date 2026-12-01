@@ -8,11 +8,11 @@
 #include "../HostedPlugin.h"
 #include "../../Realtime/SPSCQueue.h"
 #include "VST3HostedParameter.h"
+#include "VST3ParameterChanges.h"
 #include "VST3RunLoop.h"
 
 #include <public.sdk/source/vst/hosting/eventlist.h>
 #include <public.sdk/source/vst/hosting/module.h>
-#include <public.sdk/source/vst/hosting/parameterchanges.h>
 #include <pluginterfaces/vst/ivstaudioprocessor.h>
 #include <pluginterfaces/vst/ivstcomponent.h>
 #include <pluginterfaces/vst/ivsteditcontroller.h>
@@ -51,6 +51,13 @@ public:
 
     void prepare(const ProcessSpec& spec) override;
     void process(ProcessContext& context) noexcept override;
+    void reset() noexcept override;
+    void release() override;
+
+    bool isPrepared() const noexcept override
+    {
+        return prepared.load(std::memory_order_acquire);
+    }
 
     int latencySamples() const noexcept override;
     int tailSamples() const noexcept override;
@@ -64,6 +71,20 @@ public:
     // same object; most write nothing.
     std::string saveControllerState() override;
     void loadControllerState(const std::string& data) override;
+
+    // Programs, as JUCE's host reads them: the controller's program-change
+    // parameter (the first with kIsProgramChange) and the names of the program
+    // list its unit carries in IUnitInfo (the component's, else the
+    // controller's; the root unit's list when its own unit has none), read once
+    // when loaded. With no such list, each of the parameter's steps named by
+    // its own text. None without a program-change parameter. The current
+    // program is the parameter's value over the count; selecting one sets it
+    // as a host edit (the controller, and the processor's next block), then
+    // re-reads every value. Message thread.
+    int numPrograms() const override { return programNames.size(); }
+    std::string programName(int index) const override;
+    int currentProgram() const override;
+    void setCurrentProgram(int index) override;
 
     bool setParameterFromAudioThread(int index, float normalized) noexcept override;
     void syncEditorWithProcessor() override;
@@ -121,6 +142,7 @@ private:
 
     void readBusLayout();
     void buildParameters();
+    void readPrograms();
     bool applyArrangement(const BusLayout& proposed) const;
     void activateBuses(bool active);
     void stopProcessing();
@@ -139,6 +161,7 @@ private:
 
     void bindAudio(ProcessContext& context, int numSamples) noexcept;
     void drainEdits() noexcept;
+    void pushParameterChanges(const ParameterChanges& changes, int numSamples) noexcept;
     void pushMidi(ProcessContext& context) noexcept;
     void readOutputParameters() noexcept;
     void readOutputEvents(ProcessContext& context) noexcept;
@@ -165,8 +188,13 @@ private:
     // Per controller parameter, its storage index or -1.
     Vector<int> controllerIndices;
 
-    Steinberg::Vst::ParameterChanges inputChanges;
-    Steinberg::Vst::ParameterChanges outputChanges;
+    // The program-change parameter and the program names (readPrograms()).
+    Steinberg::Vst::ParamID programParamId = Steinberg::Vst::kNoParamId;
+    Vector<std::string> programNames;
+
+    // Fixed room, reserved in prepare(): a block never grows them.
+    VST3ParameterChanges inputChanges;
+    VST3ParameterChanges outputChanges;
     Steinberg::Vst::EventList inputEvents;
     Steinberg::Vst::EventList outputEvents;
 
@@ -183,7 +211,8 @@ private:
     Steinberg::Vst::ProcessContext vstContext {};
 
     // Message thread to audio thread, drained at the top of each block.
-    SPSCQueue<ParamEdit, 1024> pendingEdits;
+    static constexpr int editQueueCapacity = 1024;
+    SPSCQueue<ParamEdit, editQueueCapacity> pendingEdits;
 
     double sampleRate = 0.0;
     int maxBlockSize = 0;

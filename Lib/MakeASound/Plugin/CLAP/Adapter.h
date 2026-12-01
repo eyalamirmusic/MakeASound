@@ -18,7 +18,7 @@ namespace MakeASound::CLAP
 // whose calls become the wrapper's per-block steps, and the extensions it
 // answers (params, state and state-context, audio and note ports, latency, tail,
 // render, track-info, gui where the UI is built and the plugin has an editor,
-// and on Linux posix-fd-support or timer-support for the message loop). The
+// preset-load where it has programs, and on Linux posix-fd-support or timer-support for the message loop). The
 // plugin's own edits leave through
 // HostEditListener on the message thread and reach the host from the audio
 // thread, as gesture and value events out of the next process() or
@@ -99,6 +99,12 @@ public:
 
     // clap.track-info: the host's track info, read now into trackInfo().
     void trackInfoChanged() noexcept;
+
+    // clap.preset-load (Presets.cpp), main thread: a location of kind PLUGIN
+    // and no path, its key a program index (presetLoadKey()). The plugin
+    // selects the program, the host re-reads every value and hears loaded();
+    // anything else is refused, through on_error where the host has it.
+    bool loadPreset(uint32_t kind, const char* location, const char* key) noexcept;
 
     // HostEditListener, message thread
     void beginParameterEdit(int index) noexcept override;
@@ -192,6 +198,7 @@ private:
     const clap_host_latency* hostLatency = nullptr;
     const clap_host_thread_check* threadCheck = nullptr;
     const clap_host_track_info* hostTrackInfo = nullptr;
+    const clap_host_preset_load* hostPresetLoad = nullptr;
 
     // The listed plugin indices in declaration order; the same by clap_id,
     // sorted; each parameter's mapping, by plugin index; and the normalized

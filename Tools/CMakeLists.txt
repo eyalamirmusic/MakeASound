@@ -1,7 +1,7 @@
 set(CMAKE_FOLDER Tools)
 
-if (TARGET MakeASoundPluginval)
-    add_subdirectory(PluginValidator)
+if (TARGET MakeASoundValidator)
+    add_subdirectory(Stressor)
 endif ()
 
 if (IOS)

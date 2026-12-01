@@ -2,6 +2,7 @@
 #include "Events.h"
 #include "Gui.h"
 #include "Ports.h"
+#include "Presets.h"
 #include "State.h"
 #include "../Realtime/MessageThread.h"
 
@@ -220,6 +221,12 @@ bool Adapter::init() noexcept
     if (hostTrackInfo == nullptr)
         hostTrackInfo =
             hostExtension<clap_host_track_info>(CLAP_EXT_TRACK_INFO_COMPAT);
+
+    hostPresetLoad = hostExtension<clap_host_preset_load>(CLAP_EXT_PRESET_LOAD);
+
+    if (hostPresetLoad == nullptr)
+        hostPresetLoad =
+            hostExtension<clap_host_preset_load>(CLAP_EXT_PRESET_LOAD_COMPAT);
 
     assert(isMainThread());
 
@@ -467,6 +474,10 @@ const void* Adapter::extension(const char* id) noexcept
     if (is(id, CLAP_EXT_TRACK_INFO) || is(id, CLAP_EXT_TRACK_INFO_COMPAT))
         return &trackInfoExtension;
 
+    if ((is(id, CLAP_EXT_PRESET_LOAD) || is(id, CLAP_EXT_PRESET_LOAD_COMPAT))
+        && plugin().numPrograms() > 0)
+        return presetLoadExtension();
+
     if (const auto* loop = hostLoopExtension(id))
         return loop;
 
@@ -524,6 +535,45 @@ void Adapter::trackInfoChanged() noexcept
     catch (...)
     {
     }
+}
+
+bool Adapter::loadPreset(uint32_t kind,
+                         const char* location,
+                         const char* key) noexcept
+{
+    assert(isMainThread());
+
+    auto refuse = [&](const char* message)
+    {
+        if (hostPresetLoad != nullptr && hostPresetLoad->on_error != nullptr)
+            hostPresetLoad->on_error(host, kind, location, key, 0, message);
+
+        return false;
+    };
+
+    if (kind != CLAP_PRESET_DISCOVERY_LOCATION_PLUGIN || location != nullptr)
+        return refuse("only the plugin's own programs load");
+
+    const auto program = programOfLoadKey(key);
+
+    if (program < 0 || program >= plugin().numPrograms())
+        return refuse("no program has that load key");
+
+    try
+    {
+        plugin().setCurrentProgram(program);
+    }
+    catch (...)
+    {
+        return refuse("the program did not load");
+    }
+
+    parameterValuesChanged();
+
+    if (hostPresetLoad != nullptr && hostPresetLoad->loaded != nullptr)
+        hostPresetLoad->loaded(host, kind, location, key);
+
+    return true;
 }
 
 void Adapter::readTrackInfo()

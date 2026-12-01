@@ -7,9 +7,147 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <utility>
 
 namespace MakeASound::MIDI
 {
+
+Buffer::Buffer(const Buffer& other)
+    : Vector<Event>(other)
+    , arena(other.arena)
+    , arenaUsed(other.arenaUsed)
+    , dropped(other.dropped)
+{
+    rebase(other.arena.data(), other.arenaUsed, arena.data());
+}
+
+Buffer::Buffer(Buffer&& other) noexcept
+    : Vector<Event>(std::move(other))
+    , arena(std::move(other.arena))
+    , arenaUsed(std::exchange(other.arenaUsed, 0))
+    , dropped(std::exchange(other.dropped, 0))
+{
+}
+
+Buffer& Buffer::operator=(const Buffer& other)
+{
+    if (this != &other)
+    {
+        Vector<Event>::operator=(other);
+        arena = other.arena;
+        arenaUsed = other.arenaUsed;
+        dropped = other.dropped;
+        rebase(other.arena.data(), other.arenaUsed, arena.data());
+    }
+
+    return *this;
+}
+
+Buffer& Buffer::operator=(Buffer&& other) noexcept
+{
+    if (this != &other)
+    {
+        Vector<Event>::operator=(std::move(other));
+        arena = std::move(other.arena);
+        arenaUsed = std::exchange(other.arenaUsed, 0);
+        dropped = std::exchange(other.dropped, 0);
+    }
+
+    return *this;
+}
+
+bool Buffer::add(const Event& event) noexcept
+{
+    if (const auto* sysEx = event.asSysEx(); sysEx != nullptr && !sysEx->isInline())
+    {
+        auto channel = event.channel;
+
+        if (!addSysEx(sysEx->bytes(), sysEx->size, event.sampleOffset))
+            return false;
+
+        back().channel = channel;
+        return true;
+    }
+
+    Vector<Event>::add(event);
+    return true;
+}
+
+bool Buffer::addSysEx(const uint8_t* bytes, int size, int sampleOffset) noexcept
+{
+    if (bytes == nullptr || size <= 0)
+        return false;
+
+    if (size <= SysEx::inlineBytes)
+    {
+        Vector<Event>::add(Event::sysEx(bytes, size, sampleOffset));
+        return true;
+    }
+
+    if (size > arena.size() - arenaUsed)
+    {
+        ++dropped;
+        return false;
+    }
+
+    // memmove: the source may be this arena's own bytes (a buffer adding one of
+    // its events again), which never overlap the free space, but costs nothing.
+    auto* copy = arena.data() + arenaUsed;
+    std::memmove(copy, bytes, static_cast<size_t>(size));
+    arenaUsed += size;
+
+    Vector<Event>::add(Event::sysExReferring(copy, size, sampleOffset));
+    return true;
+}
+
+void Buffer::clear() noexcept
+{
+    Vector<Event>::clear();
+    arenaUsed = 0;
+    dropped = 0;
+}
+
+void Buffer::reserveSysEx(int bytes)
+{
+    if (bytes <= arena.size())
+        return;
+
+    auto grown = Vector<uint8_t>(bytes);
+
+    if (arenaUsed > 0)
+        std::memcpy(grown.data(), arena.data(), static_cast<size_t>(arenaUsed));
+
+    rebase(arena.data(), arenaUsed, grown.data());
+    arena = std::move(grown);
+}
+
+void Buffer::rebase(const uint8_t* from, int size, const uint8_t* to) noexcept
+{
+    if (size <= 0 || from == to)
+        return;
+
+    // As integers: the event may point anywhere, and ordering unrelated
+    // pointers is unspecified.
+    auto start = reinterpret_cast<std::uintptr_t>(from);
+
+    for (auto& event: *this)
+    {
+        const auto* sysEx = event.asSysEx();
+
+        if (sysEx == nullptr || sysEx->isInline())
+            continue;
+
+        auto at = reinterpret_cast<std::uintptr_t>(sysEx->bytes());
+
+        if (at < start || at >= start + static_cast<std::uintptr_t>(size))
+            continue;
+
+        auto channel = event.channel;
+        event = Event::sysExReferring(
+            to + (at - start), sysEx->size, event.sampleOffset);
+        event.channel = channel;
+    }
+}
 
 void Buffer::addFrom(const Buffer& other) noexcept
 {
@@ -123,6 +261,30 @@ Event Event::sysEx(const uint8_t* bytes, int size, int sampleOffset) noexcept
     }
 
     event.payload = sysEx;
+    return event;
+}
+
+Event Event::sysExReferring(const uint8_t* bytes,
+                            int size,
+                            int sampleOffset) noexcept
+{
+    if (bytes != nullptr && size > 0 && size <= SysEx::inlineBytes)
+        return sysEx(bytes, size, sampleOffset);
+
+    auto event = Event {};
+    event.sampleOffset = sampleOffset;
+    event.channel = -1;
+
+    auto message = SysEx {};
+
+    // Past the inline size, `data` holds the address (SysEx::bytes reads it).
+    if (bytes != nullptr && size > 0)
+    {
+        std::memcpy(message.data.data(), &bytes, sizeof(bytes));
+        message.size = size;
+    }
+
+    event.payload = message;
     return event;
 }
 
@@ -305,12 +467,25 @@ RawBytes toBytes(const Event& event) noexcept
         },
         [&](const SysEx& sx)
         {
-            for (auto i = 0; i < sx.size; ++i)
-                push(sx.data[static_cast<std::size_t>(i)]);
+            // Whole or not at all: a truncated dump is a malformed message.
+            if (sx.size > RawBytes::maxBytes)
+                return;
+
+            for (auto byte: sx)
+                push(byte);
         },
     });
 
     return out;
+}
+
+Span<const std::uint8_t> wireBytes(const Event& event, RawBytes& scratch) noexcept
+{
+    if (const auto* sysEx = event.asSysEx())
+        return {sysEx->bytes(), sysEx->size};
+
+    scratch = toBytes(event);
+    return {scratch.data.data(), scratch.size};
 }
 
 std::string toString(const Event& event)
@@ -404,14 +579,12 @@ std::string toString(const Event& event)
         [&](const SysEx& sx)
         {
             auto out = std::string {"SysEx ["};
+            const auto* bytes = sx.bytes();
             for (auto i = 0; i < sx.size; ++i)
             {
                 char byte[6];
-                std::snprintf(byte,
-                              sizeof byte,
-                              "%s%02X",
-                              i == 0 ? "" : " ",
-                              sx.data[static_cast<std::size_t>(i)]);
+                std::snprintf(
+                    byte, sizeof byte, "%s%02X", i == 0 ? "" : " ", bytes[i]);
                 out += byte;
             }
             char tail[32];

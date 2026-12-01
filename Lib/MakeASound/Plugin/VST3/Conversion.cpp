@@ -138,11 +138,12 @@ bool fromVst3(const Vst::Event& in, MIDI::Event& out) noexcept
             auto size = static_cast<int>(in.data.size);
 
             if (in.data.type != Vst::DataEvent::kMidiSysEx
-                || in.data.bytes == nullptr || size <= 0
-                || size > MIDI::SysEx::maxBytes)
+                || in.data.bytes == nullptr || size <= 0)
                 return false;
 
-            out = MIDI::Event::sysEx(in.data.bytes, size, offset);
+            // Any length: a long one refers to the host's bytes until
+            // pushMidiIn copies it into the bus's arena.
+            out = MIDI::Event::sysExReferring(in.data.bytes, size, offset);
             return true;
         }
 
@@ -223,7 +224,7 @@ bool toVst3(const MIDI::Event& in, int bus, Vst::Event& out) noexcept
             out.type = Vst::Event::kDataEvent;
             out.data.type = Vst::DataEvent::kMidiSysEx;
             out.data.size = static_cast<Steinberg::uint32>(sysEx.size);
-            out.data.bytes = sysEx.data.data();
+            out.data.bytes = sysEx.bytes();
             return true;
         }});
 }

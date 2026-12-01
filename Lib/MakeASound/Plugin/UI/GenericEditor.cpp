@@ -15,7 +15,9 @@ namespace MakeASound
 {
 namespace Widgets = eacp::UI;
 
-namespace
+// Named rather than anonymous: Page holds a Root, and GCC warns
+// (-Wsubobject-linkage) when a unity build includes this file into its chunk.
+namespace GenericEditorDetail
 {
 constexpr auto padding = 12.f;
 constexpr auto rowHeight = 32.f;
@@ -258,7 +260,9 @@ private:
     Widgets::ScrollPanel scroll;
     Widgets::Label empty {"No parameters"};
 };
-} // namespace
+} // namespace GenericEditorDetail
+
+using namespace GenericEditorDetail;
 
 struct GenericEditor::Page final : Widgets::ComponentHost
 {

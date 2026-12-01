@@ -10,9 +10,11 @@ namespace MakeASound::CLAP
 
 // A note, choke, MIDI or SysEx event as a MIDI 1.0 event at its time, with the
 // note port it names; false for any other event or one with no MIDI meaning (a
-// wildcard key, a SysEx past MIDI::SysEx::maxBytes). Note ids are ignored, a
-// wildcard channel is channel 1, a wildcard port is -1, and a choke is a note
-// off. `time` is the event's own, already clamped into the block.
+// wildcard key). Note ids are ignored, a wildcard channel is channel 1, a
+// wildcard port is -1, and a choke is a note off. `time` is the event's own,
+// already clamped into the block. A SysEx past MIDI::SysEx::inlineBytes refers to
+// the header's buffer (Event::sysExReferring), so add it to a Buffer before the
+// host's list goes.
 bool fromClap(const clap_event_header& header,
               int time,
               MIDI::Event& out,

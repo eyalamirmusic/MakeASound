@@ -27,7 +27,7 @@ public:
     int getNumRows() override;
     void paintRow(UI::Graphics& g,
                   int row,
-                  const UI::Rect& bounds,
+                  const UI::Rect& rowBounds,
                   bool selected) override;
     void selectedRowChanged(int row) override;
 

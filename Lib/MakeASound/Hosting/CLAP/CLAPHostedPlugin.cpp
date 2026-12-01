@@ -2,6 +2,7 @@
 #include "CLAPModule.h"
 #include "CLAPStreams.h"
 
+#include <clap/factory/preset-discovery.h>
 #include <clap/fixedpoint.h>
 #include <clap/version.h>
 
@@ -21,6 +22,12 @@ namespace MakeASound::Hosting
 
 namespace
 {
+// The input list's room for a block's paramChanges: one event per change of a
+// full list, and as many again for the steps a ramp is followed with, which
+// past this room thin out before any change's own value is lost.
+constexpr auto parameterChangeRoom =
+    2 * ProcessContext::defaultParameterChangeCapacity;
+
 // Room in the input list past what a block can carry (one write per parameter
 // from the audio thread, the edit queue, the MIDI), and in the output list past
 // a gesture and a value per parameter plus the MIDI, for a plugin sending more
@@ -156,6 +163,9 @@ struct CLAPHostedPlugin::Callbacks
         if (is(CLAP_EXT_AUDIO_PORTS))
             return &self.hostAudioPorts;
 
+        if (is(CLAP_EXT_AUDIO_PORTS_CONFIG))
+            return &self.hostPortsConfig;
+
         if (is(CLAP_EXT_NOTE_PORTS))
             return &self.hostNotePorts;
 
@@ -168,7 +178,44 @@ struct CLAPHostedPlugin::Callbacks
         if (is(CLAP_EXT_GUI))
             return &self.hostGui;
 
+        if (is(CLAP_EXT_PRESET_LOAD) || is(CLAP_EXT_PRESET_LOAD_COMPAT))
+            return &self.hostPresetLoad;
+
         return nullptr;
+    }
+
+    // [main-thread]: a load the plugin could not make; the caller hears it
+    // from from_location's answer.
+    static void presetLoadFailed(const clap_host*,
+                                 uint32_t,
+                                 const char*,
+                                 const char*,
+                                 int32_t,
+                                 const char*) noexcept
+    {
+    }
+
+    // [main-thread]: the plugin loaded a preset, asked or on its own. Only one
+    // of its own (kind PLUGIN, no path) can be a program.
+    static void presetLoaded(const clap_host* host,
+                             uint32_t kind,
+                             const char* location,
+                             const char* key) noexcept
+    {
+        auto& self = of(host);
+
+        try
+        {
+            if (kind == CLAP_PRESET_DISCOVERY_LOCATION_PLUGIN && location == nullptr
+                && key != nullptr)
+                self.loadedPresetKey = key;
+            else
+                self.loadedPresetKey.clear();
+        }
+        catch (...)
+        {
+            self.loadedPresetKey.clear();
+        }
     }
 
     // [thread-safe]: flagged here, run on the main thread.
@@ -273,6 +320,9 @@ struct CLAPHostedPlugin::Callbacks
         if ((flags & ~uint32_t {CLAP_AUDIO_PORTS_RESCAN_NAMES}) != 0)
             self.raiseIoChanged();
     }
+
+    // The entries are read whenever they are asked about, never kept.
+    static void rescanPortsConfigs(const clap_host*) noexcept {}
 
     static uint32_t noteDialects(const clap_host*) noexcept
     {
@@ -644,6 +694,7 @@ void CLAPHostedPlugin::setUpHost()
     hostTail.changed = Callbacks::tailChanged;
     hostAudioPorts.is_rescan_flag_supported = Callbacks::audioRescanSupported;
     hostAudioPorts.rescan = Callbacks::rescanAudioPorts;
+    hostPortsConfig.rescan = Callbacks::rescanPortsConfigs;
     hostNotePorts.supported_dialects = Callbacks::noteDialects;
     hostNotePorts.rescan = Callbacks::rescanNotePorts;
     hostTimers.register_timer = Callbacks::registerTimer;
@@ -656,6 +707,8 @@ void CLAPHostedPlugin::setUpHost()
     hostGui.request_show = Callbacks::guiRequestShow;
     hostGui.request_hide = Callbacks::guiRequestHide;
     hostGui.closed = Callbacks::guiClosed;
+    hostPresetLoad.on_error = Callbacks::presetLoadFailed;
+    hostPresetLoad.loaded = Callbacks::presetLoaded;
 }
 
 void CLAPHostedPlugin::setGuiListener(CLAPGuiListener* listener) noexcept
@@ -797,10 +850,31 @@ void CLAPHostedPlugin::queryExtensions()
     stateContext =
         pluginExtension<clap_plugin_state_context>(CLAP_EXT_STATE_CONTEXT);
     audioPorts = pluginExtension<clap_plugin_audio_ports>(CLAP_EXT_AUDIO_PORTS);
+    portsConfig =
+        pluginExtension<clap_plugin_audio_ports_config>(CLAP_EXT_AUDIO_PORTS_CONFIG);
+    portsConfigInfo = pluginExtension<clap_plugin_audio_ports_config_info>(
+        CLAP_EXT_AUDIO_PORTS_CONFIG_INFO);
+
+    if (portsConfigInfo == nullptr)
+        portsConfigInfo = pluginExtension<clap_plugin_audio_ports_config_info>(
+            CLAP_EXT_AUDIO_PORTS_CONFIG_INFO_COMPAT);
+
+    configurablePorts = pluginExtension<clap_plugin_configurable_audio_ports>(
+        CLAP_EXT_CONFIGURABLE_AUDIO_PORTS);
+
+    if (configurablePorts == nullptr)
+        configurablePorts = pluginExtension<clap_plugin_configurable_audio_ports>(
+            CLAP_EXT_CONFIGURABLE_AUDIO_PORTS_COMPAT);
+
     notePorts = pluginExtension<clap_plugin_note_ports>(CLAP_EXT_NOTE_PORTS);
     latency = pluginExtension<clap_plugin_latency>(CLAP_EXT_LATENCY);
     tail = pluginExtension<clap_plugin_tail>(CLAP_EXT_TAIL);
     gui = pluginExtension<clap_plugin_gui>(CLAP_EXT_GUI);
+    presetLoad = pluginExtension<clap_plugin_preset_load>(CLAP_EXT_PRESET_LOAD);
+
+    if (presetLoad == nullptr)
+        presetLoad =
+            pluginExtension<clap_plugin_preset_load>(CLAP_EXT_PRESET_LOAD_COMPAT);
 
     // Incomplete extensions are as good as none.
     if (params != nullptr
@@ -822,6 +896,22 @@ void CLAPHostedPlugin::queryExtensions()
     if (notePorts != nullptr
         && (notePorts->count == nullptr || notePorts->get == nullptr))
         notePorts = nullptr;
+
+    // Entries only describe ports: without clap.audio-ports there are none.
+    if (portsConfig != nullptr
+        && (audioPorts == nullptr || portsConfig->count == nullptr
+            || portsConfig->get == nullptr))
+        portsConfig = nullptr;
+
+    if (portsConfigInfo != nullptr
+        && (portsConfig == nullptr || portsConfigInfo->get == nullptr))
+        portsConfigInfo = nullptr;
+
+    if (configurablePorts != nullptr
+        && (audioPorts == nullptr
+            || configurablePorts->can_apply_configuration == nullptr
+            || configurablePorts->apply_configuration == nullptr))
+        configurablePorts = nullptr;
 
     if (latency != nullptr && latency->get == nullptr)
         latency = nullptr;
@@ -1038,22 +1128,266 @@ int CLAPHostedPlugin::indexOfParamId(clap_id id) const noexcept
     return parameters().indexOf(findParameter(id));
 }
 
-bool CLAPHostedPlugin::acceptsLayout(const BusLayout& proposed) const
+namespace
 {
-    auto same = [](const Vector<Bus>& a, const Vector<Bus>& b)
-    {
-        if (a.size() != b.size())
+bool sameChannels(const Vector<Bus>& a, const Vector<Bus>& b) noexcept
+{
+    if (a.size() != b.size())
+        return false;
+
+    for (auto i = 0; i < a.size(); ++i)
+        if (a[i].numChannels != b[i].numChannels)
             return false;
 
-        for (auto i = 0; i < a.size(); ++i)
-            if (a[i].numChannels != b[i].numChannels)
-                return false;
+    return true;
+}
 
+bool sameAudio(const BusLayout& a, const BusLayout& b) noexcept
+{
+    return sameChannels(a.inputs, b.inputs) && sameChannels(a.outputs, b.outputs);
+}
+
+const char* portTypeFor(int channels) noexcept
+{
+    return channels == 1   ? CLAP_PORT_MONO
+           : channels == 2 ? CLAP_PORT_STEREO
+                           : nullptr;
+}
+
+// Every port of `wanted`, for clap.configurable-audio-ports.
+std::vector<clap_audio_port_configuration_request>
+    requestsFor(const BusLayout& wanted)
+{
+    auto requests = std::vector<clap_audio_port_configuration_request>();
+
+    for (auto isInput: {true, false})
+    {
+        const auto& buses = isInput ? wanted.inputs : wanted.outputs;
+
+        for (auto i = 0; i < buses.size(); ++i)
+        {
+            auto channels = std::max(0, buses[i].numChannels);
+            requests.push_back({.is_input = isInput,
+                                .port_index = static_cast<uint32_t>(i),
+                                .channel_count = static_cast<uint32_t>(channels),
+                                .port_type = portTypeFor(channels),
+                                .port_details = nullptr});
+        }
+    }
+
+    return requests;
+}
+} // namespace
+
+bool CLAPHostedPlugin::acceptsLayout(const BusLayout& proposed) const
+{
+    if (sameAudio(proposed, layout))
         return true;
-    };
 
-    return same(proposed.inputs, layout.inputs)
-           && same(proposed.outputs, layout.outputs);
+    // [main-thread & !active]; only the counts of the ports there are.
+    if (configurablePorts != nullptr && !active && onMainThread()
+        && proposed.inputs.size() == layout.inputs.size()
+        && proposed.outputs.size() == layout.outputs.size())
+    {
+        auto requests = requestsFor(proposed);
+
+        if (configurablePorts->can_apply_configuration(
+                plugin, requests.data(), static_cast<uint32_t>(requests.size())))
+            return true;
+    }
+
+    return configFor(proposed) != CLAP_INVALID_ID;
+}
+
+clap_id CLAPHostedPlugin::configFor(const BusLayout& proposed) const
+{
+    if (portsConfig == nullptr || !onMainThread())
+        return CLAP_INVALID_ID;
+
+    const auto count = portsConfig->count(plugin);
+
+    for (auto i = uint32_t {0}; i < count; ++i)
+    {
+        auto config = clap_audio_ports_config();
+
+        if (!portsConfig->get(plugin, i, &config)
+            || config.input_port_count
+                   != static_cast<uint32_t>(proposed.inputs.size())
+            || config.output_port_count
+                   != static_cast<uint32_t>(proposed.outputs.size()))
+            continue;
+
+        // The main port is the first, as clap.audio-ports requires.
+        if (config.has_main_input
+            && (proposed.inputs.empty()
+                || static_cast<uint32_t>(proposed.inputs[0].numChannels)
+                       != config.main_input_channel_count))
+            continue;
+
+        if (config.has_main_output
+            && (proposed.outputs.empty()
+                || static_cast<uint32_t>(proposed.outputs[0].numChannels)
+                       != config.main_output_channel_count))
+            continue;
+
+        auto matches = true;
+
+        if (portsConfigInfo != nullptr)
+        {
+            for (auto isInput: {true, false})
+            {
+                const auto& buses = isInput ? proposed.inputs : proposed.outputs;
+
+                for (auto port = 0; port < buses.size() && matches; ++port)
+                {
+                    auto info = clap_audio_port_info();
+
+                    if (portsConfigInfo->get(plugin,
+                                             config.id,
+                                             static_cast<uint32_t>(port),
+                                             isInput,
+                                             &info))
+                        matches = static_cast<uint32_t>(buses[port].numChannels)
+                                  == info.channel_count;
+                }
+            }
+        }
+
+        if (matches)
+            return config.id;
+    }
+
+    return CLAP_INVALID_ID;
+}
+
+bool CLAPHostedPlugin::layoutOfConfig(const clap_audio_ports_config& config,
+                                      BusLayout& configLayout) const
+{
+    configLayout = layout;
+
+    auto sameCounts =
+        config.input_port_count == static_cast<uint32_t>(layout.inputs.size())
+        && config.output_port_count == static_cast<uint32_t>(layout.outputs.size());
+
+    if (portsConfigInfo == nullptr && !sameCounts)
+        return false;
+
+    for (auto isInput: {true, false})
+    {
+        auto& buses = isInput ? configLayout.inputs : configLayout.outputs;
+        auto ports =
+            std::min(isInput ? config.input_port_count : config.output_port_count,
+                     uint32_t {64});
+        auto hasMain = isInput ? config.has_main_input : config.has_main_output;
+        auto mainChannels = isInput ? config.main_input_channel_count
+                                    : config.main_output_channel_count;
+
+        buses.resize(static_cast<int>(ports));
+
+        for (auto port = uint32_t {0}; port < ports; ++port)
+        {
+            auto& bus = buses[static_cast<int>(port)];
+            auto info = clap_audio_port_info();
+
+            if (portsConfigInfo != nullptr
+                && portsConfigInfo->get(plugin, config.id, port, isInput, &info))
+            {
+                bus.name = portName(info.name);
+                bus.numChannels =
+                    static_cast<int>(std::min(info.channel_count, uint32_t {64}));
+                bus.isMain = (info.flags & CLAP_AUDIO_PORT_IS_MAIN) != 0;
+                bus.activeByDefault = true;
+            }
+
+            if (port == 0 && hasMain)
+            {
+                bus.numChannels =
+                    static_cast<int>(std::min(mainChannels, uint32_t {64}));
+                bus.isMain = true;
+            }
+        }
+    }
+
+    return true;
+}
+
+Vector<BusLayout> CLAPHostedPlugin::supportedLayouts(int maxChannels) const
+{
+    auto layouts = HostedPlugin::supportedLayouts(maxChannels);
+
+    if (portsConfig == nullptr || !onMainThread())
+        return layouts;
+
+    const auto count = portsConfig->count(plugin);
+
+    for (auto i = uint32_t {0}; i < count; ++i)
+    {
+        auto config = clap_audio_ports_config();
+        auto configLayout = BusLayout();
+
+        if (!portsConfig->get(plugin, i, &config)
+            || !layoutOfConfig(config, configLayout))
+            continue;
+
+        auto known = std::any_of(layouts.begin(),
+                                 layouts.end(),
+                                 [&](const BusLayout& each)
+                                 { return sameAudio(each, configLayout); });
+
+        if (!known)
+            layouts.add(configLayout);
+    }
+
+    return layouts;
+}
+
+void CLAPHostedPlugin::applyLayout(const BusLayout& wanted)
+{
+    if (sameAudio(wanted, layout))
+        return;
+
+    if (configurablePorts != nullptr && wanted.inputs.size() == layout.inputs.size()
+        && wanted.outputs.size() == layout.outputs.size())
+    {
+        auto requests = requestsFor(wanted);
+
+        if (configurablePorts->apply_configuration(
+                plugin, requests.data(), static_cast<uint32_t>(requests.size())))
+            return;
+    }
+
+    if (portsConfig != nullptr && portsConfig->select != nullptr)
+        if (auto id = configFor(wanted); id != CLAP_INVALID_ID)
+            portsConfig->select(plugin, id);
+}
+
+void CLAPHostedPlugin::reset() noexcept
+{
+    // As process(): entered before prepared is read, so release() and prepare()
+    // wait for it.
+    inAudioCall.store(true, std::memory_order_seq_cst);
+
+    struct Leave
+    {
+        std::atomic<bool>& flag;
+        ~Leave() { flag.store(false, std::memory_order_release); }
+    } leave {inAudioCall};
+
+    if (!prepared.load(std::memory_order_seq_cst) || plugin->reset == nullptr)
+        return;
+
+    auto scope = AudioThreadScope();
+    plugin->reset(plugin);
+}
+
+void CLAPHostedPlugin::release()
+{
+    if (!ready || !active)
+        return;
+
+    holdOffAudio();
+    deactivate();
+    flushPendingEdits(false);
 }
 
 void CLAPHostedPlugin::holdOffAudio() noexcept
@@ -1166,6 +1500,7 @@ void CLAPHostedPlugin::prepare(const ProcessSpec& spec)
     holdOffAudio();
     deactivate();
     flushPendingEdits(false);
+    applyLayout(spec.layout);
 
     // Inactive, the one time ports may be read for good. A port the plugin will
     // not describe leaves it inactive: its channels are unknown.
@@ -1213,7 +1548,8 @@ void CLAPHostedPlugin::sizeBuffers()
     auto midiIn = std::max(1, layout.midiInputs.size()) * midiCapacity;
     auto midiOut = std::max(1, layout.midiOutputs.size()) * midiCapacity;
 
-    inputEvents.reserve(storage.size() + 1024 + midiIn + eventHeadroom);
+    inputEvents.reserve(storage.size() + 1024 + parameterChangeRoom + midiIn
+                        + eventHeadroom);
     outputEvents.reserve(storage.size() * 3 + midiOut + eventHeadroom);
 
     // Emptied: no write of this block's is in it any more.
@@ -1364,9 +1700,12 @@ void CLAPHostedPlugin::process(ProcessContext& context) noexcept
     bindAudio(context, numSamples);
     fillTransport(playheadFor(context.playhead, numSamples, sampleRate));
 
-    // The audio thread's own writes are in already; the message thread's edits
-    // follow them and the MIDI follows both, so at one time a controller lands
-    // after an edit of the same parameter. Sorted stably, that order holds.
+    // The audio thread's own writes are in already; the host's automation
+    // follows them, the message thread's edits follow it and the MIDI follows
+    // all three, so at one time an edit lands after the automation and a
+    // controller after an edit of the same parameter. Sorted stably, that order
+    // holds.
+    pushParameterChanges(context.paramChanges, numSamples);
     drainEdits();
     pushMidi(context, numSamples);
     inputEvents.sortByTime();
@@ -1440,7 +1779,10 @@ bool CLAPHostedPlugin::setParameterFromAudioThread(int index,
 
     if (!inputEvents.add(
             paramEventOf(param.paramId(), param.cookie(), plain, 0).header))
+    {
+        countDroppedParameterChanges(1);
         return false;
+    }
 
     audioWriteStamp[slot] = blockSerial;
     audioWriteSlot[slot] = position;
@@ -1458,6 +1800,67 @@ void CLAPHostedPlugin::drainEdits() noexcept
         if (edit.generation == generation)
             inputEvents.add(
                 paramEventOf(edit.id, edit.cookie, edit.value, 0).header);
+}
+
+// CLAP has no ramps: a step is a value event at its offset, a ramp a value
+// every rampStepSamples along it and at its last sample here (short of its
+// parameter's next change). The automation keeps to parameterChangeRoom, so the
+// edit queue and the MIDI keep theirs; inside it a ramp's middle steps go first,
+// as each later change keeps room for its own last value.
+void CLAPHostedPlugin::pushParameterChanges(const ParameterChanges& changes,
+                                            int numSamples) noexcept
+{
+    if (changes.empty())
+        return;
+
+    auto limit = std::min(inputEvents.capacity(),
+                          inputEvents.size() + parameterChangeRoom);
+    auto dropped = 0;
+
+    auto usable = [this](const ParameterChange& change) noexcept
+    {
+        return change.index >= 0 && change.index < storage.size()
+               && !storage[change.index]->isReadOnly()
+               && std::isfinite(change.value) && std::isfinite(change.previousValue);
+    };
+
+    changes.forEachStep(
+        numSamples,
+        rampStepSamples,
+        [&](int position, int offset, float value, bool isLast) noexcept
+        {
+            const auto& change = changes[position];
+
+            if (!usable(change))
+                return;
+
+            // A middle step only where every change still to come keeps room
+            // for its last value.
+            auto toCome = changes.size() - position;
+
+            if (!isLast && inputEvents.size() + toCome >= limit)
+                return;
+
+            auto& param = *storage[change.index];
+            auto plain = param.plainFromNormalized(
+                static_cast<double>(std::clamp(value, 0.f, 1.f)));
+
+            if (inputEvents.size() >= limit
+                || !inputEvents.add(paramEventOf(param.paramId(),
+                                                 param.cookie(),
+                                                 plain,
+                                                 static_cast<uint32_t>(offset))
+                                        .header))
+            {
+                ++dropped;
+                return;
+            }
+
+            if (isLast)
+                param.store(plain);
+        });
+
+    countDroppedParameterChanges(dropped);
 }
 
 void CLAPHostedPlugin::pushMidi(ProcessContext& context, int numSamples) noexcept
@@ -1524,8 +1927,9 @@ void CLAPHostedPlugin::pushMidi(ProcessContext& context, int numSamples) noexcep
 
             if (const auto* sysEx = event.asSysEx())
             {
-                // F0 to F7. The bytes are the input event's own, which outlives
-                // the block, so nothing is copied.
+                // F0 to F7, at any length. The bytes are the input event's own
+                // or its buffer's arena, which outlive the block, so nothing is
+                // copied.
                 if (sysEx->size <= 0)
                     continue;
 
@@ -1533,7 +1937,7 @@ void CLAPHostedPlugin::pushMidi(ProcessContext& context, int numSamples) noexcep
                 message.header = headerOf(
                     sizeof(clap_event_midi_sysex), CLAP_EVENT_MIDI_SYSEX, time);
                 message.port_index = static_cast<uint16_t>(bus);
-                message.buffer = sysEx->data.data();
+                message.buffer = sysEx->bytes();
                 message.size = static_cast<uint32_t>(sysEx->size);
                 if (!inputEvents.add(message.header))
                     return;
@@ -1780,18 +2184,17 @@ void CLAPHostedPlugin::readOutputEvents(ProcessContext& context,
 
             case CLAP_EVENT_MIDI_SYSEX:
             {
-                // Copied into the event now, while the plugin's bytes are valid.
-                // Past MIDI::SysEx::maxBytes it is dropped, as the other hosts
-                // drop it.
+                // Copied now, while the plugin's bytes are valid: into the
+                // event, or past the inline size into the bus's arena. A dump
+                // the arena cannot hold is dropped and counted in the bus's
+                // sysExDropped().
                 const auto& sysEx =
                     reinterpret_cast<const clap_event_midi_sysex&>(*header);
                 auto* target = busFor(sysEx.port_index);
                 auto size = sysEx.size;
 
-                if (target != nullptr && sysEx.buffer != nullptr && size > 0
-                    && size <= static_cast<uint32_t>(MIDI::SysEx::maxBytes))
-                    target->add(MIDI::Event::sysEx(
-                        sysEx.buffer, static_cast<int>(size), time));
+                if (target != nullptr && size <= static_cast<uint32_t>(INT32_MAX))
+                    target->addSysEx(sysEx.buffer, static_cast<int>(size), time);
                 break;
             }
 
@@ -2267,6 +2670,70 @@ void CLAPHostedPlugin::loadState(std::string_view data, StateContext context)
 
     // The plugin now holds values the parameters have never seen.
     refreshValues();
+}
+
+const Vector<CLAPPreset>& CLAPHostedPlugin::presets() const
+{
+    if (!presetsDiscovered && ready && presetLoad != nullptr
+        && presetLoad->from_location != nullptr && plugin->desc != nullptr
+        && plugin->desc->id != nullptr)
+        discoveredPresets =
+            discoverCLAPPresets(module.get(), plugin->desc->id, hostName);
+
+    presetsDiscovered = presetsDiscovered || ready;
+    return discoveredPresets;
+}
+
+int CLAPHostedPlugin::numPrograms() const
+{
+    return presets().size();
+}
+
+std::string CLAPHostedPlugin::programName(int index) const
+{
+    const auto& list = presets();
+    return index >= 0 && index < list.size() ? list[index].name : std::string();
+}
+
+int CLAPHostedPlugin::currentProgram() const
+{
+    const auto& list = presets();
+
+    if (loadedPresetKey.empty())
+        return -1;
+
+    for (auto i = 0; i < list.size(); ++i)
+        if (list[i].loadKey == loadedPresetKey)
+            return i;
+
+    return -1;
+}
+
+void CLAPHostedPlugin::setCurrentProgram(int index)
+{
+    const auto& list = presets();
+
+    if (index < 0 || index >= list.size())
+        return;
+
+    // As a state load: an edit still queued is older than the preset.
+    editGeneration.fetch_add(1, std::memory_order_release);
+    std::fill(editOverflow.begin(), editOverflow.end(), uint8_t {0});
+    overflowPending = false;
+    editsWaiting = false;
+
+    const auto key = list[index].loadKey;
+    loadingState = true;
+    const auto loaded = presetLoad->from_location(
+        plugin, CLAP_PRESET_DISCOVERY_LOCATION_PLUGIN, nullptr, key.c_str());
+    loadingState = false;
+
+    // The plugin may not call loaded() for a load it was asked for.
+    if (loaded)
+        loadedPresetKey = key;
+
+    refreshValues();
+    notifyHostParameterValuesChanged();
 }
 
 } // namespace MakeASound::Hosting

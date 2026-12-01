@@ -1,6 +1,7 @@
 #include "Conversion.h"
 
 #include <algorithm>
+#include <limits>
 
 namespace MakeASound::AU
 {
@@ -97,10 +98,11 @@ float fromPitchWheel(UInt8 lsb, UInt8 msb) noexcept
 
 std::optional<MIDI::Event> sysExEvent(const UInt8* data, UInt32 length) noexcept
 {
-    if (data == nullptr || length == 0 || length > MIDI::SysEx::maxBytes)
+    if (data == nullptr || length == 0
+        || length > static_cast<UInt32>(std::numeric_limits<int>::max()))
         return std::nullopt;
 
-    return MIDI::Event::sysEx(data, static_cast<int>(length));
+    return MIDI::Event::sysExReferring(data, static_cast<int>(length));
 }
 
 MIDIPacket* addPacket(MIDIPacketList& list,
@@ -108,9 +110,10 @@ MIDIPacket* addPacket(MIDIPacketList& list,
                       MIDIPacket* current,
                       const MIDI::Event& event) noexcept
 {
-    auto bytes = MIDI::toBytes(event);
+    auto scratch = MIDI::RawBytes {};
+    auto bytes = MIDI::wireBytes(event, scratch);
 
-    if (bytes.size <= 0)
+    if (bytes.size() <= 0)
         return current;
 
     auto offset = static_cast<MIDITimeStamp>(std::max(0, event.sampleOffset));
@@ -119,8 +122,8 @@ MIDIPacket* addPacket(MIDIPacketList& list,
                              capacity,
                              current,
                              offset,
-                             static_cast<ByteCount>(bytes.size),
-                             bytes.data.data());
+                             static_cast<ByteCount>(bytes.size()),
+                             bytes.data());
 }
 
 } // namespace MakeASound::AU
