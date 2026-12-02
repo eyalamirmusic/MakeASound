@@ -91,7 +91,9 @@ void declareOptions(eacp::Args::Parser& cli, CommandLineInput& line)
     cli.option("--strictness-level", options.strictness, "1 to 10: which tests run")
         .atLeast(1)
         .atMost(10);
-    cli.option("--timeout-ms", options.timeoutMs, "how long one test may take")
+    cli.option("--timeout-ms",
+               options.timeoutMs,
+               "how long one test may go without progress")
         .atLeast(1)
         .hint("<ms>");
     cli.option("--repeat", options.repeats, "how many times each test runs")

@@ -9,10 +9,12 @@
 
 #include <NanoTest/NanoTest.h>
 
+#include <chrono>
 #include <clocale>
 #include <filesystem>
 #include <string>
 #include <string_view>
+#include <thread>
 
 #ifndef MAKEASOUND_HOST_FIXTURE_VST3_DIR
 #error "MAKEASOUND_HOST_FIXTURE_VST3_DIR must name the fixtures' VST3 folder"
@@ -1057,6 +1059,45 @@ auto tSkipGuiTests = test("Validator/skipGuiTestsLeavesOutEveryEditorTest") = []
     check(result.status == Status::passed);
     check(mentions(result, "GUI tests are skipped: the editor is not opened"));
     check(!mentions(result, "No editor is opened"));
+};
+
+auto tTimeout = test("Validator/theTimeoutRunsFromATestsLastProgress") = []
+{
+    const auto formats = DefaultFormats();
+    const auto plugin = describe(formats, vst3Fixture("HostFixtureEffect"));
+
+    auto loop = [](bool progresses)
+    {
+        return [progresses](TestContext& context)
+        {
+            for (auto step = 0; step < 8; ++step)
+            {
+                if (context.expired())
+                    return;
+
+                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+
+                if (progresses)
+                    context.resetTimeout();
+            }
+
+            context.expect(true, "the loop ran to its end");
+        };
+    };
+
+    auto catalogue = Catalogue();
+    catalogue.add({.name = "progressing", .level = 1, .run = loop(true)});
+    catalogue.add({.name = "stalled", .level = 1, .run = loop(false)});
+
+    auto progressing = jobFor("progressing", plugin);
+    progressing.options.timeoutMs = 150;
+    check(runJob(progressing, catalogue, formats).status == Status::passed);
+
+    auto stalled = jobFor("stalled", plugin);
+    stalled.options.timeoutMs = 150;
+    const auto result = runJob(stalled, catalogue, formats);
+    check(result.status == Status::failed);
+    check(mentions(result, "made no progress for the timeout of 150 ms"));
 };
 
 } // namespace ValidatorTests

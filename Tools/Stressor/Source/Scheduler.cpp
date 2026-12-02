@@ -514,11 +514,10 @@ struct Scheduler::Impl
         if (index < 0)
             return;
 
+        worker.progressAtMs = nowMs();
+
         if (event->kind == Validator::EventKind::started)
-        {
             worker.current = index;
-            worker.progressAtMs = nowMs();
-        }
 
         worker.builders[index].add(*event);
 

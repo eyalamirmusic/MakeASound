@@ -177,7 +177,10 @@ on Linux.
      `ResultBuilder`; a worker that dies pins an error on the test it had
      started (or its first), with how it died and its stderr tail, and in
      per-plugin mode the rest go on in a new worker; the scheduler's own
-     watchdog kills a test past `--timeout-ms` plus 3 s of grace;
+     watchdog kills a test that goes `--timeout-ms` plus 3 s of grace
+     without an event (a test's expectations, log lines and
+     `TestContext::resetTimeout` send one at most every second, as
+     pluginval's timeout resets on every log message);
      `expectedDurationMs` is the hook for longest-first. auval runs as a job
      of its own (`/usr/bin/auval -strict` over a registered Audio Unit, never
      installing one), reported as a test named "auval". The executable exports only the operator
@@ -946,13 +949,13 @@ on Linux.
      11 to 13 s above 5 on macOS and Linux, 16 s on Windows (its 10 ms
      slices round up to the 15.6 ms timer); "Background thread state"
      2.8 s.
-   - Open (editor tests): the test's whole `--timeout-ms` (and the
-     scheduler's watchdog) covers every round of "Editor Automation", so a
-     plugin with very many parameters could time out above 5; a timeout per
-     round would not. No broken fixture for the editor tests yet (an editor
-     that fails to open the second time, or one that changes the locale when
-     it opens): the clean fixtures and Gain and Synth pass, nothing proves a
-     failure is caught. (Closed since: "Background thread state" and
+   - Done (editor tests): `--timeout-ms` is a timeout without progress, and
+     "Editor Automation" resets it every round, as pluginval does. In the
+     login session (a LaunchAgent or a CI runner) its 10 ms slices took about
+     30 ms, which put the whole test past the old 30 s limit. No broken
+     fixture for the editor tests yet (an editor that fails to open the
+     second time, or one that changes the locale when it opens): the clean
+     fixtures and Gain and Synth pass, nothing proves a failure is caught. (Closed since: "Background thread state" and
      "Editor Automation" now touch the plugin from a background thread, as
      pluginval does; phase 4.) On macOS the windows are visible: a run on a
      desk machine flashes one per editor test (`EACP_HEADLESS=1` keeps them

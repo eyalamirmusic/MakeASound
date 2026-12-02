@@ -32,7 +32,8 @@ enum class EventKind
     started, // the job began; `seed` is the run's
     log, // a line of the test's log
     failure, // an expectation failed; `text` says which
-    finished // the job ended: `status`, `passes`, `failures`, `durationMs`
+    finished, // the job ended: `status`, `passes`, `failures`, `durationMs`
+    progress // the job is still making progress; nothing to record
 };
 
 // One thing a running job reports, in the order it happened. Flat and reflected,

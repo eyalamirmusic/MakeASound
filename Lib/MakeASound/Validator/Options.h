@@ -53,8 +53,9 @@ struct Options
     // Tests not to run, by name.
     Vector<std::string> disabledTests;
 
-    // How long one test may take. In this process it is a deadline the tests'
-    // loops honour (TestContext::expired); a worker's parent kills past it.
+    // How long one test may go without progress, as pluginval's timeout. In this
+    // process it is a deadline the tests' loops honour (TestContext::expired);
+    // a worker's parent kills past it.
     int timeoutMs = 30000;
 
     // Whether TestContext::logVerbose writes.
