@@ -32,7 +32,8 @@ add_library(MakeASoundValidator STATIC
         Runner.cpp
         Signal.cpp
         Test.cpp
-        TestContext.cpp)
+        TestContext.cpp
+        TimedRounds.cpp)
 
 add_library(MakeASound::Validator ALIAS MakeASoundValidator)
 

@@ -18,8 +18,8 @@ namespace MakeASound::Validator
 //   Open editor whilst processing  4  the editor opened while another thread
 //                                     processes noise
 //   Editor Automation              5  random values for every parameter from a
-//                                     background thread, 100 times 10 ms apart
-//                                     (1000 from 6), with the editor open
+//                                     background thread, 10 ms apart for 1 s
+//                                     (10 s from 6), with the editor open
 //   Editor stress                  6  the editor opened on a released plugin,
 //                                     twice
 //   Editor DPI Awareness           3  Windows only: the editor opened with the
