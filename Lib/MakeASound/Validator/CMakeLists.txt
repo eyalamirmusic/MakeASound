@@ -40,12 +40,16 @@ add_library(MakeASound::Validator ALIAS MakeASoundValidator)
 # makes; out of unity there, since windows.h defines min, max, near and far for
 # every file after it in a batch.
 if (WIN32)
-    target_sources(MakeASoundValidator PRIVATE DpiAwareness-Windows.cpp)
+    target_sources(MakeASoundValidator PRIVATE
+            Backtrace-Windows.cpp
+            DpiAwareness-Windows.cpp)
     set_source_files_properties(DpiAwareness-Windows.cpp PROPERTIES
             SKIP_UNITY_BUILD_INCLUSION ON
             COMPILE_DEFINITIONS "WIN32_LEAN_AND_MEAN;NOMINMAX")
 else ()
-    target_sources(MakeASoundValidator PRIVATE DpiAwareness-Default.cpp)
+    target_sources(MakeASoundValidator PRIVATE
+            Backtrace-Default.cpp
+            DpiAwareness-Default.cpp)
 endif ()
 
 target_link_libraries(MakeASoundValidator

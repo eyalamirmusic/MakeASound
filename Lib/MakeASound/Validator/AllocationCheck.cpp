@@ -59,10 +59,19 @@ const AllocationSupport& allocationChecking()
     return support;
 }
 
-AllocationWatch::AllocationWatch()
+AllocationWatch::AllocationWatch(bool recordBacktraces)
     : startCount(violations.load())
 {
-    EA::Allocations::setViolationHandler([] { ++violations; });
+    if (recordBacktraces)
+        EA::Allocations::setViolationHandler(
+            [this]
+            {
+                ++violations;
+                recorded.add(captureBacktrace());
+            });
+    else
+        EA::Allocations::setViolationHandler([] { ++violations; });
+
     previouslyAllowed = EA::Allocations::isAllowedToAllocate();
     EA::Allocations::setAllowedToAllocate(false);
 }
@@ -76,6 +85,11 @@ AllocationWatch::~AllocationWatch()
 int AllocationWatch::count() const noexcept
 {
     return violations.load() - startCount;
+}
+
+const Vector<Backtrace>& AllocationWatch::backtraces() const noexcept
+{
+    return recorded;
 }
 
 } // namespace MakeASound::Validator

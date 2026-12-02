@@ -593,6 +593,37 @@ void discreteParameterStateRestoration(TestContext& test)
     test.logVerbose(std::to_string(discrete) + " discrete parameters");
 }
 
+void logAllocationBacktraces(TestContext& test, const Vector<Backtrace>& backtraces)
+{
+    auto distinct = Vector<Backtrace>();
+    auto counts = Vector<int>();
+
+    for (const auto& captured: backtraces)
+    {
+        const auto backtrace = withoutHostCallers(captured);
+        auto found = false;
+
+        for (auto i = 0; i < distinct.size() && !found; ++i)
+        {
+            if (distinct[i] == backtrace)
+            {
+                ++counts[i];
+                found = true;
+            }
+        }
+
+        if (!found)
+        {
+            distinct.add(backtrace);
+            counts.add(1);
+        }
+    }
+
+    for (auto i = 0; i < distinct.size(); ++i)
+        test.log("Heap touched " + std::to_string(counts[i])
+                 + " time(s) from:" + describe(distinct[i]));
+}
+
 void allocationsDuringProcess(TestContext& test)
 {
     const auto& support = allocationChecking();
@@ -605,7 +636,8 @@ void allocationsDuringProcess(TestContext& test)
         test.prepareToProcess(plugin, firstRate(test), firstBlockSize(test));
     constexpr auto warmUpBlocks = 4;
     constexpr auto measuredBlocks = 32;
-    auto allocations = 0;
+    const auto withBacktraces = test.options().verbose;
+    auto seen = AllocationsSeen();
 
     test.onAudioThread(
         [&]
@@ -614,17 +646,23 @@ void allocationsDuringProcess(TestContext& test)
             for (auto block = 0; block < warmUpBlocks; ++block)
                 runBlock(test, plugin, context, block, -1);
 
-            allocations = allocationsIn(
-                [&]
-                {
-                    for (auto block = 0; block < measuredBlocks; ++block)
-                        runBlock(test, plugin, context, block, measuredBlocks - 1);
-                });
+            auto measured = [&]
+            {
+                for (auto block = 0; block < measuredBlocks; ++block)
+                    runBlock(test, plugin, context, block, measuredBlocks - 1);
+            };
+
+            if (withBacktraces)
+                seen = allocationsWithBacktracesIn(measured);
+            else
+                seen.count = allocationsIn(measured);
         });
 
-    test.expect(allocations == 0,
-                "process() touched the heap " + std::to_string(allocations)
+    test.expect(seen.count == 0,
+                "process() touched the heap " + std::to_string(seen.count)
                     + " times over " + std::to_string(measuredBlocks) + " blocks");
+
+    logAllocationBacktraces(test, seen.backtraces);
 }
 } // namespace
 
@@ -746,7 +784,9 @@ Catalogue coreTests()
                .thread = TestThread::background,
                .description = "Processes 32 blocks with the heap banned on the "
                               "audio thread; no allocation or free may happen. "
-                              "Skipped where this process cannot watch the heap.",
+                              "Skipped where this process cannot watch the heap. "
+                              "A verbose run logs the backtrace of each heap "
+                              "touch.",
                .run = allocationsDuringProcess});
 
     tests.add(largerThanPreparedBlockSizeTest());
