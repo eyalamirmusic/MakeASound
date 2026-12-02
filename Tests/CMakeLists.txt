@@ -68,10 +68,22 @@ _makeasound_test_unity(MakeASoundFilesTests)
 # runs in a core-only build. It shares the file suites' portable allocation watch
 # (FilesAllocationHook.cpp), and pumps eacp's message loop to see samples freed
 # on the message thread.
+#
+# Where the device library is built, MSamplerPlayer (the Mixer on an output
+# device) is covered here too, by MSamplerPlayerTests.cpp; a core-only build
+# leaves it out and the rest still runs.
 if (TARGET MSampler)
+    set(MSAMPLER_TEST_SOURCES MSamplerTests.cpp FilesAllocationHook.cpp)
+    set(MSAMPLER_TEST_TARGETS MSampler eacp-core)
+
+    if (TARGET MSamplerPlayer)
+        list(APPEND MSAMPLER_TEST_SOURCES MSamplerPlayerTests.cpp)
+        list(APPEND MSAMPLER_TEST_TARGETS MSamplerPlayer)
+    endif ()
+
     nano_add_executable(MSamplerTests
-            SOURCES MSamplerTests.cpp FilesAllocationHook.cpp
-            TARGETS MSampler eacp-core)
+            SOURCES ${MSAMPLER_TEST_SOURCES}
+            TARGETS ${MSAMPLER_TEST_TARGETS})
     set_target_properties(MSamplerTests PROPERTIES
             INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE)
     _makeasound_test_unity(MSamplerTests)

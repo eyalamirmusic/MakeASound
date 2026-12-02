@@ -19,6 +19,10 @@ add_library(MakeASound STATIC
         MakeASound/UI/UIDeviceManager.cpp
         MakeASound/UI/UIMidiManager.cpp)
 
+# Namespaced like MakeASound::Core, MakeASound::Files and MakeASound::MSampler;
+# the plain MakeASound name keeps working.
+add_library(MakeASound::Devices ALIAS MakeASound)
+
 # One device-query implementation per platform: the CoreAudio HAL is macOS-only, and
 # iOS answers the same questions from AVAudioSession instead.
 if(IOS)
