@@ -326,6 +326,72 @@ jobs:
         if: matrix.validate && runner.os == 'macOS'
         run: defaults write NSGlobalDomain NSAppSleepDisabled -bool YES
 
+      # Experiment: how long a bare 10 ms sleep takes on the macOS runner, in a
+      # plain process with no AppKit, idle and then with 4 busy `yes` loads.
+      # Coarse timers show up idle; contention shows up only under load.
+      - name: Timer probe (macOS)
+        if: matrix.validate && runner.os == 'macOS'
+        shell: bash
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          probe_dir="$RUNNER_TEMP/timerprobe"
+          mkdir -p "$probe_dir"
+          cat > "$probe_dir/probe.py" <<'EOF'
+          import time
+          d = []
+          start = time.perf_counter()
+          for _ in range(1000):
+              t = time.perf_counter()
+              time.sleep(0.01)
+              d.append((time.perf_counter() - t) * 1000)
+          total = time.perf_counter() - start
+          d.sort()
+          print(f"python: total {total:.2f} s, mean {sum(d)/len(d):.3f} ms, "
+                f"p50 {d[500]:.3f} ms, p95 {d[950]:.3f} ms, max {d[-1]:.3f} ms")
+          EOF
+          cat > "$probe_dir/probe.cpp" <<'EOF'
+          #include <algorithm>
+          #include <chrono>
+          #include <cstdio>
+          #include <thread>
+          #include <vector>
+          int main()
+          {
+              using clock = std::chrono::steady_clock;
+              auto d = std::vector<double>();
+              auto start = clock::now();
+              for (auto i = 0; i < 1000; ++i)
+              {
+                  auto t = clock::now();
+                  std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                  d.push_back(
+                      std::chrono::duration<double, std::milli>(clock::now() - t)
+                          .count());
+              }
+              auto total = std::chrono::duration<double>(clock::now() - start).count();
+              std::sort(d.begin(), d.end());
+              auto sum = 0.0;
+              for (auto x: d)
+                  sum += x;
+              std::printf("c++ sleep_for: total %.2f s, mean %.3f ms, p50 %.3f ms, "
+                          "p95 %.3f ms, max %.3f ms\n",
+                          total, sum / 1000.0, d[500], d[950], d[999]);
+          }
+          EOF
+          clang++ -std=c++20 -O2 "$probe_dir/probe.cpp" -o "$probe_dir/probe"
+          sysctl -n hw.ncpu hw.perflevel0.logicalcpu 2>/dev/null || true
+          echo "== idle =="
+          python3 "$probe_dir/probe.py"
+          "$probe_dir/probe"
+          echo "== with 4 busy yes processes =="
+          pids=()
+          for _ in 1 2 3 4; do yes > /dev/null & pids+=($!); done
+          python3 "$probe_dir/probe.py"
+          "$probe_dir/probe"
+          kill "${pids[@]}" || true
+          wait 2>/dev/null || true
+
       - name: Stressor
         if: matrix.validate
         shell: bash
@@ -340,6 +406,19 @@ jobs:
             *)     args+=(--no-external) ;;
           esac
           build/Tools/Stressor/Stressor "${args[@]}"
+
+      # Experiment: the two slow editor tests again with one worker, to compare
+      # against the --jobs 4 run above and tell CPU contention from coarse timers.
+      - name: Stressor, one worker (macOS)
+        if: matrix.validate && runner.os == 'macOS'
+        shell: bash
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          build/Tools/Stressor/Stressor --jobs 1 --timeout-ms 120000 --no-external \
+            --tests "Editor Automation,Background thread state" \
+            --output-dir build/stressor/logs-jobs1 \
+            build/VST3 build/CLAP aufx:Gain:MkAS aumu:Synt:MkAS
 
       - name: Upload Stressor logs
         if: failure() && matrix.validate
