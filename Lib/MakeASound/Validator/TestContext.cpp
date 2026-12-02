@@ -1,4 +1,5 @@
 #include "TestContext.h"
+#include "EventLoopPump.h"
 #include "Signal.h"
 #include "../Plugin/Realtime/MessageThread.h"
 
@@ -260,7 +261,7 @@ OwningPointer<EditorWindow> TestContext::showEditor()
 
 void TestContext::pumpFor(int milliseconds)
 {
-    eacp::Threads::runEventLoopFor(eacp::Time::MS {milliseconds});
+    pumpEventLoopFor(milliseconds);
 }
 
 void TestContext::emit(EventKind kind, std::string_view text)

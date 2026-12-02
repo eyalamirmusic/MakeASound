@@ -52,6 +52,12 @@ else ()
             DpiAwareness-Default.cpp)
 endif ()
 
+if (APPLE)
+    target_sources(MakeASoundValidator PRIVATE EventLoopPump-macOS.cpp)
+else ()
+    target_sources(MakeASoundValidator PRIVATE EventLoopPump-Default.cpp)
+endif ()
+
 target_link_libraries(MakeASoundValidator
         PUBLIC MakeASoundHosting
         PRIVATE eacp-core

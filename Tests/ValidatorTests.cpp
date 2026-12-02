@@ -7,7 +7,9 @@
 
 #include "ValidatorTestHelpers.h"
 
+#include <MakeASound/Validator/EventLoopPump.h>
 #include <NanoTest/NanoTest.h>
+#include <eacp/Core/Threads/EventLoop.h>
 
 #include <chrono>
 #include <clocale>
@@ -1099,6 +1101,23 @@ auto tTimeout = test("Validator/theTimeoutRunsFromATestsLastProgress") = []
     const auto result = runJob(stalled, catalogue, formats);
     check(result.status == Status::failed);
     check(mentions(result, "made no progress for the timeout of 150 ms"));
+};
+
+auto tPump = test("Validator/aPumpLastsItsTimeAndRunsWhatWasPosted") = []
+{
+    for (auto round = 0; round < 20; ++round)
+    {
+        auto ran = false;
+        eacp::Threads::callAsync([&ran] { ran = true; });
+
+        const auto start = std::chrono::steady_clock::now();
+        pumpEventLoopFor(10);
+        const auto elapsed = std::chrono::steady_clock::now() - start;
+
+        check(ran);
+        check(elapsed >= std::chrono::milliseconds(10));
+        check(elapsed < std::chrono::milliseconds(500));
+    }
 };
 
 } // namespace ValidatorTests
