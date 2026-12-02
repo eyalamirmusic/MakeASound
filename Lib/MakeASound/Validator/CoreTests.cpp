@@ -214,6 +214,49 @@ void loadHostState(Hosting::HostedPlugin& plugin, const HostState& state)
     plugin.loadControllerState(state.controller);
 }
 
+std::string describeChunkDifference(std::string_view half,
+                                    const std::string& restored,
+                                    const std::string& saved)
+{
+    const auto shorter = std::min(restored.size(), saved.size());
+    auto first = std::size_t {0};
+
+    while (first < shorter && restored[first] == saved[first])
+        ++first;
+
+    auto differing = std::size_t {0};
+
+    for (auto i = first; i < shorter; ++i)
+        differing += restored[i] != saved[i] ? 1 : 0;
+
+    return "the " + std::string(half) + "'s " + std::to_string(saved.size())
+           + " bytes where " + std::to_string(restored.size())
+           + " were restored, first differing at byte " + std::to_string(first)
+           + " (" + std::to_string(differing) + " of the first "
+           + std::to_string(shorter) + " differ)";
+}
+
+std::string describeStateDifference(const HostState& restored,
+                                    const HostState& saved)
+{
+    auto parts = Vector<std::string>();
+
+    if (saved.component != restored.component)
+        parts.add(describeChunkDifference(
+            "component", restored.component, saved.component));
+
+    if (saved.controller != restored.controller)
+        parts.add(describeChunkDifference(
+            "controller", restored.controller, saved.controller));
+
+    auto text = std::string();
+
+    for (const auto& part: parts)
+        text += (text.empty() ? "" : "; ") + part;
+
+    return text;
+}
+
 // The parameters the state tests touch: the automatable ones but the bypass.
 Vector<int> nonBypassAutomatable(const Plugin& plugin)
 {
@@ -458,10 +501,9 @@ void pluginStateRestoration(TestContext& test)
     {
         const auto again = saveHostState(plugin);
         test.expect(again == original,
-                    "the state saved after a restore is byte-identical to the "
-                    "one restored ("
-                        + std::to_string(again.size()) + " bytes where "
-                        + std::to_string(original.size()) + " were restored)");
+                    "the state saved after a restore differs from the one "
+                    "restored: "
+                        + describeStateDifference(original, again));
     }
 }
 

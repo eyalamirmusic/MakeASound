@@ -170,7 +170,8 @@ auto tBrokenState =
         auto namesState = false;
 
         for (const auto& line: result.messages)
-            if (line.find("byte-identical") != std::string::npos)
+            if (line.find("the state saved after a restore differs")
+                != std::string::npos)
                 namesState = true;
 
         check(namesState);
