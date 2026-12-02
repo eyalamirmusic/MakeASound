@@ -428,8 +428,10 @@ jobs:
 
   # MakeASoundCore on its own, as a consumer that wants only the vocabulary builds
   # it: no device library, so no miniaudio fetch and no ALSA package, and no plugin
-  # core. The configure fails if the core's link closure names a backend, and
-  # MakeASoundCoreTests is an executable linking the core alone.
+  # core, and no MSampler, so no eacp fetch (eacp's Linux network module needs
+  # libcurl, which this runner does not have). The configure fails if the core's
+  # link closure names a backend, and MakeASoundCoreTests is an executable linking
+  # the core alone.
   core:
     name: Core only (Linux, no devices)
     runs-on: ubuntu-latest
@@ -445,12 +447,16 @@ jobs:
           cmake -S . -B build-core -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo
           -DMAKEASOUND_BUILD_DEVICES=OFF -DMAKEASOUND_BUILD_PLUGIN=OFF
           -DMAKEASOUND_BUILD_HOSTING=OFF -DMAKEASOUND_BUILD_EXAMPLES=OFF
+          -DMAKEASOUND_BUILD_MSAMPLER=OFF
 
       - name: No backend fetched
         run: |
           set -euo pipefail
           if grep '^CPM_PACKAGES:' build-core/CMakeCache.txt | grep -qi miniaudio; then
             echo "ERROR: a core-only configure fetched miniaudio"; exit 1
+          fi
+          if grep '^CPM_PACKAGES:' build-core/CMakeCache.txt | grep -qi eacp; then
+            echo "ERROR: a core-only configure fetched eacp"; exit 1
           fi
 
       - name: Build

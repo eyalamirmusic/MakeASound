@@ -62,3 +62,13 @@ endif ()
 # The optional audio-file library (WAV, AIFF), like DSP always built and linked
 # only by what asks for it.
 add_subdirectory(MakeASound/Files)
+
+# MSampler, sample playback for games (a music voice and one-shot voices) over the
+# core and the file library, likewise linked only by what asks for it. It needs
+# eacp-core (its samples are freed on eacp's message thread), so a core-only
+# consumer that wants no eacp fetch turns MAKEASOUND_BUILD_MSAMPLER off.
+if (MAKEASOUND_BUILD_MSAMPLER)
+    add_subdirectory(MakeASound/MSampler)
+else ()
+    message(STATUS "MSampler skipped (MAKEASOUND_BUILD_MSAMPLER is off)")
+endif ()

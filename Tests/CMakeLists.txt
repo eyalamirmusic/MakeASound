@@ -64,6 +64,19 @@ set_target_properties(MakeASoundFilesTests PROPERTIES
         INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE)
 _makeasound_test_unity(MakeASoundFilesTests)
 
+# MSamplerTests: the sample-playback library (MSampler) rendered offline, so it too
+# runs in a core-only build. It shares the file suites' portable allocation watch
+# (FilesAllocationHook.cpp), and pumps eacp's message loop to see samples freed
+# on the message thread.
+if (TARGET MSampler)
+    nano_add_executable(MSamplerTests
+            SOURCES MSamplerTests.cpp FilesAllocationHook.cpp
+            TARGETS MSampler eacp-core)
+    set_target_properties(MSamplerTests PROPERTIES
+            INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE)
+    _makeasound_test_unity(MSamplerTests)
+endif ()
+
 # The main suite covers the device library, so a core-only build stops here.
 if (NOT TARGET MakeASound)
     message(STATUS "MakeASoundTests skipped (needs MAKEASOUND_BUILD_DEVICES)")

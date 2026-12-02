@@ -3,6 +3,7 @@
 #include <array>
 #include <atomic>
 #include <cstddef>
+#include <utility>
 
 namespace MakeASound
 {
@@ -10,7 +11,9 @@ namespace MakeASound
 // Bounded FIFO: exactly one thread pushes, one other pops. That contract is
 // what keeps both ends wait-free and allocation-free (safe on an audio thread)
 // with plain acquire/release and no CAS loop. T is assigned across the fence,
-// so keep it a small POD. One slot is held back to tell full from empty.
+// so keep it small, with copies and moves that neither allocate nor free (a POD,
+// or a shared_ptr whose last reference lives elsewhere); pop() moves the item
+// out of its slot. One slot is held back to tell full from empty.
 template <typename T, std::size_t Capacity>
 class SPSCQueue
 {
@@ -52,7 +55,9 @@ public:
         if (read == writeIndex.load(std::memory_order_acquire))
             return false;
 
-        out = buffer[read];
+        // Moved out, so the slot keeps nothing of the item (a shared_ptr's
+        // reference, say) once it is popped.
+        out = std::move(buffer[read]);
 
         // Release pairs with the producer's acquire: the slot is not seen as
         // free until we have finished reading it.

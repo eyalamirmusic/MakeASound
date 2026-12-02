@@ -26,6 +26,12 @@ A C++20 library for platform-agnostic audio, MIDI and audio plugins.
 - Real-time safe helpers: `SPSCQueue`, `Smoother`, `ScopedNoDenormals` and more.
 - The core links no device backend, so DSP and plugin code can use it alone.
 
+**Sample playback** (`MSampler`)
+
+- Decoded, shareable `Sample`s, loaded from WAV or AIFF bytes in memory or any `ByteSource`, and always freed on the message thread (`makeMessageThreadPtr`).
+- A game-style `Mixer` processor: a looping, pausable music voice and a pool of one-shot sound voices, with master, music and sound volumes.
+- Controlled from the game thread through a lock-free queue. Volume changes are smoothed and stops are faded. Samples at other rates are resampled.
+
 **Plugins** (`MakeASoundPlugin`): write a plugin once and build it as:
 
 | Format | Platforms |
@@ -290,6 +296,33 @@ auto gain = Gain {};
 
 engine.start(devices.getDefaultDuplexConfig(), gain);
 ```
+
+## Sample playback
+
+`MSampler` (alias `MakeASound::MSampler`, namespace `MS::MSampler`, umbrella `<MakeASound/MSampler/MSampler.h>`) plays decoded samples for a game. It links the core and `MakeASoundFiles`, plus eacp-core privately for the message thread (`-DMAKEASOUND_BUILD_MSAMPLER=OFF` leaves it out). The `Mixer` is a `Processor`, so `Engine` runs it, or a device callback can call `render(buffer)` itself.
+
+```cpp
+#include <MakeASound/MakeASound.h>
+#include <MakeASound/MSampler/MSampler.h>
+
+auto mixer = MS::MSampler::Mixer {};   // 8 sound voices; see MixerOptions
+engine.start(devices.getDefaultOutputConfig(), mixer);
+
+// Message thread, at load time: WAV bytes embedded in the binary.
+auto theme = MS::MSampler::loadWav(themeBytes);   // SamplePtr, null on failure
+auto jump = MS::MSampler::loadWav(jumpBytes);
+
+mixer.playMusic(theme);          // loops by default
+mixer.play(jump, 0.8f);          // a one-shot at 0.8 gain
+mixer.pauseMusic();
+mixer.resumeMusic();
+mixer.setMusicVolume(0.5f);      // glides there, no zipper noise
+```
+
+- **Threads.** Every control call comes from one thread (the queue has a single producer). None of them allocates, and each returns `false` when the command queue is full. The audio thread applies the queued commands at the start of each block. It never allocates, locks or frees.
+- **Sample lifetime.** `SamplePtr` is a `std::shared_ptr<const Sample>`, and every sample is made through `makeSample()` (which `loadWav` and the other loaders call). That registers it with a process-wide reaper, as `makeMessageThreadPtr<T>()` does for any type. The reaper keeps one reference of its own, so the queued command and the voice playing the sample hold ordinary copies, and dropping one on the audio thread is only an atomic decrement. An eacp timer on the message thread checks a few times a second and frees each sample that only the reaper still holds. The game can drop its own `SamplePtr` as soon as it has played the sample, and a sample is only ever freed on the message thread. Make samples on the message thread: the first one creates the reaper's timer, and registering locks and allocates. `reapMessageThreadPtrsNow()` runs a pass at once.
+- **Voices.** One music voice, and `MixerOptions::numSoundVoices` one-shot voices (default 8, up to 64). When every sound voice is busy, `VoiceStealing::Oldest` (the default) fades out the sound that started first and plays the new one. `VoiceStealing::None` drops the new sound instead. Stops, steals, pauses and resumes fade over `fadeSeconds` (5 ms by default). A new `playMusic` fades the old music out.
+- **Channels and rates.** A mono sample plays on both channels of a stereo output. A stereo sample passes through. A mono output gets the average of the sample's channels. Any output channel beyond the first two stays silent for a mono sample. Samples at a rate other than the device's are resampled with linear interpolation, and a loop interpolates across its seam.
 
 ## Plugins
 

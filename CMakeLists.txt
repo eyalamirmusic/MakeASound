@@ -49,6 +49,10 @@ endif ()
 # standalone format, the main test suite).
 option(MAKEASOUND_BUILD_DEVICES
        "Build MakeASound, the device library (audio and MIDI I/O; fetches miniaudio)" ON)
+# MSampler, the game sample player, links eacp-core for its message-thread
+# release, so it fetches eacp even when nothing else here would.
+option(MAKEASOUND_BUILD_MSAMPLER
+       "Build MSampler, sample playback for games (fetches eacp)" ON)
 # Which MIDI backend the device library links. Auto takes the platform's own -
 # Core MIDI on macOS and iOS, WinMM on Windows, the ALSA sequencer on Linux - and
 # the null backend (no ports, every open fails) anywhere else, Android and
