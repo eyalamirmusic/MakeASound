@@ -5,11 +5,14 @@
 #
 #   StressorCore   the session (one run, from options to reports), the
 #                     scheduler, the worker protocol, the command line, the
-#                     external validator (auval) and the GUI's
-#                     graphics-free model (GuiModel), for Main.cpp and the window
+#                     external validators (auval, Steinberg's VST 3
+#                     validator) and the GUI's graphics-free model
+#                     (GuiModel), for Main.cpp and the window
 #   StressorEditors the editor tests' windows, with eacp graphics
 #   StressorUI     the window of `Stressor gui`, the one part with eacp's UI
 #   Stressor       the executable: Main.cpp over the core
+#   vst3validator  Steinberg's validator, built beside it (VST3Validator.cmake)
+#                     with MAKEASOUND_BUILD_VST3_VALIDATOR only
 #
 # The core links MakeASoundValidator INTERFACE only: the library carries
 # ScopedMemoryAllocations' interposers as INTERFACE sources, which belong in the
@@ -49,6 +52,20 @@ if (APPLE)
 else ()
     target_sources(StressorCore PRIVATE Source/External-Default.cpp)
 endif ()
+
+# Steinberg's VST 3 validator, an executable of its own built beside Stressor
+# (VST3Validator.cmake) when asked for, which Stressor finds by this name; with
+# no name, a run that asks for the "vst3 validator" job reports it skipped,
+# saying the build has none.
+if (MAKEASOUND_BUILD_VST3_VALIDATOR AND TARGET vst3sdk-hosting)
+    include(${CMAKE_CURRENT_SOURCE_DIR}/VST3Validator.cmake)
+    set(stressor_vst3_validator "$<TARGET_FILE_NAME:vst3validator>")
+else ()
+    set(stressor_vst3_validator "")
+endif ()
+
+target_compile_definitions(StressorCore PRIVATE
+        "STRESSOR_VST3_VALIDATOR_NAME=\"${stressor_vst3_validator}\"")
 
 target_include_directories(StressorCore PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/Source)
 target_link_libraries(StressorCore
@@ -169,6 +186,13 @@ set_makeasound_target_settings(StressorUI)
 add_executable(Stressor Main.cpp)
 target_link_libraries(Stressor PRIVATE
         StressorCore StressorEditors StressorUI MakeASoundValidator)
+
+# Built with it, into the same folder, where Stressor looks for it.
+if (TARGET vst3validator)
+    add_dependencies(Stressor vst3validator)
+    set_target_properties(vst3validator PROPERTIES
+            RUNTIME_OUTPUT_DIRECTORY "$<TARGET_FILE_DIR:Stressor>")
+endif ()
 
 # Sealed as every host is, except for operator new and delete: a plugin's new is
 # counted by "Allocations during process" only while this executable exports

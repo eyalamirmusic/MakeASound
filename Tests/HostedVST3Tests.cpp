@@ -16,6 +16,9 @@
 #include <base/source/fobject.h>
 #include <pluginterfaces/base/ibstream.h>
 
+#include <eacp/Core/Threads/EventLoop.h>
+#include <eacp/Core/Threads/Thread.h>
+
 #include <NanoTest/NanoTest.h>
 
 #include <algorithm>
@@ -792,6 +795,50 @@ auto tAudioThread = test("HostedVST3/aValueFromTheAudioThreadLandsInTheBlock") =
     auto fresh = load(formats, "HostFixtureEffect");
     copyState(*plugin, *fresh);
     check(near(fresh->parameters()[cutoff].getValue(), 0.3f));
+};
+
+// A host edit from a thread that is neither the message nor the audio one, as
+// JUCE's host takes one (and Stressor's Editor Automation makes): the
+// processor's next block takes the value, and the controller is told on the
+// message thread, by the call posted there or by syncEditorWithProcessor().
+auto tOffThreadEdit =
+    test("HostedVST3/aHostEditFromAnotherThreadReachesBothHalves") = []
+{
+    const auto formats = DefaultFormats();
+    auto plugin = load(formats, "HostFixtureEffect");
+    auto* vst3 = dynamic_cast<VST3HostedPlugin*>(plugin.get());
+    auto cutoff = indexNamed(*plugin, "Cutoff");
+    auto hostId = plugin->parameters().entry(cutoff).hostId;
+    auto id = static_cast<Steinberg::Vst::ParamID>(hostId);
+    auto& param = plugin->parameters()[cutoff];
+    auto block = Block(*plugin);
+
+    auto setFromAnotherThread = [&param](float value)
+    {
+        auto thread =
+            eacp::Threads::Thread([&param, value] { param.setValue(value); });
+        thread.join();
+    };
+
+    auto controllerValue = [vst3, id]
+    { return static_cast<float>(vst3->editController()->getParamNormalized(id)); };
+
+    // The processor's next block, with the loop never pumped meanwhile.
+    setFromAnotherThread(0.75f);
+    check(near(param.getValue(), 0.75f));
+
+    block.run();
+    auto fresh = load(formats, "HostFixtureEffect");
+    copyState(*plugin, *fresh);
+    check(near(fresh->parameters()[cutoff].getValue(), 0.75f));
+
+    plugin->syncEditorWithProcessor();
+    check(near(controllerValue(), 0.75f));
+
+    // No block and no sync: the posted call tells the controller.
+    setFromAnotherThread(0.25f);
+    check(eacp::Threads::runEventLoopUntil(
+        [&] { return near(controllerValue(), 0.25f); }, eacp::Time::MS {3000}));
 };
 
 auto tRename = test("HostedVST3/aRenameIsReadBackInPlace") = []

@@ -117,6 +117,14 @@ public:
 // An edit the full queue refuses is kept per parameter, its latest value sent
 // once there is room. A state load discards whatever edits are still queued.
 //
+// A host edit may also come from any other thread but the audio one (a
+// parameter's setValue). The CLAP spec gives a host's value only two ways in,
+// both the plugin's to receive on its own threads: process() events and
+// params.flush, so no call reaches the plugin from that thread. The value is
+// flagged on its parameter and the main-thread service (the instance's timer,
+// or syncEditorWithProcessor()) queues the latest value of each as an edit of
+// its own, which goes on as above. A state load drops the flags too.
+//
 // The plugin's own parameter output (from a block or a flush) reaches the
 // HostEditListener on the main thread, after the call that produced it: a
 // gesture as begin, performs, end. A value outside any gesture is only kept in
@@ -345,9 +353,12 @@ private:
     void readLatency();
     void updatePortNames();
 
-    void parameterEdited(const CLAPHostedParameter& param,
-                         double plain) noexcept override;
+    void parameterEdited(CLAPHostedParameter& param, double plain) noexcept override;
     void queueEdit(const CLAPHostedParameter& param, double plain) noexcept;
+
+    // Main thread: the edits flagged off it, queued at their values now; then,
+    // inactive, flushed, as an edit made here is.
+    void takeEditsMadeOffMainThread() noexcept;
     void retryOverflowedEdits() noexcept;
 
     // Main thread, the audio thread excluded (inactive, or held off): the queued
@@ -516,6 +527,10 @@ private:
     std::atomic<bool> restartRequested {false};
     std::atomic<bool> flushRequested {false};
     std::atomic<bool> gesturesPending {false};
+
+    // Set after a parameter was flagged by an edit off the main thread, so the
+    // service looks through the parameters only when there is one to find.
+    std::atomic<bool> editsOffMainThread {false};
 
     // clap.gui: the listener (set and read on the main thread; another thread
     // only asks whether there is one), and what the plugin asked of it from

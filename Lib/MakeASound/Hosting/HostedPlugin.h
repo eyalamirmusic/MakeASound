@@ -42,6 +42,18 @@ struct HostInfo
 // each with the plugin's own id as its host id (hostedPluginIdentity()) and that
 // id in decimal as its id.
 //
+// Two exceptions, as JUCE's hosts have them (and pluginval's background-thread
+// tests use them). A parameter's setValue, a host-side edit, may come from any
+// thread but the audio one: an Audio Unit is set on the calling thread
+// (AUParameterSet); a VST3 is not called there, the processor's next block
+// takes the value and the controller is told on the message thread; a CLAP
+// plugin is not called there either (the spec's thread rules), the main-thread
+// service queues the value for the next block or flush. And an Audio Unit's
+// saveState/loadState may be called from any thread but the audio one, as
+// JUCE's AU host does; a VST3's and a CLAP plugin's stay on the message thread
+// (JUCE routes a VST3's there, and CLAP's state is main-thread). A parameter
+// must outlive the calls made on it, from whatever thread.
+//
 // The lifecycle is Processor's, plus release(): prepare() (which releases first
 // when prepared, so two in a row are legal), process(), reset() and release().
 // reset() is Processor's, on the audio thread between blocks, for a gap in the

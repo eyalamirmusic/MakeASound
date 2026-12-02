@@ -22,8 +22,9 @@ struct CLAPParameterSink
 {
     virtual ~CLAPParameterSink() = default;
 
-    // Message thread; the value, plain, is already in the parameter.
-    virtual void parameterEdited(const CLAPHostedParameter& param,
+    // Any thread but the audio one; the value, plain, is already in the
+    // parameter.
+    virtual void parameterEdited(CLAPHostedParameter& param,
                                  double plain) noexcept = 0;
 };
 
@@ -64,8 +65,9 @@ public:
     bool isDiscrete() const noexcept override { return discrete; }
     bool isBoolean() const noexcept override { return boolean; }
 
-    // A host-side edit, plain, off the audio thread: clamped, snapped when
-    // stepped, kept, then handed to the sink.
+    // A host-side edit, plain, from any thread but the audio one: clamped,
+    // snapped when stepped, kept, then handed to the sink (see
+    // CLAPHostedPlugin for how an edit off the main thread gets there).
     void setValue(float plain) noexcept override;
     float getValue() const noexcept override;
 
@@ -93,6 +95,12 @@ public:
     // thread.
     bool updateInfo(const clap_param_info& info);
 
+    // Marked by a host-side edit made off the main thread, after the value is
+    // kept, and taken on the main thread, which queues the value it then holds
+    // as any edit of its own.
+    void markEditedOffMainThread() noexcept;
+    bool takeEditedOffMainThread() noexcept;
+
 private:
     const clap_plugin& plugin;
     const clap_plugin_params& params;
@@ -107,6 +115,7 @@ private:
     bool boolean;
     bool readOnly;
     std::atomic<double> value;
+    std::atomic<bool> editedOffMainThread {false};
 };
 
 } // namespace MakeASound::Hosting

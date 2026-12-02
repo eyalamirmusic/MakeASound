@@ -30,6 +30,18 @@ namespace MakeASound::Hosting
 // A loaded VST3 plugin: single-component or dual (its controller a class of its
 // own, the two connected and the controller given the component's state before
 // anything else asks it). The module stays loaded while the plugin lives.
+//
+// A host-side edit (a parameter's setValue) may come from any thread but the
+// audio one, as JUCE's VST3 host takes one. On the message thread it is sent to
+// the controller at once and queued for the processor's next block. From
+// another thread the plugin is not called at all: the value is flagged per
+// parameter, the processor's next block takes it (the latest value of each,
+// at offset 0), and the controller is told on the message thread, by a call
+// posted there or the next syncEditorWithProcessor(), whichever comes first
+// (JUCE's EditControllerParameterDispatcher, which flushes on a 60 Hz timer).
+// loadState() and loadControllerState() tell the controller what is flagged
+// before they load, so an edit made before them never lands on top of them
+// there. State, like everything else here, stays on the message thread.
 class VST3HostedPlugin
     : public HostedPlugin
     , private VST3ParameterSink
@@ -147,7 +159,16 @@ private:
     void activateBuses(bool active);
     void stopProcessing();
 
-    void parameterEdited(Steinberg::Vst::ParamID id, float normalized) override;
+    void parameterEdited(Steinberg::Vst::ParamID id,
+                         float normalized) noexcept override;
+
+    // An edit from off the message thread: flagged, and a call posted to the
+    // message thread to tell the controller (at most one at a time).
+    void editedOffMessageThread(VST3HostedParameter& param) noexcept;
+    void postControllerFlush() noexcept;
+
+    // Message thread: tells the controller the values edited off it.
+    void flushEditsToController() noexcept;
 
     void beginEdit(Steinberg::Vst::ParamID id);
     void performEdit(Steinberg::Vst::ParamID id, double normalized);
@@ -213,6 +234,18 @@ private:
     // Message thread to audio thread, drained at the top of each block.
     static constexpr int editQueueCapacity = 1024;
     SPSCQueue<ParamEdit, editQueueCapacity> pendingEdits;
+
+    // Set after a parameter was flagged by an edit off the message thread
+    // (VST3HostedParameter::markEditedOffMessageThread), so the audio thread
+    // and the message thread look through the parameters only when there is
+    // something to find; and whether a flush is posted to the message thread.
+    std::atomic<bool> offThreadForProcessor {false};
+    std::atomic<bool> offThreadForController {false};
+    std::atomic<bool> controllerFlushPosted {false};
+
+    // Shared with the flush posted to the message loop, which checks it is
+    // still set before reaching this object.
+    std::shared_ptr<VST3HostedPlugin*> self;
 
     double sampleRate = 0.0;
     int maxBlockSize = 0;

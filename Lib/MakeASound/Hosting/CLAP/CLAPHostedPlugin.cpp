@@ -2245,9 +2245,20 @@ void CLAPHostedPlugin::drainGestures() noexcept
     draining = false;
 }
 
-void CLAPHostedPlugin::parameterEdited(const CLAPHostedParameter& param,
+void CLAPHostedPlugin::parameterEdited(CLAPHostedParameter& param,
                                        double plain) noexcept
 {
+    // Off the main thread the plugin may hear nothing (process events and
+    // params.flush are its only ways in, on its own threads), and the queue
+    // has one producer: flagged, for the main-thread service to queue. The
+    // parameter first, so the service finds it once it sees the summary.
+    if (!eacp::Threads::isMainThread())
+    {
+        param.markEditedOffMainThread();
+        editsOffMainThread.store(true, std::memory_order_release);
+        return;
+    }
+
     if (!ready)
         return;
 
@@ -2261,6 +2272,36 @@ void CLAPHostedPlugin::parameterEdited(const CLAPHostedParameter& param,
     }
 
     // Inactive, no block comes, and a flush on this thread is how it hears it.
+    flushPendingEdits(false);
+    drainGestures();
+}
+
+void CLAPHostedPlugin::takeEditsMadeOffMainThread() noexcept
+{
+    if (!editsOffMainThread.exchange(false, std::memory_order_acq_rel))
+        return;
+
+    auto any = false;
+
+    for (auto& param: storage)
+    {
+        if (param->takeEditedOffMainThread())
+        {
+            queueEdit(*param, param->plainValue());
+            any = true;
+        }
+    }
+
+    if (!any)
+        return;
+
+    // As parameterEdited does for one edit made here.
+    if (active)
+    {
+        editsWaiting = true;
+        return;
+    }
+
     flushPendingEdits(false);
     drainGestures();
 }
@@ -2450,6 +2491,7 @@ void CLAPHostedPlugin::serviceMainThread()
     if (timerDepth == 0)
         retiredTimers.clear();
 
+    takeEditsMadeOffMainThread();
     retryOverflowedEdits();
     drainGestures();
     serviceGui();
@@ -2653,6 +2695,11 @@ void CLAPHostedPlugin::loadState(std::string_view data, StateContext context)
     std::fill(editOverflow.begin(), editOverflow.end(), uint8_t {0});
     overflowPending = false;
     editsWaiting = false;
+
+    // And an edit flagged off the main thread and not queued yet.
+    if (editsOffMainThread.exchange(false, std::memory_order_acq_rel))
+        for (auto& param: storage)
+            param->takeEditedOffMainThread();
 
     auto stream = CLAPInStream(data);
     loadingState = true;

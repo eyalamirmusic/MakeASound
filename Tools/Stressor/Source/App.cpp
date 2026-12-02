@@ -1,5 +1,6 @@
 #include "App.h"
 #include "CommandLine.h"
+#include "External.h"
 #include "Session.h"
 #include "ToolOptions.h"
 #include "WorkerProtocol.h"
@@ -156,6 +157,23 @@ int listTests(const Vector<std::string>& arguments)
     }
 
     Console::print("auval      external: every Audio Unit, on macOS");
+
+    const auto vst3Validator = std::string(
+        vst3ValidatorExecutable().has_value() ? "" : "; not in this build");
+
+    if (strictness < vst3ValidatorLevel)
+        Console::print("vst3 validator  external, level 5, with --external "
+                       "vst3validator  (not at this strictness)");
+    else if (strictness == vst3ValidatorLevel)
+        Console::print("vst3 validator  external, with --external vst3validator: "
+                       "every VST3, Steinberg's validator"
+                       + vst3Validator);
+    else
+        Console::print("vst3 validator  external, with --external vst3validator: "
+                       "every VST3, Steinberg's validator with its extensive "
+                       "tests (-e)"
+                       + vst3Validator);
+
     return exitAllPassed;
 }
 

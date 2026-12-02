@@ -19,8 +19,9 @@ struct VST3ParameterSink
 {
     virtual ~VST3ParameterSink() = default;
 
-    // Message thread; the value is already in the parameter.
-    virtual void parameterEdited(Steinberg::Vst::ParamID id, float normalized) = 0;
+    // Any thread but the audio one; the value is already in the parameter.
+    virtual void parameterEdited(Steinberg::Vst::ParamID id,
+                                 float normalized) noexcept = 0;
 };
 
 // One parameter of a hosted VST3 plugin, in the plugin's normalized space: its
@@ -43,8 +44,9 @@ public:
     bool isDiscrete() const noexcept override { return steps > 0; }
     bool isBoolean() const noexcept override { return steps == 1; }
 
-    // A host-side edit, off the audio thread: kept, then sent to the controller
-    // and queued for the processor.
+    // A host-side edit, from any thread but the audio one: kept, then sent to
+    // the controller and queued for the processor (see VST3HostedPlugin for
+    // how an edit off the message thread gets there).
     void setValue(float normalized) noexcept override;
     float getValue() const noexcept override;
 
@@ -68,6 +70,15 @@ public:
     void markChangedByProcessor() noexcept;
     bool takeChangedByProcessor() noexcept;
 
+    // Marked by a host-side edit made off the message thread, after the value
+    // is kept: one flag consumed by the audio thread for the processor's next
+    // block, one by the message thread to tell the controller, which only the
+    // message thread may call. A second edit before either looks replaces the
+    // first, as JUCE's host does.
+    void markEditedOffMessageThread() noexcept;
+    bool takeEditForProcessor() noexcept;
+    bool takeEditForController() noexcept;
+
 private:
     Steinberg::Vst::IEditController& controller;
     VST3ParameterSink& sink;
@@ -76,6 +87,8 @@ private:
     int steps;
     std::atomic<float> value;
     std::atomic<bool> changedByProcessor {false};
+    std::atomic<bool> editForProcessor {false};
+    std::atomic<bool> editForController {false};
 };
 
 } // namespace MakeASound::Hosting

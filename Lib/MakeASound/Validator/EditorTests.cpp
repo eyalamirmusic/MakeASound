@@ -9,7 +9,11 @@
 #include <atomic>
 #include <chrono>
 #include <exception>
+#include <functional>
+#include <future>
+#include <memory>
 #include <string>
+#include <thread>
 
 namespace MakeASound::Validator
 {
@@ -94,20 +98,79 @@ void loadHostState(Hosting::HostedPlugin& plugin, const HostState& state)
     plugin.loadControllerState(state.controller);
 }
 
-// Pumps the event loop for `milliseconds` in 10 ms slices, between which the
-// plugin's editor is told what its processor reported, as a host's UI timer
-// would; stops early past the test's timeout.
-void pumpWithEditorSync(TestContext& test,
-                        Hosting::HostedPlugin& plugin,
-                        int milliseconds)
+// Runs `work` on a thread of its own, as pluginval runs a background-thread
+// test's body, while the message thread pumps the event loop in 10 ms slices
+// with the plugin's editor told what its processor reported between them, as a
+// host's UI timer would; rethrows what the thread threw. No timeout of its own,
+// as TestContext::onAudioThread: `work` stops at the test's, and a plugin that
+// never returns is the worker's parent's to stop.
+void onTestThread(Hosting::HostedPlugin& plugin, const std::function<void()>& work)
+{
+    auto done = std::atomic<bool>(false);
+    auto failure = std::exception_ptr();
+    auto wait = MessageThreadWait();
+
+    auto thread = eacp::Threads::Thread(
+        [&]
+        {
+            try
+            {
+                work();
+            }
+            catch (...)
+            {
+                failure = std::current_exception();
+            }
+
+            done = true;
+            wait.wake();
+        },
+        eacp::Threads::ThreadOptions {.name = "Stressor Test"});
+
+    while (!done.load())
+    {
+        plugin.syncEditorWithProcessor();
+        wait.until([&] { return done.load(); }, 10);
+    }
+
+    thread.join();
+
+    if (failure != nullptr)
+        std::rethrow_exception(failure);
+}
+
+// From onTestThread's thread: `call` on the message thread, which is pumping,
+// waited for, as pluginval's callOnMessageThreadAndWait; rethrows what it threw.
+void callOnMessageThreadAndWait(const std::function<void()>& call)
+{
+    auto finished = std::make_shared<std::promise<void>>();
+    auto result = finished->get_future();
+
+    callOnMessageThread(
+        [finished, &call]
+        {
+            try
+            {
+                call();
+                finished->set_value();
+            }
+            catch (...)
+            {
+                finished->set_exception(std::current_exception());
+            }
+        });
+
+    result.get();
+}
+
+// From onTestThread's thread: a sleep of `milliseconds` in 10 ms slices, which
+// stops early past the test's timeout.
+void sleepOnTestThread(const TestContext& test, int milliseconds)
 {
     constexpr auto slice = 10;
 
-    for (auto waited = 0; waited < milliseconds && !test.expired(); waited += slice)
-    {
-        plugin.syncEditorWithProcessor();
-        test.pumpFor(slice);
-    }
+    for (auto slept = 0; slept < milliseconds && !test.expired(); slept += slice)
+        std::this_thread::sleep_for(std::chrono::milliseconds(slice));
 }
 
 // When the plugin has an editor, it is opened twice, cold then warm, each
@@ -211,13 +274,18 @@ void editorWhilstProcessing(TestContext& test)
         std::rethrow_exception(failure);
 }
 
-// Opens the editor whether or not the plugin has one (a plugin without simply
-// has none open) and then, 100 times (1000 above strictness 5), sets every
-// parameter, the bypass and those not automatable included, to a random value
-// and waits 10 ms. The hosting library takes a host-side value on the message
-// thread only, so they are set there and the 10 ms are a pump of the event
-// loop, in which the editor draws and is told what the processor reported. It
-// expects nothing: a plugin passes by surviving.
+// Opens the editor on the message thread whether or not the plugin has one (a
+// plugin without simply has none open) and then, from a background thread as
+// pluginval does, 100 times (1000 above strictness 5), sets every parameter,
+// the bypass and those not automatable included, to a random value and sleeps
+// 10 ms. Meanwhile the message thread pumps the event loop, in which the editor
+// draws and is told what the processor reported. What a set from that thread
+// does is the format's (HostedPlugin.h): an Audio Unit is set right there, as
+// JUCE's host sets it; a VST3's processor takes the value in its next block and
+// its controller is told on the message thread, as JUCE's host does; a CLAP
+// plugin hears it through the main thread's next block or flush, since the CLAP
+// spec allows no call from that thread, so the CLAP path cannot be pluginval's.
+// It expects nothing: a plugin passes by surviving.
 void editorAutomation(TestContext& test)
 {
     const auto shown = test.showEditor();
@@ -227,16 +295,21 @@ void editorAutomation(TestContext& test)
     const auto& list = plugin.parameters();
     auto numBlocks = strictness > 5 ? 1000 : 100;
 
-    while (--numBlocks >= 0)
-    {
-        if (test.expired())
-            return;
+    onTestThread(plugin,
+                 [&]
+                 {
+                     while (--numBlocks >= 0 && !test.expired())
+                     {
+                         for (auto i = 0; i < list.size(); ++i)
+                             setUnsnapped(list[i],
+                                          randomValue(r, list[i], strictness));
 
-        for (auto i = 0; i < list.size(); ++i)
-            setUnsnapped(list[i], randomValue(r, list[i], strictness));
+                         std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                     }
+                 });
 
-        pumpWithEditorSync(test, plugin, 10);
-    }
+    if (test.expired())
+        return;
 
     test.expect(true,
                 "the plugin survives random values for every parameter with its "
@@ -298,13 +371,17 @@ void editorDpiAwareness(TestContext& test)
     test.expect(true, "the plugin survives its editor opening DPI unaware");
 }
 
-// Opens the editor whether or not the plugin has one, then saves the state,
-// sets every automatable parameter but the bypass to a random value, restores
-// the state, and waits 2 s for the plugin's asynchronous reaction. The hosting
-// library takes state and host-side values on the message thread only, so all
-// of it runs there, with the editor open, and the 2 s are a pump of the event
-// loop, in which that reaction runs and the editor is told what the processor
-// reported. It expects nothing: a plugin passes by surviving.
+// Opens the editor on the message thread whether or not the plugin has one,
+// then, from a background thread as pluginval does, saves the state, sets every
+// automatable parameter but the bypass to a random value, restores the state,
+// and sleeps 2 s for the plugin's asynchronous reaction, while the message
+// thread pumps the event loop, in which that reaction runs and the editor is
+// told what the processor reported. The values are set from the background
+// thread in every format (see editorAutomation for what each does with them).
+// The state is saved and restored there for an Audio Unit, as JUCE's host does;
+// on the message thread, waited for, for a VST3, as pluginval has it (JUCE
+// routes a VST3's state there), and for a CLAP plugin, whose state the spec
+// keeps on the main thread. It expects nothing: a plugin passes by surviving.
 void backgroundThreadState(TestContext& test)
 {
     auto& r = test.random();
@@ -312,14 +389,36 @@ void backgroundThreadState(TestContext& test)
     auto& plugin = test.plugin();
     const auto strictness = test.strictness();
     const auto& list = plugin.parameters();
+    const auto indices = nonBypassAutomatable(plugin);
+    const auto stateOnMessageThread = test.description().format != PluginFormat::AU;
 
-    const auto original = saveHostState(plugin);
+    test.logVerbose(stateOnMessageThread
+                        ? "State saved and restored on the message thread, values "
+                          "set from a background thread"
+                        : "State saved and restored and values set from a "
+                          "background thread");
 
-    for (auto index: nonBypassAutomatable(plugin))
-        setUnsnapped(list[index], randomValue(r, list[index], strictness));
+    auto onStateThread = [&](const std::function<void()>& call)
+    {
+        if (stateOnMessageThread)
+            callOnMessageThreadAndWait(call);
+        else
+            call();
+    };
 
-    loadHostState(plugin, original);
-    pumpWithEditorSync(test, plugin, 2000);
+    onTestThread(plugin,
+                 [&]
+                 {
+                     auto original = HostState();
+                     onStateThread([&] { original = saveHostState(plugin); });
+
+                     for (auto index: indices)
+                         setUnsnapped(list[index],
+                                      randomValue(r, list[index], strictness));
+
+                     onStateThread([&] { loadHostState(plugin, original); });
+                     sleepOnTestThread(test, 2000);
+                 });
 
     test.expect(true,
                 "the plugin survives its state saved, changed and restored with "
@@ -358,7 +457,8 @@ Test editorAutomationTest()
             .thread = TestThread::background,
             .needsGui = true,
             .description = "With the editor open (when there is one), sets every "
-                           "parameter to a random value 100 times, 10 ms apart.",
+                           "parameter to a random value from a background thread "
+                           "100 times, 10 ms apart.",
             .levelNotes = {{.fromLevel = 6, .text = "1000 times, not 100."}},
             .run = EditorTestsDetail::editorAutomation};
 }
@@ -391,9 +491,11 @@ Test backgroundThreadStateTest()
             .thread = TestThread::background,
             .needsGui = true,
             .description =
-                "With the editor open (when there is one): saves the state, sets "
-                "every automatable parameter but the bypass to a random value, "
-                "restores the state and gives the plugin 2 s to react.",
+                "With the editor open (when there is one), from a background "
+                "thread: saves the state, sets every automatable parameter but "
+                "the bypass to a random value, restores the state and gives the "
+                "plugin 2 s to react (a VST3's or CLAP plugin's state is saved "
+                "and restored on the message thread).",
             .run = EditorTestsDetail::backgroundThreadState};
 }
 

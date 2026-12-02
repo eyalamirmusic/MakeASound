@@ -29,6 +29,7 @@
 #include <cstdio>
 #include <dlfcn.h>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <string>
 #include <string_view>
@@ -778,6 +779,39 @@ auto tHostEdit = test("HostedAU/aHostEditReachesTheUnit") = []
     auto value = AudioUnitParameterValue {};
     AudioUnitGetParameter(unit->audioUnit(), id, kAudioUnitScope_Global, 0, &value);
     check(near(value, -6.f, 1e-3f));
+};
+
+// From a thread that is neither the message nor the audio one, as JUCE's AU
+// host allows (and Stressor's Editor Automation and Background thread state
+// do): a host edit is set on the unit right there, and the state saves and
+// loads there.
+auto tOffThread = test("HostedAU/editsAndStateWorkFromAnotherThread") = []
+{
+    auto unit = loadTestUnit("Gain");
+    auto gain = indexNamed(*unit, "Gain");
+    auto id = unit->parameters().entry(gain).hostId;
+    auto& param = unit->parameters()[gain];
+
+    auto onAnotherThread = [](const std::function<void()>& work)
+    {
+        auto thread = eacp::Threads::Thread([&work] { work(); });
+        thread.join();
+    };
+
+    onAnotherThread([&param] { param.setValue(-6.f); });
+    check(near(param.getValue(), -6.f));
+
+    auto value = AudioUnitParameterValue {};
+    AudioUnitGetParameter(unit->audioUnit(), id, kAudioUnitScope_Global, 0, &value);
+    check(near(value, -6.f, 1e-3f));
+
+    auto state = std::string();
+    onAnotherThread([&] { state = unit->saveState(StateContext::Session); });
+    check(!state.empty());
+
+    unit->parameters()[gain].setValue(-12.f);
+    onAnotherThread([&] { unit->loadState(state, StateContext::Session); });
+    check(near(param.getValue(), -6.f, 1e-3f));
 };
 
 auto tBehindTheBack = test("HostedAU/aValueTheUnitMovedSilentlyIsReRead") = []

@@ -1,5 +1,9 @@
 #include "External.h"
 
+#include <MakeASound/Hosting/Scan/ExecutablePath.h>
+
+#include <eacp/Core/Utils/FilePath.h>
+#include <eacp/Core/Utils/Files.h>
 #include <eacp/Core/Utils/Strings.h>
 
 namespace MakeASound::Stressor
@@ -102,6 +106,78 @@ Validator::TestResult
                         "FAILED: auval exited with code "
                             + std::to_string(result.exitCode)
                             + " without AU VALIDATION SUCCEEDED");
+}
+
+// The name the build gave the validator (VST3Validator.cmake), empty when it
+// built none: a definition, not a condition, so this TU is the same everywhere.
+std::optional<std::string> vst3ValidatorExecutable()
+{
+    const auto name = std::string_view(STRESSOR_VST3_VALIDATOR_NAME);
+
+    if (name.empty())
+        return std::nullopt;
+
+    const auto path =
+        eacp::FilePath(Hosting::currentExecutablePath()).parentDirectory() / name;
+
+    if (!eacp::Files::isFile(path))
+        return std::nullopt;
+
+    return path.str();
+}
+
+std::string vst3ValidatorUnavailableReason()
+{
+    if (std::string_view(STRESSOR_VST3_VALIDATOR_NAME).empty())
+        return "this Stressor was built without Steinberg's VST 3 validator "
+               "(configure with -DMAKEASOUND_BUILD_VST3_VALIDATOR=ON)";
+
+    const auto name = std::string(STRESSOR_VST3_VALIDATOR_NAME);
+    return "Steinberg's VST 3 validator (" + name + ") is not beside this Stressor";
+}
+
+std::optional<Hosting::WorkerJob>
+    vst3ValidatorJob(const Hosting::PluginDescription& plugin,
+                     const std::string& executable,
+                     int strictness,
+                     bool verbose,
+                     int timeoutMs)
+{
+    if (plugin.format != PluginFormat::VST3 || executable.empty())
+        return std::nullopt;
+
+    auto job = Hosting::WorkerJob();
+    job.executable = executable;
+
+    if (strictness > vst3ValidatorLevel)
+        job.arguments.add("-e");
+
+    if (!verbose)
+        job.arguments.add("-q");
+
+    job.arguments.add(plugin.path);
+    job.timeoutMs = timeoutMs;
+    job.mergeErrorOutput = true;
+    return job;
+}
+
+Validator::TestResult judgeVST3Validator(const Hosting::WorkerResult& result,
+                                         std::int64_t seed,
+                                         int timeoutMs)
+{
+    const auto code = std::to_string(result.exitCode);
+    auto judged = judgeProcess(vst3ValidatorTestName,
+                               "the VST 3 validator",
+                               result,
+                               seed,
+                               timeoutMs,
+                               result.exitCode == 0,
+                               "FAILED: vst3 validator exited with code " + code);
+
+    if (result.end == Hosting::WorkerEnd::exited && result.exitCode == 0)
+        judged.messages.add("vst3 validator exited with code: " + code);
+
+    return judged;
 }
 
 } // namespace MakeASound::Stressor

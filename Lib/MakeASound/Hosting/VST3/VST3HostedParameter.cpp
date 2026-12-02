@@ -126,4 +126,20 @@ bool VST3HostedParameter::takeChangedByProcessor() noexcept
     return changedByProcessor.exchange(false, std::memory_order_acq_rel);
 }
 
+void VST3HostedParameter::markEditedOffMessageThread() noexcept
+{
+    editForProcessor.store(true, std::memory_order_release);
+    editForController.store(true, std::memory_order_release);
+}
+
+bool VST3HostedParameter::takeEditForProcessor() noexcept
+{
+    return editForProcessor.exchange(false, std::memory_order_acq_rel);
+}
+
+bool VST3HostedParameter::takeEditForController() noexcept
+{
+    return editForController.exchange(false, std::memory_order_acq_rel);
+}
+
 } // namespace MakeASound::Hosting
