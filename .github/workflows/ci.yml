@@ -319,6 +319,13 @@ jobs:
       # editor's event loop slowly, so Editor Automation's 1000 rounds overrun
       # the default 30 s there: it gets 120 s. Stressor exits 1 if any test
       # failed or errored.
+      # Experiment: disable App Nap before Stressor on macOS, to test whether
+      # timer throttling of the never-frontmost worker processes is what makes
+      # the editor tests' 10 ms sleeps take 40-55 ms there.
+      - name: Disable App Nap (macOS)
+        if: matrix.validate && runner.os == 'macOS'
+        run: defaults write NSGlobalDomain NSAppSleepDisabled -bool YES
+
       - name: Stressor
         if: matrix.validate
         shell: bash
