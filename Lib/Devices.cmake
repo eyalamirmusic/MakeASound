@@ -1,6 +1,5 @@
 # MakeASound: the device library, audio over miniaudio and MIDI over the platform's
-# own API, on top of MakeASoundCore. Included from Lib/CMakeLists.txt only when
-# MAKEASOUND_BUILD_DEVICES is on.
+# own API, on top of MakeASoundCore. Included only with MAKEASOUND_BUILD_DEVICES.
 
 add_library(MakeASound STATIC
         MakeASound/Devices/DeviceInfo.cpp
@@ -19,12 +18,10 @@ add_library(MakeASound STATIC
         MakeASound/UI/UIDeviceManager.cpp
         MakeASound/UI/UIMidiManager.cpp)
 
-# Namespaced like MakeASound::Core, MakeASound::Files and MakeASound::MSampler;
-# the plain MakeASound name keeps working.
 add_library(MakeASound::Devices ALIAS MakeASound)
 
-# One device-query implementation per platform: the CoreAudio HAL is macOS-only, and
-# iOS answers the same questions from AVAudioSession instead.
+# The CoreAudio HAL is macOS-only; iOS answers the same questions from
+# AVAudioSession instead.
 if(IOS)
     target_sources(MakeASound PRIVATE
             MakeASound/Devices/DeviceQueriesIOS.mm
@@ -47,11 +44,9 @@ else()
             MakeASound/Devices/AudioSession-Default.cpp)
 endif()
 
-# Voice processing (echo cancellation) is a stream backend of its own beside
-# miniaudio, used only for a config that asks for it: a VoiceProcessingIO unit on
-# Apple, and a factory that has none elsewhere, where such a config fails with
-# NOT_SUPPORTED. The shared half is built everywhere; the platform half picks the
-# device (macOS) or watches the session (iOS).
+# Voice processing (echo cancellation) is a stream backend beside miniaudio: a
+# VoiceProcessingIO unit on Apple; elsewhere such a config fails with
+# NOT_SUPPORTED.
 if(APPLE)
     target_sources(MakeASound PRIVATE
             MakeASound/VoiceIO/VoiceIODeviceManager.cpp
@@ -74,11 +69,8 @@ else()
     target_sources(MakeASound PRIVATE MakeASound/VoiceIO/NullVoiceIO-Factory.cpp)
 endif()
 
-# One MIDI backend per platform, picked the same way: Core MIDI on macOS and iOS,
-# WinMM on Windows, the ALSA sequencer on Linux, and the null backend on anything
-# else (Android, Emscripten) or when MAKEASOUND_MIDI_BACKEND is Null. The null
-# backend's class is built everywhere, so its tests run on every platform; only its
-# factory decides whether it is the one the façade gets.
+# The null backend's class is built everywhere, so its tests run on every
+# platform; only its factory decides whether the façade gets it.
 target_sources(MakeASound PRIVATE MakeASound/NullMIDI/NullMidiManager.cpp)
 
 if (MAKEASOUND_MIDI_BACKEND STREQUAL "Null")
@@ -90,7 +82,7 @@ elseif (APPLE)
     set(makeasound_midi_backend CoreMIDI)
 elseif (WIN32)
     set(makeasound_midi_backend WinMIDI)
-elseif (CMAKE_SYSTEM_NAME STREQUAL "Linux")
+elseif (LINUX)
     set(makeasound_midi_backend ALSA)
 else ()
     set(makeasound_midi_backend Null)
@@ -114,9 +106,8 @@ elseif (makeasound_midi_backend STREQUAL "WinMIDI")
             MakeASound/WinMIDI/WinMidiManager.cpp
             MakeASound/WinMIDI/WinMIDI-Factory.cpp)
 
-    # On the target rather than only in the header: a unity build concatenates
-    # these with every other TU, and windows.h getting in first without them is
-    # what would leave min/max as macros for the rest of the blob.
+    # On the target rather than only in the header: in a unity build, windows.h
+    # getting in first without them would leave min/max as macros for the blob.
     target_compile_definitions(MakeASound PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
     target_link_libraries(MakeASound PRIVATE winmm)
 elseif (makeasound_midi_backend STREQUAL "ALSA")
@@ -132,17 +123,8 @@ else ()
     target_sources(MakeASound PRIVATE MakeASound/NullMIDI/NullMIDI-Factory.cpp)
 endif ()
 
-# The core PUBLIC, so everything that linked MakeASound for the vocabulary still
-# gets it from here. eacp-core PRIVATE: its strings, threads and Android
-# permissions back the backends, and no eacp type reaches a public header.
-find_package(eacp REQUIRED)
-
+# eacp-core PRIVATE: no eacp type reaches a public header.
 target_link_libraries(MakeASound
         PUBLIC MakeASoundCore
         PRIVATE miniaudio eacp-core)
-
-if (MAKEASOUND_UNITY_BUILD)
-    set_target_properties(MakeASound PROPERTIES UNITY_BUILD ON)
-endif ()
-
-set_makeasound_target_settings(MakeASound)
+makeasound_library_settings(MakeASound)

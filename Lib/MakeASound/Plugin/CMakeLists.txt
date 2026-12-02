@@ -1,11 +1,7 @@
 set(CMAKE_FOLDER Lib/Plugin)
 
-# The plugin core links eacp-core; the demo apps find eacp again, which CPM dedupes.
-find_package(eacp REQUIRED)
-
 # MakeASoundPlugin: the SDK-free plugin core; format adapters add their SDK on top.
-# eacp-core backs its message-thread marshalling and text formatting, kept out of
-# every public header.
+# eacp-core is kept out of every public header.
 add_library(MakeASoundPlugin STATIC
         Compat/ApvtsXml.cpp
         Compat/JuceIdentity.cpp
@@ -26,43 +22,53 @@ add_library(MakeASoundPlugin STATIC
         Realtime/MessageThread.cpp
         State/StateContext.cpp)
 
-# The message loop a host's run loop can pump is a Linux affair; the rest answer
-# that there is none.
-if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
+# Only Linux has a message loop a host's run loop can pump.
+if (LINUX)
     target_sources(MakeASoundPlugin PRIVATE Realtime/MessageThread-Linux.cpp)
 else ()
     target_sources(MakeASoundPlugin PRIVATE Realtime/MessageThread-Default.cpp)
 endif ()
 
-# hostProcessName(): the executable's name, from eacp. Android answers empty,
-# because a zygote child's executable is app_process, and eacp names the .so.
-if (APPLE OR WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
+# hostProcessName() answers empty on Android, where a zygote child's executable
+# is app_process.
+if (APPLE OR WIN32 OR LINUX)
     target_sources(MakeASoundPlugin PRIVATE Core/HostProcess.cpp)
 else ()
     target_sources(MakeASoundPlugin PRIVATE Core/HostProcess-Default.cpp)
 endif ()
 
-# The core, not the device library: a plugin's host is its audio and MIDI. Only
-# the standalone format links MakeASound.
+# The core, not the device library: only the standalone format links MakeASound.
 target_link_libraries(MakeASoundPlugin PUBLIC MakeASoundCore PRIVATE eacp-core)
+makeasound_library_settings(MakeASoundPlugin)
 
-if (MAKEASOUND_UNITY_BUILD)
-    set_target_properties(MakeASoundPlugin PROPERTIES UNITY_BUILD ON)
+# MakeASound<Format>Entry: the module entry every <Name>-<Format> links as
+# objects, which an archive would let the linker drop. Never a unity build: each
+# entry TU sets its SDK's headers up itself.
+function(_makeasound_add_format_entry format)
+    set(target MakeASound${format}Entry)
+    add_library(${target} OBJECT ${ARGN})
+    target_link_libraries(${target} PRIVATE MakeASound${format})
+    set_target_properties(${target} PROPERTIES
+            UNITY_BUILD OFF
+            POSITION_INDEPENDENT_CODE ON
+            INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE)
+endfunction()
+
+add_subdirectory(UI)
+
+# Each format links its editor view or that view's null twin, picked here.
+if (TARGET MakeASoundPluginUI AND TARGET eacp-graphics)
+    set(makeasound_editor_views ON)
+else ()
+    set(makeasound_editor_views OFF)
+    message(STATUS "MakeASound plugin formats: no editor views (eacp graphics not built)")
 endif ()
 
-set_makeasound_target_settings(MakeASoundPlugin)
-
-# The two drawing tiers, each gated on the eacp target it needs rather than on a
-# flag of ours: a plugin that wants eacp-ui for its editor links MakeASoundPluginUI;
-# only a <Name>-Standalone executable ever links MakeASoundStandalone.
-# The host sub-build of an iOS tree needs MakeASoundAUDescribe, in AU/, and the
-# UI tier too: it links each plugin's core again, and a core whose editor is
-# drawn with eacp-ui links MakeASoundPluginUI.
+# The host sub-build of an iOS tree needs only AU/'s MakeASoundAUDescribe, and
+# the UI tier for a core whose editor is drawn with eacp-ui.
 if (MAKEASOUND_DESCRIBE_BUILD)
-    add_subdirectory(UI)
     add_subdirectory(AU)
 else ()
-    add_subdirectory(UI)
     add_subdirectory(Standalone)
     add_subdirectory(VST3)
     add_subdirectory(CLAP)
@@ -71,8 +77,5 @@ else ()
     add_subdirectory(AAX)
 endif ()
 
-# makeasound_add_plugin(), for this tree's Plugins/ and for a CPM consumer's own,
-# and makeasound_add_allocation_tests(), which runs one of them through the
-# per-format allocation suites.
 include(MakeASoundPlugin)
 include(MakeASoundAllocationTests)

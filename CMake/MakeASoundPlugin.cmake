@@ -29,8 +29,9 @@
 # <build>/CLAP/<OUTPUT_NAME>.clap: on macOS a bundle laid out by hand, its plist
 # configured here, elsewhere the shared library itself, named .clap, exporting
 # clap_entry alone, its plugin ids "<BUNDLE_ID>.<plugin code>" unless the
-# description names a clapId. The company and display name go into eacp's embedded app info; the app's settings are filed under the module's
-# vendor and the plugin's name. VERSION (default 1.0.0) is the app's and the
+# description names a clapId. The company and display name go into eacp's
+# embedded app info; the app's settings are filed under the module's vendor and
+# the plugin's name. VERSION (default 1.0.0) is the app's and the
 # VST3 bundle's version string; a VST3 host reads the version from the factory
 # instead, and the AU bundle takes ModuleDescription::version. Every target
 # goes in the IDE folder <Name>, nested under CMAKE_FOLDER when the caller set
@@ -225,31 +226,18 @@ function(makeasound_add_plugin name)
 
     add_library(${name} STATIC ${ARG_SOURCES})
     target_link_libraries(${name} PUBLIC MakeASoundPlugin)
-    # Position independent because the VST3 module links it on Linux; a consumer's
-    # own tree needs CMAKE_POSITION_INDEPENDENT_CODE on for whatever else it links.
+    # Position independent because the VST3 module links it on Linux.
     # MAKEASOUND_FORMATS: the formats asked for, built here or not, which
     # makeasound_add_allocation_tests reads (an AUv3 is measured on macOS too).
-    # MAKEASOUND_BUNDLE_ID: the app's identifier, which another plugin's AUV3_APP
-    # extends; MAKEASOUND_IOS_DEVICE_FAMILY: the app's device families, which that
-    # plugin's extension installs on too.
+    # MAKEASOUND_BUNDLE_ID and MAKEASOUND_IOS_DEVICE_FAMILY: what another
+    # plugin's AUV3_APP extension extends and installs on.
     set_target_properties(${name} PROPERTIES
             FOLDER "${ARG_FOLDER}"
             POSITION_INDEPENDENT_CODE ON
             MAKEASOUND_FORMATS "${ARG_FORMATS}"
             MAKEASOUND_BUNDLE_ID "${ARG_BUNDLE_ID}"
             MAKEASOUND_IOS_DEVICE_FAMILY "${ARG_IOS_DEVICE_FAMILY}")
-
-    if (MAKEASOUND_UNITY_BUILD)
-        set_target_properties(${name} PROPERTIES UNITY_BUILD ON)
-    endif ()
-
-    if (COMMAND set_makeasound_target_settings)
-        set_makeasound_target_settings(${name})
-    endif ()
-
-    # Release LTO whatever tree this runs in: eacp's Release archives are LTO
-    # bitcode under Clang, and so is everything linked into a format target.
-    set_target_properties(${name} PROPERTIES INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE)
+    makeasound_library_settings(${name})
 
     # An iOS tree's host sub-build: the core and, for an AUv3, its plist tool.
     if (MAKEASOUND_DESCRIBE_BUILD)
@@ -301,13 +289,9 @@ function(makeasound_add_plugin name)
                     MakeASoundStandalone MakeASoundStandaloneCore
                     ${ARG_STANDALONE_LIBRARIES} ${name})
 
-            # Set before eacp_set_gui_subsystem, which reads both into AppInfo.
-            # The program database and import library are named apart, as the
-            # VST3's are: the app is built in the core's folder, so when
-            # OUTPUT_NAME is the plugin's own name they would be <name>.pdb, the
-            # core's TARGET_PDB, and <name>.lib, the core archive the app links,
-            # which link.exe refuses to write over (LNK1149) should the app ever
-            # export a symbol.
+            # Set before eacp_set_gui_subsystem, which reads the EACP_* into
+            # AppInfo. The .pdb and .lib are named apart from the core's, which
+            # share the folder and, when OUTPUT_NAME is <name>, the name (LNK1149).
             set_target_properties(${target} PROPERTIES
                     FOLDER "${ARG_FOLDER}"
                     OUTPUT_NAME "${ARG_OUTPUT_NAME}"
@@ -534,38 +518,77 @@ function(_makeasound_install_bundle target bundle dest_dir)
             VERBATIM)
 endfunction()
 
-# <Name>-VST3: the module, the SDK's platform entry and our GetPluginFactory, laid
-# out as the VST3 bundle every host scans for. Reads the caller's ARG_* variables.
-function(_makeasound_add_vst3 name)
-    set(target ${name}-VST3)
-    add_library(${target} MODULE)
-    # The entry's objects, then the format, as for the Standalone: the core
-    # defines describeModule().
+# <Name>-<format>: a module linking MakeASound<format>Entry's objects, then the
+# format, then the core, which defines the describeModule() the format references
+# (a single-pass linker resolves left to right), then LIBRARIES. Reads the
+# caller's ARG_* variables. $<1:...> keeps a multi-config generator from
+# appending a per-config folder. On Windows the import library, .exp and .pdb
+# stay out of the bundle, each named apart from the other formats' and the
+# standalone's, which share the output name and folder: two links writing one
+# .pdb fail (LNK1201), link.exe will not write over an input such as the core
+# archive <OUTPUT_NAME>.lib (LNK1149), and another module's .exp is held open
+# (LNK1104).
+function(_makeasound_add_format_module name format bundle)
+    cmake_parse_arguments(PARSE_ARGV 3 MODULE "" "" "SOURCES;LIBRARIES")
+    set(target ${name}-${format})
+
+    add_library(${target} MODULE ${MODULE_SOURCES})
     target_link_libraries(${target} PRIVATE
-            MakeASoundVST3Entry MakeASoundVST3 ${name})
-    set_target_properties(${target} PROPERTIES INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE)
-
-    # Every bundle in one folder, to hand a validator such as Stressor as a whole.
-    set(bundle_dir "${ARG_BUNDLE_DIRECTORY}/VST3")
-    set(bundle "${bundle_dir}/${ARG_OUTPUT_NAME}.vst3")
-
-    # $<1:...> keeps a multi-config generator from appending a per-config folder;
-    # the import library, .exp and .pdb stay out of the bundle, and the .pdb is
-    # named apart from the standalone's, which shares the output name and the
-    # folder: two links writing one program database fail (LNK1201). The import
-    # library is named apart too: when OUTPUT_NAME is the plugin's own name (the
-    # host fixtures), <OUTPUT_NAME>.lib in this folder is the core archive the
-    # module links, and link.exe refuses to write over an input (LNK1149).
+            MakeASound${format}Entry MakeASound${format} ${name} ${MODULE_LIBRARIES})
     set_target_properties(${target} PROPERTIES
             FOLDER "${ARG_FOLDER}"
             OUTPUT_NAME "${ARG_OUTPUT_NAME}"
             PREFIX ""
+            INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE
             ARCHIVE_OUTPUT_DIRECTORY "$<1:${CMAKE_CURRENT_BINARY_DIR}>"
-            ARCHIVE_OUTPUT_NAME "${ARG_OUTPUT_NAME}-VST3"
+            ARCHIVE_OUTPUT_NAME "${ARG_OUTPUT_NAME}-${format}"
             PDB_OUTPUT_DIRECTORY "$<1:${CMAKE_CURRENT_BINARY_DIR}>"
-            PDB_NAME "${ARG_OUTPUT_NAME}-VST3"
-            COMPILE_PDB_NAME "${ARG_OUTPUT_NAME}-VST3"
-            MAKEASOUND_VST3_BUNDLE "${bundle}")
+            PDB_NAME "${ARG_OUTPUT_NAME}-${format}"
+            COMPILE_PDB_NAME "${ARG_OUTPUT_NAME}-${format}"
+            MAKEASOUND_${format}_BUNDLE "${bundle}")
+endfunction()
+
+# <target>-Info.plist, configured from a hand-laid bundle's template, whose
+# @<prefix>_*@ variables are the caller's ARG_* identity.
+function(_makeasound_configure_bundle_plist target template prefix bundle_id out_var)
+    set(${prefix}_EXECUTABLE "${ARG_OUTPUT_NAME}")
+    set(${prefix}_BUNDLE_ID "${bundle_id}")
+    set(${prefix}_BUNDLE_NAME "${ARG_OUTPUT_NAME}")
+    set(${prefix}_VERSION "${ARG_VERSION}")
+    set(${prefix}_COPYRIGHT "${ARG_COMPANY}")
+    set(plist "${CMAKE_CURRENT_BINARY_DIR}/${target}-Info.plist")
+    configure_file("${template}" "${plist}" @ONLY)
+    set(${out_var} "${plist}" PARENT_SCOPE)
+endfunction()
+
+# The last steps of a macOS plug-in bundle's build: the COMMANDS (which may write
+# its Info.plist), the PLIST copied in, PkgInfo, then an ad-hoc signature over
+# all of them.
+function(_makeasound_seal_mac_bundle target bundle pkginfo)
+    cmake_parse_arguments(PARSE_ARGV 3 SEAL "" "PLIST" "COMMANDS")
+    set(commands ${SEAL_COMMANDS})
+
+    if (SEAL_PLIST)
+        list(APPEND commands COMMAND ${CMAKE_COMMAND} -E copy "${SEAL_PLIST}"
+                "${bundle}/Contents/Info.plist")
+    endif ()
+
+    add_custom_command(TARGET ${target} POST_BUILD
+            ${commands}
+            COMMAND ${CMAKE_COMMAND} -E copy "${pkginfo}" "${bundle}/Contents/PkgInfo"
+            COMMAND codesign --force --sign - "${bundle}"
+            VERBATIM)
+endfunction()
+
+# <Name>-VST3: the module, the SDK's platform entry and our GetPluginFactory, laid
+# out as the VST3 bundle every host scans for. Reads the caller's ARG_* variables.
+function(_makeasound_add_vst3 name)
+    # Every bundle in one folder, to hand a validator such as Stressor as a whole.
+    set(bundle_dir "${ARG_BUNDLE_DIRECTORY}/VST3")
+    set(bundle "${bundle_dir}/${ARG_OUTPUT_NAME}.vst3")
+
+    set(target ${name}-VST3)
+    _makeasound_add_format_module(${name} VST3 "${bundle}")
 
     if (APPLE)
         get_target_property(plist MakeASoundVST3 MAKEASOUND_VST3_PLIST)
@@ -587,34 +610,16 @@ function(_makeasound_add_vst3 name)
 
         # The SDK's list is exactly GetPluginFactory, bundleEntry and bundleExit,
         # so nothing else can coalesce with a host's or a sibling plugin's copy.
-        target_link_options(${target} PRIVATE "LINKER:-exported_symbols_list,${exports}")
-        set_property(TARGET ${target} APPEND PROPERTY LINK_DEPENDS "${exports}")
-
-        # PkgInfo first, so the signature covers it.
-        add_custom_command(TARGET ${target} POST_BUILD
-                COMMAND ${CMAKE_COMMAND} -E copy "${pkginfo}"
-                        "$<TARGET_BUNDLE_CONTENT_DIR:${target}>/PkgInfo"
-                COMMAND codesign --force --sign - "$<TARGET_BUNDLE_DIR:${target}>"
-                VERBATIM)
+        _makeasound_export_list(${target} "${exports}")
+        _makeasound_seal_mac_bundle(${target} "${bundle}" "${pkginfo}")
 
         set(install_dir "$ENV{HOME}/Library/Audio/Plug-Ins/VST3")
     elseif (WIN32)
-        set(arch_id "${CMAKE_CXX_COMPILER_ARCHITECTURE_ID}")
+        _makeasound_windows_arch(arch)
 
-        if (NOT arch_id)
-            set(arch_id "${CMAKE_SYSTEM_PROCESSOR}")
-        endif ()
-
-        string(TOUPPER "${arch_id}" arch_id)
-
-        if (arch_id MATCHES "^(X64|AMD64|X86_64)$")
-            set(arch x86_64)
-        elseif (arch_id MATCHES "^(ARM64|AARCH64)$")
-            set(arch arm64)
-        elseif (arch_id MATCHES "^(X86|I[3-6]86)$")
-            set(arch x86)
-        else ()
-            message(FATAL_ERROR "${target}: unknown Windows architecture '${arch_id}'")
+        if (NOT arch)
+            message(FATAL_ERROR "${target}: unknown Windows architecture "
+                    "'${CMAKE_CXX_COMPILER_ARCHITECTURE_ID}' ('${CMAKE_SYSTEM_PROCESSOR}')")
         endif ()
 
         # Only SMTG_EXPORT_SYMBOL functions leave a DLL, so there is no export list.
@@ -632,8 +637,7 @@ function(_makeasound_add_vst3 name)
                 "$<1:${bundle}/Contents/${CMAKE_SYSTEM_PROCESSOR}-linux>")
 
         # local: * binds the module's own MakeASound, eacp and Miro internally.
-        target_link_options(${target} PRIVATE "LINKER:--version-script=${exports}")
-        set_property(TARGET ${target} APPEND PROPERTY LINK_DEPENDS "${exports}")
+        _makeasound_export_list(${target} "${exports}")
 
         set(install_dir "$ENV{HOME}/.vst3")
     endif ()
@@ -649,35 +653,16 @@ endfunction()
 function(_makeasound_add_clap name)
     get_target_property(clap_module_id MakeASoundCLAP MAKEASOUND_CLAP_MODULE_ID)
 
+    set(bundle_dir "${ARG_BUNDLE_DIRECTORY}/CLAP")
+    set(bundle "${bundle_dir}/${ARG_OUTPUT_NAME}.clap")
+
     set(target ${name}-CLAP)
-    add_library(${target} MODULE "${clap_module_id}")
-    # The entry's objects, then the format, as for the others: the core defines
-    # describeModule().
-    target_link_libraries(${target} PRIVATE
-            MakeASoundCLAPEntry MakeASoundCLAP ${name})
+    _makeasound_add_format_module(${name} CLAP "${bundle}" SOURCES "${clap_module_id}")
+
     # The plugin ids' base, which ModuleId.cpp returns: identity a host stores, so
     # BUNDLE_ID's whatever CLAP_BUNDLE_ID makes the bundle's identifier.
     target_compile_definitions(${target} PRIVATE
             MAKEASOUND_CLAP_BUNDLE_ID="${ARG_BUNDLE_ID}")
-
-    set(bundle_dir "${ARG_BUNDLE_DIRECTORY}/CLAP")
-    set(bundle "${bundle_dir}/${ARG_OUTPUT_NAME}.clap")
-
-    # $<1:...> keeps a multi-config generator from appending a per-config folder;
-    # the import library, .exp and .pdb stay out of the plug-in folder and are
-    # named apart from the standalone's and the VST3's, which share the output
-    # name (LNK1201, LNK1149), as the VST3's are.
-    set_target_properties(${target} PROPERTIES
-            FOLDER "${ARG_FOLDER}"
-            OUTPUT_NAME "${ARG_OUTPUT_NAME}"
-            PREFIX ""
-            ARCHIVE_OUTPUT_DIRECTORY "$<1:${CMAKE_CURRENT_BINARY_DIR}>"
-            ARCHIVE_OUTPUT_NAME "${ARG_OUTPUT_NAME}-CLAP"
-            PDB_OUTPUT_DIRECTORY "$<1:${CMAKE_CURRENT_BINARY_DIR}>"
-            PDB_NAME "${ARG_OUTPUT_NAME}-CLAP"
-            COMPILE_PDB_NAME "${ARG_OUTPUT_NAME}-CLAP"
-            INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE
-            MAKEASOUND_CLAP_BUNDLE "${bundle}")
 
     if (APPLE)
         get_target_property(clap_exports MakeASoundCLAP MAKEASOUND_CLAP_MAC_EXPORTS)
@@ -690,25 +675,12 @@ function(_makeasound_add_clap name)
 
         # clap_entry alone leaves the image, so nothing else can coalesce with
         # the copy another plugin in the same host process carries.
-        target_link_options(${target} PRIVATE "LINKER:-exported_symbols_list,${clap_exports}")
-        set_property(TARGET ${target} APPEND PROPERTY LINK_DEPENDS "${clap_exports}")
+        _makeasound_export_list(${target} "${clap_exports}")
 
-        # One identifier per format: the macOS Installer resolves a package's
-        # components by bundle id.
-        set(CLAP_EXECUTABLE "${ARG_OUTPUT_NAME}")
-        set(CLAP_BUNDLE_ID "${ARG_CLAP_BUNDLE_ID}")
-        set(CLAP_BUNDLE_NAME "${ARG_OUTPUT_NAME}")
-        set(CLAP_VERSION "${ARG_VERSION}")
-        set(CLAP_COPYRIGHT "${ARG_COMPANY}")
-        set(plist "${CMAKE_CURRENT_BINARY_DIR}/${target}-Info.plist")
-        configure_file("${clap_plist}" "${plist}" @ONLY)
-
-        # The plist and PkgInfo, then the signature over both.
-        add_custom_command(TARGET ${target} POST_BUILD
-                COMMAND ${CMAKE_COMMAND} -E copy "${plist}" "${bundle}/Contents/Info.plist"
-                COMMAND ${CMAKE_COMMAND} -E copy "${clap_pkginfo}" "${bundle}/Contents/PkgInfo"
-                COMMAND codesign --force --sign - "${bundle}"
-                VERBATIM)
+        _makeasound_configure_bundle_plist(${target} "${clap_plist}" CLAP
+                "${ARG_CLAP_BUNDLE_ID}" plist)
+        _makeasound_seal_mac_bundle(${target} "${bundle}" "${clap_pkginfo}"
+                PLIST "${plist}")
 
         set(install_dir "$ENV{HOME}/Library/Audio/Plug-Ins/CLAP")
     elseif (WIN32)
@@ -726,8 +698,7 @@ function(_makeasound_add_clap name)
                 LIBRARY_OUTPUT_DIRECTORY "$<1:${bundle_dir}>")
 
         # local: * binds the module's own MakeASound, eacp and Miro internally.
-        target_link_options(${target} PRIVATE "LINKER:--version-script=${clap_exports}")
-        set_property(TARGET ${target} APPEND PROPERTY LINK_DEPENDS "${clap_exports}")
+        _makeasound_export_list(${target} "${clap_exports}")
 
         set(install_dir "$ENV{HOME}/.clap")
     endif ()
@@ -745,12 +716,12 @@ function(_makeasound_add_au name)
     get_target_property(au_view_source MakeASoundAU MAKEASOUND_AU_VIEW_SOURCE)
     get_target_property(au_view_libraries MakeASoundAU MAKEASOUND_AU_VIEW_LIBRARIES)
 
+    set(bundle_dir "${ARG_BUNDLE_DIRECTORY}/AU")
+    set(bundle "${bundle_dir}/${ARG_OUTPUT_NAME}.component")
+
     set(target ${name}-AU)
-    add_library(${target} MODULE "${au_view_source}")
-    # The entry's objects, then the format, as for the others: the core defines
-    # describeModule().
-    target_link_libraries(${target} PRIVATE
-            MakeASoundAUEntry MakeASoundAU ${name} ${au_view_libraries})
+    _makeasound_add_format_module(${name} AU "${bundle}"
+            SOURCES "${au_view_source}" LIBRARIES ${au_view_libraries})
 
     # The Objective-C runtime is one per process, so two components defining one
     # class name would share whichever loaded first.
@@ -760,28 +731,18 @@ function(_makeasound_add_au name)
 
     target_compile_options(${target} PRIVATE $<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>)
 
-    set(bundle_dir "${ARG_BUNDLE_DIRECTORY}/AU")
-    set(bundle "${bundle_dir}/${ARG_OUTPUT_NAME}.component")
-
     # Laid out by hand rather than as a BUNDLE target: CMake rewrites a bundle's
     # Info.plist on every configure, which would undo the generated one below
-    # until the next relink. $<1:...> keeps a multi-config generator from
-    # appending a per-config folder.
+    # until the next relink.
     set_target_properties(${target} PROPERTIES
-            FOLDER "${ARG_FOLDER}"
-            OUTPUT_NAME "${ARG_OUTPUT_NAME}"
-            PREFIX ""
             SUFFIX ""
             # The SDK's headers include <expected>, in the view's Objective-C++ too.
             OBJCXX_STANDARD 23
-            LIBRARY_OUTPUT_DIRECTORY "$<1:${bundle}/Contents/MacOS>"
-            INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE
-            MAKEASOUND_AU_BUNDLE "${bundle}")
+            LIBRARY_OUTPUT_DIRECTORY "$<1:${bundle}/Contents/MacOS>")
 
     # Only the factory and the plist writer leave the image, so nothing else can
     # coalesce with the copy another component in the same host process carries.
-    target_link_options(${target} PRIVATE "LINKER:-exported_symbols_list,${au_exports}")
-    set_property(TARGET ${target} APPEND PROPERTY LINK_DEPENDS "${au_exports}")
+    _makeasound_export_list(${target} "${au_exports}")
 
     add_dependencies(${target} MakeASoundAUPlistGen)
 
@@ -791,16 +752,11 @@ function(_makeasound_add_au name)
         set(plist_options --hosts-plugins)
     endif ()
 
-    # The plist, then PkgInfo, then the signature over both. One identifier per
-    # format: the macOS Installer resolves a package's components by bundle id.
-    add_custom_command(TARGET ${target} POST_BUILD
+    _makeasound_seal_mac_bundle(${target} "${bundle}" "${au_pkginfo}" COMMANDS
             COMMAND $<TARGET_FILE:MakeASoundAUPlistGen> "$<TARGET_FILE:${target}>"
                     "${ARG_OUTPUT_NAME}" "${ARG_AU_BUNDLE_ID}"
                     "${ARG_OUTPUT_NAME}" "${bundle}/Contents/Info.plist"
-                    ${plist_options}
-            COMMAND ${CMAKE_COMMAND} -E copy "${au_pkginfo}" "${bundle}/Contents/PkgInfo"
-            COMMAND codesign --force --sign - "${bundle}"
-            VERBATIM)
+                    ${plist_options})
 
     _makeasound_install_bundle(${target} "${bundle}"
             "$ENV{HOME}/Library/Audio/Plug-Ins/Components")
@@ -1143,29 +1099,17 @@ endfunction()
 function(_makeasound_add_aax name)
     get_target_property(aax_module_id MakeASoundAAX MAKEASOUND_AAX_MODULE_ID)
 
+    set(bundle "${ARG_BUNDLE_DIRECTORY}/AAX/${ARG_OUTPUT_NAME}.aaxplugin")
+
+    # Laid out by hand, as the .component is.
     set(target ${name}-AAX)
-    add_library(${target} MODULE "${aax_module_id}")
-    # The entry's objects, then the format, as for the others: the core defines
-    # describeModule().
-    target_link_libraries(${target} PRIVATE
-            MakeASoundAAXEntry MakeASoundAAX ${name})
+    _makeasound_add_format_module(${name} AAX "${bundle}" SOURCES "${aax_module_id}")
+
     # The effect ids' base, which ModuleId.cpp returns: identity Pro Tools stores,
     # so BUNDLE_ID's whatever AAX_BUNDLE_ID makes the bundle's identifier.
     target_compile_definitions(${target} PRIVATE
             MAKEASOUND_AAX_BUNDLE_ID="${ARG_BUNDLE_ID}"
             MAKEASOUND_AAX_PACKAGE_NAME="${ARG_OUTPUT_NAME}")
-
-    set(bundle_dir "${ARG_BUNDLE_DIRECTORY}/AAX")
-    set(bundle "${bundle_dir}/${ARG_OUTPUT_NAME}.aaxplugin")
-
-    # Laid out by hand, as the .component is; $<1:...> keeps a multi-config
-    # generator from appending a per-config folder.
-    set_target_properties(${target} PROPERTIES
-            FOLDER "${ARG_FOLDER}"
-            OUTPUT_NAME "${ARG_OUTPUT_NAME}"
-            PREFIX ""
-            INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE
-            MAKEASOUND_AAX_BUNDLE "${bundle}")
 
     if (APPLE)
         _makeasound_add_aax_macos(${name} ${target} "${bundle}")
@@ -1185,27 +1129,13 @@ function(_makeasound_add_aax_macos name target bundle)
             SUFFIX ""
             LIBRARY_OUTPUT_DIRECTORY "$<1:${bundle}/Contents/MacOS>")
 
-    # Exactly the seven ACF entry points leave the image.
-    target_link_options(${target} PRIVATE "LINKER:-exported_symbols_list,${aax_exports}")
-    set_property(TARGET ${target} APPEND PROPERTY LINK_DEPENDS "${aax_exports}")
+    _makeasound_export_list(${target} "${aax_exports}")
 
-    # One identifier per format: the macOS Installer resolves a package's
-    # components by bundle id.
-    set(AAX_EXECUTABLE "${ARG_OUTPUT_NAME}")
-    set(AAX_BUNDLE_ID "${ARG_AAX_BUNDLE_ID}")
-    set(AAX_BUNDLE_NAME "${ARG_OUTPUT_NAME}")
-    set(AAX_VERSION "${ARG_VERSION}")
-    set(AAX_COPYRIGHT "${ARG_COMPANY}")
-    set(plist "${CMAKE_CURRENT_BINARY_DIR}/${target}-Info.plist")
-    configure_file("${aax_plist}" "${plist}" @ONLY)
-
-    # The plist and PkgInfo, then the signature over both. Pro Tools Developer
-    # loads an ad-hoc signed bundle; PACE signing, when it comes, re-signs.
-    add_custom_command(TARGET ${target} POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy "${plist}" "${bundle}/Contents/Info.plist"
-            COMMAND ${CMAKE_COMMAND} -E copy "${aax_pkginfo}" "${bundle}/Contents/PkgInfo"
-            COMMAND codesign --force --sign - "${bundle}"
-            VERBATIM)
+    # Pro Tools Developer loads an ad-hoc signed bundle; PACE signing re-signs.
+    _makeasound_configure_bundle_plist(${target} "${aax_plist}" AAX
+            "${ARG_AAX_BUNDLE_ID}" plist)
+    _makeasound_seal_mac_bundle(${target} "${bundle}" "${aax_pkginfo}"
+            PLIST "${plist}")
 
     if (ARG_AAX_WCGUID AND MAKEASOUND_PACE_SIGN_ID AND EXISTS "${MAKEASOUND_PACE_WRAPTOOL}")
         add_custom_command(TARGET ${target} POST_BUILD
@@ -1246,18 +1176,9 @@ endfunction()
 # __declspec(dllexport) wherever __GNUC__ is undefined, which is cl and clang-cl
 # alike, so no export list is needed.
 function(_makeasound_add_aax_windows name target bundle)
-    # The import library, .exp and .pdb stay out of the bundle, each named apart
-    # from the standalone's and the VST3's, which share the output name and the
-    # folder: two links writing one program database fail (LNK1201), and the
-    # VST3's .exp is held open while this one would replace it (LNK1104).
     set_target_properties(${target} PROPERTIES
             SUFFIX .aaxplugin
-            LIBRARY_OUTPUT_DIRECTORY "$<1:${bundle}/Contents/x64>"
-            ARCHIVE_OUTPUT_DIRECTORY "$<1:${CMAKE_CURRENT_BINARY_DIR}>"
-            ARCHIVE_OUTPUT_NAME "${ARG_OUTPUT_NAME}-AAX"
-            PDB_OUTPUT_DIRECTORY "$<1:${CMAKE_CURRENT_BINARY_DIR}>"
-            PDB_NAME "${ARG_OUTPUT_NAME}-AAX"
-            COMPILE_PDB_NAME "${ARG_OUTPUT_NAME}-AAX")
+            LIBRARY_OUTPUT_DIRECTORY "$<1:${bundle}/Contents/x64>")
 
     # Either Artifact Signing file named picks Artifact Signing, which then needs
     # both to exist: a missing one never falls back to the thumbprint.

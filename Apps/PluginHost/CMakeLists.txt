@@ -1,8 +1,6 @@
 # PluginHost: the example plugin host, and the reference for hosting with
 # MakeASound (Docs/Hosting.md). PluginHostCore is everything but the windows, so
 # the tests drive it headless; the app adds a window on top.
-# The audio and MIDI picks are kept as the standalone keeps its own
-# (Standalone/Settings.h), and picked in its SettingsPanel.
 add_library(PluginHostCore STATIC PluginHost.cpp)
 target_link_libraries(PluginHostCore PUBLIC
         MakeASound MakeASoundHosting MakeASoundStandaloneCore)
@@ -17,7 +15,7 @@ endif ()
 
 add_executable(PluginHost Main.cpp)
 
-if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
+if (LINUX)
     target_sources(PluginHost PRIVATE WindowSystem-Linux.cpp)
 else ()
     target_sources(PluginHost PRIVATE WindowSystem-Default.cpp)
@@ -29,18 +27,8 @@ target_link_libraries(PluginHost PRIVATE
         PluginHostCore MakeASoundScanProtocol MakeASoundHostedEditor
         MakeASoundStandalone eacp-ui)
 
-set(BUNDLE_ID "com.makeasound.pluginhost")
-
-set_target_properties(PluginHost PROPERTIES
-        MACOSX_BUNDLE TRUE
-        MACOSX_BUNDLE_BUNDLE_NAME "MakeASound PluginHost"
-        MACOSX_BUNDLE_GUI_IDENTIFIER ${BUNDLE_ID}
-        XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER ${BUNDLE_ID})
-
-eacp_set_gui_subsystem(PluginHost)
-
 # A hosted effect gets the capture side.
-eacp_add_plist_entries(PluginHost NSMicrophoneUsageDescription
-        "MakeASound's PluginHost feeds the plugin it hosts from your input.")
-
-set_makeasound_target_settings(PluginHost)
+_makeasound_demo_app(PluginHost
+        NAME "MakeASound PluginHost"
+        BUNDLE_ID "com.makeasound.pluginhost"
+        MIC_USAGE "MakeASound's PluginHost feeds the plugin it hosts from your input.")

@@ -1,4 +1,3 @@
-set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_FOLDER Tests)
 
 find_package(NanoTest REQUIRED)
@@ -36,42 +35,31 @@ endfunction()
 
 _makeasound_check_core_links(MakeASoundCore)
 
-# The test-side targets defined here, as unity builds under
-# MAKEASOUND_UNITY_BUILD_TESTS (CI). Per target rather than CMAKE_UNITY_BUILD for
-# the directory: the fixture plugins in HostFixtures/ and BundleIds/ are
-# makeasound_add_plugin targets, which follow MAKEASOUND_UNITY_BUILD as every
-# plugin does. Every file-local helper must be unique within its target.
-function(_makeasound_test_unity target)
+# A test-side target: Release LTO, as every target of ours (eacp's Release
+# archives are LTO bitcode under Clang), and a unity build under
+# MAKEASOUND_UNITY_BUILD_TESTS. Per target rather than CMAKE_UNITY_BUILD, since
+# the fixture plugins follow MAKEASOUND_UNITY_BUILD as every plugin does.
+function(_makeasound_test_target target)
     set_target_properties(${target} PROPERTIES
+            INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE
             UNITY_BUILD ${MAKEASOUND_UNITY_BUILD_TESTS})
 endfunction()
 
 nano_add_executable(MakeASoundCoreTests
         SOURCES CoreTests.cpp
         TARGETS MakeASoundCore)
-set_target_properties(MakeASoundCoreTests PROPERTIES
-        INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE)
-_makeasound_test_unity(MakeASoundCoreTests)
+_makeasound_test_target(MakeASoundCoreTests)
 
-# MakeASoundFilesTests: the audio-file library over the core alone, so it builds and
-# runs in a core-only build too.
+# The audio-file library over the core alone, so it runs in a core-only build too.
 nano_add_executable(MakeASoundFilesTests
         SOURCES FilesWavReaderTests.cpp FilesWavWriterTests.cpp
         FilesAiffReaderTests.cpp FilesStreamTests.cpp FilesHardeningTests.cpp
         FilesAllocationHook.cpp
         TARGETS MakeASoundFiles)
-set_target_properties(MakeASoundFilesTests PROPERTIES
-        INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE)
-_makeasound_test_unity(MakeASoundFilesTests)
+_makeasound_test_target(MakeASoundFilesTests)
 
-# MSamplerTests: the sample-playback library (MSampler) rendered offline, so it too
-# runs in a core-only build. It shares the file suites' portable allocation watch
-# (FilesAllocationHook.cpp), and pumps eacp's message loop to see samples freed
-# on the message thread.
-#
-# Where the device library is built, MSamplerPlayer (the Mixer on an output
-# device) is covered here too, by MSamplerPlayerTests.cpp; a core-only build
-# leaves it out and the rest still runs.
+# MSampler rendered offline, pumping eacp's message loop to see samples freed on
+# the message thread; MSamplerPlayer too where the device library is built.
 if (TARGET MSampler)
     set(MSAMPLER_TEST_SOURCES MSamplerTests.cpp FilesAllocationHook.cpp)
     set(MSAMPLER_TEST_TARGETS MSampler eacp-core)
@@ -84,9 +72,7 @@ if (TARGET MSampler)
     nano_add_executable(MSamplerTests
             SOURCES ${MSAMPLER_TEST_SOURCES}
             TARGETS ${MSAMPLER_TEST_TARGETS})
-    set_target_properties(MSamplerTests PROPERTIES
-            INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE)
-    _makeasound_test_unity(MSamplerTests)
+    _makeasound_test_target(MSamplerTests)
 endif ()
 
 # The main suite covers the device library, so a core-only build stops here.
@@ -111,20 +97,16 @@ set(MAKEASOUND_TEST_SOURCES
         RealtimeTests.cpp
         TestSynthTests.cpp)
 
-# MiniAudioNotificationTests.cpp (and AllocationTests.cpp, below) drive the miniaudio
-# backend behind DeviceManager's pimpl directly, so they include the backend's header
-# and need miniaudio's. eacp-core, which the device library links privately, for
-# the suites' threads, locks and sleeps, and to pump the message loop.
+# miniaudio for the suites that drive the backend behind DeviceManager's pimpl
+# directly; eacp-core, which the device library links privately, for threads,
+# locks, sleeps and the message loop.
 set(MAKEASOUND_TEST_TARGETS MakeASound MakeASoundDSP miniaudio eacp-core)
 
-# A Debug assertion on Windows otherwise opens a dialog, which a CI runner never
-# dismisses; this TU routes it to stderr and aborts, so a case fails instead.
+# A Debug assertion on Windows otherwise opens a dialog no CI runner dismisses;
+# this TU routes it to stderr and aborts, so a case fails instead.
 if (WIN32)
     list(APPEND MAKEASOUND_TEST_SOURCES AssertReporting-Windows.cpp)
-
-    # Out of unity: its WIN32_LEAN_AND_MEAN must not reach another file's windows.h.
-    set_source_files_properties(AssertReporting-Windows.cpp PROPERTIES
-            SKIP_UNITY_BUILD_INCLUSION ON)
+    makeasound_isolate_windows_sources(NO_DEFINES AssertReporting-Windows.cpp)
 endif ()
 
 if (MAKEASOUND_BUILD_PLUGIN)
@@ -180,7 +162,7 @@ if (MAKEASOUND_BUILD_PLUGIN)
         list(APPEND MAKEASOUND_TEST_TARGETS MakeASoundStandalone)
 
         # The standalone's File menu on Linux, its items and their commands.
-        if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        if (LINUX)
             list(APPEND MAKEASOUND_TEST_SOURCES StandaloneMenuTests-Linux.cpp)
         endif ()
     endif ()
@@ -194,11 +176,7 @@ if (MAKEASOUND_BUILD_PLUGIN)
         # an unhandled key is posted to the host's window.
         if (WIN32 AND TARGET MakeASoundPluginUI AND TARGET eacp-graphics)
             list(APPEND MAKEASOUND_TEST_SOURCES VST3ViewTests-Windows.cpp)
-
-            # Out of unity: its windows.h defines near/far/min/max for every file
-            # after it in the batch.
-            set_source_files_properties(VST3ViewTests-Windows.cpp PROPERTIES
-                    SKIP_UNITY_BUILD_INCLUSION ON)
+            makeasound_isolate_windows_sources(NO_DEFINES VST3ViewTests-Windows.cpp)
         endif ()
     endif ()
 
@@ -224,11 +202,7 @@ if (MAKEASOUND_BUILD_PLUGIN)
                         COMPILE_OPTIONS -fobjc-arc)
             elseif (WIN32)
                 set(clap_gui_platform CLAPGuiTests-Windows.cpp)
-
-                # Out of unity: its windows.h defines near/far/min/max for every
-                # file after it in the batch.
-                set_source_files_properties(CLAPGuiTests-Windows.cpp PROPERTIES
-                        SKIP_UNITY_BUILD_INCLUSION ON)
+                makeasound_isolate_windows_sources(NO_DEFINES CLAPGuiTests-Windows.cpp)
             else ()
                 set(clap_gui_platform CLAPGuiTests-Linux.cpp)
                 find_package(PkgConfig REQUIRED)
@@ -242,29 +216,15 @@ if (MAKEASOUND_BUILD_PLUGIN)
     endif ()
 
     # The AU adapter hosted in-process through AudioToolbox's C API. The suites
-    # stay C++20 and include no adapter header; the module's entry point and view,
-    # which include the C++23 SDK, build into a test-only archive that links the
-    # format privately, so its standard does not reach the suites.
+    # stay C++20 and include no adapter header. AUTestPortFactory.cpp: the factory
+    # over JucePort.h's JUCE-scheme descriptions. AUTestPluginAccess.cpp: the
+    # plugin behind a unit, asked of its adapter.
     if (TARGET MakeASoundAU)
         get_target_property(au_view_source MakeASoundAU MAKEASOUND_AU_VIEW_SOURCE)
-        get_target_property(au_view_libraries MakeASoundAU MAKEASOUND_AU_VIEW_LIBRARIES)
-
-        # AUTestPortFactory.cpp: the factory over JucePort.h's JUCE-scheme
-        # descriptions, an adapter of the module's built over a description of
-        # the tests' own. AUTestPluginAccess.cpp: the plugin behind a unit, asked
-        # of its adapter.
-        add_library(MakeASoundAUTestModule STATIC
-                "${au_view_source}" AUTestPortFactory.cpp AUTestPluginAccess.cpp)
-        target_link_libraries(MakeASoundAUTestModule PRIVATE
-                MakeASoundAUEntry MakeASoundAU ${au_view_libraries})
-        target_compile_definitions(MakeASoundAUTestModule PRIVATE
-                MAKEASOUND_AU_VIEW_CLASS=MakeASoundAUView_MakeASoundTests)
-        target_compile_options(MakeASoundAUTestModule PRIVATE
-                $<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>)
-        set_target_properties(MakeASoundAUTestModule PROPERTIES
-                OBJCXX_STANDARD 23
-                INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE)
-        _makeasound_test_unity(MakeASoundAUTestModule)
+        _makeasound_add_au_test_module(MakeASoundAUTestModule
+                MakeASoundAUView_MakeASoundTests
+                UNITY ${MAKEASOUND_UNITY_BUILD_TESTS}
+                SOURCES AUTestPortFactory.cpp AUTestPluginAccess.cpp)
 
         list(APPEND MAKEASOUND_TEST_SOURCES AUTests.cpp)
         list(APPEND MAKEASOUND_TEST_TARGETS MakeASoundAUTestModule MakeASoundAUDescribe)
@@ -320,16 +280,15 @@ if (MAKEASOUND_BUILD_PLUGIN)
         list(APPEND MAKEASOUND_TEST_TARGETS MakeASoundAUv3 ${auv3_view_libraries})
     endif ()
 
-    # The AAX adapter hosted in-process over fakes of the SDK's host interfaces.
+    # The AAX adapter hosted in-process over fakes of the SDK's host interfaces,
+    # and its view over a fake view container where the view is built.
     if (TARGET MakeASoundAAX)
         list(APPEND MAKEASOUND_TEST_SOURCES AAXTests.cpp IdentityManifestAAX.cpp)
         list(APPEND MAKEASOUND_TEST_TARGETS MakeASoundAAX)
-    endif ()
 
-    # The AAX view over a fake view container, where the view is built.
-    if (TARGET MakeASoundAAX AND TARGET MakeASoundPluginUI AND TARGET eacp-graphics)
-        list(APPEND MAKEASOUND_TEST_SOURCES AAXViewTests.cpp)
-        list(APPEND MAKEASOUND_TEST_TARGETS MakeASoundAAX)
+        if (TARGET MakeASoundPluginUI AND TARGET eacp-graphics)
+            list(APPEND MAKEASOUND_TEST_SOURCES AAXViewTests.cpp)
+        endif ()
     endif ()
 
     # Hosting third-party plugins: the scan pipeline and the cache. The test binary
@@ -337,8 +296,7 @@ if (MAKEASOUND_BUILD_PLUGIN)
     # whose sealed exports would hide the allocation suites' operator new from the
     # system libraries.
     if (TARGET MakeASoundHosting)
-        # The example apps' worker protocol, which the scan suites speak; Apps/ is
-        # not always configured.
+        # Apps/ is not always configured.
         if (NOT TARGET MakeASoundScanProtocol)
             add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../Apps/ScanProtocol
                     ${CMAKE_CURRENT_BINARY_DIR}/ScanProtocol)
@@ -359,7 +317,7 @@ if (MAKEASOUND_BUILD_PLUGIN)
 
         # VST3_PATH, which only the Linux default folders read, and Unix-second
         # stamps from libstdc++'s file clock.
-        if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        if (LINUX)
             list(APPEND MAKEASOUND_TEST_SOURCES
                     HostingVST3FoldersTests-Linux.cpp HostingStampTests-Linux.cpp)
         endif ()
@@ -379,7 +337,7 @@ if (MAKEASOUND_BUILD_PLUGIN)
                     BinaryStdout-Windows.cpp)
         endif ()
         set_makeasound_target_settings(FakeScanWorker)
-        _makeasound_test_unity(FakeScanWorker)
+        _makeasound_test_target(FakeScanWorker)
         set(MAKEASOUND_TEST_FAKE_SCAN_WORKER ON)
 
         # Real VST3 modules to scan: the fixtures, built beside the suite.
@@ -389,16 +347,16 @@ if (MAKEASOUND_BUILD_PLUGIN)
                     HostedAutomationTests.cpp HostedProgramsTests.cpp)
             set(MAKEASOUND_TEST_HOST_FIXTURES ON)
 
-            # The same fixtures as CLAP modules, where the hosting library scans
-            # CLAP (the clap headers are there) and the adapter builds them.
-            if (TARGET MakeASoundCLAP AND TARGET clap)
+            # The same fixtures as CLAP modules, where the adapter builds them
+            # (and so the hosting library scans CLAP).
+            if (TARGET MakeASoundCLAP)
                 list(APPEND MAKEASOUND_TEST_SOURCES HostingCLAPScanTests.cpp
                         HostedCLAPTests.cpp HostedCLAPAutomationTests.cpp
                         HostedCLAPProgramsTests.cpp)
                 set(MAKEASOUND_TEST_HOST_FIXTURES_CLAP ON)
 
                 # clap.posix-fd-support, which the host offers on Linux only.
-                if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
+                if (LINUX)
                     list(APPEND MAKEASOUND_TEST_SOURCES HostedCLAPTests-Linux.cpp)
                 endif ()
 
@@ -420,11 +378,8 @@ if (MAKEASOUND_BUILD_PLUGIN)
                         list(APPEND MAKEASOUND_TEST_SOURCES
                                 HostedCLAPEditorTests-Windows.cpp)
                         list(APPEND MAKEASOUND_TEST_TARGETS eacp-graphics)
-
-                        # Out of unity: its windows.h defines near/far/min/max
-                        # for every file after it in the batch.
-                        set_source_files_properties(HostedCLAPEditorTests-Windows.cpp
-                                PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
+                        makeasound_isolate_windows_sources(NO_DEFINES
+                                HostedCLAPEditorTests-Windows.cpp)
                     endif ()
                 endif ()
             endif ()
@@ -448,7 +403,7 @@ if (MAKEASOUND_BUILD_PLUGIN)
 
             # The run loop a Linux host lends, and hosted editors in an X11
             # window, read back over the test's own xcb connection.
-            if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
+            if (LINUX)
                 list(APPEND MAKEASOUND_TEST_SOURCES HostedVST3RunLoopTests-Linux.cpp)
 
                 if (TARGET MakeASoundHostedEditor)
@@ -523,14 +478,14 @@ if (MAKEASOUND_BUILD_PLUGIN)
                 target_sources(FakeValidateWorker PRIVATE AssertReporting-Windows.cpp)
             endif ()
             set_makeasound_target_settings(FakeValidateWorker)
-            _makeasound_test_unity(FakeValidateWorker)
+            _makeasound_test_target(FakeValidateWorker)
             set(MAKEASOUND_TEST_SCHEDULER ON)
 
             # `Stressor gui`: its command line, and the window's progress
             # bar with no window (StressorUI, where eacp's UI is built).
             list(APPEND MAKEASOUND_TEST_SOURCES StressorGuiTests.cpp)
 
-            if (TARGET StressorUI AND TARGET eacp-ui)
+            if (TARGET eacp-ui)
                 list(APPEND MAKEASOUND_TEST_SOURCES StressorUITests.cpp)
                 list(APPEND MAKEASOUND_TEST_TARGETS StressorUI)
             endif ()
@@ -587,14 +542,25 @@ if (MAKEASOUND_BUILD_PLUGIN)
         endif ()
     endif ()
 
-    # makeasound_add_plugin's bundle identifiers: CMake-level cases, and on macOS
-    # two fixtures' built bundles.
+    # makeasound_add_plugin, checked at the CMake level: CMake/<NAME> runs SCRIPT
+    # in script mode over MakeASoundPlugin.cmake with CASE; with EXPECT_ERROR it
+    # passes only on output matching it (CMake wraps a long message, so any space
+    # in the regex may have become a newline).
+    function(_makeasound_cmake_script_test name case script)
+        cmake_parse_arguments(PARSE_ARGV 3 SCRIPT_TEST "" "EXPECT_ERROR" "")
+        add_test(NAME CMake/${name}
+                COMMAND ${CMAKE_COMMAND}
+                        -D "PLUGIN_CMAKE=${PROJECT_SOURCE_DIR}/CMake/MakeASoundPlugin.cmake"
+                        -D CASE=${case} -P "${CMAKE_CURRENT_SOURCE_DIR}/${script}")
+
+        if (DEFINED SCRIPT_TEST_EXPECT_ERROR)
+            set_tests_properties(CMake/${name} PROPERTIES
+                    PASS_REGULAR_EXPRESSION "${SCRIPT_TEST_EXPECT_ERROR}")
+        endif ()
+    endfunction()
+
     add_subdirectory(BundleIds)
-
-    # makeasound_add_plugin's iOS orientation and device families.
     add_subdirectory(IOSShape)
-
-    # makeasound_add_plugin's copy of each bundle into the user's plug-in folder.
     add_subdirectory(InstallBundles)
 endif ()
 
@@ -618,30 +584,17 @@ elseif (makeasound_midi_backend STREQUAL "Null")
     list(APPEND MAKEASOUND_TEST_SOURCES NullMidiFacadeTests.cpp)
 endif ()
 
-if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
+if (LINUX)
     # miniaudio's PulseAudio device lookups, through its own context.
     list(APPEND MAKEASOUND_TEST_SOURCES PulseDeviceInfoTests.cpp)
     list(APPEND MAKEASOUND_TEST_TARGETS miniaudio)
 endif ()
 
 # The allocation suites interpose malloc/new through dlsym(RTLD_NEXT, ...), which
-# only exists on Apple and Linux. Elsewhere the checker degrades to a stub, so the
-# suites are left out of the build rather than compiled into something that reports
-# zero allocations because nothing was watching.
-#
-# Test-only: linking AllocationsChecker compiles the interposers into this
-# executable and nothing else. See CMake/FindScopedMemoryAllocations.cmake.
-#
-# No CI runner has MIDI hardware either, so the input path is measured through a
-# virtual-port loopback: our own output sending into our own virtual input, which
-# is a real platform round trip on macOS, iOS and Linux. Windows has no virtual
-# ports, so there its input path is covered by the parser tests alone and every
-# loopback case returns without asserting. A Linux box with no sequencer -
-# a container with no /dev/snd/seq - is in the same position, and skips the same
-# way rather than failing. Linux CI loads snd-seq-dummy and sets
-# MAKEASOUND_REQUIRE_MIDI=1, which turns those skips into failures
-# (MidiRequirement.h).
-if (APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
+# only Apple and Linux have; elsewhere the checker is a stub that would report
+# zero allocations, so the suites are left out. See
+# CMake/FindScopedMemoryAllocations.cmake.
+if (APPLE OR LINUX)
     find_package(ScopedMemoryAllocations REQUIRED)
 
     list(APPEND MAKEASOUND_TEST_SOURCES
@@ -703,34 +656,26 @@ if (APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
     endif ()
 endif ()
 
-# NanoTest registers one ctest case per nano::test() and re-runs the binary with
-# --test <name>, so `ctest` lists each case individually. Link MakeASound so the
-# suite can grow to cover the whole public surface, not just the header-only
-# pieces.
 nano_add_executable(MakeASoundTests
         SOURCES ${MAKEASOUND_TEST_SOURCES}
         TARGETS ${MAKEASOUND_TEST_TARGETS})
+_makeasound_test_target(MakeASoundTests)
 
-# The cases that open a named virtual MIDI port take one lock, so `ctest -j` runs
-# them one at a time (see the file). Appended after NanoTest's own include, which
-# defines the cases it reads.
-set_property(DIRECTORY APPEND PROPERTY
-        TEST_INCLUDE_FILES "${CMAKE_CURRENT_SOURCE_DIR}/VirtualMidiPortLock.cmake")
+# Cases that must not run beside each other under `ctest -j`: those opening a
+# named virtual MIDI port, the hosted editor cases sharing an X server whose DPI
+# one changes, and the voice-processing case (see each file). Appended after
+# NanoTest's own include, which defines the cases they read.
+set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES
+        "${CMAKE_CURRENT_SOURCE_DIR}/VirtualMidiPortLock.cmake"
+        "${CMAKE_CURRENT_SOURCE_DIR}/HostedEditorLock.cmake"
+        "${CMAKE_CURRENT_SOURCE_DIR}/VoiceProcessingSerial.cmake")
 
-# Likewise the hosted editor cases, which share an X server whose DPI one of them
-# changes (see the file).
-set_property(DIRECTORY APPEND PROPERTY
-        TEST_INCLUDE_FILES "${CMAKE_CURRENT_SOURCE_DIR}/HostedEditorLock.cmake")
-
-# And the case that opens a voice-processing unit, which disturbs every other
-# stream on its devices (see the file).
-set_property(DIRECTORY APPEND PROPERTY
-        TEST_INCLUDE_FILES "${CMAKE_CURRENT_SOURCE_DIR}/VoiceProcessingSerial.cmake")
-
-# Release LTO as every target of ours has: eacp's Release archives are LTO bitcode
-# under Clang, which a link without -flto cannot read.
-set_target_properties(MakeASoundTests PROPERTIES INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE)
-_makeasound_test_unity(MakeASoundTests)
+# A program the suite runs: built before it, its path compiled in as <define>.
+function(_makeasound_test_tool target define)
+    add_dependencies(MakeASoundTests ${target})
+    target_compile_definitions(MakeASoundTests PRIVATE
+            ${define}="$<TARGET_FILE:${target}>")
+endfunction()
 
 # VST3Common.h renames IEditController's setState/getState while it includes the
 # SDK, and has to come before any other SDK header: a unity batch is one TU, so
@@ -747,9 +692,7 @@ if (MAKEASOUND_TEST_AUV3_SOURCES)
 endif ()
 
 if (MAKEASOUND_TEST_FAKE_SCAN_WORKER)
-    add_dependencies(MakeASoundTests FakeScanWorker)
-    target_compile_definitions(MakeASoundTests PRIVATE
-            MAKEASOUND_FAKE_SCAN_WORKER="$<TARGET_FILE:FakeScanWorker>")
+    _makeasound_test_tool(FakeScanWorker MAKEASOUND_FAKE_SCAN_WORKER)
 endif ()
 
 if (MAKEASOUND_TEST_HOST_FIXTURES)
@@ -759,12 +702,10 @@ if (MAKEASOUND_TEST_HOST_FIXTURES)
     target_compile_definitions(MakeASoundTests PRIVATE
             MAKEASOUND_HOST_FIXTURE_VST3_DIR="${MAKEASOUND_HOST_FIXTURE_VST3_DIR}")
 
-    # The automation fixture, in every format it builds as.
     add_dependencies(MakeASoundTests HostFixtureAutomation-VST3)
     target_compile_definitions(MakeASoundTests PRIVATE
             MAKEASOUND_HOST_FIXTURE_AUTOMATION_DIR="${MAKEASOUND_HOST_FIXTURE_AUTOMATION_DIR}")
 
-    # The programs fixture, likewise.
     add_dependencies(MakeASoundTests HostFixturePrograms-VST3)
     target_compile_definitions(MakeASoundTests PRIVATE
             MAKEASOUND_HOST_FIXTURE_PROGRAMS_DIR="${MAKEASOUND_HOST_FIXTURE_PROGRAMS_DIR}")
@@ -808,17 +749,14 @@ if (MAKEASOUND_TEST_VALIDATOR_FIXTURES)
 endif ()
 
 if (MAKEASOUND_TEST_SCHEDULER)
-    add_dependencies(MakeASoundTests FakeValidateWorker)
-    target_compile_definitions(MakeASoundTests PRIVATE
-            MAKEASOUND_FAKE_VALIDATE_WORKER="$<TARGET_FILE:FakeValidateWorker>")
+    _makeasound_test_tool(FakeValidateWorker MAKEASOUND_FAKE_VALIDATE_WORKER)
 endif ()
 
 if (MAKEASOUND_TEST_STRESSOR)
-    add_dependencies(MakeASoundTests Stressor
+    add_dependencies(MakeASoundTests
             HostFixtureBrokenCrash-VST3 HostFixtureBrokenHang-VST3
             HostFixtureBrokenExitCrash-VST3)
-    target_compile_definitions(MakeASoundTests PRIVATE
-            MAKEASOUND_STRESSOR="$<TARGET_FILE:Stressor>")
+    _makeasound_test_tool(Stressor MAKEASOUND_STRESSOR)
 endif ()
 
 if (MAKEASOUND_BUNDLE_ID_FIXTURES)
@@ -826,15 +764,11 @@ if (MAKEASOUND_BUNDLE_ID_FIXTURES)
 endif ()
 
 if (MAKEASOUND_TEST_PLUGIN_SCANNER)
-    add_dependencies(MakeASoundTests PluginScanner)
-    target_compile_definitions(MakeASoundTests PRIVATE
-            MAKEASOUND_PLUGIN_SCANNER="$<TARGET_FILE:PluginScanner>")
+    _makeasound_test_tool(PluginScanner MAKEASOUND_PLUGIN_SCANNER)
 endif ()
 
 if (MAKEASOUND_TEST_PLUGIN_HOST)
-    add_dependencies(MakeASoundTests PluginHost)
-    target_compile_definitions(MakeASoundTests PRIVATE
-            MAKEASOUND_PLUGIN_HOST="$<TARGET_FILE:PluginHost>")
+    _makeasound_test_tool(PluginHost MAKEASOUND_PLUGIN_HOST)
 endif ()
 
 if (MAKEASOUND_TEST_AU_VIEW)

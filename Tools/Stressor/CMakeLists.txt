@@ -14,14 +14,11 @@
 #   vst3validator  Steinberg's validator, built beside it (VST3Validator.cmake)
 #                     with MAKEASOUND_BUILD_VST3_VALIDATOR only
 #
-# The core links MakeASoundValidator INTERFACE only: the library carries
+# The libraries link MakeASoundValidator INTERFACE only: it carries
 # ScopedMemoryAllocations' interposers as INTERFACE sources, which belong in the
-# executable alone, never compiled into this archive as well.
-find_package(eacp REQUIRED)
-find_package(ResEmbed REQUIRED)
+# executable alone.
 
-# The scan worker protocol, which this tool's scan workers speak; Apps/ is not
-# always configured.
+# Apps/ is not always configured.
 if (NOT TARGET MakeASoundScanProtocol)
     add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../../Apps/ScanProtocol
             ${CMAKE_CURRENT_BINARY_DIR}/ScanProtocol)
@@ -38,23 +35,18 @@ add_library(StressorCore STATIC
         Source/ToolOptions.cpp
         Source/WorkerProtocol.cpp)
 
-# How an argument is quoted for a shell: CommandLineToArgvW's rules on Windows,
-# POSIX sh's elsewhere.
+# Shell quoting (CommandLineToArgvW's rules or POSIX sh's), and the timer
+# resolution.
 if (WIN32)
-    target_sources(StressorCore PRIVATE Source/CommandLineQuoting-Windows.cpp)
-else ()
-    target_sources(StressorCore PRIVATE Source/CommandLineQuoting-Default.cpp)
-endif ()
-
-if (WIN32)
-    target_sources(StressorCore PRIVATE Source/TimerResolution-Windows.cpp)
-    set_source_files_properties(Source/TimerResolution-Windows.cpp
-            PROPERTIES
-            SKIP_UNITY_BUILD_INCLUSION ON
-            COMPILE_DEFINITIONS "WIN32_LEAN_AND_MEAN;NOMINMAX")
+    target_sources(StressorCore PRIVATE
+            Source/CommandLineQuoting-Windows.cpp
+            Source/TimerResolution-Windows.cpp)
+    makeasound_isolate_windows_sources(Source/TimerResolution-Windows.cpp)
     target_link_libraries(StressorCore PRIVATE winmm)
 else ()
-    target_sources(StressorCore PRIVATE Source/TimerResolution-Default.cpp)
+    target_sources(StressorCore PRIVATE
+            Source/CommandLineQuoting-Default.cpp
+            Source/TimerResolution-Default.cpp)
 endif ()
 
 # auval exists only on macOS.
@@ -64,10 +56,8 @@ else ()
     target_sources(StressorCore PRIVATE Source/External-Default.cpp)
 endif ()
 
-# Steinberg's VST 3 validator, an executable of its own built beside Stressor
-# (VST3Validator.cmake) when asked for, which Stressor finds by this name; with
-# no name, a run that asks for the "vst3 validator" job reports it skipped,
-# saying the build has none.
+# Stressor finds Steinberg's validator beside itself by this name; with none, a
+# run that asks for the "vst3 validator" job reports it skipped.
 if (MAKEASOUND_BUILD_VST3_VALIDATOR AND TARGET vst3sdk-hosting)
     include(${CMAKE_CURRENT_SOURCE_DIR}/VST3Validator.cmake)
     set(stressor_vst3_validator "$<TARGET_FILE_NAME:vst3validator>")
@@ -84,9 +74,8 @@ target_link_libraries(StressorCore
         INTERFACE MakeASoundValidator)
 set_makeasound_target_settings(StressorCore)
 
-# The --help text is data, not code: embedded so the binary carries it with no
-# file to ship. The ResEmbed runtime key is the file's basename, so the files
-# must keep their names.
+# The --help text, embedded. The ResEmbed runtime key is the file's basename, so
+# the files must keep their names.
 res_embed_add(StressorCore
         FILES     Resources/Description.txt
                   Resources/Epilogue.txt
@@ -94,10 +83,8 @@ res_embed_add(StressorCore
         CATEGORY  StressorHelp)
 
 # StressorEditors: the editor tests' windows (EditorWindows.h), apart from the
-# core so only what shows editors links graphics: MakeASoundHostedEditor's
-# editors in eacp windows, where the hosted editors are built, and otherwise
-# only the reason there are none. Like the core, it links the validator
-# INTERFACE only.
+# core so only what shows editors links graphics; without the hosted editors,
+# only the reason there are none.
 add_library(StressorEditors STATIC)
 
 if (TARGET MakeASoundHostedEditor)
@@ -106,14 +93,8 @@ if (TARGET MakeASoundHostedEditor)
     if (WIN32)
         target_sources(StressorEditors PRIVATE
                 Source/EditorWindowsPlatform-Windows.cpp)
-
-        # Out of unity: windows.h defines min, max, near and far for every file
-        # after it in a batch.
-        set_source_files_properties(Source/EditorWindowsPlatform-Windows.cpp
-                PROPERTIES
-                SKIP_UNITY_BUILD_INCLUSION ON
-                COMPILE_DEFINITIONS "WIN32_LEAN_AND_MEAN;NOMINMAX")
-    elseif (CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        makeasound_isolate_windows_sources(Source/EditorWindowsPlatform-Windows.cpp)
+    elseif (LINUX)
         target_sources(StressorEditors PRIVATE
                 Source/EditorWindowsPlatform-Linux.cpp)
     else ()
@@ -138,12 +119,9 @@ set_makeasound_target_settings(StressorEditors)
 # graphics-free, so the tests read it without a display.
 target_sources(StressorCore PRIVATE Source/GuiCommand.cpp)
 
-# StressorUI: the window (Source/UI/), the one target of the tool linking
-# eacp's UI, so StressorCore and MakeASoundValidator stay graphics-free.
-# Where eacp's UI is not built, only the reason there is no window. Its
-# platform half (GuiPlatform.h) frees a console made for it on Windows and
-# checks for a display on Linux. Linking it creates nothing: a window exists
-# only in `gui` mode, so the command line and the workers still run headless.
+# StressorUI: the window (Source/UI/), the one target of the tool linking eacp's
+# UI; without it, only the reason there is no window. A window exists only in
+# `gui` mode, so the command line and the workers still run headless.
 add_library(StressorUI STATIC)
 
 if (TARGET eacp-ui AND TARGET eacp-gpu)
@@ -163,13 +141,8 @@ if (TARGET eacp-ui AND TARGET eacp-gpu)
 
     if (WIN32)
         target_sources(StressorUI PRIVATE Source/UI/GuiPlatform-Windows.cpp)
-
-        # Out of unity, as EditorWindowsPlatform-Windows.cpp is.
-        set_source_files_properties(Source/UI/GuiPlatform-Windows.cpp
-                PROPERTIES
-                SKIP_UNITY_BUILD_INCLUSION ON
-                COMPILE_DEFINITIONS "WIN32_LEAN_AND_MEAN;NOMINMAX")
-    elseif (CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        makeasound_isolate_windows_sources(Source/UI/GuiPlatform-Windows.cpp)
+    elseif (LINUX)
         target_sources(StressorUI PRIVATE Source/UI/GuiPlatform-Linux.cpp)
     else ()
         target_sources(StressorUI PRIVATE Source/UI/GuiPlatform-Default.cpp)
@@ -181,13 +154,8 @@ else ()
 endif ()
 
 target_include_directories(StressorUI PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/Source)
-# The window draws the core's GuiModel (Session, TargetScanner), but links the
-# core INTERFACE only, as StressorEditors links the validator: linked PUBLIC
-# or PRIVATE, the core would bring MakeASoundValidator's INTERFACE sources (the
-# allocation interposers) into this archive. The executable links the core and
-# the validator itself, so the interposers compile there alone. The headers it
-# includes need only the include root and the hosting library's, which carries
-# no INTERFACE sources.
+# The window draws the core's GuiModel but links the core INTERFACE only, which
+# would otherwise bring the validator's interposers into this archive.
 target_link_libraries(StressorUI
         PUBLIC MakeASound::Core eacp-core
         PRIVATE MakeASoundHosting
@@ -211,14 +179,8 @@ endif ()
 makeasound_enable_hosting(Stressor EXPORT_ALLOCATORS)
 set_makeasound_target_settings(Stressor)
 
-# A bare executable has no bundle for AppKit to read LSUIElement from, so the
-# process, and every worker, would flash a Dock tile before main() could hide it.
-# macOS reads an Info.plist embedded in __TEXT,__info_plist as the dictionary.
+# LSUIElement, or the process and every worker would flash a Dock tile before
+# main() could hide it.
 if (APPLE)
-    set(stressor_info_plist "${CMAKE_CURRENT_SOURCE_DIR}/Info.plist")
-
-    target_link_options(Stressor PRIVATE
-            "LINKER:-sectcreate,__TEXT,__info_plist,${stressor_info_plist}")
-    set_property(TARGET Stressor APPEND PROPERTY
-            LINK_DEPENDS "${stressor_info_plist}")
+    makeasound_embed_info_plist(Stressor "${CMAKE_CURRENT_SOURCE_DIR}/Info.plist")
 endif ()

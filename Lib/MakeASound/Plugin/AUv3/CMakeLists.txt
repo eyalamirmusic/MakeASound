@@ -1,8 +1,8 @@
 # MakeASoundAUv3: the AUv3 format, an AUAudioUnit's buses, parameter tree, state
-# and render block over PluginWrapper, in Objective-C++ with ARC and no SDK, so
-# C++20. Built on every Apple platform: it ships on iOS, and macOS runs its suites.
-# The static target defines no Objective-C class; the sources recorded as
-# MAKEASOUND_AUV3_SOURCES are compiled into each module (and the tests) with
+# and render block over PluginWrapper, in Objective-C++ with ARC and no SDK.
+# Built on every Apple platform: it ships on iOS, and macOS runs its suites. The
+# archive defines no Objective-C class: the sources recorded as
+# MAKEASOUND_AUV3_SOURCES compile into each module (and the tests) with
 # MAKEASOUND_AUV3_CLASS_SUFFIX defined, since the runtime is one per process.
 if (NOT APPLE)
     return()
@@ -22,23 +22,15 @@ target_link_libraries(MakeASoundAUv3 PUBLIC
         "-framework CoreAudioKit"
         "-framework Foundation")
 
-# An app extension may call only extension-safe API; the compiler checks it here
-# even where this archive is linked into an app.
+# Checked here even where this archive is linked into an app: an app extension
+# may call only extension-safe API.
 target_compile_options(MakeASoundAUv3 PRIVATE -fobjc-arc -fapplication-extension)
+makeasound_library_settings(MakeASoundAUv3)
 
-if (MAKEASOUND_UNITY_BUILD)
-    set_target_properties(MakeASoundAUv3 PROPERTIES UNITY_BUILD ON)
-endif ()
-
-set_makeasound_target_settings(MakeASoundAUv3)
-
-# The view, where eacp's UI tier is built: MakeASoundAUv3View is the half both
-# platforms share (EmbeddedEditor), and each module compiles its platform's view
-# controller, the extension's principal class, beside AudioUnit.mm. Without the
-# tier the module compiles NoAUv3View.mm, a plain factory, and its extension is
-# declared com.apple.AudioUnit rather than -UI. One source file either way, the
-# choice at link time, as the v2 view's is.
-if (TARGET MakeASoundPluginUI AND TARGET eacp-graphics)
+# With a view, each module compiles its platform's view controller (the
+# extension's principal class) over MakeASoundAUv3View; without, NoAUv3View.mm,
+# a plain factory, and the extension is com.apple.AudioUnit rather than -UI.
+if (makeasound_editor_views)
     add_library(MakeASoundAUv3View STATIC EmbeddedEditor.mm)
     target_link_libraries(MakeASoundAUv3View PUBLIC
             MakeASoundAUv3 MakeASoundPluginUI eacp-graphics)
@@ -61,13 +53,10 @@ else ()
     set(view_libraries "")
     set(has_view OFF)
     set(principal_class MakeASoundAUv3Factory)
-    message(STATUS "MakeASoundAUv3: no editor view (eacp graphics not built)")
 endif ()
 
-# What every module compiles (AudioUnit.mm and the view source, with
-# MAKEASOUND_AUV3_CLASS_SUFFIX defined) and links, and the principal class's name
-# before the suffix, for the extension's plist (hasView picks its extension point).
-# MAKEASOUND_AUV3_MAIN is the appex executable's main, a stub over NSExtensionMain.
+# MAKEASOUND_AUV3_MAIN is the appex executable's main, a stub over
+# NSExtensionMain; the principal class's name is before the suffix.
 set_target_properties(MakeASoundAUv3 PROPERTIES
         MAKEASOUND_AUV3_MAIN "${CMAKE_CURRENT_LIST_DIR}/ExtensionMain.cpp"
         MAKEASOUND_AUV3_SOURCES

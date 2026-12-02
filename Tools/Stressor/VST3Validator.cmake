@@ -1,23 +1,15 @@
-# vst3validator: Steinberg's VST 3 validator (public.sdk/samples/vst-hosting/
-# validator), built as an executable of its own beside Stressor, which runs it as
-# its opt-in external job reported as the test "vst3 validator" (pluginval's).
-# Included only with MAKEASOUND_BUILD_VST3_VALIDATOR (off by default).
+# vst3validator: Steinberg's VST 3 validator, an executable beside Stressor, which
+# runs it as its opt-in "vst3 validator" job. Only with
+# MAKEASOUND_BUILD_VST3_VALIDATOR.
 #
-# The vendored SDK (ThirdParty/VST3_SDK) is trimmed to what the plugin and host
-# sides need, without the validator, its test suite or the rest of the hosting
-# sources, so they are fetched here, only where Stressor is built with the
-# option: the vst3sdk umbrella at the vendored SDK's own tag, with its public.sdk
-# submodule alone (the commit the vendored copy pins), MIT licensed like the
-# rest. base, pluginterfaces and the host side the vendored targets already
-# build come from vst3sdk-hosting, which this links, so the validator loads
-# modules through the same loaders as MakeASoundHosting (the Windows fix in
-# ThirdParty/README.md included); the umbrella's own base and pluginterfaces
-# folders stay empty.
+# The vendored SDK is trimmed of the validator and its test suite, so they are
+# fetched here: the vst3sdk umbrella at the vendored SDK's tag, its public.sdk
+# submodule alone. The rest comes from vst3sdk-hosting, so the validator loads
+# modules through MakeASoundHosting's loaders (the Windows fix included).
 #
-# An executable of its own, as pluginval builds it, rather than linked into
-# Stressor: it defines main, IIDs and module globals of its own, it must not
-# see Stressor's exported allocators, and a plugin that crashes it costs one
-# job. Stressor finds it beside itself (STRESSOR_VST3_VALIDATOR_NAME).
+# Not linked into Stressor: it defines main, IIDs and module globals of its own,
+# must not see Stressor's exported allocators, and a plugin that crashes it costs
+# one job.
 include(CPM)
 
 CPMAddPackage(
@@ -111,20 +103,16 @@ else ()
             ${vst3val_sdk}/source/common/threadchecker_linux.cpp)
 endif ()
 
-# Steinberg's code, Steinberg's warnings, and never a unity build: the test
-# suite's files repeat names in anonymous namespaces.
-if (MSVC)
-    target_compile_options(vst3validator PRIVATE /w)
-    target_compile_options(vst3validator PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/Zc:__cplusplus>)
-else ()
-    target_compile_options(vst3validator PRIVATE -w)
-endif ()
+silence_target_warnings(vst3validator)
+target_compile_options(vst3validator PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/Zc:__cplusplus>)
 
 if (WIN32)
     target_compile_definitions(vst3validator PRIVATE NOMINMAX
             _SILENCE_CXX17_CODECVT_HEADER_DEPRECATION_WARNING)
 endif ()
 
+# Never a unity build: the test suite's files repeat names in anonymous
+# namespaces.
 set_target_properties(vst3validator PROPERTIES
         UNITY_BUILD OFF
         FOLDER External/VST3_SDK)

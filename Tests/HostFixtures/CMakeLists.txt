@@ -21,17 +21,15 @@
 #
 # With MAKEASOUND_BUILD_CLAP all four are CLAP modules as well, in
 # <build>/HostFixtures/CLAP, with HostFixturePair (two plugins in one module).
+# Each fixture names every format it may build as; makeasound_add_plugin skips
+# the ones this tree did not build.
 set(host_fixture_dir "${CMAKE_BINARY_DIR}/HostFixtures")
 
 foreach (fixture Effect Instrument ScanCrash ScanHang)
-    set(fixture_formats VST3)
-
-    if (fixture MATCHES "^(Effect|Instrument)$" AND TARGET MakeASoundAU)
-        list(APPEND fixture_formats AU)
-    endif ()
-
-    if (TARGET MakeASoundCLAP)
-        list(APPEND fixture_formats CLAP)
+    if (fixture MATCHES "^(Effect|Instrument)$")
+        set(fixture_formats VST3 AU CLAP)
+    else ()
+        set(fixture_formats VST3 CLAP)
     endif ()
 
     makeasound_add_plugin(HostFixture${fixture}
@@ -101,7 +99,7 @@ if (TARGET MakeASoundValidator)
             FOLDER Tests/HostFixtures
             SOURCES BrokenExitCrash.cpp ${exit_crash_pin})
 
-    if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    if (LINUX)
         target_link_libraries(HostFixtureBrokenExitCrash PRIVATE ${CMAKE_DL_LIBS})
     endif ()
 
@@ -116,18 +114,8 @@ endif ()
 #
 #   HostFixtureAutomation  its left channel is parameter A's value at every
 #                          sample, its right channel B's
-set(automation_fixture_formats VST3)
-
-if (TARGET MakeASoundAU)
-    list(APPEND automation_fixture_formats AU)
-endif ()
-
-if (TARGET MakeASoundCLAP)
-    list(APPEND automation_fixture_formats CLAP)
-endif ()
-
 makeasound_add_plugin(HostFixtureAutomation
-        FORMATS ${automation_fixture_formats}
+        FORMATS VST3 AU CLAP
         OUTPUT_NAME "HostFixtureAutomation"
         BUNDLE_DIRECTORY "${host_fixture_dir}/Automation"
         NO_INSTALL
@@ -144,7 +132,7 @@ set(MAKEASOUND_HOST_FIXTURE_AUTOMATION_DIR "${host_fixture_dir}/Automation"
 #
 #   HostFixturePrograms  three programs, each setting its Gain
 makeasound_add_plugin(HostFixturePrograms
-        FORMATS ${automation_fixture_formats}
+        FORMATS VST3 AU CLAP
         OUTPUT_NAME "HostFixturePrograms"
         BUNDLE_DIRECTORY "${host_fixture_dir}/Programs"
         NO_INSTALL
