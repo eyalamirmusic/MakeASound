@@ -67,4 +67,10 @@ set_target_properties(MakeASoundStandalone PROPERTIES
 # StandaloneApp.
 set_source_files_properties(SettingsPanel.cpp PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
 
+# The shell constructs StandaloneHost(), which needs describeModule(): an app
+# with its own shell that links the typing keyboard or the editor window must
+# not pull it in.
+set_source_files_properties(${shell} StandaloneApp.cpp PROPERTIES
+        SKIP_UNITY_BUILD_INCLUSION ON)
+
 makeasound_library_settings(MakeASoundStandalone)
