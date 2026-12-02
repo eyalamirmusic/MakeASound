@@ -14,6 +14,7 @@
 #include "App.h"
 #include "EditorWindows.h"
 #include "GuiCommand.h"
+#include "TimerResolution.h"
 #include "UI/Gui.h"
 
 #include <eacp/Core/App/App.h>
@@ -33,6 +34,7 @@ int run()
 int main(int argc, char** argv)
 {
     eacp::Apps::setCommandLineArgs(argc, argv);
+    const auto timerResolution = Tool::ScopedTimerResolution();
 
     // Before the loop starts: hosted editors need X11 on Linux, and so does the
     // window, which will host them.

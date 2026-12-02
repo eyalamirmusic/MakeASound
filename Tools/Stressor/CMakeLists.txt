@@ -46,6 +46,17 @@ else ()
     target_sources(StressorCore PRIVATE Source/CommandLineQuoting-Default.cpp)
 endif ()
 
+if (WIN32)
+    target_sources(StressorCore PRIVATE Source/TimerResolution-Windows.cpp)
+    set_source_files_properties(Source/TimerResolution-Windows.cpp
+            PROPERTIES
+            SKIP_UNITY_BUILD_INCLUSION ON
+            COMPILE_DEFINITIONS "WIN32_LEAN_AND_MEAN;NOMINMAX")
+    target_link_libraries(StressorCore PRIVATE winmm)
+else ()
+    target_sources(StressorCore PRIVATE Source/TimerResolution-Default.cpp)
+endif ()
+
 # auval exists only on macOS.
 if (APPLE)
     target_sources(StressorCore PRIVATE Source/External-macOS.cpp)

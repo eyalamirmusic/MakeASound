@@ -214,6 +214,49 @@ void loadHostState(Hosting::HostedPlugin& plugin, const HostState& state)
     plugin.loadControllerState(state.controller);
 }
 
+std::string describeChunkDifference(std::string_view half,
+                                    const std::string& restored,
+                                    const std::string& saved)
+{
+    const auto shorter = std::min(restored.size(), saved.size());
+    auto first = std::size_t {0};
+
+    while (first < shorter && restored[first] == saved[first])
+        ++first;
+
+    auto differing = std::size_t {0};
+
+    for (auto i = first; i < shorter; ++i)
+        differing += restored[i] != saved[i] ? 1 : 0;
+
+    return "the " + std::string(half) + "'s " + std::to_string(saved.size())
+           + " bytes where " + std::to_string(restored.size())
+           + " were restored, first differing at byte " + std::to_string(first)
+           + " (" + std::to_string(differing) + " of the first "
+           + std::to_string(shorter) + " differ)";
+}
+
+std::string describeStateDifference(const HostState& restored,
+                                    const HostState& saved)
+{
+    auto parts = Vector<std::string>();
+
+    if (saved.component != restored.component)
+        parts.add(describeChunkDifference(
+            "component", restored.component, saved.component));
+
+    if (saved.controller != restored.controller)
+        parts.add(describeChunkDifference(
+            "controller", restored.controller, saved.controller));
+
+    auto text = std::string();
+
+    for (const auto& part: parts)
+        text += (text.empty() ? "" : "; ") + part;
+
+    return text;
+}
+
 // The parameters the state tests touch: the automatable ones but the bypass.
 Vector<int> nonBypassAutomatable(const Plugin& plugin)
 {
@@ -458,10 +501,9 @@ void pluginStateRestoration(TestContext& test)
     {
         const auto again = saveHostState(plugin);
         test.expect(again == original,
-                    "the state saved after a restore is byte-identical to the "
-                    "one restored ("
-                        + std::to_string(again.size()) + " bytes where "
-                        + std::to_string(original.size()) + " were restored)");
+                    "the state saved after a restore differs from the one "
+                    "restored: "
+                        + describeStateDifference(original, again));
     }
 }
 
@@ -551,6 +593,37 @@ void discreteParameterStateRestoration(TestContext& test)
     test.logVerbose(std::to_string(discrete) + " discrete parameters");
 }
 
+void logAllocationBacktraces(TestContext& test, const Vector<Backtrace>& backtraces)
+{
+    auto distinct = Vector<Backtrace>();
+    auto counts = Vector<int>();
+
+    for (const auto& captured: backtraces)
+    {
+        const auto backtrace = withoutHostCallers(captured);
+        auto found = false;
+
+        for (auto i = 0; i < distinct.size() && !found; ++i)
+        {
+            if (distinct[i] == backtrace)
+            {
+                ++counts[i];
+                found = true;
+            }
+        }
+
+        if (!found)
+        {
+            distinct.add(backtrace);
+            counts.add(1);
+        }
+    }
+
+    for (auto i = 0; i < distinct.size(); ++i)
+        test.log("Heap touched " + std::to_string(counts[i])
+                 + " time(s) from:" + describe(distinct[i]));
+}
+
 void allocationsDuringProcess(TestContext& test)
 {
     const auto& support = allocationChecking();
@@ -563,7 +636,8 @@ void allocationsDuringProcess(TestContext& test)
         test.prepareToProcess(plugin, firstRate(test), firstBlockSize(test));
     constexpr auto warmUpBlocks = 4;
     constexpr auto measuredBlocks = 32;
-    auto allocations = 0;
+    const auto withBacktraces = test.options().verbose;
+    auto seen = AllocationsSeen();
 
     test.onAudioThread(
         [&]
@@ -572,17 +646,23 @@ void allocationsDuringProcess(TestContext& test)
             for (auto block = 0; block < warmUpBlocks; ++block)
                 runBlock(test, plugin, context, block, -1);
 
-            allocations = allocationsIn(
-                [&]
-                {
-                    for (auto block = 0; block < measuredBlocks; ++block)
-                        runBlock(test, plugin, context, block, measuredBlocks - 1);
-                });
+            auto measured = [&]
+            {
+                for (auto block = 0; block < measuredBlocks; ++block)
+                    runBlock(test, plugin, context, block, measuredBlocks - 1);
+            };
+
+            if (withBacktraces)
+                seen = allocationsWithBacktracesIn(measured);
+            else
+                seen.count = allocationsIn(measured);
         });
 
-    test.expect(allocations == 0,
-                "process() touched the heap " + std::to_string(allocations)
+    test.expect(seen.count == 0,
+                "process() touched the heap " + std::to_string(seen.count)
                     + " times over " + std::to_string(measuredBlocks) + " blocks");
+
+    logAllocationBacktraces(test, seen.backtraces);
 }
 } // namespace
 
@@ -704,7 +784,9 @@ Catalogue coreTests()
                .thread = TestThread::background,
                .description = "Processes 32 blocks with the heap banned on the "
                               "audio thread; no allocation or free may happen. "
-                              "Skipped where this process cannot watch the heap.",
+                              "Skipped where this process cannot watch the heap. "
+                              "A verbose run logs the backtrace of each heap "
+                              "touch.",
                .run = allocationsDuringProcess});
 
     tests.add(largerThanPreparedBlockSizeTest());

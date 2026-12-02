@@ -18,6 +18,8 @@
 //                folder of the case's own) first
 //   stubborn...  started, then ignores SIGTERM and waits a minute
 //   slow:<ms>... started, waits <ms>, finished passed
+//   busy:<ms>... started, then a progress event every 50 ms for <ms>,
+//                finished passed
 //
 // and the plugin's classId, once every job is done, how the worker ends:
 //
@@ -199,6 +201,16 @@ void run(const FakeJob& job)
     else if (test.starts_with("slow:"))
     {
         eacp::Time::sleepMS(std::atoi(test.c_str() + 5));
+        send(job, EventKind::finished, Status::passed);
+    }
+    else if (test.starts_with("busy:"))
+    {
+        for (auto waited = 0; waited < std::atoi(test.c_str() + 5); waited += 50)
+        {
+            eacp::Time::sleepMS(50);
+            send(job, EventKind::progress);
+        }
+
         send(job, EventKind::finished, Status::passed);
     }
     else

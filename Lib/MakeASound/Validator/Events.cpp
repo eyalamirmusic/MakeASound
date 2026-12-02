@@ -46,6 +46,9 @@ void ResultBuilder::add(const Event& event)
 
             finished = true;
             break;
+
+        case EventKind::progress:
+            break;
     }
 }
 

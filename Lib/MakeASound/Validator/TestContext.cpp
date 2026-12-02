@@ -1,4 +1,5 @@
 #include "TestContext.h"
+#include "EventLoopPump.h"
 #include "Signal.h"
 #include "../Plugin/Realtime/MessageThread.h"
 
@@ -30,6 +31,7 @@ TestContext::TestContext(const Hosting::FormatManager& formatsToUse,
     , editorSupport(std::move(editorsToUse))
     , deadline(std::chrono::steady_clock::now()
                + std::chrono::milliseconds(optionsToUse.timeoutMs))
+    , lastReported(std::chrono::steady_clock::now())
 {
     if (editorSupport.editors)
         host.editors = editorSupport.editors;
@@ -74,6 +76,7 @@ void TestContext::expect(bool condition, std::string_view message)
     if (condition)
     {
         ++passCount;
+        resetTimeout();
         return;
     }
 
@@ -90,6 +93,8 @@ void TestContext::logVerbose(std::string_view message)
 {
     if (runOptions.verbose)
         log(message);
+    else
+        resetTimeout();
 }
 
 void TestContext::skip(std::string_view reason)
@@ -100,6 +105,17 @@ void TestContext::skip(std::string_view reason)
 bool TestContext::expired() const noexcept
 {
     return std::chrono::steady_clock::now() >= deadline;
+}
+
+void TestContext::resetTimeout()
+{
+    constexpr auto reportEvery = std::chrono::seconds(1);
+    const auto now = std::chrono::steady_clock::now();
+
+    if (now - lastReported >= reportEvery)
+        emit(EventKind::progress, {});
+    else
+        deadline = now + std::chrono::milliseconds(runOptions.timeoutMs);
 }
 
 void TestContext::onAudioThread(const std::function<void()>& blocks)
@@ -245,11 +261,14 @@ OwningPointer<EditorWindow> TestContext::showEditor()
 
 void TestContext::pumpFor(int milliseconds)
 {
-    eacp::Threads::runEventLoopFor(eacp::Time::MS {milliseconds});
+    pumpEventLoopFor(milliseconds);
 }
 
 void TestContext::emit(EventKind kind, std::string_view text)
 {
+    lastReported = std::chrono::steady_clock::now();
+    deadline = lastReported + std::chrono::milliseconds(runOptions.timeoutMs);
+
     if (!sink)
         return;
 

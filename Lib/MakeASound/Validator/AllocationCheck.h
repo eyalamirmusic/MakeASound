@@ -1,5 +1,8 @@
 #pragma once
 
+#include "Backtrace.h"
+#include "../Common/Common.h"
+
 #include <string>
 
 namespace MakeASound::Validator
@@ -41,22 +44,26 @@ struct AllocationSupport
 const AllocationSupport& allocationChecking();
 
 // Counts heap activity (an allocation or a free) on the calling thread while it
-// is alive. One at a time per process: the violation handler is a global. Make
-// and destroy it on the thread it measures; count() is any thread's.
+// is alive, and with `recordBacktraces` keeps the stack of each. One at a time
+// per process: the violation handler is a global. Make and destroy it on the
+// thread it measures; count() is any thread's, backtraces() the measured
+// thread's or any thread's once it is done.
 class AllocationWatch
 {
 public:
-    AllocationWatch();
+    explicit AllocationWatch(bool recordBacktraces = false);
     ~AllocationWatch();
 
     AllocationWatch(const AllocationWatch&) = delete;
     AllocationWatch& operator=(const AllocationWatch&) = delete;
 
     int count() const noexcept;
+    const Vector<Backtrace>& backtraces() const noexcept;
 
 private:
     bool previouslyAllowed = true;
     int startCount = 0;
+    Vector<Backtrace> recorded;
 };
 
 // Runs `fn` under an AllocationWatch and returns what it counted.
@@ -66,6 +73,21 @@ int allocationsIn(Fn&& fn)
     auto watch = AllocationWatch();
     fn();
     return watch.count();
+}
+
+struct AllocationsSeen
+{
+    int count = 0;
+    Vector<Backtrace> backtraces;
+};
+
+// Runs `fn` under an AllocationWatch that records backtraces.
+template <typename Fn>
+AllocationsSeen allocationsWithBacktracesIn(Fn&& fn)
+{
+    auto watch = AllocationWatch(true);
+    fn();
+    return {.count = watch.count(), .backtraces = watch.backtraces()};
 }
 
 } // namespace MakeASound::Validator

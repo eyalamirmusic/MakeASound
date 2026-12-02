@@ -95,7 +95,7 @@ TestResult runJob(const Job& job,
             if (context.expired())
             {
                 finished.status = Status::failed;
-                finished.text = "FAILED: took longer than the timeout of "
+                finished.text = "FAILED: made no progress for the timeout of "
                                 + std::to_string(job.options.timeoutMs) + " ms";
             }
         }

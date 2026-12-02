@@ -24,10 +24,10 @@ struct SchedulerSettings
     // A plugin's first failure or error skips the rest of its tests.
     bool failFast = false;
 
-    // How long one test may run before its worker is killed and the test
-    // reported as an error: the test's own deadline (Options::timeoutMs, which
-    // the test reports itself when it can) plus `graceMs`, for loading and for
-    // the test to get its own verdict out first.
+    // How long one test may go without an event before its worker is killed and
+    // the test reported as an error: the test's own deadline
+    // (Options::timeoutMs, which the test reports itself when it can) plus
+    // `graceMs`, for loading and for the test to get its own verdict out first.
     int timeoutMs = 30000;
     int graceMs = 3000;
 

@@ -7,12 +7,16 @@
 
 #include "ValidatorTestHelpers.h"
 
+#include <MakeASound/Validator/EventLoopPump.h>
 #include <NanoTest/NanoTest.h>
+#include <eacp/Core/Threads/EventLoop.h>
 
+#include <chrono>
 #include <clocale>
 #include <filesystem>
 #include <string>
 #include <string_view>
+#include <thread>
 
 #ifndef MAKEASOUND_HOST_FIXTURE_VST3_DIR
 #error "MAKEASOUND_HOST_FIXTURE_VST3_DIR must name the fixtures' VST3 folder"
@@ -168,7 +172,8 @@ auto tBrokenState =
         auto namesState = false;
 
         for (const auto& line: result.messages)
-            if (line.find("byte-identical") != std::string::npos)
+            if (line.find("the state saved after a restore differs")
+                != std::string::npos)
                 namesState = true;
 
         check(namesState);
@@ -1057,6 +1062,62 @@ auto tSkipGuiTests = test("Validator/skipGuiTestsLeavesOutEveryEditorTest") = []
     check(result.status == Status::passed);
     check(mentions(result, "GUI tests are skipped: the editor is not opened"));
     check(!mentions(result, "No editor is opened"));
+};
+
+auto tTimeout = test("Validator/theTimeoutRunsFromATestsLastProgress") = []
+{
+    const auto formats = DefaultFormats();
+    const auto plugin = describe(formats, vst3Fixture("HostFixtureEffect"));
+
+    auto loop = [](bool progresses)
+    {
+        return [progresses](TestContext& context)
+        {
+            for (auto step = 0; step < 8; ++step)
+            {
+                if (context.expired())
+                    return;
+
+                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+
+                if (progresses)
+                    context.resetTimeout();
+            }
+
+            context.expect(true, "the loop ran to its end");
+        };
+    };
+
+    auto catalogue = Catalogue();
+    catalogue.add({.name = "progressing", .level = 1, .run = loop(true)});
+    catalogue.add({.name = "stalled", .level = 1, .run = loop(false)});
+
+    auto progressing = jobFor("progressing", plugin);
+    progressing.options.timeoutMs = 150;
+    check(runJob(progressing, catalogue, formats).status == Status::passed);
+
+    auto stalled = jobFor("stalled", plugin);
+    stalled.options.timeoutMs = 150;
+    const auto result = runJob(stalled, catalogue, formats);
+    check(result.status == Status::failed);
+    check(mentions(result, "made no progress for the timeout of 150 ms"));
+};
+
+auto tPump = test("Validator/aPumpLastsItsTimeAndRunsWhatWasPosted") = []
+{
+    for (auto round = 0; round < 20; ++round)
+    {
+        auto ran = false;
+        eacp::Threads::callAsync([&ran] { ran = true; });
+
+        const auto start = std::chrono::steady_clock::now();
+        pumpEventLoopFor(10);
+        const auto elapsed = std::chrono::steady_clock::now() - start;
+
+        check(ran);
+        check(elapsed >= std::chrono::milliseconds(10));
+        check(elapsed < std::chrono::milliseconds(500));
+    }
 };
 
 } // namespace ValidatorTests

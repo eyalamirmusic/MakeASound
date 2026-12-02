@@ -528,6 +528,21 @@ auto tWatchdog = test("Scheduler/theWatchdogTimesEachTestNotTheWorker") = []
     check(outcome.launched == 1);
 };
 
+auto tProgress = test("Scheduler/theWatchdogTimesFromATestsLastProgress") = []
+{
+    auto settings = settingsFor(RunMode::perTest);
+    settings.timeoutMs = 300;
+
+    const auto outcome =
+        runJobs(settings,
+                jobsFor(fakePlugin(caseFolder("progress")), {"busy:1200", "hang"}));
+
+    check(outcome.statusOf("busy:1200") == "passed",
+          outcome.messagesOf("busy:1200"));
+    check(outcome.statusOf("hang") == "error");
+    check(contains(outcome.messagesOf("hang"), "timed out"));
+};
+
 // With a stop grace, a worker past its timeout is asked first (SIGTERM) and
 // can end on its own; with none it is killed at once.
 auto tStopGrace = test("Scheduler/aStopGraceLetsATimedOutWorkerEndCleanly") = []

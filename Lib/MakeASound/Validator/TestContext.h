@@ -78,8 +78,13 @@ public:
     // Ends the test as skipped, with why. Does not return.
     [[noreturn]] void skip(std::string_view reason);
 
-    // Past the test's timeout. A test's loops stop when it is, failing the test.
+    // Past the test's timeout: Options::timeoutMs since it started or last made
+    // progress (resetTimeout, an expectation or a log line), as pluginval's
+    // timeout. A test's loops stop when it is, failing the test.
     bool expired() const noexcept;
+
+    // Restarts the timeout, and tells a worker's parent the test is alive.
+    void resetTimeout();
 
     // Runs `blocks`, a test's process calls: on a thread of their own for a
     // `background` test, pumping the event loop until they return (a plugin may
@@ -153,6 +158,7 @@ private:
     EditorSupport editorSupport;
     OwningPointer<Hosting::HostedPlugin> instance;
     std::chrono::steady_clock::time_point deadline;
+    std::chrono::steady_clock::time_point lastReported;
     int passCount = 0;
     int failureCount = 0;
     bool toldNoEditorSupport = false;
