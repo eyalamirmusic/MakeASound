@@ -18,9 +18,8 @@ endif ()
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 set(CMAKE_CXX_STANDARD 20)
 
-# Nothing here or in a dependency uses C++ modules, and a source CMake scans for
-# them is left out of its target's unity build: with MSVC and clang-cl the unity
-# builds below were skipped wholesale, and a Windows runner compiled every TU.
+# A source CMake scans for modules falls out of its target's unity build, which
+# silently un-unities MSVC and clang-cl builds. Nothing here uses modules.
 set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 
 option(MAKEASOUND_UNITY_BUILD "Enable unity (jumbo) build for the MakeASound library" OFF)
@@ -28,12 +27,7 @@ option(MAKEASOUND_UNITY_BUILD_TESTS "Compile the test executables as unity build
 option(MAKEASOUND_CI_BUILD
        "Mirror the flag set CI builds with: unity builds here and in every dependency, eacp's own CI set" OFF)
 
-# A cold build of the plugin core compiles all of eacp and the VST3 SDK, so CI
-# compiles everything as unity builds, the test executables included, under
-# ccache (see ci.yml). Off by default: a unity build rebuilds a whole chunk per
-# edit, the wrong trade for an edit-compile loop, and a test file is what an
-# edit-compile loop edits most. Cache entries, because the dependencies read them
-# when CPM configures them.
+# Cache entries, because the dependencies read them when CPM configures them.
 if (MAKEASOUND_CI_BUILD)
     set(MAKEASOUND_UNITY_BUILD ON CACHE BOOL
             "Enable unity (jumbo) build for the MakeASound library" FORCE)
@@ -43,29 +37,20 @@ if (MAKEASOUND_CI_BUILD)
     set(MIRO_UNITY_BUILD ON CACHE BOOL "Enable CMake unity build for the Miro library" FORCE)
     set(ESIMD_UNITY_BUILD ON CACHE BOOL "Compile ESIMD as a CMake unity build" FORCE)
 endif ()
-# Off for a consumer that wants only MakeASoundCore (the audio and MIDI vocabulary,
-# the processing types): no MakeASound target then, so no miniaudio fetch, no
-# platform audio or MIDI framework, and nothing that needs devices (the apps, the
-# standalone format, the main test suite).
+
+# Off for a consumer that wants only MakeASoundCore: no miniaudio fetch, no
+# platform audio or MIDI framework, and no apps, standalone format or main tests.
 option(MAKEASOUND_BUILD_DEVICES
        "Build MakeASound, the device library (audio and MIDI I/O; fetches miniaudio)" ON)
-# MSampler, the game sample player, links eacp-core for its message-thread
-# release, so it fetches eacp even when nothing else here would.
 option(MAKEASOUND_BUILD_MSAMPLER
        "Build MSampler, sample playback for games (fetches eacp)" ON)
-# Which MIDI backend the device library links. Auto takes the platform's own -
-# Core MIDI on macOS and iOS, WinMM on Windows, the ALSA sequencer on Linux - and
-# the null backend (no ports, every open fails) anywhere else, Android and
-# Emscripten included. Null asks for no MIDI on any platform: audio stays, and no
-# MIDI framework or library is linked.
+# Auto is Core MIDI, WinMM or the ALSA sequencer, and the null backend where the
+# platform has none (Android, Emscripten).
 set(MAKEASOUND_MIDI_BACKEND "Auto" CACHE STRING
     "The device library's MIDI backend: Auto (the platform's own, or Null where there is none) or Null")
 set_property(CACHE MAKEASOUND_MIDI_BACKEND PROPERTY STRINGS Auto Null)
-# What a top-level build builds beyond the libraries: the apps, the example plugins,
-# the tools and the tests, plus the plugin core and hosting by default. A consumer
-# gets none of it, but a workspace that adds this tree as a subdirectory to build it
-# against local checkouts wants all of it, and cannot make PROJECT_IS_TOP_LEVEL true,
-# so it sets this instead.
+# A workspace that adds this tree as a subdirectory cannot make
+# PROJECT_IS_TOP_LEVEL true, so it sets this instead.
 option(MAKEASOUND_BUILD_ALL
        "Build the apps, examples, tools and tests too (default: only as the top-level project)"
        ${PROJECT_IS_TOP_LEVEL})
@@ -76,18 +61,14 @@ option(MAKEASOUND_BUILD_PLUGIN "Build MakeASoundPlugin, the SDK-free plugin core
 option(MAKEASOUND_BUILD_HOSTING
        "Build MakeASoundHosting, scanning and loading third-party plugins (needs MAKEASOUND_BUILD_PLUGIN)"
        ${MAKEASOUND_BUILD_ALL})
-# Its own flag, apart from the tests and from MAKEASOUND_BUILD_ALL: a consumer
-# that builds a validation tool turns it on alone. It needs MakeASoundHosting and
-# is skipped where that is not built.
+# Apart from MAKEASOUND_BUILD_ALL, so a consumer building a validation tool turns
+# it on alone.
 option(MAKEASOUND_BUILD_VALIDATOR
        "Build MakeASoundValidator, the plugin validator library (needs MAKEASOUND_BUILD_HOSTING)"
        ${PROJECT_IS_TOP_LEVEL})
 option(MAKEASOUND_BUILD_STRESSOR
        "Build the Stressor validator tool without the rest of Tools/ (needs MAKEASOUND_BUILD_VALIDATOR)"
        OFF)
-# Off by default: it fetches the vst3sdk umbrella's public.sdk at configure time
-# and builds some fifty more files, for a job Stressor runs only when asked
-# (--external vst3validator).
 option(MAKEASOUND_BUILD_VST3_VALIDATOR
        "Fetch and build Steinberg's VST 3 validator beside Stressor, for its opt-in \"vst3 validator\" job"
        OFF)
@@ -99,16 +80,9 @@ option(MAKEASOUND_BUILD_AAX
 option(MAKEASOUND_BUILD_CLAP
        "Fetch the CLAP headers (MIT) and build the CLAP format (desktop; needs MAKEASOUND_BUILD_PLUGIN)" OFF)
 
-# PACE signing of each AAX bundle after it builds, on when wraptool is there, the
-# identity is set and the plugin names its AAX_WCGUID. No password is passed:
-# wraptool reads it from the keychain, where one sync with it saved it, and an empty
-# account means wraptool's default, the last one that sync saw. On Windows wraptool
-# has signtool add the Authenticode signature: through Microsoft Artifact Signing
-# when its dlib and metadata.json are both set, else with the certificate whose
-# SHA-1 thumbprint is the identity. The default wraptool and signtool are the newest
-# installed. MAKEASOUND_PACE_REQUIRED fails the configure when a plugin with an
-# AAX_WCGUID cannot be signed, and the build when wraptool fails or runs longer
-# than MAKEASOUND_PACE_TIMEOUT seconds.
+# PACE signing of AAX bundles; see AAX_WCGUID in CMake/MakeASoundPlugin.cmake. No
+# password is passed: wraptool reads it from the keychain. The default wraptool
+# and signtool are the newest installed.
 if (WIN32)
     set(program_files_x86 "$ENV{ProgramFiles\(x86\)}")
 
@@ -170,14 +144,12 @@ option(MAKEASOUND_PACE_REQUIRED
 set(MAKEASOUND_PACE_TIMEOUT 600 CACHE STRING
     "Seconds each wraptool run may take before it is stopped as failed (0: no limit)")
 
-# Set only by an iOS tree on the host sub-build it runs for the AUv3 plists (see
-# CMake/MakeASoundPlugin.cmake): this same project for macOS, where
-# makeasound_add_plugin builds each core and its <Name>-Describe tool and nothing
-# else, and no format, app, tool, test or SDK is configured.
+# Set only by an iOS tree on the macOS sub-build that writes the AUv3 plists
+# (see _makeasound_add_describe_build in CMake/MakeASoundPlugin.cmake).
 option(MAKEASOUND_DESCRIBE_BUILD "Internal: the host build of the AUv3 plist tools" OFF)
 
-# A .vst3 is a shared module on Linux, and every static archive linked into it,
-# ours and the dependencies' alike, has to be position independent for that.
+# A .vst3 is a shared module on Linux, so every static archive linked into it,
+# the dependencies' included, has to be position independent.
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
 if (APPLE)
@@ -185,9 +157,8 @@ if (APPLE)
     set(CMAKE_OBJCXX_STANDARD 20)
 endif ()
 
-# Every target of ours: the warnings, and link-time optimisation in Release to
-# match eacp, whose Release archives are LTO bitcode under Clang that a link
-# without -flto cannot read (GNU ld: "file format not recognized").
+# Release LTO to match eacp, whose Release archives are LTO bitcode under Clang
+# that a link without -flto cannot read (GNU ld: "file format not recognized").
 function(set_makeasound_target_settings target)
     if (MSVC)
         target_compile_options(${target} PRIVATE /W4 /permissive-)
@@ -199,11 +170,43 @@ function(set_makeasound_target_settings target)
     set_target_properties(${target} PROPERTIES INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE)
 endfunction()
 
+# A library of ours: the settings above, and a unity build under
+# MAKEASOUND_UNITY_BUILD.
+function(makeasound_library_settings target)
+    if (MAKEASOUND_UNITY_BUILD)
+        set_target_properties(${target} PROPERTIES UNITY_BUILD ON)
+    endif ()
+
+    set_makeasound_target_settings(${target})
+endfunction()
+
+# Windows TUs that include windows.h, out of their unity batch, since it defines
+# min, max, near and far for every file after it. NO_DEFINES for a TU that sets
+# WIN32_LEAN_AND_MEAN itself.
+function(makeasound_isolate_windows_sources)
+    cmake_parse_arguments(PARSE_ARGV 0 ARG "NO_DEFINES" "" "")
+    set_source_files_properties(${ARG_UNPARSED_ARGUMENTS} PROPERTIES
+            SKIP_UNITY_BUILD_INCLUSION ON)
+
+    if (NOT ARG_NO_DEFINES)
+        set_source_files_properties(${ARG_UNPARSED_ARGUMENTS} PROPERTIES
+                COMPILE_DEFINITIONS "WIN32_LEAN_AND_MEAN;NOMINMAX")
+    endif ()
+endfunction()
+
+# Every dependency of ours, in one place. Miro first, so its revision is the
+# one eacp gets. eacp only where something links it, so a core-only consumer
+# (no devices, no MSampler, no plugin) fetches none.
+find_package(Miro REQUIRED)
+
+if (MAKEASOUND_BUILD_DEVICES OR MAKEASOUND_BUILD_MSAMPLER OR MAKEASOUND_BUILD_PLUGIN)
+    find_package(eacp REQUIRED)
+    find_package(ResEmbed REQUIRED)
+endif ()
+
 if (MAKEASOUND_BUILD_DEVICES)
     find_package(Miniaudio REQUIRED)
 endif ()
-
-find_package(Miro REQUIRED)
 
 if (PROJECT_IS_TOP_LEVEL)
     include(ExternalFolders)
@@ -211,8 +214,8 @@ if (PROJECT_IS_TOP_LEVEL)
 endif ()
 
 # The vendored VST3 SDK, the fetched CLAP headers and, on macOS, the fetched
-# AudioUnitSDK; see ThirdParty/README.md. None of them on Android, where the
-# standalone is the only format.
+# AudioUnitSDK; see ThirdParty/README.md. None on Android, where the standalone
+# is the only format.
 if (MAKEASOUND_BUILD_PLUGIN AND NOT MAKEASOUND_DESCRIBE_BUILD AND NOT ANDROID)
     add_subdirectory(ThirdParty)
 endif ()

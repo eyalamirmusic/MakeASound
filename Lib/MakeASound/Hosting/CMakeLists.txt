@@ -1,20 +1,10 @@
 set(CMAKE_FOLDER Lib/Hosting)
 
-# MakeASoundHosting: scanning third-party plugins (VST3, Audio Units on macOS,
-# CLAP with MAKEASOUND_BUILD_CLAP), in process or out of it, and the
-# cache of what a scan found. Deliberately slim, so a scanner's worker process can
-# link it: eacp-core (processes, timers, files) and the format SDKs, and no
-# graphics. Hosted editors go in a library of their own.
-#
-# macOS, Windows and Linux. iOS hosting comes later, and the platform split below
-# is where it slots in.
-set(hosting_linux OFF)
-
-if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    set(hosting_linux ON)
-endif ()
-
-if (NOT ((APPLE AND NOT IOS) OR WIN32 OR hosting_linux))
+# MakeASoundHosting: scanning and loading third-party plugins (VST3, Audio Units
+# on macOS, CLAP with MAKEASOUND_BUILD_CLAP) and the cache of what a scan found.
+# Deliberately slim, so a scanner's worker process can link it: no graphics.
+# Hosted editors go in a library of their own.
+if (NOT ((APPLE AND NOT IOS) OR WIN32 OR LINUX))
     message(STATUS "MakeASoundHosting skipped (macOS, Windows and Linux only for now)")
     return()
 endif ()
@@ -23,8 +13,6 @@ if (NOT TARGET vst3sdk-hosting)
     message(STATUS "MakeASoundHosting skipped (needs the VST3 SDK's hosting sources)")
     return()
 endif ()
-
-find_package(eacp REQUIRED)
 
 add_library(MakeASoundHosting STATIC
         FormatManager.cpp
@@ -43,9 +31,8 @@ add_library(MakeASoundHosting STATIC
         VST3/VST3Strings.cpp
         Workers/WorkerPool.cpp)
 
-# One TU per platform for what differs; CMake picks it, no #if does.
 if (APPLE)
-    # Audio Units, macOS only, over AudioToolbox's C API.
+    # Audio Units, over AudioToolbox's C API.
     target_sources(MakeASoundHosting PRIVATE
             AU/AUFormat.mm
             AU/HostedAudioUnit.cpp
@@ -83,18 +70,16 @@ else ()
             Workers/WorkerExit-Default.cpp)
 endif ()
 
-# The run loop a Linux plugin asks its host for, over eacp's loop; VST3 names
-# none elsewhere.
-if (hosting_linux)
+# The run loop a Linux plugin asks its host for; VST3 names none elsewhere.
+if (LINUX)
     target_sources(MakeASoundHosting PRIVATE VST3/VST3RunLoop-Linux.cpp)
 else ()
     target_sources(MakeASoundHosting PRIVATE VST3/VST3RunLoop-Default.cpp)
 endif ()
 
-# CLAP, over the C API alone, where the headers are (MAKEASOUND_BUILD_CLAP, on
-# the desktop). No public hosting header includes them: CLAPFormat.h declares the
-# format, and addDefaultFormats() reaches it through DefaultFormatsCLAP-On.cpp,
-# or -Off.cpp where CLAP is not built.
+# CLAP, over the C API alone. No public hosting header includes the CLAP
+# headers: addDefaultFormats() reaches the format through
+# DefaultFormatsCLAP-On.cpp, or -Off.cpp where CLAP is not built.
 if (MAKEASOUND_BUILD_CLAP AND TARGET clap)
     target_sources(MakeASoundHosting PRIVATE
             CLAP/CLAPEvents.cpp
@@ -136,16 +121,10 @@ endif ()
 target_link_libraries(MakeASoundHosting
         PUBLIC MakeASoundPlugin
         PRIVATE eacp-core vst3sdk-hosting)
+makeasound_library_settings(MakeASoundHosting)
 
-if (MAKEASOUND_UNITY_BUILD)
-    set_target_properties(MakeASoundHosting PROPERTIES UNITY_BUILD ON)
-endif ()
-
-set_makeasound_target_settings(MakeASoundHosting)
-
-# MakeASoundHostedEditor: a hosted plugin's own editor in an eacp view, apart so
-# the hosting library itself never links graphics. A host that shows editors
-# links it and passes hostedEditors() as HostInfo::editors.
+# MakeASoundHostedEditor: a hosted plugin's own editor in an eacp view. A host
+# that shows editors links it and passes hostedEditors() as HostInfo::editors.
 if (TARGET eacp-graphics)
     add_library(MakeASoundHostedEditor STATIC
             VST3/HostedVST3Editor.cpp)
@@ -202,15 +181,9 @@ if (TARGET eacp-graphics)
     target_link_libraries(MakeASoundHostedEditor
             PUBLIC MakeASoundHosting
             PRIVATE eacp-graphics vst3sdk-hosting)
-
-    if (MAKEASOUND_UNITY_BUILD)
-        set_target_properties(MakeASoundHostedEditor PROPERTIES UNITY_BUILD ON)
-    endif ()
-
-    set_makeasound_target_settings(MakeASoundHostedEditor)
+    makeasound_library_settings(MakeASoundHostedEditor)
 else ()
     message(STATUS "MakeASoundHostedEditor skipped (needs eacp graphics)")
 endif ()
 
-# makeasound_enable_hosting(), for this tree's apps and for a consumer's own.
 include(MakeASoundHosting)

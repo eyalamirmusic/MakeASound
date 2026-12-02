@@ -57,14 +57,9 @@ if (WIN32)
     target_compile_definitions(vst3sdk PRIVATE NOMINMAX)
 endif ()
 
-# Steinberg's code, Steinberg's warnings. Always a unity build: nothing here is
-# ever edited, so the whole-archive rebuild unity costs an edit never happens.
-if (MSVC)
-    target_compile_options(vst3sdk PRIVATE /w)
-else ()
-    target_compile_options(vst3sdk PRIVATE -w)
-endif ()
-
+# Always a unity build: nothing here is ever edited, so the whole-archive
+# rebuild unity costs an edit never happens.
+silence_target_warnings(vst3sdk)
 set_target_properties(vst3sdk PROPERTIES UNITY_BUILD ON)
 
 # Two files stay objects of their own: moduleinit.cpp references the moduleHandle
@@ -134,12 +129,7 @@ endif ()
 
 target_link_libraries(vst3sdk-hosting PUBLIC vst3sdk)
 set_target_properties(vst3sdk-hosting PROPERTIES UNITY_BUILD ON)
-
-if (MSVC)
-    target_compile_options(vst3sdk-hosting PRIVATE /w)
-else ()
-    target_compile_options(vst3sdk-hosting PRIVATE -w)
-endif ()
+silence_target_warnings(vst3sdk-hosting)
 
 # ausdk: Apple's AudioUnitSDK (Apache-2.0), fetched rather than vendored, for the
 # AU format. Its headers include <expected>, so whatever includes them is C++23.
@@ -171,7 +161,7 @@ if (APPLE AND NOT IOS)
 
     target_include_directories(ausdk SYSTEM PUBLIC "${AudioUnitSDK_SOURCE_DIR}/include")
     target_compile_features(ausdk PUBLIC cxx_std_23)
-    target_compile_options(ausdk PRIVATE -w)
+    silence_target_warnings(ausdk)
     target_link_libraries(ausdk PUBLIC
             "-framework AudioToolbox"
             "-framework CoreAudio"
@@ -215,16 +205,10 @@ set(aax_sdk_platform OFF)
 if (MAKEASOUND_BUILD_AAX AND APPLE AND NOT IOS)
     set(aax_sdk_platform ON)
 elseif (MAKEASOUND_BUILD_AAX AND WIN32)
-    set(aax_arch_id "${CMAKE_CXX_COMPILER_ARCHITECTURE_ID}")
-
-    if (NOT aax_arch_id)
-        set(aax_arch_id "${CMAKE_SYSTEM_PROCESSOR}")
-    endif ()
-
-    string(TOUPPER "${aax_arch_id}" aax_arch_id)
+    _makeasound_windows_arch(aax_arch)
 
     # Off x64, Lib/MakeASound/Plugin/AAX reports the skip, once.
-    if (aax_arch_id MATCHES "^(X64|AMD64|X86_64)$")
+    if (aax_arch STREQUAL "x86_64")
         set(aax_sdk_platform ON)
     endif ()
 endif ()
@@ -276,12 +260,12 @@ if (aax_sdk_platform)
             "${AAX_SDK_DIR}/Extensions")
 
     target_compile_features(aaxsdk PUBLIC cxx_std_20)
-    target_compile_options(aaxsdk PRIVATE -w)
+    silence_target_warnings(aaxsdk)
 
     # AAX_CMutex.cpp is the one TU that includes <windows.h>, and the unity build
     # hands its macros to every file after it. The vcxproj's other definitions
     # (_WINDOWS, I18N_LIB, PLUGIN_SDK_BUILD, AAX_PLUGIN_BUILD) are read by no
-    # source, and the two _NO_DEPRECATE ones only quiet warnings -w already drops.
+    # source, and the two _NO_DEPRECATE ones only quiet warnings /w already drops.
     if (APPLE)
         target_link_libraries(aaxsdk PUBLIC
                 "-framework Foundation"

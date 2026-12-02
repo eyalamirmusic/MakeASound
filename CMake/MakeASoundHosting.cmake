@@ -41,13 +41,8 @@ function(makeasound_enable_hosting target)
 
     if (APPLE AND target_type STREQUAL "EXECUTABLE")
         if (ARG_EXPORT_ALLOCATORS)
-            set(allocator_exports
+            _makeasound_export_list(${target}
                     "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/AllocatorExports.txt")
-
-            target_link_options(${target} PRIVATE
-                    "LINKER:-exported_symbols_list,${allocator_exports}")
-            set_property(TARGET ${target} APPEND PROPERTY
-                    LINK_DEPENDS "${allocator_exports}")
         else ()
             target_link_options(${target} PRIVATE "LINKER:-no_exported_symbols")
         endif ()

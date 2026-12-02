@@ -5,7 +5,5 @@
 add_executable(StandaloneLink Main.cpp)
 target_link_libraries(StandaloneLink PRIVATE MakeASoundStandaloneCore)
 set_makeasound_target_settings(StandaloneLink)
-set_target_properties(StandaloneLink PROPERTIES
-        INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE)
 
 add_test(NAME Standalone/linksWithoutADescribeModule COMMAND StandaloneLink)

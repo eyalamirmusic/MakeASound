@@ -1,11 +1,5 @@
-# Fetch miniaudio's single header via CPM and build it as a STATIC library from
-# the implementation TU that sits next to this file. miniaudio handles backend
-# selection internally via #ifdefs, so we only need to link the per-platform
-# system frameworks/libraries it depends on.
-#
-# To point at a local checkout instead of fetching, configure with
-# -DCPM_miniaudio_SOURCE="Path_To_miniaudio".
-
+# miniaudio's single header, built as a static library from the implementation
+# TU beside this file. -DCPM_miniaudio_SOURCE=<path> uses a local checkout.
 include(CPM)
 
 message(STATUS "Fetching miniaudio (first configure only)...")
@@ -27,6 +21,7 @@ endif ()
 add_library(miniaudio STATIC ${MINIAUDIO_IMPL_FILE})
 target_include_directories(miniaudio SYSTEM PUBLIC ${miniaudio_SOURCE_DIR})
 set_target_properties(miniaudio PROPERTIES FOLDER External/miniaudio)
+silence_target_warnings(miniaudio)
 
 if (APPLE)
     target_link_libraries(miniaudio PRIVATE
@@ -34,9 +29,8 @@ if (APPLE)
             "-framework CoreFoundation"
             "-framework AudioToolbox")
 
-    # AVFoundation is where miniaudio's iOS path gets AVAudioSession; Foundation
-    # is what the same code needs for NSNotificationCenter, and AVFoundation
-    # does not re-export it.
+    # AVFoundation for AVAudioSession; Foundation for NSNotificationCenter, which
+    # AVFoundation does not re-export.
     if (IOS)
         target_link_libraries(miniaudio PRIVATE
                 "-framework AVFoundation"
@@ -47,13 +41,4 @@ elseif (WIN32)
 elseif (UNIX)
     find_package(Threads REQUIRED)
     target_link_libraries(miniaudio PRIVATE Threads::Threads ${CMAKE_DL_LIBS} m)
-endif ()
-
-# miniaudio's amalgamated implementation triggers a handful of pedantic
-# warnings (mostly around backend code paths we don't touch). Silence them
-# so our own build output stays clean.
-if (MSVC)
-    target_compile_options(miniaudio PRIVATE /w)
-else ()
-    target_compile_options(miniaudio PRIVATE -w)
 endif ()

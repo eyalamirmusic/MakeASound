@@ -61,7 +61,7 @@ function(makeasound_add_allocation_tests plugin)
                 "makeasound_add_plugin target (it records no MAKEASOUND_FORMATS)")
     endif ()
 
-    if (NOT (APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Linux"))
+    if (NOT (APPLE OR LINUX))
         message(STATUS "${plugin}: MakeASound allocation tests skipped (the "
                 "checker interposes malloc only on Apple and Linux)")
         return()
@@ -100,28 +100,15 @@ function(makeasound_add_allocation_tests plugin)
         list(APPEND links MakeASoundStandaloneCore)
     endif ()
 
-    # The module's entry and view over the SDK, which is C++23, in an archive of
-    # their own that links the format privately, so its standard stays out of the
-    # suites; with the plugin-access TU the host asks for the instance through.
+    # With the plugin-access TU the host asks for the instance through.
     set(au_module "")
 
     if ("AU" IN_LIST formats AND TARGET MakeASoundAU)
-        get_target_property(au_view_source MakeASoundAU MAKEASOUND_AU_VIEW_SOURCE)
-        get_target_property(au_view_libraries MakeASoundAU MAKEASOUND_AU_VIEW_LIBRARIES)
-
         set(au_module ${target}-AU)
-        add_library(${au_module} STATIC
-                "${au_view_source}" "${dir}/AUTestPluginAccess.cpp")
-        target_link_libraries(${au_module} PRIVATE
-                MakeASoundAUEntry MakeASoundAU ${plugin} ${au_view_libraries})
-        target_compile_definitions(${au_module} PRIVATE
-                MAKEASOUND_AU_VIEW_CLASS=MakeASoundAUView_${id}_AllocationTests)
-        target_compile_options(${au_module} PRIVATE
-                $<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>)
-        set_target_properties(${au_module} PROPERTIES
-                OBJCXX_STANDARD 23
-                UNITY_BUILD OFF
-                INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE)
+        _makeasound_add_au_test_module(${au_module}
+                MakeASoundAUView_${id}_AllocationTests
+                SOURCES "${dir}/AUTestPluginAccess.cpp"
+                LIBRARIES ${plugin})
 
         list(APPEND sources "${dir}/PluginAllocations/AU.cpp")
         list(APPEND links ${au_module} MakeASoundAUDescribe)
@@ -211,4 +198,27 @@ function(makeasound_add_allocation_tests plugin)
     if (hosted_vst3)
         add_dependencies(${target} ${plugin}-VST3)
     endif ()
+endfunction()
+
+# <target>: an AU module's entry and view, over the C++23 SDK, in an archive that
+# links the format privately, so its standard stays out of the suites that link
+# it. VIEW_CLASS names the view's Objective-C class; UNITY sets UNITY_BUILD.
+function(_makeasound_add_au_test_module target view_class)
+    cmake_parse_arguments(PARSE_ARGV 2 AU_MODULE "" "UNITY" "SOURCES;LIBRARIES")
+    get_target_property(view_source MakeASoundAU MAKEASOUND_AU_VIEW_SOURCE)
+    get_target_property(view_libraries MakeASoundAU MAKEASOUND_AU_VIEW_LIBRARIES)
+
+    if (NOT DEFINED AU_MODULE_UNITY)
+        set(AU_MODULE_UNITY OFF)
+    endif ()
+
+    add_library(${target} STATIC "${view_source}" ${AU_MODULE_SOURCES})
+    target_link_libraries(${target} PRIVATE
+            MakeASoundAUEntry MakeASoundAU ${AU_MODULE_LIBRARIES} ${view_libraries})
+    target_compile_definitions(${target} PRIVATE MAKEASOUND_AU_VIEW_CLASS=${view_class})
+    target_compile_options(${target} PRIVATE $<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>)
+    set_target_properties(${target} PROPERTIES
+            OBJCXX_STANDARD 23
+            UNITY_BUILD ${AU_MODULE_UNITY}
+            INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE)
 endfunction()
