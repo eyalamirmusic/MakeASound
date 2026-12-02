@@ -81,6 +81,12 @@ option(MAKEASOUND_BUILD_VALIDATOR
 option(MAKEASOUND_BUILD_STRESSOR
        "Build the Stressor validator tool without the rest of Tools/ (needs MAKEASOUND_BUILD_VALIDATOR)"
        OFF)
+# Off by default: it fetches the vst3sdk umbrella's public.sdk at configure time
+# and builds some fifty more files, for a job Stressor runs only when asked
+# (--external vst3validator).
+option(MAKEASOUND_BUILD_VST3_VALIDATOR
+       "Fetch and build Steinberg's VST 3 validator beside Stressor, for its opt-in \"vst3 validator\" job"
+       OFF)
 option(MAKEASOUND_BUILD_EXAMPLES
        "Build the example plugins in Plugins/ (with MAKEASOUND_BUILD_ALL only)" ON)
 option(MAKEASOUND_INSTALL_PLUGINS "Copy each built plug-in bundle into the user's plug-in folder" ON)

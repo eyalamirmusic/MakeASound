@@ -1,6 +1,7 @@
 #include "../../Plugin/VST3/VST3Common.h"
 #include "VST3HostedPlugin.h"
 #include "../JuceHostCompat.h"
+#include "../../Plugin/Realtime/MessageThread.h"
 #include "VST3Strings.h"
 
 #include <base/source/fobject.h>
@@ -207,6 +208,7 @@ VST3HostedPlugin::VST3HostedPlugin(
     , component(std::move(componentToUse))
     , controller(std::move(controllerToUse))
     , separateController(separateControllerToUse)
+    , self(std::make_shared<VST3HostedPlugin*>(this))
 {
     processor = FUnknownPtr<IAudioProcessor>(component);
 
@@ -228,6 +230,9 @@ VST3HostedPlugin::VST3HostedPlugin(
 
 VST3HostedPlugin::~VST3HostedPlugin()
 {
+    // A flush still posted to the message loop finds nothing to reach.
+    self.reset();
+
     stopProcessing();
 
     // Before terminate(), and before anything the handler reaches is destroyed.
@@ -928,6 +933,14 @@ bool VST3HostedPlugin::setParameterFromAudioThread(int index,
 
 void VST3HostedPlugin::drainEdits() noexcept
 {
+    // The edits made off the message thread first, each at its latest value,
+    // then the message thread's queue: at offset 0 a later point replaces an
+    // earlier one, so the message thread's edit of a parameter wins.
+    if (offThreadForProcessor.exchange(false, std::memory_order_acq_rel))
+        for (auto& param: storage)
+            if (param->takeEditForProcessor())
+                inputChanges.addPoint(param->paramId(), 0, param->getValue());
+
     auto edit = ParamEdit();
 
     while (pendingEdits.pop(edit))
@@ -1210,6 +1223,8 @@ void VST3HostedPlugin::fillProcessContext(const Playhead& playhead) noexcept
 
 void VST3HostedPlugin::syncEditorWithProcessor()
 {
+    flushEditsToController();
+
     if (!controller || !outputDirty.exchange(false, std::memory_order_acq_rel))
         return;
 
@@ -1218,14 +1233,74 @@ void VST3HostedPlugin::syncEditorWithProcessor()
             controller->setParamNormalized(param->paramId(), param->getValue());
 }
 
-void VST3HostedPlugin::parameterEdited(ParamID id, float normalized)
+void VST3HostedPlugin::parameterEdited(ParamID id, float normalized) noexcept
 {
+    // Off the message thread the plugin is not called: JUCE's host only ever
+    // tells the controller there, and the processor hears it in its block.
+    if (!isMessageThread())
+    {
+        if (auto* param = findParameter(id))
+            editedOffMessageThread(*param);
+
+        return;
+    }
+
     // Both halves of a host-side edit: the controller, for the plugin's GUI, and
     // the processor's next block.
     if (controller)
         controller->setParamNormalized(id, normalized);
 
     pendingEdits.push({id, normalized});
+}
+
+void VST3HostedPlugin::editedOffMessageThread(VST3HostedParameter& param) noexcept
+{
+    // The parameter first, then the summaries, so whoever sees a summary set
+    // finds the parameter flagged.
+    param.markEditedOffMessageThread();
+    offThreadForProcessor.store(true, std::memory_order_release);
+    offThreadForController.store(true, std::memory_order_release);
+    postControllerFlush();
+}
+
+void VST3HostedPlugin::postControllerFlush() noexcept
+{
+    if (controllerFlushPosted.exchange(true, std::memory_order_acq_rel))
+        return;
+
+    // Not the audio thread's (posting allocates): setValue never is. Should the
+    // post fail, the next syncEditorWithProcessor() tells the controller.
+    try
+    {
+        auto weak = std::weak_ptr<VST3HostedPlugin*>(self);
+
+        callOnMessageThread(
+            [weak]
+            {
+                if (auto alive = weak.lock())
+                {
+                    // Cleared before the flush, so an edit flagged during it
+                    // posts another.
+                    (*alive)->controllerFlushPosted.store(false,
+                                                          std::memory_order_release);
+                    (*alive)->flushEditsToController();
+                }
+            });
+    }
+    catch (...)
+    {
+        controllerFlushPosted.store(false, std::memory_order_release);
+    }
+}
+
+void VST3HostedPlugin::flushEditsToController() noexcept
+{
+    if (!offThreadForController.exchange(false, std::memory_order_acq_rel))
+        return;
+
+    for (auto& param: storage)
+        if (param->takeEditForController() && controller)
+            controller->setParamNormalized(param->paramId(), param->getValue());
 }
 
 void VST3HostedPlugin::beginEdit(ParamID id)
@@ -1354,6 +1429,10 @@ void VST3HostedPlugin::loadState(std::string_view data, StateContext)
     if (!component || data.empty())
         return;
 
+    // Edits made off the message thread before the load reach the controller
+    // before it, never on top of it.
+    flushEditsToController();
+
     auto stream = MemoryStream();
     auto written = int32 {};
     stream.write(
@@ -1393,6 +1472,8 @@ void VST3HostedPlugin::loadControllerState(const std::string& data)
 {
     if (!controller || data.empty())
         return;
+
+    flushEditsToController();
 
     auto stream = MemoryStream();
     auto written = int32 {};

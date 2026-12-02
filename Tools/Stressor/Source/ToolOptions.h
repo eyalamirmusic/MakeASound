@@ -67,7 +67,8 @@ struct ToolOptions
     // The only tests to run, by name (validTestNames()); empty runs every test.
     // A test named here still runs only where its level, the plugin and the
     // disabled tests allow it, and an external validator only where it is
-    // selected.
+    // selected (naming the vst3 validator here selects it, unless --external
+    // or --no-external said otherwise: it is off by default).
     Vector<std::string> tests;
 
     // Where each plugin's text log and JSON report go; empty for none.
@@ -96,13 +97,14 @@ std::optional<Vector<int>> parseWholeNumberList(std::string_view text);
 // with '#' are ignored.
 Vector<std::string> parseDisabledTests(std::string_view text);
 
-// "auval", "none" or "" (none).
+// "auval,vst3validator" ("vst3 validator" too), "none" or "" (none).
 std::optional<ExternalSelection> parseExternals(std::string_view text);
 
 // Every item of a comma-separated list, trimmed, empty ones dropped.
 Vector<std::string> splitList(std::string_view text, char separator = ',');
 
-// What --tests may name: every core test, then auval, in that order.
+// What --tests may name: every core test, then auval and the vst3 validator,
+// in that order.
 Vector<std::string> validTestNames();
 
 // Spells each of `names` as validTestNames() does (a name matches in any case),

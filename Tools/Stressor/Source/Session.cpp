@@ -46,6 +46,14 @@ TestResult setupError(std::string_view test, std::string message)
     return result;
 }
 
+// A test that was asked for and cannot run here, as a skip saying why.
+TestResult setupSkip(std::string_view test, std::string reason)
+{
+    auto result = setupError(test, std::move(reason));
+    result.status = Status::skipped;
+    return result;
+}
+
 TestResult unknownTargetError()
 {
     return setupError("Scan",
@@ -381,10 +389,40 @@ struct Session::Impl
         settings.executable =
             executable.empty() ? Hosting::currentExecutablePath() : executable;
         settings.editors = editors;
+        settings.vst3Validator = vst3ValidatorExecutable().value_or("");
+        settings.strictness = options.strictness;
+        settings.verbose = options.verbose;
 
         scheduler = EA::makeOwned<Scheduler>(formats, catalogue, settings);
         scheduler->addJobs(jobs);
         connectScheduler();
+
+        // Steinberg's validator, only when asked for, where pluginval runs it:
+        // over every VST3 at strictness 5 and up, unless disabled by name. A
+        // build without the validator beside it reports the test as skipped,
+        // saying why.
+        if (tool.externals.vst3Validator && options.strictness >= vst3ValidatorLevel
+            && !Validator::isDisabled(options, vst3ValidatorTestName)
+            && isSelected(tool, vst3ValidatorTestName))
+        {
+            for (const auto& plugin: discovered.plugins)
+            {
+                if (plugin.format != PluginFormat::VST3)
+                    continue;
+
+                if (settings.vst3Validator.empty())
+                {
+                    report.reportFor(plugin).results.add(setupSkip(
+                        vst3ValidatorTestName,
+                        "skipped: " + vst3ValidatorUnavailableReason()));
+                    continue;
+                }
+
+                scheduler->addVST3Validator(plugin, options.seed);
+                ++externalJobCount;
+                expect(plugin, vst3ValidatorTestName, 0);
+            }
+        }
 
         if (tool.externals.auval && isSelected(tool, auvalTestName))
         {

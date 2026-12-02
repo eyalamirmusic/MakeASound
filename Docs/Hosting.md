@@ -107,7 +107,8 @@ is the plugin's own). Text goes through the plugin
 (`valueToText`, `textToValue`). Setting a value from the message thread
 (`setValue`) reaches the plugin's controller and its processor's next block;
 `setParameterFromAudioThread` does the same from the audio thread, for a host's
-automation.
+automation. `setValue` may also come from any other thread but the audio one,
+as JUCE's hosts take it (see Threading).
 
 **Automation.** `process()` forwards the context's `paramChanges` to the plugin
 at their sample offsets: indices into `parameters()`, normalized values, sorted,
@@ -474,7 +475,8 @@ Out-of-process audio processing is not planned.
 ## Threading
 
 The **message thread** has the format manager, the cache, the sweep and its pool,
-loading, preparing, layouts, state, and every callback any of them fires, the
+loading, preparing, layouts, state (an Audio Unit's excepted, below), and every
+callback any of them fires, the
 `HostEditListener` ones included. Nothing creates a thread of its own except
 `ScanMode::InProcess`, which scans on a background thread for tests and debugging.
 A sweep advances in `poll()`, which a console program calls in a loop and a GUI
@@ -488,6 +490,23 @@ top of each block; values the processor reports reach the message thread through
 atomics and a dirty flag that `syncEditorWithProcessor()` consumes. A bus the
 caller does not supply reads silence and writes into a scratch channel, since a
 VST3 plugin may touch every channel of every bus it declares.
+
+**Other threads.** Two calls may come from any thread but the audio one, as
+JUCE's hosts allow (pluginval's "Editor Automation" and "Background thread
+state", and Stressor's, make them). A parameter's `setValue`: an Audio Unit is
+set on the calling thread (`AUParameterSet`, so its view hears it on the main
+run loop); a VST3 is not called there: the value is flagged on its parameter, the
+processor's next block takes the latest one at offset 0 (allocation-free), and
+the controller is told on the message thread, by a call posted there or the next
+`syncEditorWithProcessor()` (JUCE's `EditControllerParameterDispatcher`), and
+before a `loadState` or `loadControllerState`; a CLAP plugin is not called
+there either, since the spec gives a host's value only `process` events and
+`params.flush`: the value is flagged and the main-thread service (the 30 Hz
+timer, or `syncEditorWithProcessor()`) queues it as an edit of its own, which a
+state load drops if still flagged. And an Audio Unit's `saveState`/`loadState`
+(the ClassInfo property), which JUCE's AU host makes wherever its caller is; a
+VST3's and a CLAP plugin's state stays on the message thread (JUCE routes a
+VST3's there, and CLAP's `state` is main-thread).
 
 A hosted **CLAP** plugin names its threads through `clap.thread-check`: the main
 thread is the message thread (eacp's), and the audio thread is whichever thread

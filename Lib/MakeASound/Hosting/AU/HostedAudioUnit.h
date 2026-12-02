@@ -44,8 +44,10 @@ public:
     bool isDiscrete() const noexcept override { return !valueStrings.empty(); }
     bool isBoolean() const noexcept override { return boolean; }
 
-    // A host-side edit, off the audio thread: kept, then set on the unit through
-    // the event listener, so the unit's own view hears it.
+    // A host-side edit, from any thread but the audio one, as JUCE's AU host
+    // takes one: kept, then set on the unit through the event listener on the
+    // calling thread (AUParameterSet), so the unit's own view hears it on the
+    // main run loop.
     void setValue(float plain) noexcept override;
     float getValue() const noexcept override;
 
@@ -121,7 +123,11 @@ public:
     int currentProgram() const override;
     void setCurrentProgram(int index) override;
 
-    // kAudioUnitProperty_ClassInfo as a binary property list.
+    // kAudioUnitProperty_ClassInfo as a binary property list. Unlike the other
+    // formats', these two may be called from any thread but the audio one, as
+    // JUCE's AU host calls get/setStateInformation wherever its caller is: the
+    // property calls are the unit's to make safe, and what the load re-reads
+    // (the values, the latency) is kept in atomics.
     std::string saveState(StateContext context) override;
     void loadState(std::string_view data, StateContext context) override;
 
@@ -152,7 +158,7 @@ public:
     // The parameter carrying `id`, or -1.
     int indexOfParameterId(AudioUnitParameterID id) const noexcept;
 
-    // Message thread, from the parameters.
+    // Any thread but the audio one, from the parameters.
     void parameterEdited(AudioUnitParameterID id, float plain);
 
 private:

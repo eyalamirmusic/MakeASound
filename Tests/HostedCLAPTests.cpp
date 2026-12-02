@@ -2147,6 +2147,51 @@ auto tStaleEdit = test("HostedCLAP/aStateLoadDiscardsEditsStillQueued") = []
     Stub::checkClean(stub);
 };
 
+// A host edit from a thread that is neither the main nor the audio one (as
+// Stressor's Editor Automation makes): the spec gives the plugin no call from
+// there, so the main thread's service queues it, for the next block while
+// active and as a flush while inactive; a state load drops one still flagged.
+// The stub records any call on the wrong thread.
+auto tOffThreadEdit =
+    test("HostedCLAP/anEditFromAnotherThreadGoesThroughTheMainThread") = []
+{
+    auto stub = Stub::Plugin();
+    auto plugin = Stub::host(stub);
+    auto& gain = plugin->parameters()[0];
+
+    auto setFromAnotherThread = [&gain](float value)
+    {
+        auto thread =
+            eacp::Threads::Thread([&gain, value] { gain.setValue(value); });
+        thread.join();
+    };
+
+    // Inactive: the service's flush, on the main thread.
+    setFromAnotherThread(0.25f);
+    check(gain.getValue() == 0.25f);
+    check(eacp::Threads::runEventLoopUntil([&stub] { return stub.gain == 0.25; },
+                                           eacp::Time::MS {3000}));
+
+    // Active: queued by the service, carried by the next block.
+    auto block = Block(*plugin);
+    block.run();
+
+    setFromAnotherThread(0.5f);
+    plugin->syncEditorWithProcessor();
+    block.run();
+    check(stub.gain == 0.5);
+
+    // Flagged, then a state loaded before the service ran: the state wins.
+    setFromAnotherThread(0.75f);
+    plugin->loadState("gain=1.25", StateContext::Preset);
+    plugin->syncEditorWithProcessor();
+    block.run();
+    check(stub.gain == 1.25);
+    check(plugin->parameters()[0].getValue() == 1.25f);
+
+    Stub::checkClean(stub);
+};
+
 auto tAudioRewrite = test("HostedCLAP/aSecondAudioThreadWriteReplacesTheFirst") = []
 {
     auto stub = Stub::Plugin();

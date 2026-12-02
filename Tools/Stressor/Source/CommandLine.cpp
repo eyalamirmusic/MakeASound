@@ -53,6 +53,29 @@ void addOption(Vector<std::string>& arguments,
     arguments.add(std::string(name));
     arguments.add(std::move(value));
 }
+
+// --external's list for a selection with at least one validator in it.
+std::string externalsText(const ExternalSelection& externals)
+{
+    auto items = Vector<std::string>();
+
+    if (externals.auval)
+        items.add("auval");
+
+    if (externals.vst3Validator)
+        items.add("vst3validator");
+
+    return Strings::join(items, ",");
+}
+
+bool namesVST3Validator(const Vector<std::string>& tests)
+{
+    for (const auto& test: tests)
+        if (test == vst3ValidatorTestName)
+            return true;
+
+    return false;
+}
 } // namespace
 
 std::string helpText(const std::string& name)
@@ -114,9 +137,11 @@ void declareOptions(eacp::Args::Parser& cli, CommandLineInput& line)
     cli.flag("--fail-fast", tool.failFast, "skip the rest after a failure");
     cli.flag("--no-external",
              line.noExternal,
-             "run no external validator (auval)");
-    cli.option("--external", line.externals, "the external validators to run")
-        .hint("<auval>")
+             "run no external validator (auval, vst3 validator)");
+    cli.option("--external",
+               line.externals,
+               "the external validators to run; vst3validator only when listed")
+        .hint("<auval,vst3validator>")
         .defaultText("auval");
     cli.positional(tool.paths,
                    "plugin",
@@ -174,16 +199,22 @@ std::string finishOptions(CommandLineInput& line)
         return problem;
 
     if (line.noExternal)
-        tool.externals = {.auval = false};
+        tool.externals = {.auval = false, .vst3Validator = false};
     else if (!line.externals.empty())
     {
         const auto externals = parseExternals(line.externals);
 
         if (!externals.has_value())
-            return "--external must be auval or none, not '" + line.externals
-                   + "'";
+            return "--external must list auval and/or vst3validator, or be none, "
+                   "not '"
+                   + line.externals + "'";
 
         tool.externals = *externals;
+    }
+    else if (namesVST3Validator(tool.tests))
+    {
+        // Off by default, so naming it is asking for it.
+        tool.externals.vst3Validator = true;
     }
 
     return {};
@@ -276,8 +307,14 @@ Vector<std::string> argumentsFor(const ToolOptions& options)
     if (options.failFast)
         arguments.add("--fail-fast");
 
-    if (!options.externals.auval)
+    const auto& externals = options.externals;
+
+    // The default is auval alone; --tests naming the vst3 validator would
+    // select it too, so a selection without it then says so.
+    if (!externals.auval && !externals.vst3Validator)
         arguments.add("--no-external");
+    else if (externals.vst3Validator || namesVST3Validator(options.tests))
+        addOption(arguments, "--external", externalsText(externals));
 
     for (const auto& path: options.paths)
         arguments.add(path);

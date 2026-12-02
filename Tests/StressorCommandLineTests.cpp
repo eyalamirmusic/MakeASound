@@ -59,6 +59,7 @@ void checkSame(const ToolOptions& a, const ToolOptions& b)
     check(a.maxPerPlugin == b.maxPerPlugin, "max per plugin");
     check(a.failFast == b.failFast, "fail fast");
     check(a.externals.auval == b.externals.auval, "auval");
+    check(a.externals.vst3Validator == b.externals.vst3Validator, "vst3 validator");
     check(a.tests == b.tests, "tests");
     check(a.outputDir == b.outputDir, "output dir");
     check(a.junitXml == b.junitXml, "junit");
@@ -103,10 +104,24 @@ auto tRoundTrip = test("StressorCommandLine/everyOptionRoundTrips") = []
     checkSame(options, parsed(argumentsFor(options)));
 
     // None of the externals is --no-external.
-    options.externals = {.auval = false};
+    options.externals = {.auval = false, .vst3Validator = false};
     const auto none = argumentsFor(options);
     check(contains(none, "--no-external"));
     checkSame(options, parsed(none));
+
+    // The VST 3 validator, which only runs when asked for, alone or with auval.
+    options.externals = {.auval = false, .vst3Validator = true};
+    checkSame(options, parsed(argumentsFor(options)));
+
+    options.externals = {.auval = true, .vst3Validator = true};
+    options.tests = {"vst3 validator", "Plugin info"};
+    checkSame(options, parsed(argumentsFor(options)));
+
+    // --tests naming it without it selected says so with an explicit list.
+    options.externals = {.auval = true, .vst3Validator = false};
+    const auto withoutIt = argumentsFor(options);
+    check(contains(withoutIt, "--external"));
+    checkSame(options, parsed(withoutIt));
 };
 
 auto tDefaults = test("StressorCommandLine/theDefaultsWriteOnlyThePlugins") = []
@@ -139,9 +154,10 @@ auto tTestsFlag = test("StressorCommandLine/testsTakesTestNamesInAnyCase") = []
     const auto valid = validTestNames();
     check(contains(valid, "Audio processing"));
     check(contains(valid, "auval"));
-    check(valid.back() == "auval", "auval comes after the core tests");
+    check(contains(valid, "vst3 validator"));
+    check(valid[valid.size() - 2] == "auval" && valid.back() == "vst3 validator",
+          "the externals come after the core tests");
     check(!contains(valid, "aaxval"));
-    check(!contains(valid, "vst3 validator"));
 };
 
 auto tExternals = test("StressorCommandLine/externalTakesAuvalOrNone") = []
@@ -153,7 +169,33 @@ auto tExternals = test("StressorCommandLine/externalTakesAuvalOrNone") = []
     const auto result = parseToolOptions({"--external", "aaxval", "a.vst3"});
     check(!result.options.has_value());
     check(contains(result.problem, "'aaxval'"), result.problem);
-    check(contains(result.problem, "auval or none"), result.problem);
+    check(contains(result.problem, "auval and/or vst3validator"), result.problem);
+};
+
+// Steinberg's validator runs only when asked for: --external names it (as
+// "vst3validator" or "vst3 validator"), or --tests does with no --external.
+auto tVST3ValidatorOptIn =
+    test("StressorCommandLine/theVST3ValidatorRunsOnlyWhenAskedFor") = []
+{
+    check(!parsed({"a.vst3"}).externals.vst3Validator, "off by default");
+    check(!ToolOptions().externals.vst3Validator);
+
+    const auto both = parsed({"--external", "auval,vst3validator", "a.vst3"});
+    check(both.externals.auval && both.externals.vst3Validator);
+
+    const auto alone = parsed({"--external", "VST3 Validator", "a.vst3"});
+    check(!alone.externals.auval && alone.externals.vst3Validator);
+
+    check(!parsed({"--no-external", "a.vst3"}).externals.vst3Validator);
+    check(!parsed({"--external", "auval", "a.vst3"}).externals.vst3Validator);
+
+    const auto named = parsed({"--tests", "vst3 validator", "a.vst3"});
+    check(named.externals.vst3Validator && named.externals.auval);
+
+    check(!parsed({"--tests", "vst3 validator", "--external", "auval", "a.vst3"})
+               .externals.vst3Validator);
+    check(!parsed({"--tests", "vst3 validator", "--no-external", "a.vst3"})
+               .externals.vst3Validator);
 };
 
 auto tUnknownTest = test("StressorCommandLine/anUnknownTestListsTheValidNames") = []

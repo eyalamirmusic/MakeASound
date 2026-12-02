@@ -148,7 +148,7 @@ auto tBadArguments = test("StressorTool/badArgumentsExitWithTwo") = []
     check(runTool({"--random-seed", "0xZZ", effect()}).exitCode() == 2);
     check(runTool({"--strictness-level", "11", effect()}).exitCode() == 2);
     check(runTool({"--external", "bogus", effect()}).exitCode() == 2);
-    check(runTool({"--external", "vst3validator", effect()}).exitCode() == 2);
+    check(runTool({"--external", "auval,bogus", effect()}).exitCode() == 2);
     check(runTool({"--external", "aaxval", effect()}).exitCode() == 2);
     check(runTool({"--aax-tools", "/tools", effect()}).exitCode() == 2);
     check(runTool({"--makeasound-validate", "not a request"}).exitCode() == 2);
@@ -180,14 +180,117 @@ auto tListTests = test("StressorTool/listTestsShowsTheCatalogue") = []
     check(contains(run.output(), ", GUI"));
     check(contains(run.output(), "not at this strictness"));
     check(contains(run.output(), "auval"));
+    check(contains(run.output(), "vst3 validator  external, with --external "
+                                 "vst3validator: every VST3"));
     check(!contains(run.output(), "aaxval"));
 
     // Strictness 10 by default, where every test runs.
     const auto byDefault = runTool({"list-tests"});
     check(byDefault.exitCode() == 0);
     check(contains(byDefault.output(), "Editor stress"));
+    check(contains(byDefault.output(), "extensive tests (-e)"));
     check(!contains(byDefault.output(), "not at this strictness"),
           byDefault.output());
+};
+
+// Whether this build has Steinberg's validator beside the tool
+// (MAKEASOUND_BUILD_VST3_VALIDATOR), as list-tests says.
+bool hasVST3Validator()
+{
+    const auto run = runTool({"list-tests"});
+    return run.exitCode() == 0 && !contains(run.output(), "not in this build");
+}
+
+// Steinberg's validator over the clean effect when asked for, as pluginval runs
+// it at strictness 5 (no -e), beside the core tests: the run's only external.
+// In a build without it, the test is reported skipped, saying why.
+auto tVST3Validator =
+    test("StressorTool/theVST3ValidatorPassesTheCleanEffectWhenAsked") = []
+{
+    const auto json = caseFolder("vst3-validator") / "report.json";
+    const auto run = runTool({"--strictness-level",
+                              "5",
+                              "--skip-gui-tests",
+                              "--sample-rates",
+                              "44100",
+                              "--block-sizes",
+                              "64",
+                              "--external",
+                              "vst3validator",
+                              "--json-results",
+                              json.string(),
+                              effect()});
+    const auto report = readJson(json);
+
+    if (run.exitCode() != 0)
+        printRun(run);
+
+    check(run.exitCode() == 0);
+    check(statusOf(report, "Plugin info") == "passed");
+
+    if (hasVST3Validator())
+    {
+        check(statusOf(report, "vst3 validator") == "passed",
+              messagesOf(report, "vst3 validator"));
+        check(contains(messagesOf(report, "vst3 validator"), "exited with code: 0"));
+    }
+    else
+    {
+        check(statusOf(report, "vst3 validator") == "skipped");
+        check(contains(messagesOf(report, "vst3 validator"),
+                       "MAKEASOUND_BUILD_VST3_VALIDATOR"),
+              messagesOf(report, "vst3 validator"));
+    }
+};
+
+// Left out when --external leaves it out (its default, which
+// StressorCommandLine checks, is off), with --no-external, below its level (5,
+// as pluginval's), and when --disabled-tests names it. --tests names it in each
+// run, which alone would ask for it.
+auto tVST3ValidatorExcluded =
+    test("StressorTool/theVST3ValidatorIsLeftOutUnlessAsked") = []
+{
+    auto runWith = [](const std::string& name, const Vector<std::string>& more)
+    {
+        const auto json = caseFolder(name) / "report.json";
+        auto arguments = Vector<std::string> {"--skip-gui-tests",
+                                              "--sample-rates",
+                                              "44100",
+                                              "--block-sizes",
+                                              "64",
+                                              "--tests",
+                                              "Plugin info,vst3 validator",
+                                              "--json-results",
+                                              json.string()};
+
+        for (const auto& argument: more)
+            arguments.add(argument);
+
+        arguments.add(effect());
+        const auto run = runTool(arguments);
+
+        check(run.exitCode() == 0);
+        return readJson(json);
+    };
+
+    const auto auvalOnly = runWith("vst3-validator-auval", {"--external", "auval"});
+    check(testIn(auvalOnly, "vst3 validator") == nullptr);
+    check(statusOf(auvalOnly, "Plugin info") == "passed");
+
+    const auto noExternal = runWith("vst3-validator-off", {"--no-external"});
+    check(testIn(noExternal, "vst3 validator") == nullptr);
+
+    const auto belowLevel = runWith(
+        "vst3-validator-level",
+        {"--strictness-level", "4", "--external", "auval,vst3validator"});
+    check(testIn(belowLevel, "vst3 validator") == nullptr);
+
+    const auto disabled = runWith("vst3-validator-disabled",
+                                  {"--external",
+                                   "vst3validator",
+                                   "--disabled-tests",
+                                   "vst3 validator"});
+    check(testIn(disabled, "vst3 validator") == nullptr);
 };
 
 // The editor tests through the tool, over the instrument at strictness 5 in each

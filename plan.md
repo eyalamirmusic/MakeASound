@@ -44,8 +44,10 @@ noise is seeded too; CLAP is covered.
 - `Tools/Stressor`: one binary that is the GUI, the CLI and its own worker
   (`--makeasound-validate …`), the worker streaming `MAKEASOUND_VALIDATE:` JSON
   lines, so a crash keeps the partial log and is pinned on one test. auval
-  (`Source/External-macOS.cpp`) runs as a job (aaxval and Steinberg's VST3
-  validator were jobs too, until removed at the user's request).
+  (`Source/External-macOS.cpp`) runs as a job, and so does Steinberg's VST3
+  validator, only when asked for (`--external vst3validator`) and only in a
+  build with `MAKEASOUND_BUILD_VST3_VALIDATOR` (aaxval was a job too, until
+  removed at the user's request).
 - A generic `WorkerPool` lifted out of `ScanCoordinator`. The scan protocol stays
   in `Apps/ScanProtocol` and the validation protocol in the tool: no worker
   protocol in `Lib/`.
@@ -896,10 +898,12 @@ on Linux.
      `EACP_WINDOW_SYSTEM=x11` or without `DISPLAY`; Windows in session 0
      (`ProcessIdToSessionId`: a service, or the stock sshd, whose missing
      compositor would fail or hang an editor). Editor Automation and
-     Background thread state set values and state on the message thread,
-     the hosting library's contract, and wait by pumping the event loop
-     (10 ms slices with `syncEditorWithProcessor()`, as a host's UI timer),
-     in which the editor draws and the plugin's asynchronous reaction runs.
+     Background thread state set values (and an AU's state) from a
+     background thread since (see "Done: the editor tests touch the plugin
+     from a background thread" in phase 4), while the message thread pumps
+     the event loop (10 ms slices with `syncEditorWithProcessor()`, as a
+     host's UI timer), in which the editor draws and the plugin's
+     asynchronous reaction runs.
      Suites: Validator 26 (two new: every editor test passes the VST3
      fixtures without editor support, and `--skip-gui-tests` leaves them
      out, one asked for anyway skipped, the locale test still run),
@@ -948,10 +952,9 @@ on Linux.
      round would not. No broken fixture for the editor tests yet (an editor
      that fails to open the second time, or one that changes the locale when
      it opens): the clean fixtures and Gain and Synth pass, nothing proves a
-     failure is caught. "Background thread state" and "Editor Automation"
-     never touch the plugin from a background thread, by the hosting
-     library's message-thread contract, so they do not stress a plugin's
-     thread safety that way. On macOS the windows are visible: a run on a
+     failure is caught. (Closed since: "Background thread state" and
+     "Editor Automation" now touch the plugin from a background thread, as
+     pluginval does; phase 4.) On macOS the windows are visible: a run on a
      desk machine flashes one per editor test (`EACP_HEADLESS=1` keeps them
      hidden there and on Windows; on Linux headless means no editor).
      `hasEditor()` for a VST3 trusts the scan's `hasEditor` (JUCE asks
@@ -1019,6 +1022,60 @@ on Linux.
      (`quoteArgument`). The vendored `vst3sdk-hosting` is untouched (the
      hosting library and the VST3 suites use it). The test counts above that
      add one for a VST3 no longer do; Stressor's one external is auval.
+     (Restored since as an opt-in job, off by default: next entry.)
+   - Done: "vst3 validator" back, opt-in. The job, `vst3ValidatorJob` and
+     `judgeVST3Validator` (`Source/External.cpp`), the scheduler's and the
+     session's unit, `ExternalSelection::vst3Validator` (now `false` by
+     default), the name in `--tests`, `--disabled-tests` and `list-tests`,
+     the help text and the tool's tests are restored as they were, with
+     these differences: it runs only when asked for, through `--external`
+     (`--external auval,vst3validator`, or `vst3validator` alone; "vst3
+     validator" is accepted too) or by naming "vst3 validator" in `--tests`
+     with no `--external`/`--no-external`; a plain run is unchanged (auval
+     alone), and `argumentsFor` writes `--external` whenever the selection
+     is not the default. The binary is built by the restored
+     `Tools/Stressor/VST3Validator.cmake` (the same CPM fetch of the vst3sdk
+     umbrella's `public.sdk` at the vendored tag, over `vst3sdk-hosting`;
+     the trimmed vendored SDK still lacks the validator sources) only with
+     the new `MAKEASOUND_BUILD_VST3_VALIDATOR`, OFF by default: the fetch is
+     a network clone at configure time and the validator some fifty more
+     files, for a job nobody runs by default. Asked for in a build without
+     it, every VST3 reports "vst3 validator" skipped with "this Stressor was
+     built without Steinberg's VST 3 validator (configure with
+     -DMAKEASOUND_BUILD_VST3_VALIDATOR=ON)", and `list-tests` adds "not in
+     this build". The rules are pluginval's, as before: VST3 only,
+     strictness 5 and up, `-e` above 5, `-q` unless `--verbose`, passed iff
+     it exits 0, an error when it cannot be launched, crashes or is killed
+     at `externalTimeoutMs`; once per VST3 class the scan found, as before,
+     each run over the whole module (`-cid` is still not passed). CI is unchanged
+     (off). With it asked for, the test counts above add one for a VST3
+     again.
+   - Done: the editor tests touch the plugin from a background thread, as
+     pluginval does. "Editor Automation" sets every parameter from a thread
+     of its own (`onTestThread` in `Validator/EditorTests.cpp`), 100 or
+     1000 rounds with a 10 ms sleep, and "Background thread state" saves
+     the state, sets the values and restores it from one, sleeping 2 s
+     there; meanwhile the message thread pumps the event loop with
+     `syncEditorWithProcessor()` every 10 ms. The hosting library's
+     contract is relaxed to allow it (`HostedPlugin.h`), per format as
+     JUCE's hosts behave: an AU's `setValue` is `AUParameterSet` on the
+     calling thread and its `saveState`/`loadState` (ClassInfo) run there
+     too; a VST3's `setValue` off the message thread calls nothing of the
+     plugin: a per-parameter flag the processor's next block takes (offset
+     0, latest value, allocation-free) and a call posted to the message
+     thread (or the next `syncEditorWithProcessor()`) that tells the
+     controller, as JUCE's `EditControllerParameterDispatcher` does, and its
+     state stays on the message thread (the test waits on a call there, as
+     pluginval's `callOnMessageThreadIfVST3`); a CLAP plugin is never
+     called from that thread (the spec's thread rules): the value is
+     flagged and the main-thread service (the instance's timer, or
+     `syncEditorWithProcessor()`) queues it for the next block or flushes
+     it while inactive, and its state stays on the main thread, so the
+     CLAP path cannot be pluginval's. A state load drops a CLAP edit still
+     flagged; a VST3 load tells the controller what is flagged first. Test
+     names, levels and seeds are unchanged. Suites: `HostedVST3`,
+     `HostedCLAP` and `HostedAU` each gained a case for an edit from
+     another thread (the AU's also saves and loads there).
    - Stressor's default strictness is 10 (`defaultStrictness` in
      `ToolOptions.h`): the command line, `list-tests` and the window's
      popup, so the repro command and `argumentsFor` write

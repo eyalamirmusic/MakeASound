@@ -52,7 +52,7 @@ A C++20 library for platform-agnostic audio, MIDI and audio plugins.
 
 **Tools**
 
-- `Stressor` validates VST3, CLAP and Audio Unit plugins with its own tests, each in a worker process, plus auval as a job of the same run.
+- `Stressor` validates VST3, CLAP and Audio Unit plugins with its own tests, each in a worker process, plus auval as a job of the same run. Steinberg's VST 3 validator runs as one more job only when asked for (`--external auval,vst3validator`), in a build configured with `-DMAKEASOUND_BUILD_VST3_VALIDATOR=ON` (off by default; it fetches the SDK's validator sources).
 - `AUv3Probe` loads AUv3 extensions in the iOS simulator.
 
 ## Requirements
@@ -119,7 +119,7 @@ from the terminal (`installDebug` puts it on a device). Its manifest asks for
 `RECORD_AUDIO` unless the plugin passes `NO_AUDIO_INPUT`, and the app asks for
 the permission when it first opens an input. MIDI is the null backend.
 
-Main options: `MAKEASOUND_BUILD_DEVICES`, `MAKEASOUND_MIDI_BACKEND` (`Auto` or `Null`), `MAKEASOUND_BUILD_PLUGIN`, `MAKEASOUND_BUILD_HOSTING`, `MAKEASOUND_BUILD_VALIDATOR`, `MAKEASOUND_BUILD_AAX`, `MAKEASOUND_BUILD_CLAP`, `MAKEASOUND_INSTALL_PLUGINS`, `MAKEASOUND_IOS_TEAM`.
+Main options: `MAKEASOUND_BUILD_DEVICES`, `MAKEASOUND_MIDI_BACKEND` (`Auto` or `Null`), `MAKEASOUND_BUILD_PLUGIN`, `MAKEASOUND_BUILD_HOSTING`, `MAKEASOUND_BUILD_VALIDATOR`, `MAKEASOUND_BUILD_VST3_VALIDATOR`, `MAKEASOUND_BUILD_AAX`, `MAKEASOUND_BUILD_CLAP`, `MAKEASOUND_INSTALL_PLUGINS`, `MAKEASOUND_IOS_TEAM`.
 
 ## Using it in your project
 

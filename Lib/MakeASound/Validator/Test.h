@@ -13,9 +13,12 @@ namespace MakeASound::Validator
 class TestContext;
 
 // Where a test's process calls run. The test body always runs on the message
-// thread, where the hosting library wants everything but process(), and a
-// `background` test's TestContext::onAudioThread runs its blocks on a thread of
-// their own while the message thread keeps pumping the event loop.
+// thread, where the hosting library wants nearly everything but process(), and
+// a `background` test's TestContext::onAudioThread runs its blocks on a thread
+// of their own while the message thread keeps pumping the event loop. (Editor
+// Automation and Background thread state also make their parameter sets, and
+// an Audio Unit's state calls, from a thread of their own, which the hosting
+// library allows: see HostedPlugin.h.)
 enum class TestThread
 {
     message,
