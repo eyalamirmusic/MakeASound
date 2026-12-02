@@ -8,6 +8,7 @@
 #include "ValidatorTestHelpers.h"
 
 #include <MakeASound/Validator/EventLoopPump.h>
+#include <MakeASound/Validator/TimedRounds.h>
 #include <NanoTest/NanoTest.h>
 #include <eacp/Core/Threads/EventLoop.h>
 
@@ -1118,6 +1119,75 @@ auto tPump = test("Validator/aPumpLastsItsTimeAndRunsWhatWasPosted") = []
         check(elapsed >= std::chrono::milliseconds(10));
         check(elapsed < std::chrono::milliseconds(500));
     }
+};
+
+// Timed rounds (TimedRounds.h, Editor Automation's) last their budget on
+// steady_clock, however long each round or pause takes, but run at least their
+// minimum, and stop when told.
+auto tTimedRounds = test("Validator/timedRoundsLastTheirBudget") = []
+{
+    using std::chrono::milliseconds;
+    const auto never = [] { return false; };
+
+    {
+        auto rounds = TimedRounds {
+            .budget = milliseconds(60), .pause = milliseconds(10), .minRounds = 1};
+        const auto start = std::chrono::steady_clock::now();
+        const auto count = runTimedRounds(rounds, never, [] {});
+        const auto elapsed = std::chrono::steady_clock::now() - start;
+
+        check(count >= 2);
+        check(elapsed >= milliseconds(60));
+        check(elapsed < milliseconds(2000));
+    }
+
+    // Rounds slower than the budget allows end on time, not on a count.
+    {
+        auto rounds = TimedRounds {
+            .budget = milliseconds(100), .pause = milliseconds(0), .minRounds = 1};
+        const auto count = runTimedRounds(
+            rounds, never, [] { std::this_thread::sleep_for(milliseconds(30)); });
+
+        check(count >= 1);
+        check(count <= 4);
+    }
+
+    // The minimum overruns the budget.
+    {
+        auto rounds = TimedRounds {
+            .budget = milliseconds(0), .pause = milliseconds(1), .minRounds = 5};
+        check(runTimedRounds(rounds, never, [] {}) == 5);
+    }
+
+    // And stop() ends the run before the minimum.
+    {
+        auto rounds = TimedRounds {.budget = milliseconds(10000),
+                                   .pause = milliseconds(1),
+                                   .minRounds = 100};
+        auto count = 0;
+        check(runTimedRounds(
+                  rounds, [&] { return count == 3; }, [&] { ++count; })
+              == 3);
+    }
+};
+
+// sleepFor lasts its time on steady_clock, and stop() ends it at once.
+auto tSleepFor = test("Validator/sleepForLastsItsTimeUnlessStopped") = []
+{
+    using std::chrono::milliseconds;
+
+    auto start = std::chrono::steady_clock::now();
+    sleepFor(milliseconds(50), [] { return false; });
+    auto elapsed = std::chrono::steady_clock::now() - start;
+
+    check(elapsed >= milliseconds(50));
+    check(elapsed < milliseconds(2000));
+
+    start = std::chrono::steady_clock::now();
+    sleepFor(milliseconds(10000), [] { return true; });
+    elapsed = std::chrono::steady_clock::now() - start;
+
+    check(elapsed < milliseconds(1000));
 };
 
 } // namespace ValidatorTests

@@ -850,7 +850,10 @@ on Linux.
      rate and block size, a thread processing noise without a pause, the
      editor opened once its first block is done and expected), "Editor
      Automation" (5: every parameter, bypass and non-automatable included,
-     to a random value 100 times 10 ms apart, 1000 above 5), "Editor stress"
+     to a random value 10 ms apart for 1 s, 10 s above 5: pluginval's 100
+     or 1000 rounds as the time they were meant to take, at least 10 or 100
+     rounds, since a 10 ms sleep on the macOS CI runners takes 35 to 40 ms
+     and the count ran four times longer there), "Editor stress"
      (6: released, "Testing opening Editor with released processing" and
      "... with 0 sample rate and block size", prepared again), "Editor DPI
      Awareness" (3, Windows only: opened inside JUCE's
@@ -1055,8 +1058,9 @@ on Linux.
      again.
    - Done: the editor tests touch the plugin from a background thread, as
      pluginval does. "Editor Automation" sets every parameter from a thread
-     of its own (`onTestThread` in `Validator/EditorTests.cpp`), 100 or
-     1000 rounds with a 10 ms sleep, and "Background thread state" saves
+     of its own (`onTestThread` in `Validator/EditorTests.cpp`), for 1 or
+     10 s of rounds with a 10 ms sleep between them (`Validator/
+     TimedRounds.h`), and "Background thread state" saves
      the state, sets the values and restores it from one, sleeping 2 s
      there; meanwhile the message thread pumps the event loop with
      `syncEditorWithProcessor()` every 10 ms. The hosting library's

@@ -1,6 +1,7 @@
 #include "EditorTests.h"
 #include "DpiAwareness.h"
 #include "TestContext.h"
+#include "TimedRounds.h"
 #include "../Plugin/Realtime/MessageThread.h"
 
 #include <eacp/Core/Threads/Thread.h>
@@ -163,14 +164,14 @@ void callOnMessageThreadAndWait(const std::function<void()>& call)
     result.get();
 }
 
-// From onTestThread's thread: a sleep of `milliseconds` in 10 ms slices, which
-// stops early past the test's timeout.
+// From onTestThread's thread: a sleep until `milliseconds` have passed on
+// steady_clock, in slices of at most 10 ms, which stops early past the test's
+// timeout. Elapsed time rather than a count of slices, since each 10 ms sleep
+// on the macOS CI runners takes 35 to 40 ms.
 void sleepOnTestThread(const TestContext& test, int milliseconds)
 {
-    constexpr auto slice = 10;
-
-    for (auto slept = 0; slept < milliseconds && !test.expired(); slept += slice)
-        std::this_thread::sleep_for(std::chrono::milliseconds(slice));
+    sleepFor(std::chrono::milliseconds(milliseconds),
+             [&] { return test.expired(); });
 }
 
 // When the plugin has an editor, it is opened twice, cold then warm, each
@@ -274,11 +275,29 @@ void editorWhilstProcessing(TestContext& test)
         std::rethrow_exception(failure);
 }
 
+// Editor Automation's rounds: pluginval's 100 (1000 above strictness 5) rounds
+// of 10 ms sleeps, as the wall-clock time they were meant to take, 1 s (10 s),
+// since a 10 ms sleep on the macOS CI runners takes 35 to 40 ms and a round's
+// own parameter sets 10 to 15 ms more, which stretched 1000 rounds to 50 s
+// there. At least a tenth of pluginval's rounds run, 10 (100), however slow
+// each one is, so a plugin whose sets are slow is still moved enough times to
+// matter, and the overrun stays a tenth of what the plain count would cost.
+TimedRounds editorAutomationRounds(int strictness) noexcept
+{
+    const auto strict = strictness > 5;
+
+    return {.budget = std::chrono::milliseconds(strict ? 10000 : 1000),
+            .pause = std::chrono::milliseconds(10),
+            .minRounds = strict ? 100 : 10};
+}
+
 // Opens the editor on the message thread whether or not the plugin has one (a
-// plugin without simply has none open) and then, from a background thread as
-// pluginval does, 100 times (1000 above strictness 5), sets every parameter,
-// the bypass and those not automatable included, to a random value and sleeps
-// 10 ms. Meanwhile the message thread pumps the event loop, in which the editor
+// plugin without simply has none open; the test still runs then, since its
+// parameter sets from a background thread are worth making without an editor)
+// and then, from a background thread as pluginval does, for 1 s (10 s above
+// strictness 5; editorAutomationRounds), sets every parameter, the bypass and
+// those not automatable included, to a random value and sleeps 10 ms between
+// rounds. Meanwhile the message thread pumps the event loop, in which the editor
 // draws and is told what the processor reported. What a set from that thread
 // does is the format's (HostedPlugin.h): an Audio Unit is set right there, as
 // JUCE's host sets it; a VST3's processor takes the value in its next block and
@@ -293,24 +312,31 @@ void editorAutomation(TestContext& test)
     auto& r = test.random();
     const auto strictness = test.strictness();
     const auto& list = plugin.parameters();
-    auto numBlocks = strictness > 5 ? 1000 : 100;
+    const auto rounds = editorAutomationRounds(strictness);
+    auto count = 0;
 
     onTestThread(plugin,
                  [&]
                  {
-                     while (--numBlocks >= 0 && !test.expired())
-                     {
-                         for (auto i = 0; i < list.size(); ++i)
-                             setUnsnapped(list[i],
-                                          randomValue(r, list[i], strictness));
+                     count = runTimedRounds(
+                         rounds,
+                         [&] { return test.expired(); },
+                         [&]
+                         {
+                             for (auto i = 0; i < list.size(); ++i)
+                                 setUnsnapped(list[i],
+                                              randomValue(r, list[i], strictness));
 
-                         test.resetTimeout();
-                         std::this_thread::sleep_for(std::chrono::milliseconds(10));
-                     }
+                             test.resetTimeout();
+                         });
                  });
 
+    // Past the timeout the test ends here, logging nothing, since a log line is
+    // progress and would restart the timeout the Runner fails it for.
     if (test.expired())
         return;
+
+    test.logVerbose("Rounds of parameter changes: " + std::to_string(count));
 
     test.expect(true,
                 "the plugin survives random values for every parameter with its "
@@ -458,9 +484,10 @@ Test editorAutomationTest()
             .thread = TestThread::background,
             .needsGui = true,
             .description = "With the editor open (when there is one), sets every "
-                           "parameter to a random value from a background thread "
-                           "100 times, 10 ms apart.",
-            .levelNotes = {{.fromLevel = 6, .text = "1000 times, not 100."}},
+                           "parameter to a random value from a background thread, "
+                           "10 ms apart, for 1 s (at least 10 times).",
+            .levelNotes = {{.fromLevel = 6,
+                            .text = "For 10 s (at least 100 times), not 1 s."}},
             .run = EditorTestsDetail::editorAutomation};
 }
 

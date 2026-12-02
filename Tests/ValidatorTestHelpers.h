@@ -50,7 +50,7 @@ inline Validator::Options strictOptions()
 }
 
 // For one editor test: GUI tests on, at the test's own level but at least 5,
-// so "Editor Automation" makes its 100 rounds rather than 1000, and verbose,
+// so "Editor Automation" runs for 1 s rather than 10, and verbose,
 // so the editor's opening times are logged.
 inline Validator::Options editorOptions(const Validator::Test& test)
 {
