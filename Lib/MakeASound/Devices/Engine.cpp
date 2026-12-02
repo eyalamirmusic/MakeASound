@@ -7,7 +7,12 @@ namespace MakeASound
 
 Engine::Engine(DeviceManager& devicesToUse, MidiManager& midiToUse)
     : devices(devicesToUse)
-    , midi(midiToUse)
+    , midi(&midiToUse)
+{
+}
+
+Engine::Engine(DeviceManager& devicesToUse)
+    : devices(devicesToUse)
 {
 }
 
@@ -140,7 +145,7 @@ void Engine::process(AudioCallbackInfo& info) noexcept
     {
         requestRestart(info);
         info.getOutput().clear();
-        midiSync.drainForBlock(midi, info.numSamples, info.sampleRate);
+        drainMidi(info);
         silenced = true;
         return;
     }
@@ -153,9 +158,9 @@ void Engine::process(AudioCallbackInfo& info) noexcept
     }
 
     context.clearMidi();
-    midiSync.drainForBlock(midi, info.numSamples, info.sampleRate);
+    drainMidi(info);
 
-    if (!context.midiIn.empty())
+    if (midi != nullptr && !context.midiIn.empty())
     {
         auto& midiIn = context.midiIn[0];
 
@@ -167,6 +172,13 @@ void Engine::process(AudioCallbackInfo& info) noexcept
 
     bindBuses(info);
     processor->process(context);
+}
+
+// With no MidiManager there is nothing to drain, and the window stays empty.
+void Engine::drainMidi(const AudioCallbackInfo& info) noexcept
+{
+    if (midi != nullptr)
+        midiSync.drainForBlock(*midi, info.numSamples, info.sampleRate);
 }
 
 // A device maximum below the spec's fits: every block it can deliver does.

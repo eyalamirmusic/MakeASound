@@ -14,7 +14,9 @@
 
 #include <atomic>
 #include <cmath>
+#include <cstddef>
 #include <functional>
+#include <limits>
 #include <numbers>
 #include <thread>
 
@@ -206,6 +208,61 @@ auto tLoadRejectsGarbage = test("MSampler/Loading/garbageAndEmptyFilesLoadNothin
     auto empty = writeWav(1, 44100.0, Files::BitDepth::pcm16, Channels(1));
     check(!empty.empty());
     check(MSampler::loadWav(viewOf(empty)) == nullptr);
+};
+
+auto tLoadRawPointer = test("MSampler/Loading/wavFromAPointerAndSizeRoundTrips") = []
+{
+    auto values = std::vector<float>(500);
+
+    for (auto i = 0; i < 500; ++i)
+        values[static_cast<std::size_t>(i)] = 0.5f * std::sin(0.1f * (float) i);
+
+    auto bytes = writeWav(1, 22050.0, Files::BitDepth::float32, Channels {values});
+
+    // The shape an embedded resource comes in: unsigned chars and an int size.
+    const unsigned char* data = bytes.data();
+    auto size = static_cast<int>(bytes.size());
+
+    auto sample = MSampler::loadWav(data, size);
+    check(sample != nullptr);
+
+    if (sample == nullptr)
+        return;
+
+    check(sample->getNumChannels() == 1);
+    check(sample->getNumFrames() == 500);
+    check(sample->getSampleRate() == 22050.0);
+
+    for (auto i = 0; i < 500; ++i)
+        check(sample->getChannel(0)[i] == values[static_cast<std::size_t>(i)]);
+
+    auto any = MSampler::loadAudioFile(data, size);
+    check(any != nullptr && any->getNumFrames() == 500);
+
+    // A WAV is not an AIFF.
+    check(MSampler::loadAiff(data, size) == nullptr);
+};
+
+auto tLoadRawRejects = test("MSampler/Loading/aBadPointerOrSizeLoadsNothing") = []
+{
+    auto garbage = Bytes(64, 0x42);
+    check(MSampler::loadWav(garbage.data(), garbage.size()) == nullptr);
+    check(MSampler::loadAiff(garbage.data(), garbage.size()) == nullptr);
+    check(MSampler::loadAudioFile(garbage.data(), garbage.size()) == nullptr);
+
+    auto bytes = writeWav(1, 44100.0, Files::BitDepth::pcm16, Channels {{0.25f}});
+    check(MSampler::loadWav(bytes.data(), bytes.size()) != nullptr);
+
+    // No pointer, no bytes, or more than a Span can view.
+    check(MSampler::loadWav(nullptr, bytes.size()) == nullptr);
+    check(MSampler::loadAudioFile(nullptr, 0) == nullptr);
+    check(MSampler::loadWav(bytes.data(), 0) == nullptr);
+
+    auto tooBig =
+        static_cast<std::size_t>(std::numeric_limits<int>::max()) + std::size_t {1};
+    check(MSampler::loadWav(bytes.data(), tooBig) == nullptr);
+    check(MSampler::loadAiff(bytes.data(), tooBig) == nullptr);
+    check(MSampler::loadAudioFile(bytes.data(), tooBig) == nullptr);
 };
 
 // --- Mixer -------------------------------------------------------------------

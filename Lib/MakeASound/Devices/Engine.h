@@ -33,6 +33,13 @@ class Engine
 {
 public:
     Engine(DeviceManager& devices, MidiManager& midi);
+
+    // No MIDI: for an output-only host (a game) that would otherwise construct a
+    // MidiManager, and with it a platform MIDI client, only to leave it unused.
+    // No MidiManager exists, so no port is opened and no MIDI thread started; the
+    // processor's MIDI input bus stays empty and process() drains nothing.
+    explicit Engine(DeviceManager& devices);
+
     ~Engine();
 
     Engine(const Engine&) = delete;
@@ -67,6 +74,10 @@ public:
     Error restart();
 
     bool isRunning() const;
+
+    // False for an Engine made without a MidiManager.
+    bool hasMidi() const noexcept { return midi != nullptr; }
+
     const ProcessSpec& getSpec() const noexcept { return spec; }
     const StreamConfig& getConfig() const noexcept { return config; }
 
@@ -93,9 +104,12 @@ private:
     bool fits(const AudioCallbackInfo& info) const noexcept;
     void requestRestart(const AudioCallbackInfo& info) noexcept;
     void bindBuses(AudioCallbackInfo& info) noexcept;
+    void drainMidi(const AudioCallbackInfo& info) noexcept;
 
     DeviceManager& devices;
-    MidiManager& midi;
+
+    // Null for an Engine with no MIDI.
+    MidiManager* midi = nullptr;
 
     Processor* processor = nullptr;
     ProcessSpec spec;

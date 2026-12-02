@@ -57,6 +57,17 @@ SamplePtr decodeBytes(Span<const std::uint8_t> bytes)
     auto source = Files::MemorySource(bytes);
     return decode<Reader>(source);
 }
+
+// A pointer and a count as the Span the loaders take; empty for a null pointer or
+// a count no Span can hold, which every loader turns down.
+Span<const std::uint8_t> viewBytes(const void* data, std::size_t size) noexcept
+{
+    if (data == nullptr
+        || size > static_cast<std::size_t>(std::numeric_limits<int>::max()))
+        return {};
+
+    return {static_cast<const std::uint8_t*>(data), static_cast<int>(size)};
+}
 } // namespace
 
 SamplePtr loadWav(Files::ByteSource& source)
@@ -69,6 +80,11 @@ SamplePtr loadWav(Span<const std::uint8_t> bytes)
     return decodeBytes<Files::WavReader>(bytes);
 }
 
+SamplePtr loadWav(const void* data, std::size_t size)
+{
+    return loadWav(viewBytes(data, size));
+}
+
 SamplePtr loadAiff(Files::ByteSource& source)
 {
     return decode<Files::AiffReader>(source);
@@ -79,12 +95,22 @@ SamplePtr loadAiff(Span<const std::uint8_t> bytes)
     return decodeBytes<Files::AiffReader>(bytes);
 }
 
+SamplePtr loadAiff(const void* data, std::size_t size)
+{
+    return loadAiff(viewBytes(data, size));
+}
+
 SamplePtr loadAudioFile(Span<const std::uint8_t> bytes)
 {
     if (auto sample = loadWav(bytes))
         return sample;
 
     return loadAiff(bytes);
+}
+
+SamplePtr loadAudioFile(const void* data, std::size_t size)
+{
+    return loadAudioFile(viewBytes(data, size));
 }
 
 } // namespace MakeASound::MSampler

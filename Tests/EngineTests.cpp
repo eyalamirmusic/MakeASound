@@ -791,6 +791,76 @@ auto tMidiOutCleared = test("Engine/midiOutIsEmptyAtTheStartOfEveryBlock") = []
     check(processor.processed == 3);
 };
 
+// --- No MIDI -----------------------------------------------------------------
+
+auto tNoMidiBlocks = test("Engine/withNoMidiManagerAnInstrumentStillProcesses") = []
+{
+    // An output-only host: no MidiManager at all, so nothing can open a port or
+    // start a MIDI thread. The MIDI input bus is there and stays empty, and the
+    // dirty, clean and silenced paths all run without a manager to drain.
+    auto devices = DeviceManager {};
+    auto engine = Engine {devices};
+    check(!engine.hasMidi());
+
+    auto processor = FakeProcessor {};
+    processor.layout = BusLayout::instrument();
+    processor.layout.midiOutputs.add({"MIDI Out"});
+    processor.writeMidiOut = true;
+    processor.writePattern = true;
+
+    auto stream = FakeStream {0, 2};
+    engine.prepare(processor, sampleRate, blockSize);
+
+    stream.run(engine, blockSize, true);
+    check(processor.processed == 1 && processor.resets == 1);
+    check(processor.midiSeen.empty());
+    check(processor.midiOutWasEmpty);
+    check(stream.outputHoldsPattern(0, 0) && stream.outputHoldsPattern(1, 1));
+
+    stream.run(engine);
+    check(processor.processed == 2 && processor.midiSeen.empty());
+
+    // A block the spec does not fit is silenced and asks for a restart, as with
+    // MIDI.
+    auto block = stream.info(blockSize, false, 44100, blockSize);
+    engine.process(block);
+    check(processor.processed == 2);
+    check(stream.outputIs(0, 0.f) && stream.outputIs(1, 0.f));
+    check(engine.takeRestartRequest());
+
+    stream.run(engine);
+    check(processor.processed == 3 && processor.resets == 2);
+    check(processor.midiSeen.empty());
+};
+
+auto tNoMidiLifecycle = test("Engine/withNoMidiManagerStartsAndStops") = []
+{
+    // The default output where there is one; a headless machine refuses the
+    // config instead, and both have to leave the engine stopped and usable.
+    auto devices = DeviceManager {};
+    auto processor = FakeProcessor {};
+    processor.layout = BusLayout::instrument();
+
+    {
+        auto engine = Engine {devices};
+        auto config = devices.getDefaultOutputConfig();
+        auto error = engine.start(config, processor);
+
+        check(!engine.hasMidi());
+        check(engine.isRunning() == (error == Error::NoError));
+        check(!processor.specs.empty());
+        check(processor.specs.back().layout == BusLayout::instrument());
+
+        engine.stop();
+        check(!engine.isRunning());
+
+        // Running again, then destroyed while running: the destructor stops it.
+        engine.start(config, processor);
+    }
+
+    check(!devices.isRunning());
+};
+
 const std::string loopbackName = "MakeASound Engine Test";
 
 // Queue mode, so MidiBlockSync can drain it; false where there are no virtual
