@@ -3,6 +3,7 @@
 #include "Sample.h"
 #include "../Files/ByteStreams.h"
 
+#include <cstddef>
 #include <cstdint>
 
 namespace MakeASound::MSampler
@@ -17,11 +18,18 @@ SamplePtr loadWav(Files::ByteSource& source);
 // The same over bytes in memory (an embedded asset), viewed without copying.
 SamplePtr loadWav(Span<const std::uint8_t> bytes);
 
+// The same over a pointer and a byte count, the shape an embedded resource comes
+// in (ResEmbed's data and size), so it needs no Span spelled out. Null for a null
+// pointer or a size past what a Span holds (INT_MAX bytes).
+SamplePtr loadWav(const void* data, std::size_t size);
+
 // AIFF and AIFF-C, through Files::AiffReader.
 SamplePtr loadAiff(Files::ByteSource& source);
 SamplePtr loadAiff(Span<const std::uint8_t> bytes);
+SamplePtr loadAiff(const void* data, std::size_t size);
 
 // Tries WAV, then AIFF.
 SamplePtr loadAudioFile(Span<const std::uint8_t> bytes);
+SamplePtr loadAudioFile(const void* data, std::size_t size);
 
 } // namespace MakeASound::MSampler
