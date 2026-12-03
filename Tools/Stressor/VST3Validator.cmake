@@ -1,15 +1,19 @@
-# vst3validator: Steinberg's VST 3 validator, an executable beside Stressor, which
-# runs it as its opt-in "vst3 validator" job. Only with
-# MAKEASOUND_BUILD_VST3_VALIDATOR.
+# StressorVST3Validator: Steinberg's VST 3 validator, linked into Stressor and run
+# in a worker process (`Stressor --makeasound-vst3validator <args>`,
+# Source/VST3ValidatorWorker-On.cpp) as the opt-in "vst3 validator" job, so a
+# plugin that crashes it costs one job. Only with MAKEASOUND_BUILD_VST3_VALIDATOR.
+# Stressor's exported operator new is inert outside an allocation check, so the
+# validator may share it.
 #
 # The vendored SDK is trimmed of the validator and its test suite, so they are
 # fetched here: the vst3sdk umbrella at the vendored SDK's tag, its public.sdk
 # submodule alone. The rest comes from vst3sdk-hosting, so the validator loads
 # modules through MakeASoundHosting's loaders (the Windows fix included).
 #
-# Not linked into Stressor: it defines main, IIDs and module globals of its own,
-# must not see Stressor's exported allocators, and a plugin that crashes it costs
-# one job.
+# An OBJECT library, so every file is linked and a duplicate symbol fails the link
+# instead of an archive member dropping out unseen. Left out: the SDK's main.cpp
+# (main, wmain and the moduleHandle the worker defines) and the hosting self-tests
+# behind -selftest, which register themselves at static initialisation.
 include(CPM)
 
 CPMAddPackage(
@@ -25,27 +29,19 @@ set(vst3val_source "${vst3val_sdk}/samples/vst-hosting/validator/source")
 set(vst3val_suite "${vst3val_sdk}/source/vst/testsuite")
 
 if (NOT EXISTS "${vst3val_source}/validator.cpp")
-    message(FATAL_ERROR "vst3validator: no validator sources under '${vst3val_sdk}'; "
+    message(FATAL_ERROR "StressorVST3Validator: no validator sources under '${vst3val_sdk}'; "
             "the vst3sdk checkout needs its public.sdk submodule")
 endif ()
 
 # The SDK's own list (samples/vst-hosting/validator/CMakeLists.txt) less what
 # vst3sdk and vst3sdk-hosting already build, plus the three hosting files its
 # sdk_hosting target adds that the vendored copy leaves out.
-add_executable(vst3validator
-        ${vst3val_source}/main.cpp
+add_library(StressorVST3Validator OBJECT
         ${vst3val_source}/usediids.cpp
         ${vst3val_source}/validator.cpp
         ${vst3val_sdk}/source/vst/hosting/connectionproxy.cpp
         ${vst3val_sdk}/source/vst/hosting/plugprovider.cpp
         ${vst3val_sdk}/source/vst/hosting/processdata.cpp
-        ${vst3val_sdk}/source/vst/hosting/test/connectionproxytest.cpp
-        ${vst3val_sdk}/source/vst/hosting/test/eventlisttest.cpp
-        ${vst3val_sdk}/source/vst/hosting/test/hostclassestest.cpp
-        ${vst3val_sdk}/source/vst/hosting/test/miditovsttest.cpp
-        ${vst3val_sdk}/source/vst/hosting/test/parameterchangestest.cpp
-        ${vst3val_sdk}/source/vst/hosting/test/pluginterfacesupporttest.cpp
-        ${vst3val_sdk}/source/vst/hosting/test/processdatatest.cpp
         ${vst3val_sdk}/source/vst/moduleinfo/moduleinfoparser.cpp
         ${vst3val_sdk}/source/vst/utility/testing.cpp
         ${vst3val_suite}/bus/busactivation.cpp
@@ -84,35 +80,41 @@ add_executable(vst3validator
         ${vst3val_suite}/unit/scanunits.cpp
         ${vst3val_suite}/vsttestsuite.cpp)
 
-# After the vendored root vst3sdk carries: the headers both hold are the same
-# commit's, and the umbrella's base and pluginterfaces are empty.
-target_include_directories(vst3validator SYSTEM AFTER PRIVATE
+# The vendored root first, then the fetched one for what the vendored copy lacks.
+# A target's own directories precede those of what it links, so the vendored root
+# is named here too, or the fetched copy of a header both hold would win. PUBLIC
+# for the worker, which includes validator.h.
+get_target_property(vst3val_vendored vst3sdk INTERFACE_INCLUDE_DIRECTORIES)
+target_include_directories(StressorVST3Validator SYSTEM PUBLIC
+        ${vst3val_vendored}
         "${vst3sdk_validator_SOURCE_DIR}"
         "${vst3val_source}")
-target_link_libraries(vst3validator PRIVATE vst3sdk-hosting)
+target_link_libraries(StressorVST3Validator PUBLIC vst3sdk-hosting)
 
 # connectionproxy.cpp checks its thread through the platform's ThreadChecker.
 if (APPLE)
-    target_sources(vst3validator PRIVATE
+    target_sources(StressorVST3Validator PRIVATE
             ${vst3val_sdk}/source/common/threadchecker_mac.mm)
 elseif (WIN32)
-    target_sources(vst3validator PRIVATE
+    target_sources(StressorVST3Validator PRIVATE
             ${vst3val_sdk}/source/common/threadchecker_win32.cpp)
 else ()
-    target_sources(vst3validator PRIVATE
+    target_sources(StressorVST3Validator PRIVATE
             ${vst3val_sdk}/source/common/threadchecker_linux.cpp)
 endif ()
 
-silence_target_warnings(vst3validator)
-target_compile_options(vst3validator PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/Zc:__cplusplus>)
+# PUBLIC, so the worker sees validator.h as the library's files do.
+silence_target_warnings(StressorVST3Validator)
+target_compile_options(StressorVST3Validator PUBLIC
+        $<$<CXX_COMPILER_ID:MSVC>:/Zc:__cplusplus>)
 
 if (WIN32)
-    target_compile_definitions(vst3validator PRIVATE NOMINMAX
+    target_compile_definitions(StressorVST3Validator PUBLIC NOMINMAX
             _SILENCE_CXX17_CODECVT_HEADER_DEPRECATION_WARNING)
 endif ()
 
 # Never a unity build: the test suite's files repeat names in anonymous
 # namespaces.
-set_target_properties(vst3validator PROPERTIES
+set_target_properties(StressorVST3Validator PROPERTIES
         UNITY_BUILD OFF
         FOLDER External/VST3_SDK)

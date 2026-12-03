@@ -10,9 +10,11 @@
 #                     (GuiModel), for Main.cpp and the window
 #   StressorEditors the editor tests' windows, with eacp graphics
 #   StressorUI     the window of `Stressor gui`, the one part with eacp's UI
-#   Stressor       the executable: Main.cpp over the core
-#   vst3validator  Steinberg's validator, built beside it (VST3Validator.cmake)
-#                     with MAKEASOUND_BUILD_VST3_VALIDATOR only
+#   Stressor       the executable: Main.cpp over the core; an app bundle with
+#                     LSUIElement on macOS
+#   StressorVST3Validator Steinberg's validator (VST3Validator.cmake), linked
+#                     into Stressor and run in a worker, with
+#                     MAKEASOUND_BUILD_VST3_VALIDATOR only
 #
 # The libraries link MakeASoundValidator INTERFACE only: it carries
 # ScopedMemoryAllocations' interposers as INTERFACE sources, which belong in the
@@ -56,17 +58,17 @@ else ()
     target_sources(StressorCore PRIVATE Source/External-Default.cpp)
 endif ()
 
-# Stressor finds Steinberg's validator beside itself by this name; with none, a
-# run that asks for the "vst3 validator" job reports it skipped.
+# Whether Stressor has Steinberg's validator built in; without it, a run that
+# asks for the "vst3 validator" job reports it skipped.
 if (MAKEASOUND_BUILD_VST3_VALIDATOR AND TARGET vst3sdk-hosting)
     include(${CMAKE_CURRENT_SOURCE_DIR}/VST3Validator.cmake)
-    set(stressor_vst3_validator "$<TARGET_FILE_NAME:vst3validator>")
+    set(stressor_vst3_validator true)
 else ()
-    set(stressor_vst3_validator "")
+    set(stressor_vst3_validator false)
 endif ()
 
 target_compile_definitions(StressorCore PRIVATE
-        "STRESSOR_VST3_VALIDATOR_NAME=\"${stressor_vst3_validator}\"")
+        "STRESSOR_VST3_VALIDATOR=${stressor_vst3_validator}")
 
 target_include_directories(StressorCore PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/Source)
 target_link_libraries(StressorCore
@@ -166,11 +168,13 @@ add_executable(Stressor Main.cpp)
 target_link_libraries(Stressor PRIVATE
         StressorCore StressorEditors StressorUI MakeASoundValidator)
 
-# Built with it, into the same folder, where Stressor looks for it.
-if (TARGET vst3validator)
-    add_dependencies(Stressor vst3validator)
-    set_target_properties(vst3validator PROPERTIES
-            RUNTIME_OUTPUT_DIRECTORY "$<TARGET_FILE_DIR:Stressor>")
+# The vst3 validator worker (`--makeasound-vst3validator`), or the reason there
+# is none.
+if (TARGET StressorVST3Validator)
+    target_sources(Stressor PRIVATE Source/VST3ValidatorWorker-On.cpp)
+    target_link_libraries(Stressor PRIVATE StressorVST3Validator)
+else ()
+    target_sources(Stressor PRIVATE Source/VST3ValidatorWorker-Off.cpp)
 endif ()
 
 # Sealed as every host is, except for operator new and delete: a plugin's new is
@@ -179,8 +183,20 @@ endif ()
 makeasound_enable_hosting(Stressor EXPORT_ALLOCATORS)
 set_makeasound_target_settings(Stressor)
 
-# LSUIElement, or the process and every worker would flash a Dock tile before
-# main() could hide it.
+# An app bundle with LSUIElement, or the process and every worker would flash a
+# Dock tile before main() could hide it. Signed ad hoc after every link; a plist
+# change relinks, and so re-signs.
 if (APPLE)
-    makeasound_embed_info_plist(Stressor "${CMAKE_CURRENT_SOURCE_DIR}/Info.plist")
+    set_target_properties(Stressor PROPERTIES
+            MACOSX_BUNDLE TRUE
+            MACOSX_BUNDLE_GUI_IDENTIFIER com.makeasound.stressor
+            MACOSX_BUNDLE_BUNDLE_NAME Stressor
+            MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}"
+            MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}")
+    eacp_add_plist_entries(Stressor LSUIElement TRUE)
+    set_property(TARGET Stressor APPEND PROPERTY LINK_DEPENDS
+            "$<TARGET_BUNDLE_CONTENT_DIR:Stressor>/Info.plist")
+    add_custom_command(TARGET Stressor POST_BUILD
+            COMMAND codesign --force --sign - "$<TARGET_BUNDLE_DIR:Stressor>"
+            VERBATIM)
 endif ()

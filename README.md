@@ -58,7 +58,7 @@ A C++20 library for platform-agnostic audio, MIDI and audio plugins.
 
 **Tools**
 
-- `Stressor` validates VST3, CLAP and Audio Unit plugins with its own tests, each in a worker process, plus auval as a job of the same run. Steinberg's VST 3 validator runs as one more job only when asked for (`--external auval,vst3validator`), in a build configured with `-DMAKEASOUND_BUILD_VST3_VALIDATOR=ON` (off by default; it fetches the SDK's validator sources).
+- `Stressor` validates VST3, CLAP and Audio Unit plugins with its own tests, each in a worker process, plus auval as a job of the same run. Steinberg's VST 3 validator runs as one more job only when asked for (`--external auval,vst3validator`), in a build configured with `-DMAKEASOUND_BUILD_VST3_VALIDATOR=ON` (off by default; it fetches the SDK's validator sources and links them into Stressor, which runs them in a worker process). On macOS Stressor is an app bundle that stays off the Dock.
 - `AUv3Probe` loads AUv3 extensions in the iOS simulator.
 
 ## Requirements
@@ -79,6 +79,7 @@ ctest --test-dir build --output-on-failure
 ./build/Apps/Example/Example      # streams white noise for 2 seconds
 ./build/Apps/MidiDemo/MidiDemo    # opens virtual MIDI ports and sends notes
 ./build/Tools/Stressor/Stressor build/VST3 build/CLAP   # CLAP with -DMAKEASOUND_BUILD_CLAP=ON
+./build/Tools/Stressor/Stressor.app/Contents/MacOS/Stressor build/VST3 build/CLAP   # on macOS
 ```
 
 Plug-in builds are copied into the user's plug-in folder; pass `-DMAKEASOUND_INSTALL_PLUGINS=OFF` to skip that.

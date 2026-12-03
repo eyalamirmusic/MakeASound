@@ -49,8 +49,9 @@ struct SchedulerSettings
     // The worker: this binary.
     std::string executable;
 
-    // Steinberg's validator (vst3ValidatorExecutable()), and the run's
-    // strictness and verbosity, which choose its -e and -q.
+    // The Stressor that runs Steinberg's validator as a worker, empty without
+    // one (vst3ValidatorBuiltIn()), and the run's strictness and verbosity,
+    // which choose its -e and -q.
     std::string vst3Validator;
     int strictness = Validator::Options().strictness;
     bool verbose = false;
@@ -83,8 +84,8 @@ inline constexpr std::string_view cancelledReason = "skipped: cancelled";
 // reported through onWarning.
 //
 // auval jobs run /usr/bin/auval directly, and vst3 validator jobs Steinberg's
-// validator directly, beside the plugin tests, and report as tests named
-// "auval" and "vst3 validator".
+// validator in a worker of its own (--makeasound-vst3validator), beside the
+// plugin tests, and report as tests named "auval" and "vst3 validator".
 //
 // In-process mode runs the jobs here, one per poll(), while external jobs
 // still run in their processes.

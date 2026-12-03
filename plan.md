@@ -43,11 +43,14 @@ noise is seeded too; CLAP is covered.
   (`toJsonReport`) and a text log.
 - `Tools/Stressor`: one binary that is the GUI, the CLI and its own worker
   (`--makeasound-validate …`), the worker streaming `MAKEASOUND_VALIDATE:` JSON
-  lines, so a crash keeps the partial log and is pinned on one test. auval
-  (`Source/External-macOS.cpp`) runs as a job, and so does Steinberg's VST3
-  validator, only when asked for (`--external vst3validator`) and only in a
-  build with `MAKEASOUND_BUILD_VST3_VALIDATOR` (aaxval was a job too, until
-  removed at the user's request).
+  lines, so a crash keeps the partial log and is pinned on one test; on macOS
+  an app bundle with `LSUIElement`, so neither it nor a worker shows in the
+  Dock. auval (`Source/External-macOS.cpp`) runs as a job, and so does
+  Steinberg's VST3 validator, only when asked for (`--external vst3validator`)
+  and only in a build with `MAKEASOUND_BUILD_VST3_VALIDATOR`, linked into
+  Stressor and run in a worker of its own (`--makeasound-vst3validator …`),
+  never in the main process (aaxval was a job too, until removed at the user's
+  request).
 - A generic `WorkerPool` lifted out of `ScanCoordinator`. The scan protocol stays
   in `Apps/ScanProtocol` and the validation protocol in the tool: no worker
   protocol in `Lib/`.

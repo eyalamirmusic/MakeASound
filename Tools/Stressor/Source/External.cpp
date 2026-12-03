@@ -1,9 +1,5 @@
 #include "External.h"
 
-#include <MakeASound/Hosting/Scan/ExecutablePath.h>
-
-#include <eacp/Core/Utils/FilePath.h>
-#include <eacp/Core/Utils/Files.h>
 #include <eacp/Core/Utils/Strings.h>
 
 namespace MakeASound::Stressor
@@ -108,32 +104,16 @@ Validator::TestResult
                             + " without AU VALIDATION SUCCEEDED");
 }
 
-// The name the build gave the validator (VST3Validator.cmake), empty when it
-// built none: a definition, not a condition, so this TU is the same everywhere.
-std::optional<std::string> vst3ValidatorExecutable()
+// A definition, not a condition, so this TU is the same everywhere.
+bool vst3ValidatorBuiltIn()
 {
-    const auto name = std::string_view(STRESSOR_VST3_VALIDATOR_NAME);
-
-    if (name.empty())
-        return std::nullopt;
-
-    const auto path =
-        eacp::FilePath(Hosting::currentExecutablePath()).parentDirectory() / name;
-
-    if (!eacp::Files::isFile(path))
-        return std::nullopt;
-
-    return path.str();
+    return STRESSOR_VST3_VALIDATOR;
 }
 
 std::string vst3ValidatorUnavailableReason()
 {
-    if (std::string_view(STRESSOR_VST3_VALIDATOR_NAME).empty())
-        return "this Stressor was built without Steinberg's VST 3 validator "
-               "(configure with -DMAKEASOUND_BUILD_VST3_VALIDATOR=ON)";
-
-    const auto name = std::string(STRESSOR_VST3_VALIDATOR_NAME);
-    return "Steinberg's VST 3 validator (" + name + ") is not beside this Stressor";
+    return "this Stressor was built without Steinberg's VST 3 validator "
+           "(configure with -DMAKEASOUND_BUILD_VST3_VALIDATOR=ON)";
 }
 
 std::optional<Hosting::WorkerJob>
@@ -148,6 +128,7 @@ std::optional<Hosting::WorkerJob>
 
     auto job = Hosting::WorkerJob();
     job.executable = executable;
+    job.arguments.add(std::string(vst3ValidatorArgument));
 
     if (strictness > vst3ValidatorLevel)
         job.arguments.add("-e");

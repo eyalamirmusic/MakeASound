@@ -13,6 +13,10 @@ namespace MakeASound::Stressor
 //                                                     UI/Gui.h), not this
 //   Stressor --makeasound-validate <request>       a validation worker
 //   Stressor --makeasound-scan <target>            a scan worker
+//   Stressor --makeasound-vst3validator <args>     Steinberg's validator
+//                                                     (Main.cpp,
+//                                                     VST3ValidatorWorker.h),
+//                                                     not this
 //
 // Workers first: their command lines are the protocols', not the tool's. Call
 // on the main thread with eacp's event loop available. `editors` is what the

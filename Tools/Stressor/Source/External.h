@@ -48,19 +48,23 @@ Validator::TestResult judgeAuval(const Hosting::WorkerResult& result,
                                  std::int64_t seed,
                                  int timeoutMs);
 
-// Steinberg's validator (vst3validator, built from the VST 3 SDK beside this
-// executable by Tools/Stressor/VST3Validator.cmake when
-// MAKEASOUND_BUILD_VST3_VALIDATOR is on): its path when this build has one and
-// it is there, nullopt otherwise.
-std::optional<std::string> vst3ValidatorExecutable();
+// The worker mode that runs Steinberg's validator: `Stressor
+// --makeasound-vst3validator <validator arguments>`, never in Stressor's own
+// process (VST3ValidatorWorker.h).
+inline constexpr auto vst3ValidatorArgument =
+    std::string_view("--makeasound-vst3validator");
 
-// Why vst3ValidatorExecutable() found none, for the run's skip message.
+// Whether Stressor has Steinberg's validator built in
+// (MAKEASOUND_BUILD_VST3_VALIDATOR, Tools/Stressor/VST3Validator.cmake).
+bool vst3ValidatorBuiltIn();
+
+// Why vst3ValidatorBuiltIn() is false, for the run's skip message.
 std::string vst3ValidatorUnavailableReason();
 
-// What a "vst3 validator" job runs, as pluginval 286684f runs it: the validator
-// over the plugin's module, `-e` above strictness 5, `-q` unless verbose, with
-// stderr merged into stdout. Nullopt for a plugin that is not a VST3, or with
-// no executable.
+// What a "vst3 validator" job runs, as pluginval 286684f runs it: `executable`
+// (a Stressor) as the validator worker over the plugin's module, `-e` above
+// strictness 5, `-q` unless verbose, with stderr merged into stdout. Nullopt
+// for a plugin that is not a VST3, or with no executable.
 std::optional<Hosting::WorkerJob> vst3ValidatorJob(
     const Hosting::PluginDescription& plugin,
     const std::string& executable,
