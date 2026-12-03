@@ -32,6 +32,31 @@ auto tEffect = test("Allocations/aaxEffectRenderIsOffTheHeap") = []
     }
 };
 
+// Pro Tools entering offline mode prepares the plugin again: a block the
+// process procedure renders meanwhile is skipped, silent and off the heap, and
+// the blocks after it, offline and back, are off the heap too.
+auto tOffline = test("Allocations/aaxRenderAroundAnOfflinePrepareIsOffTheHeap") = []
+{
+    auto host = AdapterHost<GainPlugin>("Gain");
+    auto& plugin = host.plugin();
+    auto processed = plugin.processed;
+    auto count = -1;
+
+    plugin.duringPrepare = [&]
+    { count = allocationsIn([&] { host.render(blockSize); }); };
+
+    host.adapter->NotificationReceived(
+        AAX_eNotificationEvent_EnteringOfflineMode, nullptr, 0);
+    plugin.duringPrepare = {};
+    check(count == 0);
+    check(plugin.processed == processed);
+    check(allocationsOverBlocks(host) == 0);
+
+    host.adapter->NotificationReceived(
+        AAX_eNotificationEvent_ExitingOfflineMode, nullptr, 0);
+    check(allocationsOverBlocks(host) == 0);
+};
+
 auto tFlood = test("Allocations/aaxAutomationPastTheQueueIsOffTheHeap") = []
 {
     auto host = AdapterHost<GainPlugin>("Gain");

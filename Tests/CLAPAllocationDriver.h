@@ -100,7 +100,7 @@ int allocationsOverBlocks(PluginHost<P>& host, bool inPlace, int maxSamples)
 }
 
 // Busy blocks at 48 kHz, then reactivated at 44.1 kHz in blocks of 32, then
-// rendering offline.
+// rendering offline, which prepares the plugin again while active.
 template <typename P>
 void checkProcessIsOffTheHeap(PluginHost<P>& host,
                               bool inPlace,

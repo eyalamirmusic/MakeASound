@@ -112,6 +112,10 @@ struct GainPluginOf : StatePlugin<GainStateOf<ParamsT>>
     {
         spec = specToUse;
         formatAtPrepare = this->format();
+        ++prepares;
+
+        if (duringPrepare)
+            duringPrepare();
     }
 
     void reset() noexcept override { ++resets; }
@@ -160,6 +164,12 @@ struct GainPluginOf : StatePlugin<GainStateOf<ParamsT>>
     PluginFormat formatAtConstruction = PluginFormat::Unknown;
     PluginFormat formatAtPrepare = PluginFormat::Unknown;
     ProcessSpec spec;
+    int prepares = 0;
+
+    // Run at the end of each prepare(), where an adapter that prepares again
+    // while the host may render still holds its render out: a test renders a
+    // block from here to see it skipped.
+    std::function<void()> duringPrepare;
     Playhead playhead;
 
     // The last block's ProcessContext::isOffline.

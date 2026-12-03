@@ -717,6 +717,88 @@ auto tRenderSpec = test("CLAP/anOfflineRenderReachesActivateAsOffline") = []
     check(!host.plugin().offline);
 };
 
+// clap.render is callable while active: as JUCE's wrapper, a change of mode
+// prepares again at once, at activate()'s rate and maximum, and the next block
+// agrees; the same mode again prepares nothing.
+auto tRenderAgain = test("CLAP/anOfflineRenderWhileActivePreparesAgain") = []
+{
+    auto host = PluginHost<GainPlugin> {};
+    auto& plugin = host.plugin();
+    auto prepares = plugin.prepares;
+    auto resets = plugin.resets;
+    check(!plugin.spec.isOffline);
+
+    check(host.render->set(host.clap, CLAP_RENDER_OFFLINE));
+    check(plugin.prepares == prepares + 1);
+    check(plugin.resets == resets + 1);
+    check(plugin.spec.isOffline);
+    check(plugin.spec.sampleRate == 48000.0);
+    check(plugin.spec.maxBlockSize == maxBlock);
+    host.fillBlock(blockSize);
+    host.run();
+    check(plugin.offline);
+
+    check(host.render->set(host.clap, CLAP_RENDER_OFFLINE));
+    check(plugin.prepares == prepares + 1);
+
+    check(host.render->set(host.clap, CLAP_RENDER_REALTIME));
+    check(plugin.prepares == prepares + 2);
+    check(!plugin.spec.isOffline);
+    host.run();
+    check(!plugin.offline);
+
+    check(host.render->set(host.clap, CLAP_RENDER_REALTIME));
+    check(plugin.prepares == prepares + 2);
+
+    // Inactive: the next activate() takes it.
+    host.stop();
+    check(host.render->set(host.clap, CLAP_RENDER_OFFLINE));
+    check(plugin.prepares == prepares + 2);
+};
+
+// The audio thread may be processing meanwhile: a block it runs while that
+// prepare does is silence and never reaches the plugin, and a host value it
+// carries still lands.
+auto tRenderSilence = test("CLAP/aProcessDuringARenderModePrepareIsSilent") = []
+{
+    auto host = PluginHost<GainPlugin> {};
+    auto& plugin = host.plugin();
+    auto processed = plugin.processed;
+    auto status = clap_process_status {CLAP_PROCESS_ERROR};
+    auto silent = false;
+    auto gain = host.idOf(plugin.params.gain);
+
+    for (auto& channel: host.inputs[0].storage)
+        std::fill(channel.begin(), channel.end(), 0.5f);
+
+    plugin.duringPrepare = [&]
+    {
+        for (auto& channel: host.outputs[0].storage)
+            std::fill(channel.begin(), channel.end(), 1.f);
+
+        host.fillBlock(blockSize);
+        host.clearEvents();
+        host.in.param(gain, 0, 0.25);
+        status = host.run();
+        silent = host.outputs[0].storage[0][0] == 0.f
+                 && host.outputs[0].storage[1][blockSize - 1] == 0.f;
+    };
+
+    check(host.render->set(host.clap, CLAP_RENDER_OFFLINE));
+    plugin.duringPrepare = {};
+    check(status == CLAP_PROCESS_CONTINUE);
+    check(silent);
+    check(plugin.processed == processed);
+    check(near(plugin.params.gain.getNormalized(), 0.25));
+    check(near(host.value(gain), 0.25));
+
+    host.clearEvents();
+    host.fillBlock(blockSize);
+    host.run();
+    check(plugin.processed == processed + 1);
+    check(host.outputs[0].storage[0][0] != 0.f);
+};
+
 auto tAddedBypass = test("CLAP/theWrappersBypassIsListedAsTheBypass") = []
 {
     auto host = PluginHost<LatentEffect> {};

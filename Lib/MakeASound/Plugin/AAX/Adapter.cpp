@@ -141,7 +141,8 @@ AAX_Result Adapter::createWrapper()
     sampleRate = rate > 0.f ? static_cast<double>(rate) : 44100.0;
     // AAX has no offline signal at prepare time: Pro Tools tells a bounce only
     // later, through Entering/ExitingOfflineMode, which reach each block's
-    // ProcessContext::isOffline. Whatever is known now is passed on.
+    // ProcessContext::isOffline and prepare the plugin again (prepareAgain()).
+    // Whatever is known now is passed on.
     wrapper->prepare(
         sampleRate, maxBlockSize, offline.load(std::memory_order_relaxed));
 
@@ -597,8 +598,11 @@ AAX_Result
     if (type == AAX_eNotificationEvent_EnteringOfflineMode
         || type == AAX_eNotificationEvent_ExitingOfflineMode)
     {
-        offline.store(type == AAX_eNotificationEvent_EnteringOfflineMode,
-                      std::memory_order_relaxed);
+        auto entering = type == AAX_eNotificationEvent_EnteringOfflineMode;
+
+        if (offline.exchange(entering) != entering && isReady())
+            prepareAgain();
+
         return result;
     }
 
@@ -670,6 +674,28 @@ void Adapter::notifyHostIfLatencyChanged() noexcept
         controller->SetSignalLatency(reported);
 }
 
+void Adapter::silence(AlgorithmContext& context, int frames) noexcept
+{
+    for (auto channel = 0; channel < outputChannels; ++channel)
+        if (auto* output = context.outputs[channel])
+            std::fill_n(output, frames, 0.f);
+}
+
+// As EffectInit prepares, at the session's rate and the SDK's block ceiling.
+void Adapter::prepareAgain()
+{
+    auto lock = ScopedSpinLock(prepareLock);
+
+    try
+    {
+        pluginWrapper->prepare(
+            sampleRate, maxBlockSize, offline.load(std::memory_order_relaxed));
+    }
+    catch (...)
+    {
+    }
+}
+
 void Adapter::render(AlgorithmContext& context) noexcept
 {
     auto frames = context.numSamples != nullptr ? *context.numSamples : 0;
@@ -679,10 +705,17 @@ void Adapter::render(AlgorithmContext& context) noexcept
 
     if (!isReady())
     {
-        for (auto channel = 0; channel < outputChannels; ++channel)
-            if (auto* output = context.outputs[channel])
-                std::fill_n(output, frames, 0.f);
+        silence(context, frames);
+        return;
+    }
 
+    // A prepare for a new offline mode is running: this block is silence, and
+    // the host's queued values wait for the next one.
+    auto lock = ScopedTryLock(prepareLock);
+
+    if (!lock.held)
+    {
+        silence(context, frames);
         return;
     }
 

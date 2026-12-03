@@ -256,13 +256,13 @@ bool Adapter::activate(double rate, uint32_t, uint32_t maxFrames) noexcept
     if (active || rate <= 0.0 || maxFrames == 0)
         return false;
 
+    auto blockSize = static_cast<int>(
+        std::min(maxFrames, static_cast<uint32_t>(std::numeric_limits<int>::max())));
+
     try
     {
         pluginWrapper.prepare(
-            rate,
-            static_cast<int>(std::min(
-                maxFrames, static_cast<uint32_t>(std::numeric_limits<int>::max()))),
-            offline.load(std::memory_order_relaxed));
+            rate, blockSize, offline.load(std::memory_order_relaxed));
     }
     catch (...)
     {
@@ -271,6 +271,7 @@ bool Adapter::activate(double rate, uint32_t, uint32_t maxFrames) noexcept
 
     pluginWrapper.reset();
     sampleRate = rate;
+    preparedMaxFrames = blockSize;
     prepared = true;
     active = true;
 
@@ -345,6 +346,20 @@ clap_process_status Adapter::process(const clap_process& data) noexcept
 
     if (!prepared)
     {
+        silenceOutputs(data);
+        return CLAP_PROCESS_CONTINUE;
+    }
+
+    // A prepare for a new render mode is running: this block is silence, its
+    // host values land directly (the host never sends them again) and its
+    // notes are dropped.
+    auto lock = ScopedTryLock(prepareLock);
+
+    if (!lock.held)
+    {
+        if (data.in_events != nullptr)
+            landParameters(*data.in_events);
+
         silenceOutputs(data);
         return CLAP_PROCESS_CONTINUE;
     }
@@ -521,7 +536,26 @@ bool Adapter::setRenderMode(clap_plugin_render_mode mode) noexcept
     if (mode != CLAP_RENDER_REALTIME && mode != CLAP_RENDER_OFFLINE)
         return false;
 
-    offline = mode == CLAP_RENDER_OFFLINE;
+    auto isOffline = mode == CLAP_RENDER_OFFLINE;
+
+    if (offline.exchange(isOffline) == isOffline || !active)
+        return true;
+
+    // As activate() prepares, at the rate and block size it was given; JUCE's
+    // wrapper prepares again the same way.
+    auto lock = ScopedSpinLock(prepareLock);
+
+    try
+    {
+        pluginWrapper.prepare(sampleRate, preparedMaxFrames, isOffline);
+    }
+    catch (...)
+    {
+        offline = !isOffline;
+        return false;
+    }
+
+    pluginWrapper.reset();
     return true;
 }
 

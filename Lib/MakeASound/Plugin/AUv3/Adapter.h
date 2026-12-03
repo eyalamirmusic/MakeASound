@@ -88,13 +88,12 @@ public:
     // AUAudioUnit's renderingOffline, as the host sets it: each block's
     // ProcessContext::isOffline. allocateRenderResources() reads it into the
     // ProcessSpec::isOffline the plugin is prepared with. A change while
-    // allocated reaches the next block at once and the spec at the next
-    // allocation: the render block may be running on the host's realtime thread,
-    // so the plugin is not prepared again under it.
-    void setRenderingOffline(bool offline) noexcept
-    {
-        renderingOffline.store(offline, std::memory_order_relaxed);
-    }
+    // allocated prepares the plugin again at once with the new mode, and resets
+    // it, as JUCE's wrappers do; the render block may be running on the host's
+    // realtime thread, so it holds prepareLock meanwhile and a block that finds
+    // it held renders silence rather than wait. The same value again does
+    // nothing.
+    void setRenderingOffline(bool offline);
 
     // fullState is a Preset, fullStateForDocument a Session.
     NSDictionary<NSString*, id>* fullState(StateContext context);
@@ -226,6 +225,10 @@ private:
 
     std::atomic<bool> resetPending {false};
     std::atomic<bool> renderingOffline {false};
+
+    // Held by a prepare made while render resources are allocated; render()
+    // only tries it, and outputs silence for a block it cannot run.
+    EA::Locks::PrimitiveSpinLock prepareLock;
 
     // What the host last fetched; -1 while it has no baseline to be told about.
     std::atomic<int> lastReportedLatency {-1};

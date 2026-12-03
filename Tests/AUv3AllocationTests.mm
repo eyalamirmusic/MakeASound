@@ -42,6 +42,30 @@ auto tEffectRender = test("Allocations/auv3EffectRenderIsOffTheHeap") = []
     check(host.plugin().processed > 0);
 };
 
+// A slice the host renders while a change of renderingOffline prepares the
+// plugin again is skipped, silent and off the heap.
+auto tSkippedRender =
+    test("Allocations/auv3RenderDuringAnOfflinePrepareIsOffTheHeap") = []
+{
+    auto host = UnitHost<GainPlugin>("Gain");
+    auto& plugin = host.plugin();
+    auto processed = plugin.processed;
+    auto count = -1;
+    auto status = AUAudioUnitStatus {-1};
+
+    plugin.duringPrepare = [&]
+    {
+        count = allocationsIn([&]
+                              { status = host.renderEvents(maxBlock, nullptr); });
+    };
+
+    host.unit.renderingOffline = YES;
+    plugin.duringPrepare = {};
+    check(count == 0);
+    check(status == noErr);
+    check(plugin.processed == processed);
+};
+
 auto tInstrumentRender = test("Allocations/auv3InstrumentRenderIsOffTheHeap") = []
 {
     checkFixtureRender<SynthPlugin>("Echo");
