@@ -11,6 +11,10 @@
 //   Seen Playing   written by the plugin: whether the playhead is playing
 //   Rate Fraction  written by the plugin: the fractional part of the rate it was
 //                  prepared at, so a host sees whether its rate arrived unrounded
+//   Seen Offline   written by the plugin: the block's ProcessContext::isOffline
+//   Seen Transport written by the plugin: which playhead fields arrived, a mask
+//                  (transportBits below)
+//   Seen Position  written by the plugin: the playhead's quarter-note position
 //
 // and a fixed, finite tail of 4800 samples for a host to read.
 
@@ -40,7 +44,10 @@ struct EffectParams : ParameterGroup
             sidechain,
             seenTempo,
             seenPlaying,
-            rateFraction);
+            rateFraction,
+            seenOffline,
+            seenTransport,
+            seenPosition);
     }
 
     // Every one from the first release, as an AU build asks.
@@ -57,7 +64,19 @@ struct EffectParams : ParameterGroup
     FloatParam seenTempo {"Seen Tempo", 0.f, 1000.f, 0.f, first};
     BoolParam seenPlaying {"Seen Playing", false, first};
     FloatParam rateFraction {"Rate Fraction", 0.f, 1.f, 0.f, first};
+    BoolParam seenOffline {"Seen Offline", false, first};
+    IntParam seenTransport {"Seen Transport", 0, 63, 0, first};
+    FloatParam seenPosition {"Seen Position", 0.f, 1000.f, 0.f, first};
 };
+
+// Seen Transport's bits, one per Playhead flag; the hosting suites spell
+// them out the same.
+int transportBits(const Playhead& playhead) noexcept
+{
+    return (playhead.hasTempo ? 1 : 0) | (playhead.hasTimeSignature ? 2 : 0)
+           | (playhead.hasPpqPosition ? 4 : 0) | (playhead.hasBarStart ? 8 : 0)
+           | (playhead.hasLoopPoints ? 16 : 0) | (playhead.isLooping ? 32 : 0);
+}
 
 float peakOf(const Buffer& buffer) noexcept
 {
@@ -147,6 +166,11 @@ struct EffectPlugin : StatePlugin<State<EffectParams>>
         params.seenTempo.setValue(static_cast<float>(context.playhead.bpm));
         params.seenPlaying.setValue(context.playhead.isPlaying ? 1.f : 0.f);
         params.rateFraction.setValue(rateFraction);
+        params.seenOffline.setValue(context.isOffline ? 1.f : 0.f);
+        params.seenTransport.setValue(
+            static_cast<float>(transportBits(context.playhead)));
+        params.seenPosition.setValue(
+            static_cast<float>(context.playhead.ppqPosition));
     }
 
     float rateFraction = 0.f;

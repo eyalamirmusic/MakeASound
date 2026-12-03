@@ -743,6 +743,8 @@ void VST3HostedPlugin::prepare(const ProcessSpec& spec)
 
     sampleRate = spec.sampleRate;
     maxBlockSize = std::max(spec.maxBlockSize, 0);
+    processMode = spec.isOffline ? kOffline : kRealtime;
+    continuousSamples = 0;
     rewindFallbackPlayhead();
 
     // Everything process() touches, sized here: a block must not allocate.
@@ -779,7 +781,7 @@ void VST3HostedPlugin::prepare(const ProcessSpec& spec)
     outputEvents.setMaxSize(ProcessContext::defaultMidiCapacity);
 
     auto setup = ProcessSetup();
-    setup.processMode = kRealtime;
+    setup.processMode = processMode;
     setup.symbolicSampleSize = kSample32;
     setup.maxSamplesPerBlock = maxBlockSize;
     setup.sampleRate = sampleRate;
@@ -874,7 +876,8 @@ void VST3HostedPlugin::process(ProcessContext& context) noexcept
     bindAudio(context, numSamples);
 
     auto data = ProcessData();
-    data.processMode = kRealtime;
+    // What setupProcessing() was told, as VST3 asks of every block.
+    data.processMode = processMode;
     data.symbolicSampleSize = kSample32;
     data.numSamples = numSamples;
     data.numInputs = static_cast<int32>(inputBuses.size());
@@ -887,6 +890,7 @@ void VST3HostedPlugin::process(ProcessContext& context) noexcept
     data.outputEvents = &outputEvents;
 
     fillProcessContext(playheadFor(context.playhead, numSamples, sampleRate));
+    continuousSamples += numSamples;
     data.processContext = &vstContext;
 
     // The audio thread's own values are in already; the host's automation
@@ -1194,20 +1198,40 @@ void VST3HostedPlugin::fillProcessContext(const Playhead& playhead) noexcept
 {
     vstContext = VstContext();
     vstContext.sampleRate = sampleRate;
+
+    // The project position is where the playhead is, back at the loop's start
+    // each time round; the continuous time is the samples processed, which
+    // never jumps.
     vstContext.projectTimeSamples = playhead.sampleTime;
-    vstContext.continousTimeSamples = playhead.sampleTime;
+    vstContext.continousTimeSamples = continuousSamples;
+
+    // Every field holds a safe value, the playhead's default where it supplied
+    // none (playheadFor()), so a plugin that ignores the flags divides by no
+    // zero tempo; only what it supplied is marked valid.
     vstContext.projectTimeMusic = playhead.ppqPosition;
     vstContext.barPositionMusic = playhead.barStartPpq;
-    vstContext.cycleStartMusic = playhead.loopStartPpq;
-    vstContext.cycleEndMusic = playhead.loopEndPpq;
     vstContext.tempo = playhead.bpm;
     vstContext.timeSigNumerator = playhead.timeSignature.numerator;
     vstContext.timeSigDenominator = playhead.timeSignature.denominator;
+    vstContext.cycleStartMusic = playhead.loopStartPpq;
+    vstContext.cycleEndMusic = playhead.loopEndPpq;
 
-    auto state =
-        uint32 {VstContext::kTempoValid | VstContext::kTimeSigValid
-                | VstContext::kContTimeValid | VstContext::kProjectTimeMusicValid
-                | VstContext::kBarPositionValid};
+    auto state = uint32 {VstContext::kContTimeValid};
+
+    if (playhead.hasPpqPosition)
+        state |= VstContext::kProjectTimeMusicValid;
+
+    if (playhead.hasBarStart)
+        state |= VstContext::kBarPositionValid;
+
+    if (playhead.hasTempo)
+        state |= VstContext::kTempoValid;
+
+    if (playhead.hasTimeSignature)
+        state |= VstContext::kTimeSigValid;
+
+    if (playhead.hasLoopPoints)
+        state |= VstContext::kCycleValid;
 
     if (playhead.isPlaying)
         state |= VstContext::kPlaying;
@@ -1216,7 +1240,7 @@ void VST3HostedPlugin::fillProcessContext(const Playhead& playhead) noexcept
         state |= VstContext::kRecording;
 
     if (playhead.isLooping)
-        state |= VstContext::kCycleActive | VstContext::kCycleValid;
+        state |= VstContext::kCycleActive;
 
     vstContext.state = state;
 }

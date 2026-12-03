@@ -956,6 +956,38 @@ auto tTransport = test("CLAP/theTransportArrivesAsThePlayhead") = []
     check(!host.plugin().playhead.isValid);
 };
 
+auto tTransportDefaults = test("CLAP/whatTheHostLeavesOutIsTheDefault") = []
+{
+    auto host = PluginHost<GainPlugin> {};
+
+    // Only the play state, and a 0 tempo and 0/0 meter flagged as there.
+    host.transport.header =
+        headerOf(sizeof(clap_event_transport), CLAP_EVENT_TRANSPORT, 0);
+    host.transport.flags = CLAP_TRANSPORT_IS_PLAYING;
+    host.useTransport = true;
+
+    host.fillBlock(blockSize);
+    host.run();
+
+    const auto& playhead = host.plugin().playhead;
+    check(playhead.isValid && playhead.isPlaying);
+    check(playhead.bpm == 120.0 && !playhead.hasTempo);
+    check(playhead.timeSignature.numerator == 4);
+    check(playhead.timeSignature.denominator == 4 && !playhead.hasTimeSignature);
+    check(playhead.ppqPosition == 0.0 && !playhead.hasPpqPosition);
+    check(playhead.barStartPpq == 0.0 && !playhead.hasBarStart);
+    check(!playhead.hasLoopPoints);
+
+    host.transport.flags = CLAP_TRANSPORT_HAS_TEMPO
+                           | CLAP_TRANSPORT_HAS_TIME_SIGNATURE
+                           | CLAP_TRANSPORT_IS_PLAYING;
+    host.fillBlock(blockSize);
+    host.run();
+    check(host.plugin().playhead.bpm == 120.0 && !host.plugin().playhead.hasTempo);
+    check(host.plugin().playhead.timeSignature.numerator == 4);
+    check(!host.plugin().playhead.hasTimeSignature);
+};
+
 auto tTrackInfo = test("CLAP/theHostsTrackInfoReachesThePlugin") = []
 {
     auto host = PluginHost<GainPlugin> {};

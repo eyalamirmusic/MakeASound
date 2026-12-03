@@ -485,6 +485,14 @@ auto tPlayheadFallback = test("AUv3/withNoTransportThePlayheadIsTheStreamClock")
     check(host.render(maxBlock) == noErr);
     check(!host.plugin().playhead.isValid);
     check(host.plugin().playhead.sampleTime == 4800);
+
+    // Nothing supplied, every value its default.
+    const auto& playhead = host.plugin().playhead;
+    check(playhead.bpm == 120.0 && !playhead.hasTempo);
+    check(playhead.timeSignature.numerator == 4);
+    check(playhead.timeSignature.denominator == 4 && !playhead.hasTimeSignature);
+    check(playhead.ppqPosition == 0.0 && !playhead.hasPpqPosition);
+    check(!playhead.hasBarStart && !playhead.hasLoopPoints);
 };
 
 auto tTwoOutputs =

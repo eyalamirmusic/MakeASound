@@ -61,7 +61,20 @@ struct HostInfo
 // spec, the layout and the parameters. A VST3 is told setProcessing(false) then
 // (true), the light flush its spec offers on that thread; an Audio Unit
 // AudioUnitReset() on its global scope; a CLAP plugin reset(). A no-op while not
-// prepared.
+// prepared. prepare() tells the plugin whether it renders offline
+// (ProcessSpec::isOffline): a VST3 as ProcessSetup::processMode kOffline (and
+// each block's ProcessData::processMode), an Audio Unit as
+// kAudioUnitProperty_OfflineRender before it is initialized, a CLAP plugin
+// through clap.render before it is activated; ProcessContext::isOffline is not
+// read, so a host that switches mode prepares again.
+//
+// The transport a plugin sees is the block's playhead (or the fallback): only
+// the fields its has* flags mark reach the plugin as valid (VST3's
+// ProcessContext validity flags, CLAP's transport flags), every other field
+// carries its safe default (Playhead::withSafeDefaults(): 120 BPM, 4/4, 0), an
+// Audio Unit's host callbacks always succeed with those values (and report no
+// cycle without loop points), and a looping playhead reports its position
+// inside the loop, a VST3's continuous time aside.
 //
 // Buses: getBusLayout() is the layout the plugin is in now, its default when
 // loaded, then what the last prepare() applied. A host lays it out by handing
@@ -216,8 +229,11 @@ public:
 
     // The transport the plugin sees in a block whose ProcessContext has no valid
     // playhead (an app with no transport). Defaults to stopped at 120 BPM in 4/4;
-    // its sample position advances only while it says it is playing. Set it while
-    // the plugin is not processing.
+    // its sample position advances only while it says it is playing, and wraps
+    // into its loop while it says it is looping. Its tempo, time signature and
+    // loop points reach the plugin as supplied only where its has* flags say so;
+    // its musical position and bar start always do. Set it while the plugin is
+    // not processing.
     void setFallbackPlayhead(const Playhead& playheadToUse) noexcept;
     const Playhead& fallbackPlayhead() const noexcept { return fallback; }
 
@@ -230,9 +246,11 @@ protected:
     // Audio thread: values the format could not deliver this block.
     void countDroppedParameterChanges(int count) noexcept;
 
-    // The playhead for a block: the context's when valid, else the fallback at
-    // its own position, the musical one derived from the samples at its tempo,
-    // which then advances by the block while playing. Audio thread.
+    // The playhead for a block, withSafeDefaults(): the context's when valid,
+    // else the fallback at its own position, the musical one and its bar start
+    // derived from the samples at its tempo and time signature, which then
+    // advances by the block while playing and, while looping with loop points,
+    // goes back into the loop once past its end. Audio thread.
     Playhead playheadFor(const Playhead& supplied,
                          int numSamples,
                          double sampleRate) noexcept;

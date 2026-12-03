@@ -546,6 +546,40 @@ auto tPlayhead = test("VST3/thePlayheadArrivesConverted") = []
     check(playhead.ppqPosition == 0.0);
 };
 
+auto tPlayheadDefaults = test("VST3/whatTheHostLeavesOutIsTheDefault") = []
+{
+    auto host = AdapterHost<GainPlugin> {};
+
+    // Nothing musical valid; the tempo and meter fields zero, as JUCE's host
+    // leaves them.
+    host.context.state = Vst::ProcessContext::kPlaying;
+    host.context.tempo = 0.0;
+    host.context.timeSigNumerator = 0;
+    host.context.timeSigDenominator = 0;
+    host.context.projectTimeSamples = 4800;
+
+    host.fillBlock(blockSize);
+    host.run();
+
+    const auto& playhead = host.plugin().playhead;
+    check(playhead.isValid && playhead.isPlaying);
+    check(playhead.bpm == 120.0 && !playhead.hasTempo);
+    check(playhead.timeSignature.numerator == 4);
+    check(playhead.timeSignature.denominator == 4 && !playhead.hasTimeSignature);
+    check(playhead.ppqPosition == 0.0 && !playhead.hasPpqPosition);
+    check(playhead.barStartPpq == 0.0 && !playhead.hasBarStart);
+    check(!playhead.hasLoopPoints);
+
+    // Marked valid but 0: still no tempo and no meter.
+    host.context.state =
+        Vst::ProcessContext::kTempoValid | Vst::ProcessContext::kTimeSigValid;
+    host.fillBlock(blockSize);
+    host.run();
+    check(host.plugin().playhead.bpm == 120.0 && !host.plugin().playhead.hasTempo);
+    check(host.plugin().playhead.timeSignature.denominator == 4);
+    check(!host.plugin().playhead.hasTimeSignature);
+};
+
 auto tBeforeActivation = test("VST3/aBlockBeforeActivationIsSilent") = []
 {
     auto adapter = Steinberg::owned(new Adapter(EA::makeOwned<GainPlugin>()));

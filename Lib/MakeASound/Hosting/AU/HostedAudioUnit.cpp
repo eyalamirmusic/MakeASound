@@ -1166,6 +1166,17 @@ void HostedAudioUnit::prepare(const ProcessSpec& spec)
                          &maxFrames,
                          sizeof(maxFrames));
 
+    // Offline or not, said every time, so a unit prepared offline before goes
+    // back to real time. A unit that does not take the property renders as it
+    // always does.
+    auto offline = UInt32 {spec.isOffline ? 1u : 0u};
+    AudioUnitSetProperty(instance,
+                         kAudioUnitProperty_OfflineRender,
+                         kAudioUnitScope_Global,
+                         0,
+                         &offline,
+                         sizeof(offline));
+
     // A bus whose format or input the unit turns down would render buffers that
     // do not match what it holds: the unit is left uninitialized, and process()
     // renders nothing, as when Initialize itself fails.
@@ -1883,6 +1894,9 @@ OSStatus HostedAudioUnit::beatAndTempo(void* self, Float64* beat, Float64* tempo
 {
     const auto& playhead = static_cast<HostedAudioUnit*>(self)->blockPlayhead;
 
+    // Always answered, as JUCE's host does: a value the playhead does not
+    // supply is its safe default (playheadFor()), never a refusal, since a unit
+    // asking for every output at once would lose the ones it has.
     if (beat != nullptr)
         *beat = playhead.ppqPosition;
 
@@ -1901,6 +1915,8 @@ OSStatus HostedAudioUnit::musicalTime(void* self,
     auto& unit = *static_cast<HostedAudioUnit*>(self);
     const auto& playhead = unit.blockPlayhead;
 
+    // As beatAndTempo: always answered, the defaults standing in (120 BPM, 4/4,
+    // bar start 0), so the tempo divided by is never 0.
     if (toNextBeat != nullptr)
     {
         auto secondsPerBeat = playhead.bpm > 0.0 ? 60.0 / playhead.bpm : 0.5;
@@ -1932,6 +1948,9 @@ OSStatus HostedAudioUnit::transportState(void* self,
 {
     const auto& playhead = static_cast<HostedAudioUnit*>(self)->blockPlayhead;
 
+    // Always answered. With no loop points the cycle's beats are the 0..0
+    // defaults and no cycle is claimed, so a unit never plays a loop from
+    // beat 0 to beat 0.
     if (playing != nullptr)
         *playing = playhead.isPlaying;
 
@@ -1945,7 +1964,7 @@ OSStatus HostedAudioUnit::transportState(void* self,
         *sample = static_cast<Float64>(playhead.sampleTime);
 
     if (cycling != nullptr)
-        *cycling = playhead.isLooping;
+        *cycling = playhead.isLooping && playhead.hasLoopPoints;
 
     if (cycleStart != nullptr)
         *cycleStart = playhead.loopStartPpq;

@@ -28,6 +28,15 @@ struct ProcessSpec
     double sampleRate = 0.0;
     int maxBlockSize = 0;
     BusLayout layout;
+
+    // The processor is prepared to render faster or slower than real time (a
+    // bounce, an export). A hosted plugin is told at prepare(): a VST3 through
+    // ProcessSetup::processMode (and every block's ProcessData) as kOffline, an
+    // Audio Unit through kAudioUnitProperty_OfflineRender before it is
+    // initialized, a CLAP plugin through clap.render before it is activated. A
+    // host that switches in or out of offline rendering prepares again. Our
+    // own plugins see it per block, as ProcessContext::isOffline.
+    bool isOffline = false;
 };
 
 // One block's worth of buses. The audio buffers refer to memory the host owns

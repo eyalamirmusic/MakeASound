@@ -21,6 +21,7 @@
 #include <clap/ext/params.h>
 #include <clap/ext/posix-fd-support.h>
 #include <clap/ext/preset-load.h>
+#include <clap/ext/render.h>
 #include <clap/ext/state-context.h>
 #include <clap/ext/state.h>
 #include <clap/ext/tail.h>
@@ -443,6 +444,9 @@ private:
     const clap_plugin_tail* tail = nullptr;
     const clap_plugin_gui* gui = nullptr;
     const clap_plugin_preset_load* presetLoad = nullptr;
+
+    // clap.render: told ProcessSpec::isOffline before each activation.
+    const clap_plugin_render* render = nullptr;
 
     // The programs (discoverCLAPPresets()), read the first time they are
     // asked, and the load key of the one loaded last, empty for none.

@@ -250,6 +250,14 @@ private:
     double sampleRate = 0.0;
     int maxBlockSize = 0;
 
+    // The ProcessSetup::processMode the last prepare() set, kOffline for a
+    // ProcessSpec::isOffline one; every block's ProcessData carries it too.
+    Steinberg::int32 processMode = Steinberg::Vst::kRealtime;
+
+    // Samples processed since prepare(): ProcessContext::continousTimeSamples,
+    // which runs on while the project position loops.
+    int64_t continuousSamples = 0;
+
     std::atomic<int> latency {0};
     std::atomic<bool> outputDirty {false};
     std::atomic<bool> prepared {false};
