@@ -1,6 +1,7 @@
 #include "App.h"
 #include "CommandLine.h"
 #include "External.h"
+#include "LiveStatus.h"
 #include "Session.h"
 #include "ToolOptions.h"
 #include "WorkerProtocol.h"
@@ -96,14 +97,32 @@ Vector<std::string> storedArguments()
     return arguments;
 }
 
-void printResult(const Hosting::PluginDescription& plugin,
+// A test's name as the results list it: "#2" after it when a run repeats.
+std::string testLabel(std::string_view test, int repeat, int repeats)
+{
+    auto label = std::string(test);
+
+    if (repeats > 1)
+        label += " #" + std::to_string(repeat + 1);
+
+    return label;
+}
+
+// What keys one job in the running list: its plugin, test and repeat.
+std::string runningKey(const Hosting::PluginDescription& plugin,
+                       std::string_view test,
+                       int repeat)
+{
+    return pluginKey(plugin) + "\n" + std::string(test) + "\n"
+           + std::to_string(repeat);
+}
+
+void printResult(LiveConsole& out,
+                 const Hosting::PluginDescription& plugin,
                  const TestResult& result,
                  int repeats)
 {
-    auto test = result.test;
-
-    if (repeats > 1)
-        test += " #" + std::to_string(result.repeat + 1);
+    const auto test = testLabel(result.test, result.repeat, repeats);
 
     char line[512];
     std::snprintf(line,
@@ -113,7 +132,7 @@ void printResult(const Hosting::PluginDescription& plugin,
                   pluginLabel(plugin).c_str(),
                   test.c_str(),
                   result.durationMs);
-    Console::print(line);
+    out.print(line);
 
     // A failure's or an error's own lines, and a skip's reason, at once: the
     // full log is in --output-dir and the reports.
@@ -123,7 +142,34 @@ void printResult(const Hosting::PluginDescription& plugin,
     for (const auto& message: result.messages)
         if (result.status == Status::skipped || message.starts_with("FAILED")
             || message.starts_with("ERROR") || &message == &result.messages.back())
-            Console::print("      " + message);
+            out.print("      " + message);
+}
+
+// A job starting: on a terminal it joins the status line; elsewhere it is a
+// line of its own, in the results' columns, so a log shows what ran (and what
+// was running when a run hung).
+void printStarted(LiveConsole& out,
+                  const Hosting::PluginDescription& plugin,
+                  const Validator::Event& event,
+                  int repeats)
+{
+    const auto test = testLabel(event.test, event.repeat, repeats);
+
+    if (out.isLive())
+    {
+        out.jobStarted(
+            runningKey(plugin, event.test, event.repeat), pluginLabel(plugin), test);
+        return;
+    }
+
+    char line[512];
+    std::snprintf(line,
+                  sizeof line,
+                  "%-5s %-34s %s",
+                  "RUN",
+                  pluginLabel(plugin).c_str(),
+                  test.c_str());
+    out.print(line);
 }
 
 int listTests(const Vector<std::string>& arguments)
@@ -179,35 +225,37 @@ int listTests(const Vector<std::string>& arguments)
 
 // What the session's run looks like on stdout: the plan, each result as it
 // lands, and the summary.
-void printPlan(const Session& session, const Validator::EditorSupport& editors)
+void printPlan(LiveConsole& out,
+               const Session& session,
+               const Validator::EditorSupport& editors)
 {
     const auto& tool = session.options();
     const auto& options = tool.validation;
 
-    Console::print(Strings::concat("Stressor: ",
-                                   session.plugins().size(),
-                                   " plugin(s), ",
-                                   session.testJobs(),
-                                   " test job(s) and ",
-                                   session.externalJobs(),
-                                   " external; ",
-                                   toString(tool.mode),
-                                   ", ",
-                                   tool.jobs,
-                                   " worker(s); strictness ",
-                                   options.strictness,
-                                   "; seed ",
-                                   seedText(options.seed)));
+    out.print(Strings::concat("Stressor: ",
+                              session.plugins().size(),
+                              " plugin(s), ",
+                              session.testJobs(),
+                              " test job(s) and ",
+                              session.externalJobs(),
+                              " external; ",
+                              toString(tool.mode),
+                              ", ",
+                              tool.jobs,
+                              " worker(s); strictness ",
+                              options.strictness,
+                              "; seed ",
+                              seedText(options.seed)));
 
     // The workers decide the same way in the same environment.
     if (!options.skipGuiTests && !editors.available())
-        Console::print("Stressor: the editor tests open no editor: "
-                       + editors.whyUnavailable());
+        out.print("Stressor: the editor tests open no editor: "
+                  + editors.whyUnavailable());
 
     // The setup results: targets that could not be scanned, externals skipped.
     for (const auto& plugin: session.report().plugins)
         for (const auto& result: plugin.results)
-            printResult(plugin.plugin, result, 1);
+            printResult(out, plugin.plugin, result, 1);
 }
 
 int printSummary(const Session& session)
@@ -277,30 +325,46 @@ int validate(const Vector<std::string>& arguments,
 
     auto session = Session(std::move(tool), editors);
 
-    session.onPlanned = [&] { printPlan(session, editors); };
+    // What runs now: a status line under the results on a terminal, a RUN line
+    // per job elsewhere.
+    auto out = LiveConsole(wantsLiveStatus());
+
+    session.onPlanned = [&]
+    {
+        out.setProgress(session.done(), session.total());
+        printPlan(out, session, editors);
+    };
+
+    session.onJobStarted =
+        [&](const Hosting::PluginDescription& plugin, const Validator::Event& event)
+    { printStarted(out, plugin, event, repeats); };
 
     session.onResult =
-        [repeats](const Hosting::PluginDescription& plugin, const TestResult& result)
-    { printResult(plugin, result, repeats); };
+        [&](const Hosting::PluginDescription& plugin, const TestResult& result)
+    {
+        // Drawn again under the result, without it.
+        out.jobFinished(runningKey(plugin, result.test, result.repeat));
+        out.setProgress(session.done(), session.total());
+        printResult(out, plugin, result, repeats);
+    };
 
     session.onWarning =
-        [](const Hosting::PluginDescription& plugin, const std::string& warning)
+        [&](const Hosting::PluginDescription& plugin, const std::string& warning)
     {
-        Console::print("WARN  " + pluginLabel(plugin));
-        Console::print("      " + warning);
+        out.print("WARN  " + pluginLabel(plugin));
+        out.print("      " + warning);
     };
 
     if (verbose)
     {
-        session.onLog = [](const Hosting::PluginDescription& plugin,
-                           std::string_view text,
-                           LogSource source)
+        session.onLog = [&](const Hosting::PluginDescription& plugin,
+                            std::string_view text,
+                            LogSource source)
         {
             if (source == LogSource::test)
-                Console::print("    [" + plugin.name + "] " + std::string(text));
+                out.print("    [" + plugin.name + "] " + std::string(text));
             else
-                Console::print("    [" + plugin.name + " output] "
-                               + std::string(text));
+                out.print("    [" + plugin.name + " output] " + std::string(text));
         };
     }
 
@@ -310,12 +374,16 @@ int validate(const Vector<std::string>& arguments,
     {
         session.poll();
 
+        // The running tests' clocks tick on the status line.
+        out.refresh();
+
         // Until a worker speaks, ends or comes due; the bound only caps a
-        // missed wake.
+        // missed wake, and on a terminal lets the status line's clocks tick.
         if (!session.isFinished())
-            session.waitForActivity(1000);
+            session.waitForActivity(out.isLive() ? 250 : 1000);
     }
 
+    out.clear();
     return printSummary(session);
 }
 } // namespace

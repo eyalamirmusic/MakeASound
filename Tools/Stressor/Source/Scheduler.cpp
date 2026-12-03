@@ -483,8 +483,17 @@ struct Scheduler::Impl
 
         ++launchedCount;
         peakCount = std::max(peakCount, pool.runningCount());
-        found->second.startedAtMs = nowMs();
-        found->second.progressAtMs = found->second.startedAtMs;
+
+        auto& worker = found->second;
+        worker.startedAtMs = nowMs();
+        worker.progressAtMs = worker.startedAtMs;
+
+        // An external validator streams no events, so its one job starts
+        // with its process; a validation worker reports its own `started`.
+        if (worker.unit.kind != UnitKind::validate && owner.onEvent)
+            owner.onEvent(
+                worker.unit.plugin,
+                eventFor(Validator::EventKind::started, worker.unit.jobs[0]));
     }
 
     void workerLine(Hosting::WorkerJobId id, std::string_view line)

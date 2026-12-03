@@ -11,6 +11,7 @@
 #include <Miro/Reflection/Serialize.h>
 
 #include <eacp/Core/Utils/Base64.h>
+#include <eacp/Core/Utils/Strings.h>
 
 #include <NanoTest/NanoTest.h>
 
@@ -232,8 +233,31 @@ auto tVST3Validator =
     check(run.exitCode() == 0);
     check(statusOf(report, "Plugin info") == "passed");
 
+    // Its stdout is a pipe: each job that starts is a RUN line, the external
+    // validator's too, before its result.
+    const auto& output = run.output();
+    const auto started = output.find("RUN   HostFixtureEffect (VST3)");
+    check(started != std::string::npos, output);
+    check(started < output.find("PASS  "), output);
+
+    const auto hasRunLine = [&](std::string_view test)
+    {
+        for (const auto& line: eacp::Strings::split(output, '\n'))
+        {
+            const auto text = eacp::Strings::trim(line);
+
+            if (text.starts_with("RUN ") && text.ends_with(test))
+                return true;
+        }
+
+        return false;
+    };
+
+    check(hasRunLine("Plugin info"), output);
+
     if (hasVST3Validator())
     {
+        check(hasRunLine("vst3 validator"), output);
         check(statusOf(report, "vst3 validator") == "passed",
               messagesOf(report, "vst3 validator"));
         check(contains(messagesOf(report, "vst3 validator"), "exited with code: 0"));

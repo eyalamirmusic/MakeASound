@@ -349,6 +349,11 @@ ToolOptions reproOptionsFor(const ToolOptions& run,
 
     repro.paths = {plugin.path};
     repro.tests = {std::string(test)};
+
+    // Off by default: a repro of Steinberg's validator asks for it, as naming
+    // it on the command line does, or the options alone would not run it.
+    repro.externals.vst3Validator = namesVST3Validator(repro.tests);
+
     repro.mode = run.mode;
     repro.jobs = Hosting::defaultWorkerJobCount();
     return repro;

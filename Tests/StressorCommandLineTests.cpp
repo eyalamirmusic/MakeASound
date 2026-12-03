@@ -270,4 +270,28 @@ auto tRepro = test("StressorCommandLine/aReproNamesOneTestOfOnePlugin") = []
     check(contains(text, "0x2026"), text);
 };
 
+// Steinberg's validator is off by default, so its repro asks for it, in the
+// options (which the GUI's rerun runs as they are) and on the line.
+auto tReproVST3Validator =
+    test("StressorCommandLine/aReproOfTheVST3ValidatorAsksForIt") = []
+{
+    auto run = ToolOptions();
+    run.validation.seed = 0x2026;
+    run.externals.vst3Validator = true;
+
+    auto plugin = Hosting::PluginDescription();
+    plugin.path = "/plugins/Effect.vst3";
+
+    const auto repro = reproOptionsFor(run, plugin, "vst3 validator");
+    check(repro.externals.vst3Validator);
+    check(repro.tests == Vector<std::string> {"vst3 validator"});
+
+    const auto back = parsed(argumentsFor(repro));
+    check(back.externals.vst3Validator);
+    check(back.tests == Vector<std::string> {"vst3 validator"});
+
+    // Any other test leaves it off.
+    check(!reproOptionsFor(run, plugin, "Plugin info").externals.vst3Validator);
+};
+
 } // namespace StressorCommandLineTests

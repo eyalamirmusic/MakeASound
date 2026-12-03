@@ -33,22 +33,26 @@ add_library(StressorCore STATIC
         Source/Discovery.cpp
         Source/External.cpp
         Source/GuiModel.cpp
+        Source/LiveStatus.cpp
         Source/Scheduler.cpp
         Source/Session.cpp
         Source/ToolOptions.cpp
         Source/WorkerProtocol.cpp)
 
-# Shell quoting (CommandLineToArgvW's rules or POSIX sh's), and the timer
-# resolution.
+# Shell quoting (CommandLineToArgvW's rules or POSIX sh's), the timer
+# resolution, and the terminal's width for the live status line.
 if (WIN32)
     target_sources(StressorCore PRIVATE
             Source/CommandLineQuoting-Windows.cpp
+            Source/LiveStatus-Windows.cpp
             Source/TimerResolution-Windows.cpp)
-    makeasound_isolate_windows_sources(Source/TimerResolution-Windows.cpp)
+    makeasound_isolate_windows_sources(Source/TimerResolution-Windows.cpp
+            Source/LiveStatus-Windows.cpp)
     target_link_libraries(StressorCore PRIVATE winmm)
 else ()
     target_sources(StressorCore PRIVATE
             Source/CommandLineQuoting-Default.cpp
+            Source/LiveStatus-Default.cpp
             Source/TimerResolution-Default.cpp)
 endif ()
 

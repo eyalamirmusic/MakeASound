@@ -141,7 +141,8 @@ public:
     // externals) are in the report: from the poll() that enters planned.
     std::function<void()> onPlanned;
 
-    // A job began (its `started` event; an external validator reports none).
+    // A job began (its `started` event; an external validator's is the
+    // scheduler's, when its process launches).
     std::function<void(const Hosting::PluginDescription&, const Validator::Event&)>
         onJobStarted;
 

@@ -165,7 +165,9 @@ public:
                        const Validator::TestResult&)>
         onResult;
 
-    // Every event a job reports as it happens (its log, as it streams).
+    // Every event a job reports as it happens (its log, as it streams). An
+    // external validator reports none of its own: its `started` is sent here
+    // when its process launches.
     std::function<void(const Hosting::PluginDescription&, const Validator::Event&)>
         onEvent;
 
