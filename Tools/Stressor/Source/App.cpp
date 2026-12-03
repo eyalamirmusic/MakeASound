@@ -158,8 +158,8 @@ int listTests(const Vector<std::string>& arguments)
 
     Console::print("auval      external: every Audio Unit, on macOS");
 
-    const auto vst3Validator = std::string(
-        vst3ValidatorExecutable().has_value() ? "" : "; not in this build");
+    const auto vst3Validator =
+        std::string(vst3ValidatorBuiltIn() ? "" : "; not in this build");
 
     if (strictness < vst3ValidatorLevel)
         Console::print("vst3 validator  external, level 5, with --external "

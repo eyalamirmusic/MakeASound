@@ -326,13 +326,15 @@ jobs:
           set -euo pipefail
           args=(--jobs 4 --output-dir build/stressor/logs
                 --junit-xml build/stressor/junit.xml build/VST3 build/CLAP)
+          stressor=build/Tools/Stressor/Stressor
           case "$RUNNER_OS" in
-            macOS) args+=(--timeout-ms 120000
+            macOS) stressor=build/Tools/Stressor/Stressor.app/Contents/MacOS/Stressor
+                   args+=(--timeout-ms 120000
                           --external auval aufx:Gain:MkAS aumu:Synt:MkAS) ;;
             Linux) args+=(--skip-gui-tests --no-external) ;;
             *)     args+=(--no-external) ;;
           esac
-          build/Tools/Stressor/Stressor "${args[@]}"
+          "$stressor" "${args[@]}"
 
       - name: Upload Stressor logs
         if: failure() && matrix.validate

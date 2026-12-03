@@ -63,7 +63,8 @@ silence_target_warnings(vst3sdk)
 set_target_properties(vst3sdk PROPERTIES UNITY_BUILD ON)
 
 # Two files stay objects of their own: moduleinit.cpp references the moduleHandle
-# the platform entry file defines, so only a plugin module may pull it in, and
+# the platform entry file defines, so only what defines one may pull it in (a
+# plugin module, or Stressor's vst3 validator worker, which calls InitModule), and
 # vstsinglecomponenteffect.cpp must include its own header before any other has
 # included ivsteditcontroller.h, because that header renames two methods on the way.
 set_source_files_properties(

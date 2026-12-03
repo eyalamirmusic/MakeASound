@@ -32,7 +32,7 @@ struct GuiApp
     GuiApp(const GuiRequest& request, const Validator::EditorSupport& editors)
         : content(request, editors)
     {
-        // The embedded Info.plist says LSUIElement, for the command line and the
+        // The bundle's Info.plist says LSUIElement, for the command line and the
         // workers; a window wants the Dock icon and the app switcher.
         eacp::Apps::setDockIconVisible(true);
 

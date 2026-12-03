@@ -4,7 +4,7 @@ if (CMAKE_SYSTEM_NAME STREQUAL "Android" AND NOT CMAKE_TOOLCHAIN_FILE)
     set(CMAKE_TOOLCHAIN_FILE "${CMAKE_CURRENT_SOURCE_DIR}/CMake/AndroidToolchain.cmake")
 endif ()
 
-project(MakeASound)
+project(MakeASound VERSION 0.1.0)
 
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/CMake")
 
@@ -70,7 +70,7 @@ option(MAKEASOUND_BUILD_STRESSOR
        "Build the Stressor validator tool without the rest of Tools/ (needs MAKEASOUND_BUILD_VALIDATOR)"
        OFF)
 option(MAKEASOUND_BUILD_VST3_VALIDATOR
-       "Fetch and build Steinberg's VST 3 validator beside Stressor, for its opt-in \"vst3 validator\" job"
+       "Fetch Steinberg's VST 3 validator and link it into Stressor, for its opt-in \"vst3 validator\" job"
        OFF)
 option(MAKEASOUND_BUILD_EXAMPLES
        "Build the example plugins in Plugins/ (with MAKEASOUND_BUILD_ALL only)" ON)

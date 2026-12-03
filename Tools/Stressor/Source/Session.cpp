@@ -389,7 +389,8 @@ struct Session::Impl
         settings.executable =
             executable.empty() ? Hosting::currentExecutablePath() : executable;
         settings.editors = editors;
-        settings.vst3Validator = vst3ValidatorExecutable().value_or("");
+        settings.vst3Validator =
+            vst3ValidatorBuiltIn() ? settings.executable : std::string();
         settings.strictness = options.strictness;
         settings.verbose = options.verbose;
 
@@ -399,7 +400,7 @@ struct Session::Impl
 
         // Steinberg's validator, only when asked for, where pluginval runs it:
         // over every VST3 at strictness 5 and up, unless disabled by name. A
-        // build without the validator beside it reports the test as skipped,
+        // build without the validator built in reports the test as skipped,
         // saying why.
         if (tool.externals.vst3Validator && options.strictness >= vst3ValidatorLevel
             && !Validator::isDisabled(options, vst3ValidatorTestName)

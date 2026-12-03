@@ -25,7 +25,8 @@
 #
 # Nothing else is needed. The VST3 SDK's moduleinit.cpp, which references the
 # moduleHandle a plugin's entry file defines, is an object of its own in vst3sdk
-# that no host references, so a host executable needs no stand-in for it.
+# that hosting never references, so a host executable needs no stand-in for it
+# unless it calls InitModule itself (Stressor's vst3 validator worker defines one).
 function(makeasound_enable_hosting target)
     cmake_parse_arguments(PARSE_ARGV 1 ARG "EXPORT_ALLOCATORS" "" "")
 
