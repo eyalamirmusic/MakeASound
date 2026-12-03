@@ -24,6 +24,10 @@
 #error "MAKEASOUND_HOST_FIXTURE_BROKEN_DIR must name the broken fixtures' folder"
 #endif
 
+#ifndef MAKEASOUND_STRESSOR_RELEASE_MANIFEST
+#error "MAKEASOUND_STRESSOR_RELEASE_MANIFEST must name StressorRelease.json"
+#endif
+
 namespace StressorToolTests
 {
 using namespace nano;
@@ -817,6 +821,19 @@ auto tWorkerProtocol = test("StressorTool/aWorkerStreamsOneLinePerEvent") = []
     check(started == 1);
     check(finished == 1);
     check(passed, run.output());
+};
+
+// The release manifest deploy tools read from the build tree: its keys are a
+// contract, and its version is the project's.
+auto tReleaseManifest =
+    test("StressorTool/theReleaseManifestHoldsTheProjectsVersion") = []
+{
+    const auto manifest = readJson(MAKEASOUND_STRESSOR_RELEASE_MANIFEST);
+
+    check(manifest["name"].asString() == "Stressor");
+    check(manifest["identifier"].asString() == "com.makeasound.stressor");
+    check(manifest["version"].asString() == MAKEASOUND_PROJECT_VERSION);
+    check(!manifest["company"].asString().empty());
 };
 
 } // namespace StressorToolTests

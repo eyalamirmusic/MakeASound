@@ -2,7 +2,7 @@ Every test's seed derives from the run's (--random-seed), printed at the start a
 
 Editor tests open each plugin's editor in a window of its own (--skip-gui-tests leaves them out). Where no window can show (Linux without an X11 DISPLAY, Windows' session 0, as over the stock sshd), they open none and treat every plugin as one with no editor, and the run says why.
 
-External validators: auval runs over every Audio Unit (registered ones: nothing is installed for it). The vst3 validator (Steinberg's, built from the VST 3 SDK into this binary when configured with -DMAKEASOUND_BUILD_VST3_VALIDATOR=ON, and run in a worker process of its own) runs only when asked for, with --external auval,vst3validator (or --external vst3validator, or by naming "vst3 validator" in --tests): over every VST3 at strictness 5 and up, with its extensive tests (-e) above 5 and -q unless --verbose, as pluginval runs it. Asked for in a build without it, each VST3 reports it skipped, saying why.
+External validators: auval runs over every Audio Unit (registered ones: nothing is installed for it). The vst3 validator (Steinberg's, built from the VST 3 SDK into this binary unless configured with -DMAKEASOUND_BUILD_VST3_VALIDATOR=OFF, and run in a worker process of its own) runs only when asked for, with --external auval,vst3validator (or --external vst3validator, or by naming "vst3 validator" in --tests): over every VST3 at strictness 5 and up, with its extensive tests (-e) above 5 and -q unless --verbose, as pluginval runs it. Asked for in a build without it, each VST3 reports it skipped, saying why.
 
 Worker modes, for this binary relaunched (one MAKEASOUND_VALIDATE: line per event):
   Stressor --makeasound-validate <request>

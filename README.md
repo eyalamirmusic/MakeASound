@@ -58,7 +58,7 @@ A C++20 library for platform-agnostic audio, MIDI and audio plugins.
 
 **Tools**
 
-- `Stressor` validates VST3, CLAP and Audio Unit plugins with its own tests, each in a worker process, plus auval as a job of the same run. Steinberg's VST 3 validator runs as one more job only when asked for (`--external auval,vst3validator`), in a build configured with `-DMAKEASOUND_BUILD_VST3_VALIDATOR=ON` (off by default; it fetches the SDK's validator sources and links them into Stressor, which runs them in a worker process). On macOS Stressor is an app bundle that stays off the Dock.
+- `Stressor` validates VST3, CLAP and Audio Unit plugins with its own tests, each in a worker process, plus auval as a job of the same run. Steinberg's VST 3 validator runs as one more job only when asked for (`--external auval,vst3validator`), in a build with `MAKEASOUND_BUILD_VST3_VALIDATOR` (on by default, as Stressor ships; it fetches the SDK's validator sources and links them into Stressor, which runs them in a worker process; `-DMAKEASOUND_BUILD_VST3_VALIDATOR=OFF` skips the fetch). On macOS Stressor is an app bundle that stays off the Dock. Its name, identifier (`com.makeasound.stressor`), company and version (the project's `VERSION`) are stamped into the binary (the bundle's Info.plist on macOS, a VERSIONINFO resource on Windows) and written at configure time to `<build>/Tools/Stressor/StressorRelease.json` for deploy tools.
 - `AUv3Probe` loads AUv3 extensions in the iOS simulator.
 
 ## Requirements

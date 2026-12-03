@@ -11,7 +11,8 @@
 #   StressorEditors the editor tests' windows, with eacp graphics
 #   StressorUI     the window of `Stressor gui`, the one part with eacp's UI
 #   Stressor       the executable: Main.cpp over the core; an app bundle with
-#                     LSUIElement on macOS
+#                     LSUIElement on macOS; its version and identity, also in
+#                     StressorRelease.json in the build tree for deploy tools
 #   StressorVST3Validator Steinberg's validator (VST3Validator.cmake), linked
 #                     into Stressor and run in a worker, with
 #                     MAKEASOUND_BUILD_VST3_VALIDATOR only
@@ -183,16 +184,43 @@ endif ()
 makeasound_enable_hosting(Stressor EXPORT_ALLOCATORS)
 set_makeasound_target_settings(Stressor)
 
+# The release's identity, with one version, MakeASound's own (not the nearest
+# project()'s, which a consumer's tree may set).
+set(stressor_name Stressor)
+set(stressor_identifier com.makeasound.stressor)
+set(stressor_company "Eyal Amir")
+set(stressor_version "${MakeASound_VERSION}")
+
+# eacp_embed_app_info stamps it into the binary: the bundle's version keys on
+# macOS, a VERSIONINFO resource on Windows, and the AppInfo that eacp's
+# Platform::getAppVersion() reads everywhere.
+set_target_properties(Stressor PROPERTIES
+        MACOSX_BUNDLE_BUNDLE_NAME "${stressor_name}"
+        EACP_COMPANY_NAME "${stressor_company}"
+        EACP_APP_VERSION "${stressor_version}")
+eacp_embed_app_info(Stressor)
+
+# The same identity for deploy tools (EDeploy), written at configure time beside
+# the build's Tools/Stressor so they read the version without running the binary
+# or parsing a plist. Its path and keys are a contract: add keys, never rename
+# one.
+file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/StressorRelease.json" @ONLY
+        CONTENT [==[
+{
+    "name": "@stressor_name@",
+    "identifier": "@stressor_identifier@",
+    "version": "@stressor_version@",
+    "company": "@stressor_company@"
+}
+]==])
+
 # An app bundle with LSUIElement, or the process and every worker would flash a
 # Dock tile before main() could hide it. Signed ad hoc after every link; a plist
 # change relinks, and so re-signs.
 if (APPLE)
     set_target_properties(Stressor PROPERTIES
             MACOSX_BUNDLE TRUE
-            MACOSX_BUNDLE_GUI_IDENTIFIER com.makeasound.stressor
-            MACOSX_BUNDLE_BUNDLE_NAME Stressor
-            MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}"
-            MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}")
+            MACOSX_BUNDLE_GUI_IDENTIFIER "${stressor_identifier}")
     eacp_add_plist_entries(Stressor LSUIElement TRUE)
     set_property(TARGET Stressor APPEND PROPERTY LINK_DEPENDS
             "$<TARGET_BUNDLE_CONTENT_DIR:Stressor>/Info.plist")
