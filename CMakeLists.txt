@@ -69,9 +69,11 @@ option(MAKEASOUND_BUILD_VALIDATOR
 option(MAKEASOUND_BUILD_STRESSOR
        "Build the Stressor validator tool without the rest of Tools/ (needs MAKEASOUND_BUILD_VALIDATOR)"
        OFF)
+# ON, as Stressor ships, so CI and every local build test the tool that is
+# released; it matters only where Stressor is built.
 option(MAKEASOUND_BUILD_VST3_VALIDATOR
        "Fetch Steinberg's VST 3 validator and link it into Stressor, for its opt-in \"vst3 validator\" job"
-       OFF)
+       ON)
 option(MAKEASOUND_BUILD_EXAMPLES
        "Build the example plugins in Plugins/ (with MAKEASOUND_BUILD_ALL only)" ON)
 option(MAKEASOUND_INSTALL_PLUGINS "Copy each built plug-in bundle into the user's plug-in folder" ON)

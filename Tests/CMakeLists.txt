@@ -757,6 +757,11 @@ if (MAKEASOUND_TEST_STRESSOR)
             HostFixtureBrokenCrash-VST3 HostFixtureBrokenHang-VST3
             HostFixtureBrokenExitCrash-VST3)
     _makeasound_test_tool(Stressor MAKEASOUND_STRESSOR)
+
+    get_target_property(stressor_binary_dir Stressor BINARY_DIR)
+    target_compile_definitions(MakeASoundTests PRIVATE
+            MAKEASOUND_STRESSOR_RELEASE_MANIFEST="${stressor_binary_dir}/StressorRelease.json"
+            MAKEASOUND_PROJECT_VERSION="${MakeASound_VERSION}")
 endif ()
 
 if (MAKEASOUND_BUNDLE_ID_FIXTURES)
