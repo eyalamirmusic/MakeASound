@@ -152,7 +152,7 @@ private:
 };
 
 // Results: the selected run's tests, the selected test's messages under them,
-// and the repro and report buttons.
+// and the repro, rerun and report buttons.
 class ResultsPage final : public Widgets::Component
 {
 public:
@@ -168,6 +168,7 @@ public:
 
 private:
     void copyRepro();
+    void rerunTest();
     void saveReport();
     void showRowMenu(const Widgets::MouseEvent& event);
 
@@ -179,9 +180,11 @@ private:
     TextRows detailRows;
     Vector<std::string> detailLines;
     Widgets::Button copy {"Copy repro command"};
+    Widgets::Button rerun {"Rerun test"};
     Widgets::Button save {"Save report\xE2\x80\xA6"};
     Widgets::PopupMenu rowMenu;
     bool copyEnabled = true;
+    bool rerunEnabled = true;
     bool saveEnabled = true;
 };
 

@@ -409,6 +409,7 @@ auto tRun = test("StressorGuiModel/opensAFixtureAndRunsIt") = []
     check(repro == reproCommandFor(run.session().options(),
                                    run.plugin(),
                                    run.tests()[1].test));
+    check(run.runningTests().empty(), "nothing runs once finished");
 
     // Reports, JSON and JUnit beside it.
     const auto folder = caseFolder("gui-model-reports");
@@ -423,6 +424,67 @@ auto tRun = test("StressorGuiModel/opensAFixtureAndRunsIt") = []
     check(driveUntil(model, [&] { return !model.isRunning(); }));
     check(model.getRun(1).status() == RunStatus::passed);
     check(model.getRun(0).tests().size() == 2, "the first run stays as it was");
+};
+
+// "Rerun test" runs the selected test again, alone, as its repro command would:
+// a new run of the same plugin with the first run's seed and strictness, whose
+// command is the repro command. Not while a run runs, and not for a row that
+// names no test.
+auto tRerun = test("StressorGuiModel/rerunTestRunsTheSelectedTestAgain") = []
+{
+    auto model = GuiModel();
+    useBuiltWorkers(model);
+    useQuickSettings(model);
+    model.settings.seed = 0x2026;
+
+    check(openEffect(model), "the effect is selected");
+    check(!model.canRerunTest(), "no run yet");
+    check(!model.rerunTest());
+
+    check(model.run());
+    check(driveUntil(model, [&] { return !model.isRunning(); }), "the run finishes");
+
+    const auto& first = model.getRun(0);
+    check(first.tests().size() == 2);
+    check(!model.canRerunTest(), "no test selected");
+
+    model.selectTest(1);
+    check(model.canRerunTest());
+
+    const auto test = first.tests()[1].test;
+    const auto repro = model.reproCommand();
+
+    // Another strictness and seed for new runs: the rerun keeps the first's.
+    model.settings.strictness = 3;
+    model.settings.seed = 0x99;
+
+    check(model.rerunTest());
+    check(model.numRuns() == 2 && model.selectedRun() == 1, "selected");
+    check(model.selectedTest() == -1);
+    check(contains(model.statusText(), "again"), model.statusText());
+    check(model.isRunning() && !model.canRerunTest(), "one run at a time");
+    check(!model.rerunTest());
+
+    const auto& again = model.getRun(1);
+    check(again.plugin().path == first.plugin().path);
+    check(again.plugin().classId == first.plugin().classId);
+    check(again.session().options().validation.seed == 0x2026);
+    check(again.session().options().validation.strictness
+          == first.session().options().validation.strictness);
+    check(again.session().options().tests == Vector<std::string> {test});
+    check(again.session().options().command == repro,
+          again.session().options().command);
+
+    check(driveUntil(model, [&] { return !model.isRunning(); }), "it finishes");
+    check(again.status() == RunStatus::passed,
+          std::string(toString(again.status())));
+    check(again.tests().size() == 1);
+
+    if (again.tests().size() == 1)
+    {
+        check(again.tests()[0].test == test);
+        check(again.tests()[0].result.seed == 0x2026);
+    }
 };
 
 auto tStop = test("StressorGuiModel/stopCancelsTheRun") = []
@@ -440,6 +502,19 @@ auto tStop = test("StressorGuiModel/stopCancelsTheRun") = []
     check(driveUntil(model,
                      [&] { return !model.getRun(0).tests().empty(); }),
           "a test starts");
+
+    // The caption names the test running (one worker: one test at a time).
+    check(driveUntil(model,
+                     [&] { return !model.getRun(0).runningTests().empty(); }),
+          "a test is running");
+
+    const auto running = model.getRun(0).runningTests();
+    check(running.size() == 1, std::to_string(running.size()));
+
+    if (!running.empty())
+        check(contains(model.progressText(), "running " + running[0]),
+              model.progressText());
+
     model.stop();
     check(contains(model.statusText(), "Stopping"), model.statusText());
 

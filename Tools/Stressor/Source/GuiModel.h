@@ -173,6 +173,10 @@ public:
     const Vector<TestRow>& tests() const;
     const Vector<std::string>& log() const;
 
+    // The tests running now, the longest running first ("#2" after a repeat
+    // past the first): several at once, one per worker.
+    Vector<std::string> runningTests() const;
+
     // Bumped on every change, so a view redraws only when there is news.
     int revision() const;
 
@@ -312,6 +316,17 @@ public:
 
     // reproCommand of the selected test of the selected run; empty for none.
     std::string reproCommand() const;
+
+    // Whether rerunTest() can start: a test of the selected run is selected,
+    // it names a test Stressor can run alone (not a "Scan" error), and no run
+    // is running.
+    bool canRerunTest() const;
+
+    // Runs the selected test again, alone, as reproCommand() would: the same
+    // plugin (class), test, seed, strictness, sample rates, block sizes, run
+    // mode and timeout (reproOptionsFor). A new run, listed and selected like
+    // any other; false (and the status says why) when canRerunTest() is not.
+    bool rerunTest();
 
     // The selected run's JSON report at `jsonPath` and its JUnit XML beside
     // it (the same name, .xml), through writeReports. False when no finished

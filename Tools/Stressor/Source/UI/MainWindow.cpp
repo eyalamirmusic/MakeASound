@@ -541,11 +541,13 @@ ResultsPage::ResultsPage(GuiModel& modelToUse)
     details.setRowHeight(18.f);
 
     copy.onClick = [this] { copyRepro(); };
+    rerun.onClick = [this] { rerunTest(); };
     save.onClick = [this] { saveReport(); };
 
     addAndMakeVisible(tests);
     addAndMakeVisible(details);
     addAndMakeVisible(copy);
+    addAndMakeVisible(rerun);
     addAndMakeVisible(save);
 }
 
@@ -561,13 +563,17 @@ void ResultsPage::refresh()
 
     const auto* run = model.currentRun();
     const auto canCopy = !model.reproCommand().empty();
+    const auto canRerun = model.canRerunTest();
     const auto canSave = run != nullptr && run->session().isFinished();
 
-    if (canCopy != copyEnabled || canSave != saveEnabled)
+    if (canCopy != copyEnabled || canRerun != rerunEnabled
+        || canSave != saveEnabled)
     {
         copyEnabled = canCopy;
+        rerunEnabled = canRerun;
         saveEnabled = canSave;
         MainWindowHelpers::enable(copy, copyEnabled);
+        MainWindowHelpers::enable(rerun, rerunEnabled);
         MainWindowHelpers::enable(save, saveEnabled);
         repaint();
     }
@@ -577,6 +583,9 @@ void ResultsPage::paintOverChildren(Widgets::Graphics& g)
 {
     if (!copyEnabled)
         MainWindowHelpers::fade(g, copy);
+
+    if (!rerunEnabled)
+        MainWindowHelpers::fade(g, rerun);
 
     if (!saveEnabled)
         MainWindowHelpers::fade(g, save);
@@ -594,6 +603,8 @@ void ResultsPage::resized()
 
     auto buttons = area.removeFromBottom(28.f);
     copy.setBounds(buttons.removeFromLeft(170.f));
+    buttons.removeFromLeft(gap);
+    rerun.setBounds(buttons.removeFromLeft(100.f));
     buttons.removeFromLeft(gap);
     save.setBounds(buttons.removeFromLeft(120.f));
     area.removeFromBottom(gap);
@@ -617,6 +628,14 @@ void ResultsPage::copyRepro()
         model.addMessage("Copied: " + command);
     else
         model.addMessage("Could not copy to the clipboard: " + command);
+}
+
+// The selected test again, alone, as the repro command would run it: a new
+// run, which the model selects, so the page shows it from the start.
+void ResultsPage::rerunTest()
+{
+    if (model.rerunTest())
+        refresh();
 }
 
 void ResultsPage::saveReport()
@@ -647,6 +666,7 @@ void ResultsPage::showRowMenu(const Widgets::MouseEvent& event)
     rowMenu.clear();
     rowMenu.addItem(
         "Copy repro command", [this] { copyRepro(); }, !model.reproCommand().empty());
+    rowMenu.addItem("Rerun test", [this] { rerunTest(); }, model.canRerunTest());
     rowMenu.showAtMouse(tests, event);
 }
 

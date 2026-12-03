@@ -466,6 +466,9 @@ if (MAKEASOUND_BUILD_PLUGIN)
             # POSIX quoting read back by /bin/sh.
             list(APPEND MAKEASOUND_TEST_SOURCES StressorCommandLineTests.cpp)
 
+            # The command line's live status line, without a terminal.
+            list(APPEND MAKEASOUND_TEST_SOURCES StressorLiveStatusTests.cpp)
+
             if (NOT WIN32)
                 list(APPEND MAKEASOUND_TEST_SOURCES StressorQuotingTests-Default.cpp)
             endif ()

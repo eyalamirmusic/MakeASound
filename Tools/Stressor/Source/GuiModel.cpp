@@ -347,6 +347,29 @@ const Vector<std::string>& GuiRun::log() const
     return lines;
 }
 
+Vector<std::string> GuiRun::runningTests() const
+{
+    auto running = Vector<const TestRow*>();
+
+    for (const auto& row: rows)
+        if (row.running)
+            running.add(&row);
+
+    std::stable_sort(running.begin(),
+                     running.end(),
+                     [](const TestRow* a, const TestRow* b)
+                     { return a->startedMs < b->startedMs; });
+
+    auto names = Vector<std::string>();
+
+    for (const auto* row: running)
+        names.add(row->repeat > 0
+                      ? row->test + " #" + std::to_string(row->repeat + 1)
+                      : row->test);
+
+    return names;
+}
+
 int GuiRun::revision() const
 {
     return changes;
@@ -703,6 +726,27 @@ struct GuiModel::Impl
         return targets.hostable;
     }
 
+    // A new run of `plugin` with `options`, started and selected.
+    const Session& startRun(const Hosting::PluginDescription& plugin,
+                            ToolOptions options)
+    {
+        auto& added =
+            *runs.add(EA::makeOwned<GuiRun>(plugin, std::move(options), editors));
+        auto& session = added.session();
+
+        if (!executable.empty())
+            session.setWorkerExecutable(executable);
+
+        if (workerCommand.has_value())
+            session.setScanWorkerCommand(*workerCommand);
+
+        session.start();
+
+        runIndex = runs.size() - 1;
+        testIndex = -1;
+        return session;
+    }
+
     GuiRun* runningRun() const
     {
         for (const auto& run: runs)
@@ -952,25 +996,57 @@ bool GuiModel::run()
     }
 
     const auto plugin = *impl->selected;
-    auto& added = *impl->runs.add(EA::makeOwned<GuiRun>(
-        plugin, toolOptionsFor(settings, plugin), impl->editors));
-    auto& session = added.session();
-
-    if (!impl->executable.empty())
-        session.setWorkerExecutable(impl->executable);
-
-    if (impl->workerCommand.has_value())
-        session.setScanWorkerCommand(*impl->workerCommand);
-
-    session.start();
-
-    impl->runIndex = impl->runs.size() - 1;
-    impl->testIndex = -1;
+    const auto& session = impl->startRun(plugin, toolOptionsFor(settings, plugin));
 
     const auto& validation = session.options().validation;
     impl->say("Validating " + GuiModelHelpers::label(plugin) + " at strictness "
               + std::to_string(validation.strictness) + ", seed "
               + seedText(validation.seed));
+    return true;
+}
+
+bool GuiModel::canRerunTest() const
+{
+    const auto* run = currentRun();
+
+    if (run == nullptr || impl->testIndex < 0 || isRunning())
+        return false;
+
+    return validTestNames().contains(run->tests()[impl->testIndex].test);
+}
+
+bool GuiModel::rerunTest()
+{
+    if (isRunning())
+    {
+        impl->say("A run is under way: stop it first");
+        return false;
+    }
+
+    const auto* run = currentRun();
+
+    if (run == nullptr || impl->testIndex < 0)
+    {
+        impl->say("Pick a test to run it again");
+        return false;
+    }
+
+    // Copied, as the run that is selected changes.
+    const auto plugin = run->plugin();
+    const auto test = run->tests()[impl->testIndex].test;
+    auto options = reproOptionsFor(run->session().options(), plugin, test);
+
+    if (!validTestNames().contains(test))
+    {
+        impl->say("'" + test + "' is not a test that runs alone");
+        return false;
+    }
+
+    const auto& session = impl->startRun(plugin, std::move(options));
+
+    impl->say("Running " + test + " of " + GuiModelHelpers::label(plugin)
+              + " again, seed " + seedText(session.options().validation.seed) + ": "
+              + session.options().command);
     return true;
 }
 
@@ -1130,7 +1206,18 @@ std::string GuiModel::progressText() const
         if (run->total() == 0)
             return "Scanning " + run->plugin().name + "\xE2\x80\xA6";
 
-        return eacp::Strings::format("{} of {} tests", run->done(), run->total());
+        auto text =
+            eacp::Strings::format("{} of {} tests", run->done(), run->total());
+        const auto running = run->runningTests();
+
+        // The longest running first, then how many more beside it.
+        if (!running.empty())
+            text += ": running " + running[0];
+
+        if (running.size() > 1)
+            text += eacp::Strings::format(" and {} more", running.size() - 1);
+
+        return text;
     }
 
     if (isScanning())
