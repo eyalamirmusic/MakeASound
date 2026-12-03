@@ -303,8 +303,12 @@ tresult PLUGIN_API Adapter::setActive(TBool state)
 {
     if (state)
     {
+        // setupProcessing() comes only while inactive (as a new rate or block
+        // size does), so a host switching to or from offline activates again
+        // and the plugin is prepared with the new mode here.
         pluginWrapper.prepare(processSetup.sampleRate,
-                              processSetup.maxSamplesPerBlock);
+                              processSetup.maxSamplesPerBlock,
+                              processSetup.processMode == Vst::kOffline);
         pluginWrapper.reset();
         prepared = true;
         active = true;

@@ -348,8 +348,13 @@ private:
 
     std::atomic<bool> resetPending {false};
 
-    // kAudioUnitProperty_OfflineRender, which the SDK does not handle: each
-    // block's ProcessContext::isOffline.
+    // kAudioUnitProperty_OfflineRender, which the SDK does not handle: the
+    // ProcessSpec::isOffline Initialize() prepares the plugin with, and each
+    // block's ProcessContext::isOffline. A change while initialized reaches the
+    // next block at once and the spec at the next Initialize(): the SDK does not
+    // serialise property calls against Render, so the plugin is not prepared
+    // again under a running render (as a stream format, which is not writable
+    // while initialized, never needs to be).
     std::atomic<bool> offlineRender {false};
 
     // What the host last fetched; -1 while it has no baseline to be told about.

@@ -261,7 +261,8 @@ bool Adapter::activate(double rate, uint32_t, uint32_t maxFrames) noexcept
         pluginWrapper.prepare(
             rate,
             static_cast<int>(std::min(
-                maxFrames, static_cast<uint32_t>(std::numeric_limits<int>::max()))));
+                maxFrames, static_cast<uint32_t>(std::numeric_limits<int>::max()))),
+            offline.load(std::memory_order_relaxed));
     }
     catch (...)
     {

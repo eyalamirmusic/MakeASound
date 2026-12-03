@@ -227,6 +227,23 @@ auto tFractionalRate = test("Plugin/prepareHandsThePluginTheRateUnrounded") = []
     check(plugin.spec.roundedSampleRate() == 44056);
 };
 
+auto tOfflinePrepare =
+    test("Plugin/prepareHandsThePluginOfflineAndTheBlocksAgree") = []
+{
+    auto wrapper = makeWrapper();
+    auto& plugin = pluginOf<GainPlugin>(wrapper);
+
+    wrapper.prepare(48000, blockSize, true);
+    check(plugin.spec.isOffline);
+    wrapper.process();
+    check(plugin.offline);
+
+    wrapper.prepare(48000, blockSize);
+    check(!plugin.spec.isOffline);
+    wrapper.process();
+    check(!plugin.offline);
+};
+
 auto tHostName = test("Plugin/theWrapperHandsThePluginTheHostName") = []
 {
     auto wrapper = makeWrapper();

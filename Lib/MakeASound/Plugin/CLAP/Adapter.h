@@ -94,7 +94,10 @@ public:
     // clap.tail: UINT32_MAX for Plugin::infiniteTail.
     uint32_t tail() const noexcept;
 
-    // clap.render: offline reaches ProcessContext::isOffline from the next block.
+    // clap.render: offline reaches ProcessContext::isOffline from the next block,
+    // and ProcessSpec::isOffline at the next activate() (hosts set it while
+    // deactivated; a change while active is not prepared again, since the
+    // audio thread may be processing).
     bool setRenderMode(clap_plugin_render_mode mode) noexcept;
 
     // clap.track-info: the host's track info, read now into trackInfo().

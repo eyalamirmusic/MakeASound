@@ -374,7 +374,9 @@ bool Adapter::allocateRenderResources(NSError** outError)
     }
 
     auto maxFrames = static_cast<int>(owner.maximumFramesToRender);
-    pluginWrapper.prepare(outputSampleRate(), maxFrames);
+    auto offline = owner.renderingOffline == YES;
+    setRenderingOffline(offline);
+    pluginWrapper.prepare(outputSampleRate(), maxFrames, offline);
 
     const auto& layout = pluginWrapper.busLayout();
     auto render = EA::makeOwned<Render>();

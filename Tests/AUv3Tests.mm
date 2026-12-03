@@ -322,6 +322,24 @@ auto tMono = test("AUv3/monoIsReachedOneBusAtATime") = []
     check(!host.setChannels(true, 0, 2));
 };
 
+auto tOfflineSpec = test("AUv3/renderingOfflineReachesAllocationAsOffline") = []
+{
+    auto host = UnitHost<GainPlugin>("Gain", Start::Open);
+
+    host.unit.renderingOffline = YES;
+    check(host.allocate());
+    check(host.plugin().spec.isOffline);
+    check(host.render(maxBlock) == noErr);
+    check(host.plugin().offline);
+
+    [host.unit deallocateRenderResources];
+    host.unit.renderingOffline = NO;
+    check(host.allocate());
+    check(!host.plugin().spec.isOffline);
+    check(host.render(maxBlock) == noErr);
+    check(!host.plugin().offline);
+};
+
 auto tRefusedPair = test("AUv3/aRefusedPairFailsAllocation") = []
 {
     auto host = UnitHost<GainPlugin>("Gain", Start::Open);

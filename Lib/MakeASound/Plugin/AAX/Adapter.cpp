@@ -139,7 +139,11 @@ AAX_Result Adapter::createWrapper()
         return AAX_ERROR_NULL_COMPONENT;
 
     sampleRate = rate > 0.f ? static_cast<double>(rate) : 44100.0;
-    wrapper->prepare(sampleRate, maxBlockSize);
+    // AAX has no offline signal at prepare time: Pro Tools tells a bounce only
+    // later, through Entering/ExitingOfflineMode, which reach each block's
+    // ProcessContext::isOffline. Whatever is known now is passed on.
+    wrapper->prepare(
+        sampleRate, maxBlockSize, offline.load(std::memory_order_relaxed));
 
     inputChannels = channelCount(input);
     outputChannels = channelCount(output);

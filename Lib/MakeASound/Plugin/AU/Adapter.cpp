@@ -481,7 +481,8 @@ OSStatus Adapter::Initialize()
         return kAudioUnitErr_FormatNotSupported;
 
     pluginWrapper.prepare(outputSampleRate(),
-                          static_cast<int>(GetMaxFramesPerSlice()));
+                          static_cast<int>(GetMaxFramesPerSlice()),
+                          offlineRender.load(std::memory_order_relaxed));
 
     const auto& layout = pluginWrapper.busLayout();
 

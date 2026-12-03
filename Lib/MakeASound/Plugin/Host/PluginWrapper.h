@@ -61,8 +61,12 @@ public:
     bool setLayout(const BusLayout& proposed);
 
     // Host thread. The rate is the host's own, unrounded: it reaches the plugin's
-    // ProcessSpec as given.
-    void prepare(double sampleRate, int maxBlockSize);
+    // ProcessSpec as given, and so does `isOffline` (the host's offline signal:
+    // VST3's processMode, AU's kAudioUnitProperty_OfflineRender, AUv3's
+    // renderingOffline, CLAP's clap.render). It also becomes every later block's
+    // ProcessContext::isOffline until setOffline() says otherwise, so the two
+    // agree. A host that switches mode prepares again.
+    void prepare(double sampleRate, int maxBlockSize, bool isOffline = false);
 
     // Audio thread, after a gap in the stream.
     void reset() noexcept;

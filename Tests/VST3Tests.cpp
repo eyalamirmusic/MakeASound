@@ -288,6 +288,24 @@ auto tOffline = test("VST3/anOfflineSetupReachesTheBlockAsOffline") = []
     check(!host.plugin().offline);
 };
 
+auto tOfflineSpec = test("VST3/anOfflineSetupReachesPrepareAsOffline") = []
+{
+    auto host = AdapterHost<GainPlugin> {};
+    check(!host.plugin().spec.isOffline);
+
+    host.configure(48000.0, blockSize, Vst::kOffline);
+    check(host.plugin().spec.isOffline);
+    host.fillBlock(blockSize);
+    host.run();
+    check(host.plugin().offline);
+
+    host.configure(48000.0, blockSize, Vst::kRealtime);
+    check(!host.plugin().spec.isOffline);
+    host.fillBlock(blockSize);
+    host.run();
+    check(!host.plugin().offline);
+};
+
 auto tBuses = test("VST3/busesFollowTheLayout") = []
 {
     auto effect = AdapterHost<GainPlugin> {};

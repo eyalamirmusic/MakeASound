@@ -86,7 +86,11 @@ public:
     void reset() noexcept;
 
     // AUAudioUnit's renderingOffline, as the host sets it: each block's
-    // ProcessContext::isOffline.
+    // ProcessContext::isOffline. allocateRenderResources() reads it into the
+    // ProcessSpec::isOffline the plugin is prepared with. A change while
+    // allocated reaches the next block at once and the spec at the next
+    // allocation: the render block may be running on the host's realtime thread,
+    // so the plugin is not prepared again under it.
     void setRenderingOffline(bool offline) noexcept
     {
         renderingOffline.store(offline, std::memory_order_relaxed);

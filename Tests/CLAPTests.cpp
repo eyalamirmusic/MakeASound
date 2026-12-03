@@ -695,6 +695,28 @@ auto tRender = test("CLAP/anOfflineRenderReachesTheBlockAsOffline") = []
     check(!host.render->set(host.clap, 7));
 };
 
+auto tRenderSpec = test("CLAP/anOfflineRenderReachesActivateAsOffline") = []
+{
+    auto host = PluginHost<GainPlugin> {};
+    check(!host.plugin().spec.isOffline);
+
+    host.stop();
+    check(host.render->set(host.clap, CLAP_RENDER_OFFLINE));
+    check(host.configure(48000.0, blockSize));
+    check(host.plugin().spec.isOffline);
+    host.fillBlock(blockSize);
+    host.run();
+    check(host.plugin().offline);
+
+    host.stop();
+    check(host.render->set(host.clap, CLAP_RENDER_REALTIME));
+    check(host.configure(48000.0, blockSize));
+    check(!host.plugin().spec.isOffline);
+    host.fillBlock(blockSize);
+    host.run();
+    check(!host.plugin().offline);
+};
+
 auto tAddedBypass = test("CLAP/theWrappersBypassIsListedAsTheBypass") = []
 {
     auto host = PluginHost<LatentEffect> {};

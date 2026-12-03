@@ -2099,6 +2099,23 @@ auto tOffline = test("AU/offlineRenderReachesTheBlockAsOffline") = []
     check(!host.plugin().offline);
 };
 
+auto tOfflineSpec = test("AU/offlineRenderReachesInitializeAsOffline") = []
+{
+    auto host = UnitHost<GainPlugin>("Gain", Start::Open);
+
+    check(writeOffline(host, 1) == noErr);
+    check(host.initialize() == noErr);
+    check(host.plugin().spec.isOffline);
+    check(host.render(maxBlock) == noErr);
+    check(host.plugin().offline);
+
+    check(writeOffline(host, 0) == noErr);
+    check(host.initialize() == noErr);
+    check(!host.plugin().spec.isOffline);
+    check(host.render(maxBlock) == noErr);
+    check(!host.plugin().offline);
+};
+
 auto tAUFormat = test("AU/anInstanceSetsTheFormatBeforeTheLayout") = []
 {
     setCurrentPluginFormat(PluginFormat::Unknown);
