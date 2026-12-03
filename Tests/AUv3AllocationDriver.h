@@ -86,7 +86,8 @@ int allocationsOverBlocks(UnitHost<P>& host,
     return count;
 }
 
-// Busy slices at 48 kHz, then re-allocated at 44.1 kHz for slices of 32.
+// Busy slices at 48 kHz, then re-allocated at 44.1 kHz for slices of 32, then
+// rendering offline, which prepares the plugin again while allocated.
 template <typename P>
 void checkRenderIsOffTheHeap(UnitHost<P>& host, std::string_view what = {})
 {
@@ -94,6 +95,10 @@ void checkRenderIsOffTheHeap(UnitHost<P>& host, std::string_view what = {})
 
     nano::check(host.allocate(44100.0, 32), what);
     nano::check(allocationsOverBlocks(host, 32, what) == 0, what);
+
+    host.unit.renderingOffline = YES;
+    nano::check(allocationsOverBlocks(host, 32, what) == 0, what);
+    host.unit.renderingOffline = NO;
 }
 
 // The gesture is the editor's, on the message thread, and goes through the

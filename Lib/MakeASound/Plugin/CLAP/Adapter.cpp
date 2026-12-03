@@ -256,12 +256,13 @@ bool Adapter::activate(double rate, uint32_t, uint32_t maxFrames) noexcept
     if (active || rate <= 0.0 || maxFrames == 0)
         return false;
 
+    auto blockSize = static_cast<int>(
+        std::min(maxFrames, static_cast<uint32_t>(std::numeric_limits<int>::max())));
+
     try
     {
         pluginWrapper.prepare(
-            rate,
-            static_cast<int>(std::min(
-                maxFrames, static_cast<uint32_t>(std::numeric_limits<int>::max()))));
+            rate, blockSize, offline.load(std::memory_order_relaxed));
     }
     catch (...)
     {
@@ -270,6 +271,7 @@ bool Adapter::activate(double rate, uint32_t, uint32_t maxFrames) noexcept
 
     pluginWrapper.reset();
     sampleRate = rate;
+    preparedMaxFrames = blockSize;
     prepared = true;
     active = true;
 
@@ -520,7 +522,24 @@ bool Adapter::setRenderMode(clap_plugin_render_mode mode) noexcept
     if (mode != CLAP_RENDER_REALTIME && mode != CLAP_RENDER_OFFLINE)
         return false;
 
-    offline = mode == CLAP_RENDER_OFFLINE;
+    auto isOffline = mode == CLAP_RENDER_OFFLINE;
+
+    if (offline.exchange(isOffline) == isOffline || !active)
+        return true;
+
+    // As activate() prepares, at the rate and block size it was given; JUCE's
+    // wrapper prepares again the same way. The host does not process meanwhile.
+    try
+    {
+        pluginWrapper.prepare(sampleRate, preparedMaxFrames, isOffline);
+    }
+    catch (...)
+    {
+        offline = !isOffline;
+        return false;
+    }
+
+    pluginWrapper.reset();
     return true;
 }
 

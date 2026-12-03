@@ -695,6 +695,67 @@ auto tRender = test("CLAP/anOfflineRenderReachesTheBlockAsOffline") = []
     check(!host.render->set(host.clap, 7));
 };
 
+auto tRenderSpec = test("CLAP/anOfflineRenderReachesActivateAsOffline") = []
+{
+    auto host = PluginHost<GainPlugin> {};
+    check(!host.plugin().spec.isOffline);
+
+    host.stop();
+    check(host.render->set(host.clap, CLAP_RENDER_OFFLINE));
+    check(host.configure(48000.0, blockSize));
+    check(host.plugin().spec.isOffline);
+    host.fillBlock(blockSize);
+    host.run();
+    check(host.plugin().offline);
+
+    host.stop();
+    check(host.render->set(host.clap, CLAP_RENDER_REALTIME));
+    check(host.configure(48000.0, blockSize));
+    check(!host.plugin().spec.isOffline);
+    host.fillBlock(blockSize);
+    host.run();
+    check(!host.plugin().offline);
+};
+
+// clap.render is callable while active: as JUCE's wrapper, a change of mode
+// prepares again at once, at activate()'s rate and maximum, and the next block
+// agrees; the same mode again prepares nothing.
+auto tRenderAgain = test("CLAP/anOfflineRenderWhileActivePreparesAgain") = []
+{
+    auto host = PluginHost<GainPlugin> {};
+    auto& plugin = host.plugin();
+    auto prepares = plugin.prepares;
+    auto resets = plugin.resets;
+    check(!plugin.spec.isOffline);
+
+    check(host.render->set(host.clap, CLAP_RENDER_OFFLINE));
+    check(plugin.prepares == prepares + 1);
+    check(plugin.resets == resets + 1);
+    check(plugin.spec.isOffline);
+    check(plugin.spec.sampleRate == 48000.0);
+    check(plugin.spec.maxBlockSize == maxBlock);
+    host.fillBlock(blockSize);
+    host.run();
+    check(plugin.offline);
+
+    check(host.render->set(host.clap, CLAP_RENDER_OFFLINE));
+    check(plugin.prepares == prepares + 1);
+
+    check(host.render->set(host.clap, CLAP_RENDER_REALTIME));
+    check(plugin.prepares == prepares + 2);
+    check(!plugin.spec.isOffline);
+    host.run();
+    check(!plugin.offline);
+
+    check(host.render->set(host.clap, CLAP_RENDER_REALTIME));
+    check(plugin.prepares == prepares + 2);
+
+    // Inactive: the next activate() takes it.
+    host.stop();
+    check(host.render->set(host.clap, CLAP_RENDER_OFFLINE));
+    check(plugin.prepares == prepares + 2);
+};
+
 auto tAddedBypass = test("CLAP/theWrappersBypassIsListedAsTheBypass") = []
 {
     auto host = PluginHost<LatentEffect> {};
@@ -954,6 +1015,38 @@ auto tTransport = test("CLAP/theTransportArrivesAsThePlayhead") = []
     host.fillBlock(blockSize);
     host.run();
     check(!host.plugin().playhead.isValid);
+};
+
+auto tTransportDefaults = test("CLAP/whatTheHostLeavesOutIsTheDefault") = []
+{
+    auto host = PluginHost<GainPlugin> {};
+
+    // Only the play state, and a 0 tempo and 0/0 meter flagged as there.
+    host.transport.header =
+        headerOf(sizeof(clap_event_transport), CLAP_EVENT_TRANSPORT, 0);
+    host.transport.flags = CLAP_TRANSPORT_IS_PLAYING;
+    host.useTransport = true;
+
+    host.fillBlock(blockSize);
+    host.run();
+
+    const auto& playhead = host.plugin().playhead;
+    check(playhead.isValid && playhead.isPlaying);
+    check(playhead.bpm == 120.0 && !playhead.hasTempo);
+    check(playhead.timeSignature.numerator == 4);
+    check(playhead.timeSignature.denominator == 4 && !playhead.hasTimeSignature);
+    check(playhead.ppqPosition == 0.0 && !playhead.hasPpqPosition);
+    check(playhead.barStartPpq == 0.0 && !playhead.hasBarStart);
+    check(!playhead.hasLoopPoints);
+
+    host.transport.flags = CLAP_TRANSPORT_HAS_TEMPO
+                           | CLAP_TRANSPORT_HAS_TIME_SIGNATURE
+                           | CLAP_TRANSPORT_IS_PLAYING;
+    host.fillBlock(blockSize);
+    host.run();
+    check(host.plugin().playhead.bpm == 120.0 && !host.plugin().playhead.hasTempo);
+    check(host.plugin().playhead.timeSignature.numerator == 4);
+    check(!host.plugin().playhead.hasTimeSignature);
 };
 
 auto tTrackInfo = test("CLAP/theHostsTrackInfoReachesThePlugin") = []

@@ -899,6 +899,105 @@ auto tPlayhead = test("HostedAU/theFallbackPlayheadReachesTheUnit") = []
     check(near(static_cast<float>(gain->playhead.bpm), 140.f));
 };
 
+auto tOffline = test("HostedAU/anOfflinePrepareSetsOfflineRender") = []
+{
+    auto unit = loadTestUnit("Gain");
+    auto block = Block(*unit);
+    auto* gain =
+        static_cast<TestPlugins::GainPlugin*>(TestPlugins::Module::lastCreated);
+
+    block.run();
+    check(!gain->offline);
+
+    auto offline = UInt32 {};
+    auto size = UInt32 {sizeof(offline)};
+    auto layout = unit->getBusLayout();
+
+    // The test unit's AU adapter reads kAudioUnitProperty_OfflineRender.
+    unit->prepare({.sampleRate = 48000.0,
+                   .maxBlockSize = blockSize,
+                   .layout = layout,
+                   .isOffline = true});
+    block.run();
+    check(gain->offline);
+    check(AudioUnitGetProperty(unit->audioUnit(),
+                               kAudioUnitProperty_OfflineRender,
+                               kAudioUnitScope_Global,
+                               0,
+                               &offline,
+                               &size)
+              == noErr
+          && offline == 1);
+
+    unit->prepare(
+        {.sampleRate = 48000.0, .maxBlockSize = blockSize, .layout = layout});
+    block.run();
+    check(!gain->offline);
+};
+
+// The host callbacks always succeed, as JUCE's host's do: a field the playhead
+// does not supply is its safe default, and with no loop points no cycle is
+// claimed. The unit's AU adapter asks for every output at once, as JUCE's
+// wrapper does, and would ask again alone after a refusal.
+auto tCallbacks =
+    test("HostedAU/theHostCallbacksAnswerTheDefaultsForWhatThePlayheadLacks") = []
+{
+    auto unit = loadTestUnit("Gain");
+    auto block = Block(*unit);
+    auto* gain =
+        static_cast<TestPlugins::GainPlugin*>(TestPlugins::Module::lastCreated);
+    const auto& seen = gain->playhead;
+
+    // Looping with no loop points, and nothing musical: every call succeeds,
+    // with 120 BPM, 4/4, beat 0, bar 0 and no cycle.
+    auto& playhead = block.context.playhead;
+    playhead = Playhead::nothingSupplied();
+    playhead.isValid = true;
+    playhead.isPlaying = true;
+    playhead.isLooping = true;
+    playhead.sampleTime = 9600;
+    block.run();
+
+    check(seen.isValid && seen.isPlaying && !seen.isLooping);
+    check(seen.sampleTime == 9600);
+    check(seen.hasTempo && seen.bpm == 120.0);
+    check(seen.hasTimeSignature && seen.timeSignature.numerator == 4
+          && seen.timeSignature.denominator == 4);
+    check(seen.hasPpqPosition && seen.ppqPosition == 0.0);
+    check(seen.hasBarStart && seen.barStartPpq == 0.0);
+    check(seen.hasLoopPoints && seen.loopStartPpq == 0.0 && seen.loopEndPpq == 0.0);
+
+    // A tempo of 0 and a 0/0 meter marked as supplied are not: the defaults.
+    playhead.hasTempo = true;
+    playhead.bpm = 0.0;
+    playhead.hasTimeSignature = true;
+    playhead.timeSignature = {0, 0};
+    playhead.hasPpqPosition = true;
+    playhead.ppqPosition = 6.5;
+    playhead.hasBarStart = true;
+    playhead.barStartPpq = 6.0;
+    block.run();
+
+    check(seen.bpm == 120.0);
+    check(seen.timeSignature.numerator == 4 && seen.timeSignature.denominator == 4);
+    check(seen.ppqPosition == 6.5 && seen.barStartPpq == 6.0);
+    check(!seen.isLooping);
+
+    playhead.hasTempo = true;
+    playhead.bpm = 90.0;
+    playhead.hasTimeSignature = true;
+    playhead.timeSignature = {3, 4};
+    playhead.hasLoopPoints = true;
+    playhead.loopStartPpq = 4.0;
+    playhead.loopEndPpq = 8.0;
+    block.run();
+
+    check(seen.hasTempo && seen.bpm == 90.0);
+    check(seen.hasTimeSignature && seen.timeSignature.numerator == 3);
+    check(seen.hasLoopPoints && seen.loopStartPpq == 4.0 && seen.loopEndPpq == 8.0);
+    check(seen.isLooping);
+};
+
 auto tMidi = test("HostedAU/midiReachesAnInstrument") = []
 {
     auto unit = loadTestUnit("Echo");

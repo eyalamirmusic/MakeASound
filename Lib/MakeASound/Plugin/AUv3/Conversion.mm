@@ -60,7 +60,7 @@ Playhead readPlayhead(__unsafe_unretained AUHostMusicalContextBlock musicalConte
                       __unsafe_unretained AUHostTransportStateBlock transportState,
                       const AudioTimeStamp* timestamp) noexcept
 {
-    auto playhead = Playhead {};
+    auto playhead = Playhead::nothingSupplied();
 
     auto tempo = 0.0;
     auto numerator = 0.0;
@@ -76,13 +76,21 @@ Playhead readPlayhead(__unsafe_unretained AUHostMusicalContextBlock musicalConte
         playhead.isValid = true;
         playhead.ppqPosition = beat;
         playhead.barStartPpq = downbeat;
+        playhead.hasPpqPosition = true;
+        playhead.hasBarStart = true;
 
         if (tempo > 0.0)
+        {
             playhead.bpm = tempo;
+            playhead.hasTempo = true;
+        }
 
         if (numerator > 0.0 && denominator > 0)
+        {
             playhead.timeSignature = {static_cast<int>(std::lround(numerator)),
                                       static_cast<int>(denominator)};
+            playhead.hasTimeSignature = true;
+        }
     }
 
     auto flags = AUHostTransportStateFlags {};
@@ -100,6 +108,7 @@ Playhead readPlayhead(__unsafe_unretained AUHostMusicalContextBlock musicalConte
         playhead.sampleTime = static_cast<int64_t>(position);
         playhead.loopStartPpq = cycleStart;
         playhead.loopEndPpq = cycleEnd;
+        playhead.hasLoopPoints = true;
     }
     else if (timestamp != nullptr
              && (timestamp->mFlags & kAudioTimeStampSampleTimeValid) != 0)
@@ -107,7 +116,7 @@ Playhead readPlayhead(__unsafe_unretained AUHostMusicalContextBlock musicalConte
         playhead.sampleTime = static_cast<int64_t>(timestamp->mSampleTime);
     }
 
-    return playhead;
+    return playhead.withSafeDefaults();
 }
 
 } // namespace MakeASound::AUv3

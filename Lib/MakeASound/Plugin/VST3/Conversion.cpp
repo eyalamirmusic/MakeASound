@@ -79,7 +79,7 @@ bool fromLegacyCC(const Vst::LegacyMIDICCOutEvent& cc,
 
 Playhead toPlayhead(const Vst::ProcessContext& context) noexcept
 {
-    auto playhead = Playhead {};
+    auto playhead = Playhead::nothingSupplied();
     auto has = [&](Steinberg::uint32 flag) { return (context.state & flag) != 0; };
 
     playhead.isValid = true;
@@ -89,25 +89,39 @@ Playhead toPlayhead(const Vst::ProcessContext& context) noexcept
     playhead.sampleTime = context.projectTimeSamples;
 
     if (has(Context::kProjectTimeMusicValid))
+    {
         playhead.ppqPosition = context.projectTimeMusic;
+        playhead.hasPpqPosition = true;
+    }
 
     if (has(Context::kBarPositionValid))
+    {
         playhead.barStartPpq = context.barPositionMusic;
+        playhead.hasBarStart = true;
+    }
 
     if (has(Context::kTempoValid))
+    {
         playhead.bpm = context.tempo;
+        playhead.hasTempo = true;
+    }
 
     if (has(Context::kTimeSigValid))
+    {
         playhead.timeSignature = {context.timeSigNumerator,
                                   context.timeSigDenominator};
+        playhead.hasTimeSignature = true;
+    }
 
     if (has(Context::kCycleValid))
     {
         playhead.loopStartPpq = context.cycleStartMusic;
         playhead.loopEndPpq = context.cycleEndMusic;
+        playhead.hasLoopPoints = true;
     }
 
-    return playhead;
+    // A tempo of 0 or a 0/x meter, flagged valid or not, is not supplied.
+    return playhead.withSafeDefaults();
 }
 
 bool fromVst3(const Vst::Event& in, MIDI::Event& out) noexcept

@@ -94,7 +94,11 @@ public:
     // clap.tail: UINT32_MAX for Plugin::infiniteTail.
     uint32_t tail() const noexcept;
 
-    // clap.render: offline reaches ProcessContext::isOffline from the next block.
+    // clap.render, main thread: offline reaches ProcessContext::isOffline from
+    // the next block and ProcessSpec::isOffline at the next activate(). A change
+    // while active prepares the plugin again at once with the new mode, and
+    // resets it, as JUCE's wrapper does (the host does not process meanwhile).
+    // The same mode again does nothing.
     bool setRenderMode(clap_plugin_render_mode mode) noexcept;
 
     // clap.track-info: the host's track info, read now into trackInfo().
@@ -230,6 +234,9 @@ private:
     std::atomic<bool> latencyCheckPending {false};
     std::atomic<bool> active {false};
     double sampleRate = 48000.0;
+
+    // activate()'s maximum block, which setRenderMode() prepares with again.
+    int preparedMaxFrames = 0;
 
     // A process() before the first activation renders silence.
     bool prepared = false;

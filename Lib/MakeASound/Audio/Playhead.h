@@ -36,6 +36,71 @@ struct Playhead
     // In quarter notes; meaningful only while `isLooping`.
     double loopStartPpq = 0.0;
     double loopEndPpq = 0.0;
+
+    // Which of the musical fields the host supplied. True by default, so a host
+    // that fills a Playhead by hand supplies what it set; a format adapter that
+    // reads a host starts from nothingSupplied() and marks each field its host
+    // gave. A field not supplied keeps its safe default above (120 BPM, 4/4,
+    // position, bar start and loop 0), so code that never reads a flag still
+    // divides by no zero tempo and meets no 0/0 meter; an adapter also treats a
+    // host's tempo or time signature of 0 as not supplied. A hosted plugin is
+    // told what is marked as valid (VST3's ProcessContext validity flags, CLAP's
+    // transport flags) and the defaults for the rest; an Audio Unit, whose
+    // callbacks have no flags, is answered with the defaults.
+    bool hasTempo = true;
+    bool hasTimeSignature = true;
+    bool hasPpqPosition = true;
+    bool hasBarStart = true;
+    bool hasLoopPoints = true;
+
+    // Not valid, and supplying none of the musical fields until marked; every
+    // value is its default.
+    static constexpr Playhead nothingSupplied() noexcept
+    {
+        auto playhead = Playhead {};
+        playhead.hasTempo = false;
+        playhead.hasTimeSignature = false;
+        playhead.hasPpqPosition = false;
+        playhead.hasBarStart = false;
+        playhead.hasLoopPoints = false;
+        return playhead;
+    }
+
+    // This playhead with every field it does not supply back at its default,
+    // and a tempo that is not positive and finite, or a time signature with a
+    // part below 1, unmarked and back at its default too. What a host hands a
+    // plugin it hosts.
+    constexpr Playhead withSafeDefaults() const noexcept
+    {
+        constexpr auto defaults = Playhead {};
+        auto playhead = *this;
+
+        if (!(bpm > 0.0 && bpm <= 1.0e6))
+            playhead.hasTempo = false;
+
+        if (timeSignature.numerator < 1 || timeSignature.denominator < 1)
+            playhead.hasTimeSignature = false;
+
+        if (!playhead.hasTempo)
+            playhead.bpm = defaults.bpm;
+
+        if (!playhead.hasTimeSignature)
+            playhead.timeSignature = defaults.timeSignature;
+
+        if (!playhead.hasPpqPosition)
+            playhead.ppqPosition = defaults.ppqPosition;
+
+        if (!playhead.hasBarStart)
+            playhead.barStartPpq = defaults.barStartPpq;
+
+        if (!playhead.hasLoopPoints)
+        {
+            playhead.loopStartPpq = defaults.loopStartPpq;
+            playhead.loopEndPpq = defaults.loopEndPpq;
+        }
+
+        return playhead;
+    }
 };
 
 } // namespace MakeASound

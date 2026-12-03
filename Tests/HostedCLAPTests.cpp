@@ -1101,8 +1101,8 @@ auto tParameters = test("HostedCLAP/parametersCarryThePluginsIdsAndRanges") = []
     auto* clap = dynamic_cast<CLAPHostedPlugin*>(plugin.get());
     const auto& list = plugin->parameters();
 
-    // The fixture's eight, plus the bypass its own wrapper added.
-    check(list.size() == 9);
+    // The fixture's eleven, plus the bypass its own wrapper added.
+    check(list.size() == 12);
     check(list.identityProblems().empty());
     check(list.bypassIndex() >= 0);
     check(list[list.bypassIndex()].isBypass());
@@ -1419,6 +1419,116 @@ auto tPlayhead = test("HostedCLAP/theTransportIsTheFallbackUnlessTheHostHasOne")
     block.run();
     check(near(list[tempo].getValue(), 0.09));
     check(list[playing].getValue() == 0.f);
+};
+
+// The fixture's Seen Transport mask (Tests/HostFixtures/Effect.cpp). Its CLAP
+// adapter reads the position, the bar and the loop points from the one beats
+// timeline flag. A stepped CLAP parameter's value is its plain one.
+constexpr auto seenTempo = 1;
+constexpr auto seenBeatsTimeline = 4 | 8 | 16;
+constexpr auto seenLooping = 32;
+
+int transportSeen(const HostedPlugin& plugin, int index)
+{
+    return static_cast<int>(std::lround(plugin.parameters()[index].getValue()));
+}
+
+auto tOffline = test("HostedCLAP/anOfflinePrepareSetsTheRenderMode") = []
+{
+    const auto formats = DefaultFormats();
+    auto plugin = load(formats, "HostFixtureEffect");
+    auto offline = indexNamed(*plugin, "Seen Offline");
+    const auto& list = plugin->parameters();
+
+    auto block = Block(*plugin);
+    block.run();
+    check(list[offline].getValue() == 0.f);
+
+    // The fixture's CLAP adapter takes clap.render's mode.
+    auto layout = plugin->getBusLayout();
+    plugin->prepare({.sampleRate = 48000.0,
+                     .maxBlockSize = blockSize,
+                     .layout = layout,
+                     .isOffline = true});
+    block.run();
+    check(list[offline].getValue() == 1.f);
+
+    plugin->prepare(
+        {.sampleRate = 48000.0, .maxBlockSize = blockSize, .layout = layout});
+    block.run();
+    check(list[offline].getValue() == 0.f);
+};
+
+auto tTransportFlags = test("HostedCLAP/onlyWhatThePlayheadSuppliesIsFlagged") = []
+{
+    const auto formats = DefaultFormats();
+    auto plugin = load(formats, "HostFixtureEffect");
+    auto seen = indexNamed(*plugin, "Seen Transport");
+    auto tempo = indexNamed(*plugin, "Seen Tempo");
+
+    auto block = Block(*plugin);
+    auto& playhead = block.context.playhead;
+
+    playhead = Playhead::nothingSupplied();
+    playhead.isValid = true;
+    playhead.isPlaying = true;
+    playhead.sampleTime = 4800;
+    block.run();
+    check(transportSeen(*plugin, seen) == 0);
+
+    playhead.bpm = 90.0;
+    playhead.hasTempo = true;
+    block.run();
+    check(transportSeen(*plugin, seen) == seenTempo);
+    check(near(plugin->parameters()[tempo].getValue(), 0.09));
+
+    playhead.isLooping = true;
+    block.run();
+    check(transportSeen(*plugin, seen) == (seenTempo | seenLooping));
+
+    playhead.hasPpqPosition = true;
+    playhead.ppqPosition = 6.0;
+    block.run();
+    check(transportSeen(*plugin, seen)
+          == (seenTempo | seenBeatsTimeline | seenLooping));
+};
+
+auto tLoopingFallback = test("HostedCLAP/aLoopingFallbackPlaysItsLoop") = []
+{
+    const auto formats = DefaultFormats();
+    auto plugin = load(formats, "HostFixtureEffect");
+    auto position = indexNamed(*plugin, "Seen Position");
+
+    // Quarters 2 to 4 at 120 BPM and 48 kHz: samples 48000 to 96000.
+    auto fallback = Playhead();
+    fallback.isPlaying = true;
+    fallback.isLooping = true;
+    fallback.loopStartPpq = 2.0;
+    fallback.loopEndPpq = 4.0;
+    plugin->setFallbackPlayhead(fallback);
+
+    auto block = Block(*plugin);
+    auto highest = 0.0;
+    auto wrapped = false;
+    auto previous = 0.0;
+
+    for (auto i = 0; i < 3 * 96000 / blockSize; ++i)
+    {
+        block.run();
+        auto quarters = plugin->parameters()[position].getValue() * 1000.0;
+        highest = std::max(highest, quarters);
+
+        if (quarters < previous)
+        {
+            wrapped = true;
+            check(quarters >= 2.0 - 1e-3);
+        }
+
+        previous = quarters;
+    }
+
+    check(wrapped);
+    check(highest < 4.0 + 1e-3);
 };
 
 auto tMidi = test("HostedCLAP/midiGoesInAndComesBackOut") = []
@@ -1882,6 +1992,44 @@ auto tTransport = test("HostedCLAP/theTransportCarriesThePlayhead") = []
                2.0));
     check(transport.tsig_num == 3 && transport.tsig_denom == 4);
     check(transport.bar_number == 1);
+
+    Stub::checkClean(stub);
+};
+
+auto tTransportDefaults =
+    test("HostedCLAP/fieldsThePlayheadLacksHoldDefaultsAndAreNotFlagged") = []
+{
+    auto stub = Stub::Plugin();
+    auto plugin = Stub::host(stub);
+    auto block = Block(*plugin);
+    const auto& transport = stub.lastTransport;
+    auto has = [&](uint32_t flag) { return (transport.flags & flag) != 0; };
+
+    // Nothing musical, looping without loop points, and a literal 0 tempo and
+    // 0/0 meter, marked as supplied, that are no tempo and no meter.
+    auto& playhead = block.context.playhead;
+    playhead = Playhead::nothingSupplied();
+    playhead.isValid = true;
+    playhead.isPlaying = true;
+    playhead.isLooping = true;
+    playhead.sampleTime = 96000;
+    playhead.hasTempo = true;
+    playhead.bpm = 0.0;
+    playhead.hasTimeSignature = true;
+    playhead.timeSignature = {0, 0};
+    block.run();
+
+    check(transport.tempo == 120.0);
+    check(transport.tsig_num == 4 && transport.tsig_denom == 4);
+    check(transport.song_pos_beats == 0 && transport.bar_start == 0);
+    check(transport.loop_start_beats == 0 && transport.loop_end_beats == 0);
+    check(transport.loop_start_seconds == 0 && transport.loop_end_seconds == 0);
+    check(!has(CLAP_TRANSPORT_HAS_TEMPO) && !has(CLAP_TRANSPORT_HAS_TIME_SIGNATURE));
+    check(!has(CLAP_TRANSPORT_HAS_BEATS_TIMELINE));
+    check(has(CLAP_TRANSPORT_HAS_SECONDS_TIMELINE));
+    check(has(CLAP_TRANSPORT_IS_PLAYING) && has(CLAP_TRANSPORT_IS_LOOP_ACTIVE));
+    check(near(static_cast<double>(transport.song_pos_seconds) / CLAP_SECTIME_FACTOR,
+               2.0));
 
     Stub::checkClean(stub);
 };

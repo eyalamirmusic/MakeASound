@@ -876,6 +876,8 @@ void CLAPHostedPlugin::queryExtensions()
         presetLoad =
             pluginExtension<clap_plugin_preset_load>(CLAP_EXT_PRESET_LOAD_COMPAT);
 
+    render = pluginExtension<clap_plugin_render>(CLAP_EXT_RENDER);
+
     // Incomplete extensions are as good as none.
     if (params != nullptr
         && (params->count == nullptr || params->get_info == nullptr
@@ -918,6 +920,9 @@ void CLAPHostedPlugin::queryExtensions()
 
     if (tail != nullptr && tail->get == nullptr)
         tail = nullptr;
+
+    if (render != nullptr && render->set == nullptr)
+        render = nullptr;
 
     if (pluginTimers == nullptr)
         pluginTimers =
@@ -1513,6 +1518,12 @@ void CLAPHostedPlugin::prepare(const ProcessSpec& spec)
     rewindFallbackPlayhead();
     sizeBuffers();
 
+    // Said every time, inactive, so a plugin prepared offline before goes back
+    // to real time; one that turns the mode down renders as it always does.
+    if (render != nullptr)
+        render->set(plugin,
+                    spec.isOffline ? CLAP_RENDER_OFFLINE : CLAP_RENDER_REALTIME);
+
     if (!portsDescribed || sampleRate <= 0.0 || maxBlockSize <= 0)
         return;
 
@@ -1976,9 +1987,10 @@ void CLAPHostedPlugin::fillTransport(const Playhead& playhead) noexcept
     transport.header =
         headerOf(sizeof(clap_event_transport), CLAP_EVENT_TRANSPORT, 0);
 
-    transport.flags = CLAP_TRANSPORT_HAS_TEMPO | CLAP_TRANSPORT_HAS_BEATS_TIMELINE
-                      | CLAP_TRANSPORT_HAS_SECONDS_TIMELINE
-                      | CLAP_TRANSPORT_HAS_TIME_SIGNATURE;
+    // The sample position is always there; the rest is flagged only where the
+    // playhead supplied it, and every field holds a safe value either way, the
+    // playhead's default where it supplied none (playheadFor()).
+    transport.flags = CLAP_TRANSPORT_HAS_SECONDS_TIMELINE;
 
     if (playhead.isPlaying)
         transport.flags |= CLAP_TRANSPORT_IS_PLAYING;
@@ -1989,40 +2001,56 @@ void CLAPHostedPlugin::fillTransport(const Playhead& playhead) noexcept
     if (playhead.isLooping)
         transport.flags |= CLAP_TRANSPORT_IS_LOOP_ACTIVE;
 
-    transport.tempo = playhead.bpm;
-    transport.song_pos_beats = beats(playhead.ppqPosition);
-    transport.bar_start = beats(playhead.barStartPpq);
-
     auto seconds = sampleRate > 0.0
                        ? static_cast<double>(playhead.sampleTime) / sampleRate
                        : 0.0;
     transport.song_pos_seconds =
         static_cast<clap_sectime>(std::llround(seconds * secondFactor));
 
-    transport.loop_start_beats = beats(playhead.loopStartPpq);
-    transport.loop_end_beats = beats(playhead.loopEndPpq);
+    transport.tempo = playhead.bpm;
 
-    if (playhead.bpm > 0.0)
-    {
-        auto toSeconds = [&](double quarters) noexcept
-        {
-            return static_cast<clap_sectime>(
-                std::llround(quarters * 60.0 / playhead.bpm * secondFactor));
-        };
-
-        transport.loop_start_seconds = toSeconds(playhead.loopStartPpq);
-        transport.loop_end_seconds = toSeconds(playhead.loopEndPpq);
-    }
+    if (playhead.hasTempo)
+        transport.flags |= CLAP_TRANSPORT_HAS_TEMPO;
 
     auto numerator = std::clamp(playhead.timeSignature.numerator, 1, 0xffff);
     auto denominator = std::clamp(playhead.timeSignature.denominator, 1, 0xffff);
     transport.tsig_num = static_cast<uint16_t>(numerator);
     transport.tsig_denom = static_cast<uint16_t>(denominator);
 
+    if (playhead.hasTimeSignature)
+        transport.flags |= CLAP_TRANSPORT_HAS_TIME_SIGNATURE;
+
+    // The beats timeline holds the position, the bar and the loop's beats: it
+    // is flagged with the position, the bar start taken from the playhead or,
+    // when it gave a position but no bar start, found from the position at the
+    // time signature.
+    if (playhead.hasPpqPosition)
+        transport.flags |= CLAP_TRANSPORT_HAS_BEATS_TIMELINE;
+
     // Quarters per bar, so the bar the bar start falls in.
     auto barLength = 4.0 * numerator / denominator;
+    auto barStart =
+        playhead.hasPpqPosition && !playhead.hasBarStart
+            ? std::floor(playhead.ppqPosition / barLength + 1e-9) * barLength
+            : playhead.barStartPpq;
+
+    transport.song_pos_beats = beats(playhead.ppqPosition);
+    transport.bar_start = beats(barStart);
     transport.bar_number =
-        static_cast<int32_t>(std::floor(playhead.barStartPpq / barLength + 1e-9));
+        static_cast<int32_t>(std::floor(barStart / barLength + 1e-9));
+
+    // 0..0 without loop points; the tempo is never 0 (playheadFor()).
+    transport.loop_start_beats = beats(playhead.loopStartPpq);
+    transport.loop_end_beats = beats(playhead.loopEndPpq);
+
+    auto toSeconds = [&](double quarters) noexcept
+    {
+        return static_cast<clap_sectime>(
+            std::llround(quarters * 60.0 / playhead.bpm * secondFactor));
+    };
+
+    transport.loop_start_seconds = toSeconds(playhead.loopStartPpq);
+    transport.loop_end_seconds = toSeconds(playhead.loopEndPpq);
 }
 
 bool CLAPHostedPlugin::gestureRoomFor(int events) const noexcept

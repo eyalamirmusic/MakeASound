@@ -222,6 +222,11 @@ private:
                                const MIDIPacketList* packets);
     void receiveMidi(int bus, const MIDIPacketList& packets) noexcept;
 
+    // The host callbacks answer from blockPlayhead and always return noErr, as
+    // JUCE's host does: a field the playhead does not supply is its safe
+    // default (120 BPM, 4/4, beat, bar start and sample 0; see
+    // Playhead::withSafeDefaults()), and transportState reports cycling only
+    // while looping with loop points, the cycle's beats 0..0 without them.
     static OSStatus beatAndTempo(void* self, Float64* beat, Float64* tempo);
     static OSStatus musicalTime(void* self,
                                 UInt32* toNextBeat,

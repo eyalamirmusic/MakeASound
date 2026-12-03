@@ -322,6 +322,62 @@ auto tMono = test("AUv3/monoIsReachedOneBusAtATime") = []
     check(!host.setChannels(true, 0, 2));
 };
 
+auto tOfflineSpec = test("AUv3/renderingOfflineReachesAllocationAsOffline") = []
+{
+    auto host = UnitHost<GainPlugin>("Gain", Start::Open);
+
+    host.unit.renderingOffline = YES;
+    check(host.allocate());
+    check(host.plugin().spec.isOffline);
+    check(host.render(maxBlock) == noErr);
+    check(host.plugin().offline);
+
+    [host.unit deallocateRenderResources];
+    host.unit.renderingOffline = NO;
+    check(host.allocate());
+    check(!host.plugin().spec.isOffline);
+    check(host.render(maxBlock) == noErr);
+    check(!host.plugin().offline);
+};
+
+// As JUCE's wrapper: a change while allocated prepares again at once, at the
+// allocation's rate and maximum, and the next block agrees; the same value
+// again prepares nothing.
+auto tOfflineAgain = test("AUv3/renderingOfflineWhileAllocatedPreparesAgain") = []
+{
+    auto host = UnitHost<GainPlugin>("Gain");
+    auto& plugin = host.plugin();
+    auto prepares = plugin.prepares;
+    auto resets = plugin.resets;
+    check(!plugin.spec.isOffline);
+
+    host.unit.renderingOffline = YES;
+    check(plugin.prepares == prepares + 1);
+    check(plugin.resets == resets + 1);
+    check(plugin.spec.isOffline);
+    check(plugin.spec.sampleRate == sampleRate);
+    check(plugin.spec.maxBlockSize == maxBlock);
+    check(host.render(maxBlock) == noErr);
+    check(plugin.offline);
+
+    host.unit.renderingOffline = YES;
+    check(plugin.prepares == prepares + 1);
+
+    host.unit.renderingOffline = NO;
+    check(plugin.prepares == prepares + 2);
+    check(!plugin.spec.isOffline);
+    check(host.render(maxBlock) == noErr);
+    check(!plugin.offline);
+
+    host.unit.renderingOffline = NO;
+    check(plugin.prepares == prepares + 2);
+
+    // Not allocated: the next allocation takes it.
+    [host.unit deallocateRenderResources];
+    host.unit.renderingOffline = YES;
+    check(plugin.prepares == prepares + 2);
+};
+
 auto tRefusedPair = test("AUv3/aRefusedPairFailsAllocation") = []
 {
     auto host = UnitHost<GainPlugin>("Gain", Start::Open);
@@ -485,6 +541,14 @@ auto tPlayheadFallback = test("AUv3/withNoTransportThePlayheadIsTheStreamClock")
     check(host.render(maxBlock) == noErr);
     check(!host.plugin().playhead.isValid);
     check(host.plugin().playhead.sampleTime == 4800);
+
+    // Nothing supplied, every value its default.
+    const auto& playhead = host.plugin().playhead;
+    check(playhead.bpm == 120.0 && !playhead.hasTempo);
+    check(playhead.timeSignature.numerator == 4);
+    check(playhead.timeSignature.denominator == 4 && !playhead.hasTimeSignature);
+    check(playhead.ppqPosition == 0.0 && !playhead.hasPpqPosition);
+    check(!playhead.hasBarStart && !playhead.hasLoopPoints);
 };
 
 auto tTwoOutputs =

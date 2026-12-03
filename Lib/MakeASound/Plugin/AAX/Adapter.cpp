@@ -139,7 +139,12 @@ AAX_Result Adapter::createWrapper()
         return AAX_ERROR_NULL_COMPONENT;
 
     sampleRate = rate > 0.f ? static_cast<double>(rate) : 44100.0;
-    wrapper->prepare(sampleRate, maxBlockSize);
+    // AAX has no offline signal at prepare time: Pro Tools tells a bounce only
+    // later, through Entering/ExitingOfflineMode, which reach each block's
+    // ProcessContext::isOffline and prepare the plugin again (prepareAgain()).
+    // Whatever is known now is passed on.
+    wrapper->prepare(
+        sampleRate, maxBlockSize, offline.load(std::memory_order_relaxed));
 
     inputChannels = channelCount(input);
     outputChannels = channelCount(output);
@@ -593,8 +598,11 @@ AAX_Result
     if (type == AAX_eNotificationEvent_EnteringOfflineMode
         || type == AAX_eNotificationEvent_ExitingOfflineMode)
     {
-        offline.store(type == AAX_eNotificationEvent_EnteringOfflineMode,
-                      std::memory_order_relaxed);
+        auto entering = type == AAX_eNotificationEvent_EnteringOfflineMode;
+
+        if (offline.exchange(entering) != entering && isReady())
+            prepareAgain();
+
         return result;
     }
 
@@ -664,6 +672,20 @@ void Adapter::notifyHostIfLatencyChanged() noexcept
 
     if (auto* controller = Controller())
         controller->SetSignalLatency(reported);
+}
+
+// As EffectInit prepares, at the session's rate and the SDK's block ceiling.
+// Pro Tools does not render meanwhile.
+void Adapter::prepareAgain()
+{
+    try
+    {
+        pluginWrapper->prepare(
+            sampleRate, maxBlockSize, offline.load(std::memory_order_relaxed));
+    }
+    catch (...)
+    {
+    }
 }
 
 void Adapter::render(AlgorithmContext& context) noexcept

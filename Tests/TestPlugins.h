@@ -112,6 +112,7 @@ struct GainPluginOf : StatePlugin<GainStateOf<ParamsT>>
     {
         spec = specToUse;
         formatAtPrepare = this->format();
+        ++prepares;
     }
 
     void reset() noexcept override { ++resets; }
@@ -160,6 +161,7 @@ struct GainPluginOf : StatePlugin<GainStateOf<ParamsT>>
     PluginFormat formatAtConstruction = PluginFormat::Unknown;
     PluginFormat formatAtPrepare = PluginFormat::Unknown;
     ProcessSpec spec;
+    int prepares = 0;
     Playhead playhead;
 
     // The last block's ProcessContext::isOffline.

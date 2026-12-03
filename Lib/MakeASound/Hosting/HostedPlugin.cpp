@@ -1,6 +1,7 @@
 #include "HostedPlugin.h"
 
 #include <algorithm>
+#include <cmath>
 #include <vector>
 
 namespace MakeASound::Hosting
@@ -211,18 +212,50 @@ Playhead HostedPlugin::playheadFor(const Playhead& supplied,
                                    int numSamples,
                                    double sampleRate) noexcept
 {
+    // What was not supplied, or makes no sense (a tempo of 0, a 0/0 meter), is
+    // the default, so a plugin that never reads a flag still gets safe values.
     if (supplied.isValid)
-        return supplied;
+        return supplied.withSafeDefaults();
 
-    auto playhead = fallback;
+    auto playhead = fallback.withSafeDefaults();
     playhead.isValid = true;
+
+    auto samplesPerQuarter = sampleRate > 0.0 && playhead.bpm > 0.0
+                                 ? sampleRate * 60.0 / playhead.bpm
+                                 : 0.0;
+
+    // A looping transport plays its loop: once past the loop's end, the
+    // position goes back into it, as a host's would (at block granularity).
+    if (playhead.isLooping && playhead.hasLoopPoints && samplesPerQuarter > 0.0
+        && playhead.loopEndPpq > playhead.loopStartPpq)
+    {
+        auto start = playhead.loopStartPpq * samplesPerQuarter;
+        auto length =
+            (playhead.loopEndPpq - playhead.loopStartPpq) * samplesPerQuarter;
+        auto position = static_cast<double>(fallbackSampleTime);
+
+        if (length >= 1.0 && position >= start + length)
+            fallbackSampleTime =
+                static_cast<int64_t>(start + std::fmod(position - start, length));
+    }
+
     playhead.sampleTime = fallbackSampleTime;
 
     // A tempo-synced delay or LFO needs a musical position even with no
-    // transport: the samples so far at the fallback's tempo.
-    playhead.ppqPosition = sampleRate > 0.0 ? static_cast<double>(fallbackSampleTime)
-                                                  / sampleRate * playhead.bpm / 60.0
-                                            : 0.0;
+    // transport: the samples so far at the fallback's tempo, and the bar they
+    // fall in at its time signature.
+    playhead.ppqPosition =
+        samplesPerQuarter > 0.0
+            ? static_cast<double>(fallbackSampleTime) / samplesPerQuarter
+            : 0.0;
+    playhead.hasPpqPosition = true;
+
+    auto numerator = std::max(1, playhead.timeSignature.numerator);
+    auto denominator = std::max(1, playhead.timeSignature.denominator);
+    auto barLength = 4.0 * numerator / denominator;
+    playhead.barStartPpq =
+        std::floor(playhead.ppqPosition / barLength + 1e-9) * barLength;
+    playhead.hasBarStart = true;
 
     if (playhead.isPlaying)
         fallbackSampleTime += numSamples;

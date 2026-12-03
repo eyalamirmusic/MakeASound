@@ -100,10 +100,11 @@ bool PluginWrapper::setLayout(const BusLayout& proposed)
     return true;
 }
 
-void PluginWrapper::prepare(double sampleRate, int maxBlockSize)
+void PluginWrapper::prepare(double sampleRate, int maxBlockSize, bool isOffline)
 {
     finishCarriedRamps();
-    pluginPtr->prepare({sampleRate, maxBlockSize, layout});
+    context.isOffline = isOffline;
+    pluginPtr->prepare({sampleRate, maxBlockSize, layout, isOffline});
     prepareBypass(sampleRate, maxBlockSize);
     prepareSubstitutes(maxBlockSize);
 }

@@ -89,7 +89,8 @@ public:
 
     // After the base's: AAX_eNotificationEvent_TrackNameChanged becomes the
     // plugin's track name, the one thing about the track Pro Tools tells, and
-    // Entering/ExitingOfflineMode every later block's isOffline.
+    // Entering/ExitingOfflineMode every later block's isOffline and, once ready,
+    // a prepare with the new ProcessSpec::isOffline.
     AAX_Result NotificationReceived(AAX_CTypeID type,
                                     const void* data,
                                     uint32_t size) override;
@@ -159,6 +160,10 @@ private:
                      int start,
                      int numSamples) noexcept;
     void notifyHostIfLatencyChanged() noexcept;
+
+    // Pro Tools entered or left offline mode once ready: the plugin prepared
+    // again, as EffectInit prepared it, with the new mode.
+    void prepareAgain();
 
     // Audio thread: every queued value up to the delivered state, at offset 0.
     void takeHostValues(const AlgorithmContext& context, int numSamples) noexcept;
@@ -251,7 +256,9 @@ private:
     // How many times the plugin marked its non-parameter state changed.
     std::atomic<int32_t> stateChanges {0};
 
-    // Between Pro Tools' Entering and ExitingOfflineMode (a bounce).
+    // Between Pro Tools' Entering and ExitingOfflineMode (a bounce). A change
+    // once ready prepares the plugin again at once with the new mode, as
+    // JUCE's other wrappers do; a notification that changes nothing does not.
     std::atomic<bool> offline {false};
 };
 

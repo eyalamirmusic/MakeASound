@@ -7,7 +7,6 @@
 #include "../AU/HostParameters.h"
 #include "../Core/Description.h"
 #include "../Host/PluginWrapper.h"
-#include "../../Realtime/SpinLock.h"
 
 #import <AVFoundation/AVFoundation.h>
 #import <AudioToolbox/AudioToolbox.h>
@@ -86,11 +85,12 @@ public:
     void reset() noexcept;
 
     // AUAudioUnit's renderingOffline, as the host sets it: each block's
-    // ProcessContext::isOffline.
-    void setRenderingOffline(bool offline) noexcept
-    {
-        renderingOffline.store(offline, std::memory_order_relaxed);
-    }
+    // ProcessContext::isOffline. allocateRenderResources() reads it into the
+    // ProcessSpec::isOffline the plugin is prepared with. A change while
+    // allocated prepares the plugin again at once with the new mode, and resets
+    // it, as JUCE's wrappers do (the host does not render meanwhile). The same
+    // value again does nothing.
+    void setRenderingOffline(bool offline);
 
     // fullState is a Preset, fullStateForDocument a Session.
     NSDictionary<NSString*, id>* fullState(StateContext context);

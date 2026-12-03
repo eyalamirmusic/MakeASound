@@ -8,13 +8,14 @@ namespace MakeASound::AAX
 
 Playhead readPlayhead(const AAX_ITransport& transport) noexcept
 {
-    auto playhead = Playhead {};
+    auto playhead = Playhead::nothingSupplied();
 
     if (auto tempo = 0.0;
         transport.GetCurrentTempo(&tempo) == AAX_SUCCESS && tempo > 0.0)
     {
         playhead.isValid = true;
         playhead.bpm = tempo;
+        playhead.hasTempo = true;
     }
 
     if (auto numerator = int32_t {}, denominator = int32_t {};
@@ -23,6 +24,7 @@ Playhead readPlayhead(const AAX_ITransport& transport) noexcept
     {
         playhead.isValid = true;
         playhead.timeSignature = {numerator, denominator};
+        playhead.hasTimeSignature = true;
     }
 
     if (auto playing = false; transport.IsTransportPlaying(&playing) == AAX_SUCCESS)
@@ -43,6 +45,7 @@ Playhead readPlayhead(const AAX_ITransport& transport) noexcept
     {
         playhead.isValid = true;
         playhead.ppqPosition = static_cast<double>(ticks) / ticksPerQuarter;
+        playhead.hasPpqPosition = true;
     }
 
     auto looping = false;
@@ -56,9 +59,10 @@ Playhead readPlayhead(const AAX_ITransport& transport) noexcept
         playhead.isLooping = looping;
         playhead.loopStartPpq = static_cast<double>(loopStart) / ticksPerQuarter;
         playhead.loopEndPpq = static_cast<double>(loopEnd) / ticksPerQuarter;
+        playhead.hasLoopPoints = true;
     }
 
-    return playhead;
+    return playhead.withSafeDefaults();
 }
 
 Playhead advance(Playhead playhead, int samples, double sampleRate) noexcept

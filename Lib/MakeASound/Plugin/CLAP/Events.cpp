@@ -109,7 +109,7 @@ bool fromClap(const clap_event_header& header,
 Playhead toPlayhead(const clap_event_transport& transport,
                     double sampleRate) noexcept
 {
-    auto playhead = Playhead {};
+    auto playhead = Playhead::nothingSupplied();
     auto has = [&](uint32_t flag) { return (transport.flags & flag) != 0; };
 
     playhead.isValid = true;
@@ -118,7 +118,10 @@ Playhead toPlayhead(const clap_event_transport& transport,
     playhead.isLooping = has(CLAP_TRANSPORT_IS_LOOP_ACTIVE);
 
     if (has(CLAP_TRANSPORT_HAS_TEMPO))
+    {
         playhead.bpm = transport.tempo;
+        playhead.hasTempo = true;
+    }
 
     if (has(CLAP_TRANSPORT_HAS_BEATS_TIMELINE))
     {
@@ -129,6 +132,9 @@ Playhead toPlayhead(const clap_event_transport& transport,
             static_cast<double>(transport.loop_start_beats) / beatFactor;
         playhead.loopEndPpq =
             static_cast<double>(transport.loop_end_beats) / beatFactor;
+        playhead.hasPpqPosition = true;
+        playhead.hasBarStart = true;
+        playhead.hasLoopPoints = true;
     }
 
     if (has(CLAP_TRANSPORT_HAS_SECONDS_TIMELINE))
@@ -140,10 +146,14 @@ Playhead toPlayhead(const clap_event_transport& transport,
     }
 
     if (has(CLAP_TRANSPORT_HAS_TIME_SIGNATURE))
+    {
         playhead.timeSignature = {static_cast<int>(transport.tsig_num),
                                   static_cast<int>(transport.tsig_denom)};
+        playhead.hasTimeSignature = true;
+    }
 
-    return playhead;
+    // A tempo of 0 or a 0/x meter, flagged or not, is not supplied.
+    return playhead.withSafeDefaults();
 }
 
 bool pushMidi(const clap_output_events& out,

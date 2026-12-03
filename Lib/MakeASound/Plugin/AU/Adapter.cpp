@@ -481,7 +481,8 @@ OSStatus Adapter::Initialize()
         return kAudioUnitErr_FormatNotSupported;
 
     pluginWrapper.prepare(outputSampleRate(),
-                          static_cast<int>(GetMaxFramesPerSlice()));
+                          static_cast<int>(GetMaxFramesPerSlice()),
+                          offlineRender.load(std::memory_order_relaxed));
 
     const auto& layout = pluginWrapper.busLayout();
 
@@ -518,6 +519,18 @@ OSStatus Adapter::Initialize()
     dropScheduled();
 
     return noErr;
+}
+
+// As Initialize() prepares, with the layout and tables it already sized, as
+// JUCE's wrapper prepares again. The host does not render meanwhile.
+void Adapter::prepareAgain()
+{
+    pluginWrapper.prepare(outputSampleRate(),
+                          static_cast<int>(GetMaxFramesPerSlice()),
+                          offlineRender.load(std::memory_order_relaxed));
+
+    resetPending = false;
+    pluginWrapper.reset();
 }
 
 OSStatus Adapter::Reset(AudioUnitScope scope, AudioUnitElement element)
@@ -1069,8 +1082,11 @@ OSStatus Adapter::SetProperty(AudioUnitPropertyID id,
         if (inData == nullptr || inDataSize < sizeof(UInt32))
             return kAudioUnitErr_InvalidPropertyValue;
 
-        offlineRender.store(*static_cast<const UInt32*>(inData) != 0,
-                            std::memory_order_relaxed);
+        auto offline = *static_cast<const UInt32*>(inData) != 0;
+
+        if (offlineRender.exchange(offline) != offline && IsInitialized())
+            prepareAgain();
+
         return noErr;
     }
 

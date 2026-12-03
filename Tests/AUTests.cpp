@@ -788,6 +788,14 @@ auto tPlayheadFallback = test("AU/withNoTransportThePlayheadIsTheStreamClock") =
 
     check(host.render(maxBlock) == noErr);
     check(host.plugin().playhead.sampleTime == 4800);
+
+    // No callbacks: nothing supplied, every value its default.
+    const auto& playhead = host.plugin().playhead;
+    check(playhead.bpm == 120.0 && !playhead.hasTempo);
+    check(playhead.timeSignature.numerator == 4);
+    check(playhead.timeSignature.denominator == 4 && !playhead.hasTimeSignature);
+    check(playhead.ppqPosition == 0.0 && !playhead.hasPpqPosition);
+    check(!playhead.hasBarStart && !playhead.hasLoopPoints);
 };
 
 auto tTwoOutputs = test("AU/everyOutputBusCarriesItsBlockWhicheverRendersFirst") = []
@@ -2089,6 +2097,56 @@ auto tOffline = test("AU/offlineRenderReachesTheBlockAsOffline") = []
     check(writeOffline(host, 0) == noErr);
     check(host.render(maxBlock) == noErr);
     check(!host.plugin().offline);
+};
+
+auto tOfflineSpec = test("AU/offlineRenderReachesInitializeAsOffline") = []
+{
+    auto host = UnitHost<GainPlugin>("Gain", Start::Open);
+
+    check(writeOffline(host, 1) == noErr);
+    check(host.initialize() == noErr);
+    check(host.plugin().spec.isOffline);
+    check(host.render(maxBlock) == noErr);
+    check(host.plugin().offline);
+
+    check(writeOffline(host, 0) == noErr);
+    check(host.initialize() == noErr);
+    check(!host.plugin().spec.isOffline);
+    check(host.render(maxBlock) == noErr);
+    check(!host.plugin().offline);
+};
+
+// As JUCE's wrapper: a change while initialized prepares again at once, at the
+// rate and slice size Initialize() used, and the next block agrees; the same
+// value again prepares nothing.
+auto tOfflineAgain = test("AU/offlineRenderWhileInitializedPreparesAgain") = []
+{
+    auto host = UnitHost<GainPlugin>("Gain");
+    auto& plugin = host.plugin();
+    auto prepares = plugin.prepares;
+    auto resets = plugin.resets;
+    check(!plugin.spec.isOffline);
+
+    check(writeOffline(host, 1) == noErr);
+    check(plugin.prepares == prepares + 1);
+    check(plugin.resets == resets + 1);
+    check(plugin.spec.isOffline);
+    check(plugin.spec.sampleRate == sampleRate);
+    check(plugin.spec.maxBlockSize == maxBlock);
+    check(host.render(maxBlock) == noErr);
+    check(plugin.offline);
+
+    check(writeOffline(host, 1) == noErr);
+    check(plugin.prepares == prepares + 1);
+
+    check(writeOffline(host, 0) == noErr);
+    check(plugin.prepares == prepares + 2);
+    check(!plugin.spec.isOffline);
+    check(host.render(maxBlock) == noErr);
+    check(!plugin.offline);
+
+    check(writeOffline(host, 0) == noErr);
+    check(plugin.prepares == prepares + 2);
 };
 
 auto tAUFormat = test("AU/anInstanceSetsTheFormatBeforeTheLayout") = []

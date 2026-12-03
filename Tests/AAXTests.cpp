@@ -1072,6 +1072,42 @@ auto tOffline = test("AAX/theOfflineModeNotificationsReachTheBlock") = []
     check(!host.plugin().offline);
 };
 
+// As the other formats: entering or leaving offline mode prepares again at
+// once, as EffectInit did, and the next block agrees; a notification that
+// changes nothing prepares nothing.
+auto tOfflineAgain = test("AAX/theOfflineModeNotificationsPrepareAgain") = []
+{
+    auto host = AdapterHost<GainPlugin>("Gain");
+    auto& plugin = host.plugin();
+    auto prepares = plugin.prepares;
+    auto spec = plugin.spec;
+    check(!spec.isOffline);
+
+    host.adapter->NotificationReceived(
+        AAX_eNotificationEvent_EnteringOfflineMode, nullptr, 0);
+    check(plugin.prepares == prepares + 1);
+    check(plugin.spec.isOffline);
+    check(plugin.spec.sampleRate == spec.sampleRate);
+    check(plugin.spec.maxBlockSize == spec.maxBlockSize);
+    host.render(blockSize);
+    check(plugin.offline);
+
+    host.adapter->NotificationReceived(
+        AAX_eNotificationEvent_EnteringOfflineMode, nullptr, 0);
+    check(plugin.prepares == prepares + 1);
+
+    host.adapter->NotificationReceived(
+        AAX_eNotificationEvent_ExitingOfflineMode, nullptr, 0);
+    check(plugin.prepares == prepares + 2);
+    check(!plugin.spec.isOffline);
+    host.render(blockSize);
+    check(!plugin.offline);
+
+    host.adapter->NotificationReceived(
+        AAX_eNotificationEvent_ExitingOfflineMode, nullptr, 0);
+    check(plugin.prepares == prepares + 2);
+};
+
 // FakeController::GetHostName answers "MakeASound Tests".
 auto tHostName = test("AAX/effectInitTellsThePluginTheHostName") = []
 {

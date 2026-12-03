@@ -631,8 +631,8 @@ auto tParameters = test("HostedVST3/parametersCarryThePluginsIds") = []
     auto* vst3 = dynamic_cast<VST3HostedPlugin*>(plugin.get());
     const auto& list = plugin->parameters();
 
-    // The fixture's eight, plus the bypass its own wrapper added.
-    check(list.size() == 9);
+    // The fixture's eleven, plus the bypass its own wrapper added.
+    check(list.size() == 12);
     check(list.identityProblems().empty());
     check(list.bypassIndex() >= 0);
     check(list[list.bypassIndex()].isBypass());
@@ -942,6 +942,130 @@ auto tPlayhead = test("HostedVST3/theFallbackPlayheadIsStoppedUnlessSet") = []
     block.run();
     check(near(list[tempo].getValue(), 0.09f));
     check(list[playing].getValue() == 0.f);
+};
+
+// The fixture's Seen Transport mask (Tests/HostFixtures/Effect.cpp).
+constexpr auto seenTempo = 1;
+constexpr auto seenMeter = 2;
+constexpr auto seenPosition = 4;
+constexpr auto seenBar = 8;
+constexpr auto seenLoopPoints = 16;
+constexpr auto seenLooping = 32;
+
+int transportSeen(const HostedPlugin& plugin, int index)
+{
+    return static_cast<int>(
+        std::lround(plugin.parameters()[index].getValue() * 63.f));
+}
+
+auto tOffline = test("HostedVST3/anOfflinePrepareIsProcessModeOffline") = []
+{
+    const auto formats = DefaultFormats();
+    auto plugin = load(formats, "HostFixtureEffect");
+    auto offline = indexNamed(*plugin, "Seen Offline");
+    const auto& list = plugin->parameters();
+
+    auto block = Block(*plugin);
+    block.run();
+    check(list[offline].getValue() == 0.f);
+
+    // The fixture's VST3 adapter reads ProcessSetup::processMode.
+    auto layout = plugin->getBusLayout();
+    plugin->prepare({.sampleRate = 48000.0,
+                     .maxBlockSize = blockSize,
+                     .layout = layout,
+                     .isOffline = true});
+    block.run();
+    check(list[offline].getValue() == 1.f);
+
+    // And back, on the next prepare.
+    plugin->prepare(
+        {.sampleRate = 48000.0, .maxBlockSize = blockSize, .layout = layout});
+    block.run();
+    check(list[offline].getValue() == 0.f);
+};
+
+auto tTransportFlags =
+    test("HostedVST3/onlyWhatThePlayheadSuppliesIsMarkedValid") = []
+{
+    const auto formats = DefaultFormats();
+    auto plugin = load(formats, "HostFixtureEffect");
+    auto seen = indexNamed(*plugin, "Seen Transport");
+    auto tempo = indexNamed(*plugin, "Seen Tempo");
+
+    auto block = Block(*plugin);
+    auto& playhead = block.context.playhead;
+
+    // Samples alone: no tempo, meter, position, bar or cycle.
+    playhead = Playhead::nothingSupplied();
+    playhead.isValid = true;
+    playhead.isPlaying = true;
+    playhead.sampleTime = 4800;
+    block.run();
+    check(transportSeen(*plugin, seen) == 0);
+
+    playhead.bpm = 90.0;
+    playhead.hasTempo = true;
+    block.run();
+    check(transportSeen(*plugin, seen) == seenTempo);
+    check(near(plugin->parameters()[tempo].getValue(), 0.09f));
+
+    // Looping with no loop points: the cycle is active, never valid.
+    playhead.isLooping = true;
+    block.run();
+    check(transportSeen(*plugin, seen) == (seenTempo | seenLooping));
+
+    playhead.hasTimeSignature = true;
+    playhead.hasPpqPosition = true;
+    playhead.hasBarStart = true;
+    playhead.hasLoopPoints = true;
+    playhead.loopStartPpq = 4.0;
+    playhead.loopEndPpq = 8.0;
+    block.run();
+    check(transportSeen(*plugin, seen)
+          == (seenTempo | seenMeter | seenPosition | seenBar | seenLoopPoints
+              | seenLooping));
+};
+
+auto tLoopingFallback = test("HostedVST3/aLoopingFallbackPlaysItsLoop") = []
+{
+    const auto formats = DefaultFormats();
+    auto plugin = load(formats, "HostFixtureEffect");
+    auto position = indexNamed(*plugin, "Seen Position");
+    auto seen = indexNamed(*plugin, "Seen Transport");
+
+    // Quarters 2 to 4 at 120 BPM and 48 kHz: samples 48000 to 96000.
+    auto fallback = Playhead();
+    fallback.isPlaying = true;
+    fallback.isLooping = true;
+    fallback.loopStartPpq = 2.0;
+    fallback.loopEndPpq = 4.0;
+    plugin->setFallbackPlayhead(fallback);
+
+    auto block = Block(*plugin);
+    auto highest = 0.0;
+    auto wrapped = false;
+    auto previous = 0.0;
+
+    for (auto i = 0; i < 3 * 96000 / blockSize; ++i)
+    {
+        block.run();
+        auto quarters =
+            static_cast<double>(plugin->parameters()[position].getValue()) * 1000.0;
+        highest = std::max(highest, quarters);
+
+        if (quarters < previous)
+        {
+            wrapped = true;
+            check(quarters >= 2.0 - 1e-3);
+        }
+
+        previous = quarters;
+    }
+
+    check(wrapped);
+    check(highest < 4.0);
+    check(transportSeen(*plugin, seen) == 63);
 };
 
 auto tMidi = test("HostedVST3/midiGoesInAndComesBackOut") = []
@@ -1363,7 +1487,11 @@ struct Processor
     uint32 PLUGIN_API getLatencySamples() override { return 0; }
     uint32 PLUGIN_API getTailSamples() override { return 0; }
 
-    tresult PLUGIN_API setupProcessing(ProcessSetup&) override { return kResultOk; }
+    tresult PLUGIN_API setupProcessing(ProcessSetup& setup) override
+    {
+        setupMode = setup.processMode;
+        return kResultOk;
+    }
 
     tresult PLUGIN_API setProcessing(TBool state) override
     {
@@ -1371,14 +1499,22 @@ struct Processor
         return kResultOk;
     }
 
-    tresult PLUGIN_API process(ProcessData&) override
+    tresult PLUGIN_API process(ProcessData& data) override
     {
         ++blocks;
+        blockMode = data.processMode;
+
+        if (data.processContext != nullptr)
+            lastContext = *data.processContext;
+
         return kResultOk;
     }
 
     Vector<std::string> calls;
     int blocks = 0;
+    int32 setupMode = -1;
+    int32 blockMode = -1;
+    Steinberg::Vst::ProcessContext lastContext {};
 
     // clang-format off
     OBJ_METHODS(Processor, Stub::Component)
@@ -1418,6 +1554,75 @@ bool callsAre(const Vector<std::string>& calls,
     return calls == wanted;
 }
 } // namespace LifecycleStub
+
+auto tStubOffline = test("HostedVST3/anOfflinePrepareIsOfflineInSetupAndBlocks") = []
+{
+    auto stub = LifecycleStub::Loaded();
+    auto& plugin = stub.plugin;
+    auto block = Block(plugin);
+
+    block.run();
+    check(stub.component->setupMode == Steinberg::Vst::kRealtime);
+    check(stub.component->blockMode == Steinberg::Vst::kRealtime);
+
+    plugin.prepare({.sampleRate = 48000.0,
+                    .maxBlockSize = blockSize,
+                    .layout = plugin.getBusLayout(),
+                    .isOffline = true});
+    block.run();
+    check(stub.component->setupMode == Steinberg::Vst::kOffline);
+    check(stub.component->blockMode == Steinberg::Vst::kOffline);
+};
+
+auto tStubDefaults =
+    test("HostedVST3/fieldsThePlayheadLacksHoldDefaultsAndAreNotValid") = []
+{
+    using Context = Steinberg::Vst::ProcessContext;
+
+    auto stub = LifecycleStub::Loaded();
+    auto block = Block(stub.plugin);
+    const auto& context = stub.component->lastContext;
+    auto has = [&](Steinberg::uint32 flag) { return (context.state & flag) != 0; };
+
+    // Nothing musical, looping without loop points, and a literal 0 tempo and
+    // 0/0 meter that are no tempo and no meter.
+    auto& playhead = block.context.playhead;
+    playhead = Playhead::nothingSupplied();
+    playhead.isValid = true;
+    playhead.isPlaying = true;
+    playhead.isLooping = true;
+    playhead.sampleTime = 4800;
+    playhead.bpm = 0.0;
+    playhead.timeSignature = {0, 0};
+    block.run();
+
+    check(context.tempo == 120.0);
+    check(context.timeSigNumerator == 4 && context.timeSigDenominator == 4);
+    check(context.projectTimeMusic == 0.0 && context.barPositionMusic == 0.0);
+    check(context.cycleStartMusic == 0.0 && context.cycleEndMusic == 0.0);
+    check(context.projectTimeSamples == 4800);
+    check(!has(Context::kTempoValid) && !has(Context::kTimeSigValid));
+    check(!has(Context::kProjectTimeMusicValid) && !has(Context::kBarPositionValid));
+    check(!has(Context::kCycleValid));
+    check(has(Context::kCycleActive) && has(Context::kPlaying));
+    check(has(Context::kContTimeValid));
+
+    // A tempo of 0 marked as supplied is still not one.
+    playhead.hasTempo = true;
+    block.run();
+    check(context.tempo == 120.0 && !has(Context::kTempoValid));
+
+    playhead.bpm = 90.0;
+    playhead.hasTimeSignature = true;
+    playhead.timeSignature = {7, 8};
+    block.run();
+    check(context.tempo == 90.0 && has(Context::kTempoValid));
+    check(context.timeSigNumerator == 7 && has(Context::kTimeSigValid));
+
+    // The continuous time runs on while the project position stays put.
+    check(context.projectTimeSamples == 4800);
+    check(context.continousTimeSamples == 2 * blockSize);
+};
 
 auto tLifecycleCalls =
     test("HostedVST3/releaseAndResetMakeTheSpecsCallsInOrder") = []

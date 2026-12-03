@@ -124,7 +124,21 @@ int allocationsOverBlocks(UnitHost<P>& host,
     return count;
 }
 
-// Busy slices at 48 kHz, then re-initialized at 44.1 kHz in slices of 32.
+// kAudioUnitProperty_OfflineRender as a host sets it.
+template <typename P>
+OSStatus setOfflineRender(UnitHost<P>& host, bool offline)
+{
+    auto value = UInt32 {offline ? 1u : 0u};
+    return AudioUnitSetProperty(host.unit,
+                                kAudioUnitProperty_OfflineRender,
+                                kAudioUnitScope_Global,
+                                0,
+                                &value,
+                                sizeof(value));
+}
+
+// Busy slices at 48 kHz, then re-initialized at 44.1 kHz in slices of 32, then
+// rendering offline, which prepares the plugin again while initialized.
 template <typename P>
 void checkRenderIsOffTheHeap(UnitHost<P>& host, std::string_view what = {})
 {
@@ -132,6 +146,10 @@ void checkRenderIsOffTheHeap(UnitHost<P>& host, std::string_view what = {})
 
     nano::check(host.initialize(44100.0, 32) == noErr, what);
     nano::check(allocationsOverBlocks(host, 32, what) == 0, what);
+
+    nano::check(setOfflineRender(host, true) == noErr, what);
+    nano::check(allocationsOverBlocks(host, 32, what) == 0, what);
+    nano::check(setOfflineRender(host, false) == noErr, what);
 }
 
 // The same while every parameter is held by an editor gesture, and after the

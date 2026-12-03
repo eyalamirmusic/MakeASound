@@ -374,7 +374,9 @@ bool Adapter::allocateRenderResources(NSError** outError)
     }
 
     auto maxFrames = static_cast<int>(owner.maximumFramesToRender);
-    pluginWrapper.prepare(outputSampleRate(), maxFrames);
+    auto offline = owner.renderingOffline == YES;
+    renderingOffline.store(offline, std::memory_order_relaxed);
+    pluginWrapper.prepare(outputSampleRate(), maxFrames, offline);
 
     const auto& layout = pluginWrapper.busLayout();
     auto render = EA::makeOwned<Render>();
@@ -414,6 +416,20 @@ bool Adapter::allocateRenderResources(NSError** outError)
 void Adapter::deallocateRenderResources()
 {
     state = {};
+}
+
+// As allocateRenderResources() prepares, with the layout, rate and tables it
+// left; JUCE's wrapper prepares again the same way. The host does not render
+// meanwhile.
+void Adapter::setRenderingOffline(bool offline)
+{
+    if (renderingOffline.exchange(offline) == offline || state.get() == nullptr)
+        return;
+
+    pluginWrapper.prepare(outputSampleRate(), state->maxFrames, offline);
+
+    resetPending = false;
+    pluginWrapper.reset();
 }
 
 AUInternalRenderBlock Adapter::internalRenderBlock()

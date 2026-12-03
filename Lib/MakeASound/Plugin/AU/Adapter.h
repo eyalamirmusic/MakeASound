@@ -263,6 +263,10 @@ private:
                      const AudioTimeStamp& timestamp) noexcept;
     void pushMidi(const MIDI::Event& event) noexcept;
 
+    // The host switched offline or back while initialized: the plugin prepared
+    // again with the new mode, and reset.
+    void prepareAgain();
+
     PluginWrapper pluginWrapper;
 
     // How the host sees the parameters, by the description's resolved policy.
@@ -348,8 +352,11 @@ private:
 
     std::atomic<bool> resetPending {false};
 
-    // kAudioUnitProperty_OfflineRender, which the SDK does not handle: each
-    // block's ProcessContext::isOffline.
+    // kAudioUnitProperty_OfflineRender, which the SDK does not handle: the
+    // ProcessSpec::isOffline Initialize() prepares the plugin with, and each
+    // block's ProcessContext::isOffline. A change while initialized prepares the
+    // plugin again at once with the new mode, as JUCE's wrapper does (the host
+    // does not render meanwhile); setting the same value again does nothing.
     std::atomic<bool> offlineRender {false};
 
     // What the host last fetched; -1 while it has no baseline to be told about.
