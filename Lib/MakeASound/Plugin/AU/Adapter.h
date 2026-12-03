@@ -259,16 +259,12 @@ private:
                     UInt32 frames) noexcept;
     void takeStagedMidi() noexcept;
     void bindOutputs(UInt32 frames) noexcept;
-
-    // Render's block while a prepare holds prepareLock: every output bus zeroed,
-    // the plugin not run.
-    void silenceOutputs(AudioUnitRenderActionFlags& flags, UInt32 frames) noexcept;
     void emitMidiOut(const AUMIDIOutputCallbackStruct* callback,
                      const AudioTimeStamp& timestamp) noexcept;
     void pushMidi(const MIDI::Event& event) noexcept;
 
     // The host switched offline or back while initialized: the plugin prepared
-    // again with the new mode, and reset, under prepareLock.
+    // again with the new mode, and reset.
     void prepareAgain();
 
     PluginWrapper pluginWrapper;
@@ -359,14 +355,9 @@ private:
     // kAudioUnitProperty_OfflineRender, which the SDK does not handle: the
     // ProcessSpec::isOffline Initialize() prepares the plugin with, and each
     // block's ProcessContext::isOffline. A change while initialized prepares the
-    // plugin again at once with the new mode, as JUCE's wrapper does, under
-    // prepareLock; setting the same value again does nothing.
+    // plugin again at once with the new mode, as JUCE's wrapper does (the host
+    // does not render meanwhile); setting the same value again does nothing.
     std::atomic<bool> offlineRender {false};
-
-    // The SDK does not serialise property calls against Render: a prepare made
-    // while initialized holds this, and a Render that finds it held outputs
-    // silence for its block rather than wait (prepareAgain()).
-    EA::Locks::PrimitiveSpinLock prepareLock;
 
     // What the host last fetched; -1 while it has no baseline to be told about.
     std::atomic<int> lastReportedLatency {-1};

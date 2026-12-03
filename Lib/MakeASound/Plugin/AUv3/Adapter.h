@@ -7,7 +7,6 @@
 #include "../AU/HostParameters.h"
 #include "../Core/Description.h"
 #include "../Host/PluginWrapper.h"
-#include "../../Realtime/SpinLock.h"
 
 #import <AVFoundation/AVFoundation.h>
 #import <AudioToolbox/AudioToolbox.h>
@@ -89,10 +88,8 @@ public:
     // ProcessContext::isOffline. allocateRenderResources() reads it into the
     // ProcessSpec::isOffline the plugin is prepared with. A change while
     // allocated prepares the plugin again at once with the new mode, and resets
-    // it, as JUCE's wrappers do; the render block may be running on the host's
-    // realtime thread, so it holds prepareLock meanwhile and a block that finds
-    // it held renders silence rather than wait. The same value again does
-    // nothing.
+    // it, as JUCE's wrappers do (the host does not render meanwhile). The same
+    // value again does nothing.
     void setRenderingOffline(bool offline);
 
     // fullState is a Preset, fullStateForDocument a Session.
@@ -225,10 +222,6 @@ private:
 
     std::atomic<bool> resetPending {false};
     std::atomic<bool> renderingOffline {false};
-
-    // Held by a prepare made while render resources are allocated; render()
-    // only tries it, and outputs silence for a block it cannot run.
-    EA::Locks::PrimitiveSpinLock prepareLock;
 
     // What the host last fetched; -1 while it has no baseline to be told about.
     std::atomic<int> lastReportedLatency {-1};

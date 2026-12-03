@@ -84,35 +84,6 @@ Vector<std::byte> bufferListStorage(int channels)
 // One render call's view of the plugin's buses, sized at allocate.
 template <typename Pointer>
 using Tables = Vector<Vector<Pointer>>;
-
-// A block the plugin does not run: the host's output zeroed, a channel it left
-// null pointed at our own buffer for the bus, zeroed too.
-void silence(AudioUnitRenderActionFlags* flags,
-             AUAudioFrameCount frames,
-             AudioBufferList* output,
-             Buffer& own) noexcept
-{
-    auto bytes = static_cast<UInt32>(frames * sizeof(float));
-    auto channels =
-        std::min(own.getNumChannels(), static_cast<int>(output->mNumberBuffers));
-
-    for (auto ch = 0; ch < static_cast<int>(output->mNumberBuffers); ++ch)
-    {
-        auto& buffer = output->mBuffers[ch];
-
-        if (buffer.mData == nullptr && ch < channels)
-            buffer.mData = own.getChannelPointer(ch);
-
-        if (buffer.mData == nullptr)
-            continue;
-
-        std::memset(buffer.mData, 0, bytes);
-        buffer.mDataByteSize = bytes;
-    }
-
-    if (flags != nullptr)
-        *flags |= kAudioUnitRenderAction_OutputIsSilence;
-}
 } // namespace
 
 // Everything the render block reaches: C++ and the host's blocks, held strongly
@@ -448,13 +419,12 @@ void Adapter::deallocateRenderResources()
 }
 
 // As allocateRenderResources() prepares, with the layout, rate and tables it
-// left; JUCE's wrapper prepares again the same way.
+// left; JUCE's wrapper prepares again the same way. The host does not render
+// meanwhile.
 void Adapter::setRenderingOffline(bool offline)
 {
     if (renderingOffline.exchange(offline) == offline || state.get() == nullptr)
         return;
-
-    auto lock = ScopedSpinLock(prepareLock);
 
     pluginWrapper.prepare(outputSampleRate(), state->maxFrames, offline);
 
@@ -500,18 +470,6 @@ AUAudioUnitStatus
     if (output == nullptr || outputBus < 0
         || outputBus >= static_cast<NSInteger>(render->outputTables.size()))
         return kAudioUnitErr_InvalidElement;
-
-    // A prepare for a new offline mode is running: this block is silence.
-    auto lock = ScopedTryLock(prepareLock);
-
-    if (!lock.held)
-    {
-        silence(flags,
-                frames,
-                output,
-                render->outputBuffers[static_cast<int>(outputBus)]);
-        return noErr;
-    }
 
     if (!render->multipleOutputs)
     {

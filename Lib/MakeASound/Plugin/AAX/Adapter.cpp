@@ -674,18 +674,10 @@ void Adapter::notifyHostIfLatencyChanged() noexcept
         controller->SetSignalLatency(reported);
 }
 
-void Adapter::silence(AlgorithmContext& context, int frames) noexcept
-{
-    for (auto channel = 0; channel < outputChannels; ++channel)
-        if (auto* output = context.outputs[channel])
-            std::fill_n(output, frames, 0.f);
-}
-
 // As EffectInit prepares, at the session's rate and the SDK's block ceiling.
+// Pro Tools does not render meanwhile.
 void Adapter::prepareAgain()
 {
-    auto lock = ScopedSpinLock(prepareLock);
-
     try
     {
         pluginWrapper->prepare(
@@ -705,17 +697,10 @@ void Adapter::render(AlgorithmContext& context) noexcept
 
     if (!isReady())
     {
-        silence(context, frames);
-        return;
-    }
+        for (auto channel = 0; channel < outputChannels; ++channel)
+            if (auto* output = context.outputs[channel])
+                std::fill_n(output, frames, 0.f);
 
-    // A prepare for a new offline mode is running: this block is silence, and
-    // the host's queued values wait for the next one.
-    auto lock = ScopedTryLock(prepareLock);
-
-    if (!lock.held)
-    {
-        silence(context, frames);
         return;
     }
 

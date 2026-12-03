@@ -49,27 +49,6 @@ auto tInstrumentRender = test("Allocations/auInstrumentRenderIsOffTheHeap") = []
     check(host.sent.size() == 4);
 };
 
-// A slice the host renders while a change of offline mode prepares the plugin
-// again is skipped, silent and off the heap.
-auto tSkippedRender =
-    test("Allocations/auRenderDuringAnOfflinePrepareIsOffTheHeap") = []
-{
-    auto host = UnitHost<GainPlugin>("Gain");
-    auto& plugin = host.plugin();
-    auto processed = plugin.processed;
-    auto count = -1;
-    auto status = OSStatus {-1};
-
-    plugin.duringPrepare = [&]
-    { count = allocationsIn([&] { status = host.render(maxBlock); }); };
-
-    check(setOfflineRender(host, true) == noErr);
-    plugin.duringPrepare = {};
-    check(count == 0);
-    check(status == noErr);
-    check(plugin.processed == processed);
-};
-
 template <typename P>
 void checkFixtureHeldRender(FourCC code)
 {

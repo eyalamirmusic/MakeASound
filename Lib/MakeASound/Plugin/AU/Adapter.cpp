@@ -15,7 +15,6 @@
 #include <atomic>
 #include <cassert>
 #include <cstdint>
-#include <cstring>
 #include <limits>
 #include <utility>
 
@@ -522,13 +521,10 @@ OSStatus Adapter::Initialize()
     return noErr;
 }
 
-// As Initialize() prepares, with the layout and tables it already sized. JUCE's
-// wrapper prepares again under its callback lock; a Render meanwhile skips its
-// block rather than wait for this one.
+// As Initialize() prepares, with the layout and tables it already sized, as
+// JUCE's wrapper prepares again. The host does not render meanwhile.
 void Adapter::prepareAgain()
 {
-    auto lock = ScopedSpinLock(prepareLock);
-
     pluginWrapper.prepare(outputSampleRate(),
                           static_cast<int>(GetMaxFramesPerSlice()),
                           offlineRender.load(std::memory_order_relaxed));
@@ -1563,40 +1559,6 @@ void Adapter::bindOutputs(UInt32 frames) noexcept
     }
 }
 
-// The buffers bindOutputs() would bind, zeroed: the host's for a lone output,
-// the SDK's own (copied out per bus afterwards) with several.
-void Adapter::silenceOutputs(AudioUnitRenderActionFlags& flags,
-                             UInt32 frames) noexcept
-{
-    auto single = Outputs().GetNumberOfElements() == 1;
-    auto bytes = static_cast<size_t>(frames) * sizeof(float);
-
-    for (auto bus = UInt32 {0}; bus < Outputs().GetNumberOfElements(); ++bus)
-    {
-        auto output = GetOutputOrError(bus);
-
-        if (!output)
-            continue;
-
-        auto buffers = single ? output->GetBufferListOrError()
-                              : output->PrepareBufferOrError(frames);
-
-        if (!buffers || buffers.get() == nullptr)
-            continue;
-
-        for (auto ch = UInt32 {0}; ch < buffers->mNumberBuffers; ++ch)
-        {
-            auto& buffer = buffers->mBuffers[ch];
-
-            if (buffer.mData != nullptr)
-                std::memset(
-                    buffer.mData, 0, std::min<size_t>(bytes, buffer.mDataByteSize));
-        }
-    }
-
-    flags |= kAudioUnitRenderAction_OutputIsSilence;
-}
-
 void Adapter::emitMidiOut(const AUMIDIOutputCallbackStruct* callback,
                           const AudioTimeStamp& timestamp) noexcept
 {
@@ -1646,17 +1608,6 @@ OSStatus Adapter::Render(AudioUnitRenderActionFlags& flags,
                          const AudioTimeStamp& timestamp,
                          UInt32 frames) noexcept
 {
-    // A prepare for a new offline mode is running: this block is silence, and
-    // what was staged or scheduled for it waits or drops as for a pull that
-    // rendered nothing.
-    auto lock = ScopedTryLock(prepareLock);
-
-    if (!lock.held)
-    {
-        silenceOutputs(flags, frames);
-        return noErr;
-    }
-
     renderedThisPull = true;
 
     if (resetPending.exchange(false))

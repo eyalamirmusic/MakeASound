@@ -162,11 +162,8 @@ private:
     void notifyHostIfLatencyChanged() noexcept;
 
     // Pro Tools entered or left offline mode once ready: the plugin prepared
-    // again, as EffectInit prepared it, with the new mode, under prepareLock.
+    // again, as EffectInit prepared it, with the new mode.
     void prepareAgain();
-
-    // A block render() runs with nothing from the plugin: the outputs zeroed.
-    void silence(AlgorithmContext& context, int frames) noexcept;
 
     // Audio thread: every queued value up to the delivered state, at offset 0.
     void takeHostValues(const AlgorithmContext& context, int numSamples) noexcept;
@@ -263,10 +260,6 @@ private:
     // once ready prepares the plugin again at once with the new mode, as
     // JUCE's other wrappers do; a notification that changes nothing does not.
     std::atomic<bool> offline {false};
-
-    // Held by prepareAgain(): the process procedure may be running, so
-    // render() only tries it and a block that cannot run is silence.
-    EA::Locks::PrimitiveSpinLock prepareLock;
 };
 
 } // namespace MakeASound::AAX

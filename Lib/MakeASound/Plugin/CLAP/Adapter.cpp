@@ -350,20 +350,6 @@ clap_process_status Adapter::process(const clap_process& data) noexcept
         return CLAP_PROCESS_CONTINUE;
     }
 
-    // A prepare for a new render mode is running: this block is silence, its
-    // host values land directly (the host never sends them again) and its
-    // notes are dropped.
-    auto lock = ScopedTryLock(prepareLock);
-
-    if (!lock.held)
-    {
-        if (data.in_events != nullptr)
-            landParameters(*data.in_events);
-
-        silenceOutputs(data);
-        return CLAP_PROCESS_CONTINUE;
-    }
-
     auto numSamples = static_cast<int>(std::min(
         data.frames_count, static_cast<uint32_t>(std::numeric_limits<int>::max())));
 
@@ -542,9 +528,7 @@ bool Adapter::setRenderMode(clap_plugin_render_mode mode) noexcept
         return true;
 
     // As activate() prepares, at the rate and block size it was given; JUCE's
-    // wrapper prepares again the same way.
-    auto lock = ScopedSpinLock(prepareLock);
-
+    // wrapper prepares again the same way. The host does not process meanwhile.
     try
     {
         pluginWrapper.prepare(sampleRate, preparedMaxFrames, isOffline);

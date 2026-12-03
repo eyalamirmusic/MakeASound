@@ -2149,36 +2149,6 @@ auto tOfflineAgain = test("AU/offlineRenderWhileInitializedPreparesAgain") = []
     check(plugin.prepares == prepares + 2);
 };
 
-// The SDK does not serialise property calls against Render: a block rendered
-// while that prepare runs is silence and never reaches the plugin.
-auto tOfflineSilence = test("AU/aRenderDuringAnOfflinePrepareIsSilent") = []
-{
-    auto host = UnitHost<GainPlugin>("Gain");
-    auto& plugin = host.plugin();
-    auto processed = plugin.processed;
-    auto status = OSStatus {-1};
-    auto silent = false;
-    host.inputs[0].fill(0.5f);
-
-    plugin.duringPrepare = [&]
-    {
-        host.outputs[0].fill(1.f);
-        status = host.render(maxBlock);
-        silent = host.renderedSample(0, 0) == 0.f
-                 && host.renderedSample(1, maxBlock - 1) == 0.f;
-    };
-
-    check(writeOffline(host, 1) == noErr);
-    plugin.duringPrepare = {};
-    check(status == noErr);
-    check(silent);
-    check(plugin.processed == processed);
-
-    check(host.render(maxBlock) == noErr);
-    check(plugin.processed == processed + 1);
-    check(host.renderedSample(0, 0) != 0.f);
-};
-
 auto tAUFormat = test("AU/anInstanceSetsTheFormatBeforeTheLayout") = []
 {
     setCurrentPluginFormat(PluginFormat::Unknown);

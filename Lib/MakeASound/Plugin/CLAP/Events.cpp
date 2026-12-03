@@ -282,52 +282,10 @@ void Adapter::pushParameterValue(const clap_event_param_value& event,
     takeAsBaseline(index);
 }
 
-void Adapter::landParameters(const clap_input_events& in) noexcept
-{
-    auto count = in.size(&in);
-
-    for (auto i = uint32_t {0}; i < count; ++i)
-    {
-        const auto* header = in.get(&in, i);
-
-        if (header == nullptr || header->space_id != CLAP_CORE_EVENT_SPACE_ID
-            || header->type != CLAP_EVENT_PARAM_VALUE)
-            continue;
-
-        const auto& event = *reinterpret_cast<const clap_event_param_value*>(header);
-        auto index = indexOfClapId(event.param_id);
-
-        if (index < 0)
-            continue;
-
-        const auto& param = pluginWrapper.plugin().parameters()[index];
-        pluginWrapper.setNormalizedParameter(
-            index, toNormalized(param, mappings[index], event.value));
-        takeAsBaseline(index);
-    }
-}
-
 void Adapter::flush(const clap_input_events* in,
                     const clap_output_events* out) noexcept
 {
     assert(active ? isAudioThread() : isMainThread());
-
-    // Active, a render-mode prepare may hold the lock on the main thread.
-    auto lock = ScopedTryLock(prepareLock);
-
-    if (!lock.held)
-    {
-        if (in != nullptr)
-            landParameters(*in);
-
-        if (out != nullptr)
-        {
-            emitEdits(*out);
-            emitPluginMoves(*out);
-        }
-
-        return;
-    }
 
     if (in != nullptr)
     {

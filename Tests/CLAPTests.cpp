@@ -756,49 +756,6 @@ auto tRenderAgain = test("CLAP/anOfflineRenderWhileActivePreparesAgain") = []
     check(plugin.prepares == prepares + 2);
 };
 
-// The audio thread may be processing meanwhile: a block it runs while that
-// prepare does is silence and never reaches the plugin, and a host value it
-// carries still lands.
-auto tRenderSilence = test("CLAP/aProcessDuringARenderModePrepareIsSilent") = []
-{
-    auto host = PluginHost<GainPlugin> {};
-    auto& plugin = host.plugin();
-    auto processed = plugin.processed;
-    auto status = clap_process_status {CLAP_PROCESS_ERROR};
-    auto silent = false;
-    auto gain = host.idOf(plugin.params.gain);
-
-    for (auto& channel: host.inputs[0].storage)
-        std::fill(channel.begin(), channel.end(), 0.5f);
-
-    plugin.duringPrepare = [&]
-    {
-        for (auto& channel: host.outputs[0].storage)
-            std::fill(channel.begin(), channel.end(), 1.f);
-
-        host.fillBlock(blockSize);
-        host.clearEvents();
-        host.in.param(gain, 0, 0.25);
-        status = host.run();
-        silent = host.outputs[0].storage[0][0] == 0.f
-                 && host.outputs[0].storage[1][blockSize - 1] == 0.f;
-    };
-
-    check(host.render->set(host.clap, CLAP_RENDER_OFFLINE));
-    plugin.duringPrepare = {};
-    check(status == CLAP_PROCESS_CONTINUE);
-    check(silent);
-    check(plugin.processed == processed);
-    check(near(plugin.params.gain.getNormalized(), 0.25));
-    check(near(host.value(gain), 0.25));
-
-    host.clearEvents();
-    host.fillBlock(blockSize);
-    host.run();
-    check(plugin.processed == processed + 1);
-    check(host.outputs[0].storage[0][0] != 0.f);
-};
-
 auto tAddedBypass = test("CLAP/theWrappersBypassIsListedAsTheBypass") = []
 {
     auto host = PluginHost<LatentEffect> {};

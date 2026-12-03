@@ -4,7 +4,6 @@
 #include "Params.h"
 #include "Posix.h"
 #include "../Host/PluginWrapper.h"
-#include "../../Realtime/SpinLock.h"
 
 #include <clap/clap.h>
 
@@ -98,9 +97,8 @@ public:
     // clap.render, main thread: offline reaches ProcessContext::isOffline from
     // the next block and ProcessSpec::isOffline at the next activate(). A change
     // while active prepares the plugin again at once with the new mode, and
-    // resets it, as JUCE's wrapper does; the audio thread may be processing, so
-    // the prepare holds prepareLock and a process() that finds it held outputs
-    // silence for its block. The same mode again does nothing.
+    // resets it, as JUCE's wrapper does (the host does not process meanwhile).
+    // The same mode again does nothing.
     bool setRenderMode(clap_plugin_render_mode mode) noexcept;
 
     // clap.track-info: the host's track info, read now into trackInfo().
@@ -158,10 +156,6 @@ private:
     void collectMidi(const clap_input_events& in, int numSamples) noexcept;
     void pushParameterValue(const clap_event_param_value& event,
                             int numSamples) noexcept;
-
-    // While a prepare holds prepareLock: each host value set at once, outside
-    // the wrapper's change list, which the prepare is using.
-    void landParameters(const clap_input_events& in) noexcept;
     void emitEdits(const clap_output_events& out) noexcept;
     bool emitEditsOf(const clap_output_events& out, int index) noexcept;
     bool emitEditValueOf(const clap_output_events& out, int index) noexcept;
@@ -237,11 +231,6 @@ private:
 
     std::atomic<bool> processing {false};
     std::atomic<bool> offline {false};
-
-    // Held by setRenderMode()'s prepare while active. process() and an active
-    // params.flush() only try it: either one that cannot lands the host's
-    // values directly, and a block that cannot run is silence.
-    EA::Locks::PrimitiveSpinLock prepareLock;
     std::atomic<bool> latencyCheckPending {false};
     std::atomic<bool> active {false};
     double sampleRate = 48000.0;

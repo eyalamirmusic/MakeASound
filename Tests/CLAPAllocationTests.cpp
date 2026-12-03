@@ -9,8 +9,6 @@
 
 #include <NanoTest/NanoTest.h>
 
-#include <cmath>
-
 namespace CLAPAllocationTests
 {
 using namespace nano;
@@ -46,39 +44,6 @@ auto tAddedBypass = test("Allocations/clapAddedBypassIsOffTheHeap") = []
     auto host = PluginHost<LatentEffect> {};
     checkProcessIsOffTheHeap(host, false);
     check(host.plugin().bypassed > 0);
-};
-
-// A block processed, or a flush made, while a change of render mode prepares
-// the plugin again is skipped (its values landed directly), silent and off the
-// heap.
-auto tSkippedProcess =
-    test("Allocations/clapProcessDuringARenderModePrepareIsOffTheHeap") = []
-{
-    auto host = PluginHost<GainPlugin> {};
-    auto& plugin = host.plugin();
-    auto processed = plugin.processed;
-    auto processCount = -1;
-    auto flushCount = -1;
-    auto gain = host.idOf(plugin.params.gain);
-
-    plugin.duringPrepare = [&]
-    {
-        host.clearEvents();
-        host.in.param(gain, 0, 0.25);
-        host.fillBlock(blockSize);
-        processCount = allocationsIn([&] { host.run(); });
-
-        host.clearEvents();
-        host.in.param(gain, 0, 0.75);
-        flushCount = allocationsIn([&] { host.flush(); });
-    };
-
-    check(host.render->set(host.clap, CLAP_RENDER_OFFLINE));
-    plugin.duringPrepare = {};
-    check(processCount == 0);
-    check(flushCount == 0);
-    check(plugin.processed == processed);
-    check(std::abs(host.value(gain) - 0.75) < 1e-4);
 };
 
 auto tFlush = test("Allocations/clapFlushIsOffTheHeap") = []
