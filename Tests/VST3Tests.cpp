@@ -306,6 +306,34 @@ auto tOfflineSpec = test("VST3/anOfflineSetupReachesPrepareAsOffline") = []
     check(!host.plugin().offline);
 };
 
+// Some hosts set the mode only on each block's ProcessData: the block's flag
+// follows it, while prepare keeps the mode setupProcessing() gave.
+auto tOfflineBlock = test("VST3/eachBlocksProcessModeReachesTheBlock") = []
+{
+    auto host = AdapterHost<GainPlugin> {};
+
+    host.fillBlock(blockSize);
+    host.data.processMode = Vst::kOffline;
+    host.run();
+    check(host.plugin().offline);
+    check(!host.plugin().spec.isOffline);
+
+    host.fillBlock(blockSize);
+    host.run();
+    check(!host.plugin().offline);
+
+    host.configure(48000.0, blockSize, Vst::kOffline);
+    host.fillBlock(blockSize);
+    host.data.processMode = Vst::kRealtime;
+    host.run();
+    check(!host.plugin().offline);
+    check(host.plugin().spec.isOffline);
+
+    host.fillBlock(blockSize);
+    host.run();
+    check(host.plugin().offline);
+};
+
 auto tBuses = test("VST3/busesFollowTheLayout") = []
 {
     auto effect = AdapterHost<GainPlugin> {};

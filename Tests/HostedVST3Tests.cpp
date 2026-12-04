@@ -969,7 +969,7 @@ auto tOffline = test("HostedVST3/anOfflinePrepareIsProcessModeOffline") = []
     block.run();
     check(list[offline].getValue() == 0.f);
 
-    // The fixture's VST3 adapter reads ProcessSetup::processMode.
+    // The fixture's VST3 adapter reads each block's ProcessData::processMode.
     auto layout = plugin->getBusLayout();
     plugin->prepare({.sampleRate = 48000.0,
                      .maxBlockSize = blockSize,
