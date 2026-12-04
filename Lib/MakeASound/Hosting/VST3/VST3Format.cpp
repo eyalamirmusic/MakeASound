@@ -315,7 +315,10 @@ LoadResult VST3Format::load(const PluginDescription& description,
             controller = fromComponent;
 
     // Connected, and given the component's state, before the plugin is built or
-    // its view asked for: some plugins read that state in attached().
+    // its view asked for: some plugins read that state in attached(). Only a
+    // separate controller is connected, but a controller that is the component
+    // itself is given the state too: a single object's halves may keep values
+    // of their own.
     if (separate)
     {
         auto componentPoint = FUnknownPtr<IConnectionPoint>(component);
@@ -326,7 +329,10 @@ LoadResult VST3Format::load(const PluginDescription& description,
             componentPoint->connect(controllerPoint);
             controllerPoint->connect(componentPoint);
         }
+    }
 
+    if (controller)
+    {
         auto stream = MemoryStream();
 
         if (component->getState(&stream) == kResultOk)

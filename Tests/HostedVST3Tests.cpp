@@ -24,6 +24,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdlib>
 #include <filesystem>
 #include <string>
 
@@ -1826,6 +1827,212 @@ auto tLayouts = test("HostedVST3/theLayoutsAPluginTakesAreListedAndApplied") = [
     check(!plugin->acceptsLayout(wrong));
     plugin->prepare({48000.0, blockSize, wrong});
     check(plugin->getBusLayout().outputs[0].numChannels == 1);
+};
+
+// ------------------------------------------- single-object controller sync
+
+// A single object whose halves keep their own copy of its parameter, as real
+// ones do (the fixtures share one store, so they cannot show a half left
+// behind): its controller learns the component's value only through
+// setComponentState.
+namespace StateSyncStub
+{
+using namespace Steinberg;
+using namespace Steinberg::Vst;
+
+// A component's state: one value, as text.
+std::string encode(double value)
+{
+    return std::to_string(value);
+}
+
+double decode(const std::string& bytes)
+{
+    return bytes.empty() ? -1.0 : std::strtod(bytes.c_str(), nullptr);
+}
+
+// One object that is component, processor and controller, with one parameter
+// (id 7). Its component state, that value and nothing else, reaches only the
+// component side; the controller's value moves only when setComponentState
+// hands it the same bytes.
+struct SingleObject
+    : public LifecycleStub::Processor
+    , public IEditController
+{
+    static constexpr auto paramId = ParamID {7};
+
+    tresult PLUGIN_API setState(IBStream* stream) override
+    {
+        componentValue = decode(Stub::readAll(stream));
+        return kResultOk;
+    }
+
+    tresult PLUGIN_API getState(IBStream* stream) override
+    {
+        return Stub::writeAll(stream, encode(componentValue));
+    }
+
+    tresult PLUGIN_API initialize(FUnknown*) override { return kResultOk; }
+    tresult PLUGIN_API terminate() override { return kResultOk; }
+
+    tresult PLUGIN_API setComponentState(IBStream* stream) override
+    {
+        ++componentStateLoads;
+        controllerValue = decode(Stub::readAll(stream));
+        return kResultOk;
+    }
+
+    // IEditController's setState/getState, renamed by VST3Common.h.
+    tresult PLUGIN_API setEditorState(IBStream*) override { return kResultOk; }
+    tresult PLUGIN_API getEditorState(IBStream*) override { return kResultFalse; }
+
+    int32 PLUGIN_API getParameterCount() override { return 1; }
+
+    tresult PLUGIN_API getParameterInfo(int32 index, ParameterInfo& info) override
+    {
+        if (index != 0)
+            return kInvalidArgument;
+
+        info = ParameterInfo {};
+        info.id = paramId;
+        info.defaultNormalizedValue = 0.5;
+        info.flags = ParameterInfo::kCanAutomate;
+        Stub::setUnits(info.title, u"Gain");
+        return kResultOk;
+    }
+
+    tresult PLUGIN_API getParamStringByValue(ParamID,
+                                             ParamValue,
+                                             String128 text) override
+    {
+        text[0] = u'-';
+        text[1] = 0;
+        return kResultOk;
+    }
+
+    tresult PLUGIN_API getParamValueByString(ParamID, TChar*, ParamValue&) override
+    {
+        return kResultFalse;
+    }
+
+    ParamValue PLUGIN_API normalizedParamToPlain(ParamID, ParamValue value) override
+    {
+        return value;
+    }
+
+    ParamValue PLUGIN_API plainParamToNormalized(ParamID, ParamValue value) override
+    {
+        return value;
+    }
+
+    ParamValue PLUGIN_API getParamNormalized(ParamID id) override
+    {
+        return id == paramId ? controllerValue : 0.0;
+    }
+
+    tresult PLUGIN_API setParamNormalized(ParamID id, ParamValue value) override
+    {
+        if (id != paramId)
+            return kInvalidArgument;
+
+        controllerValue = value;
+        return kResultOk;
+    }
+
+    tresult PLUGIN_API setComponentHandler(IComponentHandler*) override
+    {
+        return kResultOk;
+    }
+
+    IPlugView* PLUGIN_API createView(FIDString) override { return nullptr; }
+
+    double componentValue = 0.5;
+    double controllerValue = 0.5;
+    int componentStateLoads = 0;
+
+    // clang-format off
+    OBJ_METHODS(SingleObject, LifecycleStub::Processor)
+    REFCOUNT_METHODS(LifecycleStub::Processor)
+    DEFINE_INTERFACES
+        DEF_INTERFACE(IEditController)
+    END_DEFINE_INTERFACES(LifecycleStub::Processor)
+    // clang-format on
+};
+
+// What the format's load builds for such a plugin: the controller is the
+// component, reached through FUnknownPtr, and not a separate one.
+struct SingleLoaded
+{
+    SingleLoaded()
+        : component(owned(new SingleObject()))
+        , plugin(MakeASound::Hosting::PluginDescription {},
+                 nullptr,
+                 nullptr,
+                 nullptr,
+                 IPtr<IComponent>(component.get()),
+                 IPtr<IEditController>(FUnknownPtr<IEditController>(
+                     static_cast<IComponent*>(component.get()))),
+                 false)
+    {
+    }
+
+    IPtr<SingleObject> component;
+    VST3HostedPlugin plugin;
+};
+} // namespace StateSyncStub
+
+auto tSingleObjectLoad =
+    test("HostedVST3/aSingleObjectPluginsControllerIsGivenTheLoadedState") = []
+{
+    auto stub = StateSyncStub::SingleLoaded();
+    auto& plugin = stub.plugin;
+    check(!plugin.hasSeparateController());
+    check(plugin.parameters().size() == 1);
+    check(near(plugin.parameters()[0].getValue(), 0.5f));
+
+    plugin.loadState(StateSyncStub::encode(0.2), StateContext::Session);
+
+    // The component took it; the controller, the same object, must be told too.
+    check(near(static_cast<float>(stub.component->componentValue), 0.2f));
+    check(stub.component->componentStateLoads == 1);
+    check(near(plugin.parameters()[0].getValue(), 0.2f));
+};
+
+auto tSingleObjectInitialSync = test(
+    "HostedVST3/aSingleObjectPluginsControllerStartsInSyncWithItsComponent") = []
+{
+    // A module on disk, written against the SDK alone (our adapter's halves
+    // share one store): its controller defaults Value to 0.5, while its
+    // component starts at 0.2 and says so in its state.
+    const auto formats = DefaultFormats();
+    const auto path = (fs::path(MAKEASOUND_HOST_FIXTURE_SINGLE_OBJECT_DIR)
+                       / "HostFixtureSingleObject.vst3")
+                          .string();
+    auto scan = formats.scanTarget(path).scan;
+    check(scan.classes.size() == 1);
+
+    if (scan.classes.empty())
+        return;
+
+    auto result = formats.load(scan.classes[0], {.name = "Hosting Tests"});
+    check(result.error.empty());
+    check(result.plugin != nullptr);
+
+    if (result.plugin == nullptr)
+        return;
+
+    auto* vst3 = dynamic_cast<VST3HostedPlugin*>(result.plugin.get());
+    check(vst3 != nullptr && !vst3->hasSeparateController());
+
+    auto value = indexNamed(*result.plugin, "Value");
+    check(value >= 0);
+
+    if (value < 0)
+        return;
+
+    // The controller, the same object, must be given the component's state at
+    // load, as a separate one is.
+    check(near(result.plugin->parameters()[value].getValue(), 0.2f));
 };
 } // namespace
 } // namespace HostedVST3Tests

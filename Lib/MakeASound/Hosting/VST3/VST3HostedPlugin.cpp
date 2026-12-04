@@ -1464,7 +1464,9 @@ void VST3HostedPlugin::loadState(std::string_view data, StateContext)
     stream.seek(0, IBStream::kIBSeekSet, nullptr);
     component->setState(&stream);
 
-    if (separateController)
+    // The controller, a class of its own or the component itself, learns the
+    // component's state only from this.
+    if (controller)
     {
         stream.seek(0, IBStream::kIBSeekSet, nullptr);
         controller->setComponentState(&stream);
