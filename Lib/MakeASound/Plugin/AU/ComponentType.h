@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../Core/Description.h"
+#include "../Core/Plugin.h"
 
 #include <AudioToolbox/AudioToolbox.h>
 
@@ -33,6 +34,15 @@ const PluginDescription* findPlugin(const ModuleDescription& module,
                                     OSType subtype) noexcept;
 
 std::string fourCCString(OSType code);
+
+constexpr auto maxPublishedChannels = 8;
+
+// The main input and output channel counts an Audio Unit publishes
+// (SupportedNumChannels, channelCapabilities): each pair from 1 to
+// maxPublishedChannels a side, 0 for a side with no bus, that the plugin accepts
+// on top of `layout`.
+Vector<AUChannelInfo> publishedChannelPairs(const Plugin& plugin,
+                                            const BusLayout& layout);
 
 // The standard AudioComponents tag an app extension lists for the category:
 // "Synthesizer", "MIDI" or "Effects".

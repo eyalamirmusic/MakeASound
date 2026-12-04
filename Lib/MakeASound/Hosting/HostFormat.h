@@ -64,6 +64,14 @@ public:
     // need one. The default loads nothing and says so.
     virtual LoadResult load(const PluginDescription& description,
                             const HostInfo& host) const;
+
+protected:
+    // A scan of `target` to fill in: this format, the target as its path, and
+    // its stamp.
+    ModuleScan startScan(std::string_view target) const;
+
+    // A class of the module `scan` describes: its format and path, and `classId`.
+    static PluginDescription classOf(const ModuleScan& scan, std::string classId);
 };
 
 } // namespace MakeASound::Hosting

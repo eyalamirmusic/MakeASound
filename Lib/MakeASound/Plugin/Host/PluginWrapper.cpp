@@ -433,6 +433,31 @@ void PluginWrapper::setHostName(std::string name)
     pluginPtr->setHostName(std::move(name));
 }
 
+bool PluginWrapper::selectProgram(int index) noexcept
+{
+    try
+    {
+        if (index < 0 || index >= pluginPtr->numPrograms())
+            return false;
+
+        pluginPtr->setCurrentProgram(index);
+    }
+    catch (...)
+    {
+        return false;
+    }
+
+    pluginPtr->notifyHostParameterValuesChanged();
+    return true;
+}
+
+bool PluginWrapper::isBypassed() const noexcept
+{
+    const auto& list = pluginPtr->parameters();
+    auto index = list.bypassIndex();
+    return index >= 0 && list[index].getNormalized() >= 0.5f;
+}
+
 bool PluginWrapper::applyForeignState(Plugin& plugin,
                                       const ForeignState& state,
                                       bool parametersApplied)

@@ -1,4 +1,5 @@
 #include "Adapter.h"
+#include "ClassInfoState.h"
 #include "CocoaUI.h"
 #include "ComponentType.h"
 #include "Conversion.h"
@@ -23,8 +24,6 @@ namespace MakeASound::AU
 
 namespace
 {
-constexpr auto maxPublishedChannels = 8;
-
 // Room for a SysEx as long as a bus's arena holds, plus the list's headers; a
 // MIDIPacket's 16-bit length still caps one dump at 65535 bytes.
 constexpr auto midiPacketBytes = ProcessContext::defaultSysExCapacity + 1024;
@@ -263,37 +262,7 @@ Adapter::Adapter(AudioComponentInstance instance,
     if (!exposed.empty())
         valueTimer = std::make_unique<ValueTimer>(*this);
 
-    const auto& layout = pluginWrapper.busLayout();
-    auto counts = [](bool hasBus)
-    {
-        auto result = Vector<int> {};
-
-        if (!hasBus)
-            result.add(0);
-        else
-            for (auto n = 1; n <= maxPublishedChannels; ++n)
-                result.add(n);
-
-        return result;
-    };
-
-    for (auto in: counts(!layout.inputs.empty()))
-    {
-        for (auto out: counts(!layout.outputs.empty()))
-        {
-            auto proposed = layout;
-
-            if (in > 0)
-                proposed.inputs[0].numChannels = in;
-
-            if (out > 0)
-                proposed.outputs[0].numChannels = out;
-
-            if (this->plugin().acceptsLayout(proposed))
-                channelInfos.add(
-                    {static_cast<SInt16>(in), static_cast<SInt16>(out)});
-        }
-    }
+    channelInfos = publishedChannelPairs(this->plugin(), pluginWrapper.busLayout());
 }
 
 Adapter::~Adapter()
@@ -429,20 +398,11 @@ OSStatus Adapter::NewFactoryPresetSet(const AUPreset& preset)
 {
     const auto index = static_cast<int>(preset.presetNumber);
 
-    if (index < 0 || index >= static_cast<int>(factoryPresets.size()))
+    if (index < 0 || index >= static_cast<int>(factoryPresets.size())
+        || !pluginWrapper.selectProgram(index))
         return kAudioUnitErr_InvalidPropertyValue;
-
-    try
-    {
-        plugin().setCurrentProgram(index);
-    }
-    catch (...)
-    {
-        return kAudioUnitErr_InvalidPropertyValue;
-    }
 
     SetAFactoryPresetAsCurrent(factoryPresets[static_cast<size_t>(index)]);
-    parameterValuesChanged();
     return noErr;
 }
 
@@ -485,18 +445,7 @@ OSStatus Adapter::Initialize()
                           offlineRender.load(std::memory_order_relaxed));
 
     const auto& layout = pluginWrapper.busLayout();
-
-    inputTables.resize(layout.inputs.size());
-    inputBound.resize(layout.inputs.size());
-
-    for (auto bus = 0; bus < layout.inputs.size(); ++bus)
-        inputTables[bus].resize(layout.inputs[bus].numChannels);
-
-    outputTables.resize(layout.outputs.size());
-
-    for (auto bus = 0; bus < layout.outputs.size(); ++bus)
-        outputTables[bus].resize(layout.outputs[bus].numChannels);
-
+    tables.resize(layout);
     midiPacketBuffer.resize(layout.midiOutputs.empty() ? 0 : midiPacketBytes);
 
     // The host's values stay as it set them: a choice snaps in the plugin, and
@@ -687,7 +636,7 @@ OSStatus Adapter::SetParameter(AudioUnitParameterID id,
     if (index < 0)
         return kAudioUnitErr_InvalidParameter;
 
-    auto wasBypassed = isBypassed();
+    auto wasBypassed = pluginWrapper.isBypassed();
     auto result =
         MusicDeviceBase::SetParameter(id, scope, element, value, bufferOffset);
 
@@ -705,7 +654,7 @@ OSStatus Adapter::SetParameter(AudioUnitParameterID id,
         {
             notifyHostIfLatencyChanged();
 
-            if (isBypassed() != wasBypassed)
+            if (pluginWrapper.isBypassed() != wasBypassed)
                 PropertyChanged(
                     kAudioUnitProperty_BypassEffect, kAudioUnitScope_Global, 0);
         }
@@ -804,13 +753,6 @@ void Adapter::dropScheduledFor(int slot) noexcept
     scheduled.eraseIf([slot](const ScheduledEvent& event)
                       { return event.slot == slot; });
     hasOverflow[slot] = 0;
-}
-
-bool Adapter::isBypassed() const noexcept
-{
-    const auto& list = pluginWrapper.plugin().parameters();
-    auto index = list.bypassIndex();
-    return index >= 0 && list[index].getNormalized() >= 0.5f;
 }
 
 // SetParameter's path, so a gesture holding the parameter drops the write; the
@@ -994,7 +936,7 @@ OSStatus Adapter::GetProperty(AudioUnitPropertyID id,
                 if (plugin().parameters().bypassIndex() < 0)
                     break;
 
-                *static_cast<UInt32*>(outData) = isBypassed() ? 1 : 0;
+                *static_cast<UInt32*>(outData) = pluginWrapper.isBypassed() ? 1 : 0;
                 return noErr;
 
             case kAudioUnitProperty_OfflineRender:
@@ -1105,19 +1047,13 @@ OSStatus Adapter::SetProperty(AudioUnitPropertyID id,
 
 Float64 Adapter::GetLatency() noexcept
 {
-    auto latency = std::max(0, plugin().latencySamples());
-    lastReportedLatency = latency;
-    return static_cast<Float64>(latency) / outputSampleRate();
+    return static_cast<Float64>(latency.read(plugin())) / outputSampleRate();
 }
 
 Float64 Adapter::GetTailTime() noexcept
 {
-    auto tail = plugin().tailSamples();
-
-    if (tail == Plugin::infiniteTail)
-        return std::numeric_limits<Float64>::infinity();
-
-    return static_cast<Float64>(std::max(0, tail)) / outputSampleRate();
+    return tailAs(plugin(), std::numeric_limits<Float64>::infinity())
+           / outputSampleRate();
 }
 
 void Adapter::notifyHostIfLatencyChanged()
@@ -1125,18 +1061,8 @@ void Adapter::notifyHostIfLatencyChanged()
     if (isMessageThread())
         pluginWrapper.takeLatencyChanged();
 
-    auto reported = std::max(0, plugin().latencySamples());
-    auto previous = lastReportedLatency.load();
-
-    // Only the caller that moves the baseline tells the host, so a GetLatency()
-    // racing in between is never told about a stale figure.
-    do
-    {
-        if (previous < 0 || previous == reported)
-            return;
-    } while (!lastReportedLatency.compare_exchange_weak(previous, reported));
-
-    PropertyChanged(kAudioUnitProperty_Latency, kAudioUnitScope_Global, 0);
+    if (latency.takeChange(plugin()))
+        PropertyChanged(kAudioUnitProperty_Latency, kAudioUnitScope_Global, 0);
 }
 
 void Adapter::pushParametersToPlugin()
@@ -1193,23 +1119,12 @@ OSStatus Adapter::SaveState(CFPropertyListRef* outData)
 
 OSStatus Adapter::RestoreState(CFPropertyListRef plist)
 {
-    auto document = std::optional<std::string> {};
-    auto foreignBytes = std::optional<std::string> {};
-    auto foreignOrigin = ForeignOrigin::JuceAU;
-    auto wasBypassed = isBypassed();
+    auto saved = std::optional<ClassInfoState> {};
+    auto wasBypassed = pluginWrapper.isBypassed();
 
     try
     {
-        document = readState(plist);
-
-        if (!document)
-            foreignBytes = readJuceState(plist);
-
-        if (!document && !foreignBytes)
-        {
-            foreignBytes = readTamberPlugState(plist);
-            foreignOrigin = ForeignOrigin::TamberPlugAU;
-        }
+        saved = readClassInfoState(plist, ForeignOrigin::JuceAU);
     }
     catch (...)
     {
@@ -1218,8 +1133,8 @@ OSStatus Adapter::RestoreState(CFPropertyListRef plist)
     // Another framework's dictionary (JUCE's, Plug's) loses its parameter data,
     // whose ids are not ours; an AUAudioUnit's own state (the AUv3's on an iPad)
     // carries version 1.
-    auto normalized = foreignBytes ? copyWithoutParameterData(plist)
-                                   : copyWithStateVersionZero(plist);
+    auto normalized = saved && saved->foreign ? copyWithoutParameterData(plist)
+                                              : copyWithStateVersionZero(plist);
 
     if (normalized)
         plist = normalized.get();
@@ -1234,22 +1149,12 @@ OSStatus Adapter::RestoreState(CFPropertyListRef plist)
 
     try
     {
-        if (document)
+        // Off the message thread a foreign load runs later, and its
+        // parameterValuesChanged mirrors again; Plug's document, where the
+        // identity makes it native, sets the parameters now, as ours does.
+        if (saved)
         {
-            pluginWrapper.loadState(*document, StateContext::Session);
-            mirrorParametersToHost();
-        }
-        else if (foreignBytes)
-        {
-            auto foreign = ForeignState {};
-            foreign.origin = foreignOrigin;
-            foreign.bytes = *foreignBytes;
-            foreign.context = StateContext::Session;
-
-            // Off the message thread the load runs later, and its
-            // parameterValuesChanged mirrors again; Plug's document, where the
-            // identity makes it native, sets the parameters now, as ours does.
-            pluginWrapper.loadForeignState(foreign);
+            saved->loadInto(pluginWrapper, StateContext::Session);
             mirrorParametersToHost();
         }
         else
@@ -1264,7 +1169,7 @@ OSStatus Adapter::RestoreState(CFPropertyListRef plist)
         // could land after a newer host write and undo it in the host's view.
         postUntoldValues();
 
-        if (isBypassed() != wasBypassed)
+        if (pluginWrapper.isBypassed() != wasBypassed)
             PropertyChanged(
                 kAudioUnitProperty_BypassEffect, kAudioUnitScope_Global, 0);
 
@@ -1473,10 +1378,10 @@ void Adapter::bindInputs(AudioUnitRenderActionFlags&,
 {
     auto numSamples = static_cast<int>(frames);
 
-    for (auto bus = 0; bus < inputTables.size(); ++bus)
+    for (auto bus = 0; bus < tables.inputs.size(); ++bus)
     {
         auto pullFlags = AudioUnitRenderActionFlags {};
-        inputBound[bus] = 0;
+        tables.inputBound[bus] = 0;
 
         auto input = GetInputOrError(static_cast<UInt32>(bus));
         auto pulled =
@@ -1486,25 +1391,17 @@ void Adapter::bindInputs(AudioUnitRenderActionFlags&,
         auto buffers = pulled ? input->GetBufferListOrError()
                               : au::ExpectedPtr<AudioBufferList> {};
 
-        auto& table = inputTables[bus];
-
         // Every channel absent: the wrapper hands the plugin silence of the
         // bus's width.
         if (!pulled || !buffers || buffers.get() == nullptr)
         {
+            auto& table = tables.inputs[bus];
             std::fill(table.begin(), table.end(), nullptr);
             pluginWrapper.bindInput(bus, table.data(), table.size(), numSamples);
             continue;
         }
 
-        auto channels =
-            std::min(table.size(), static_cast<int>(buffers->mNumberBuffers));
-
-        for (auto ch = 0; ch < channels; ++ch)
-            table[ch] = static_cast<const float*>(buffers->mBuffers[ch].mData);
-
-        pluginWrapper.bindInput(bus, table.data(), channels, numSamples);
-        inputBound[bus] = channels == table.size() ? 1 : 0;
+        tables.bindInput(pluginWrapper, bus, *buffers, numSamples);
     }
 }
 
@@ -1517,7 +1414,7 @@ void Adapter::bindOutputs(UInt32 frames) noexcept
     // included, and is copied out per bus afterwards.
     auto single = Outputs().GetNumberOfElements() == 1;
 
-    for (auto bus = 0; bus < outputTables.size(); ++bus)
+    for (auto bus = 0; bus < tables.outputs.size(); ++bus)
     {
         auto output = GetOutputOrError(static_cast<UInt32>(bus));
 
@@ -1526,7 +1423,7 @@ void Adapter::bindOutputs(UInt32 frames) noexcept
 
         auto buffers = single ? output->GetBufferListOrError()
                               : output->PrepareBufferOrError(frames);
-        auto& table = outputTables[bus];
+        auto& table = tables.outputs[bus];
 
         // No buffers (an output the host told not to allocate, and is not
         // rendering now): every channel absent, so the plugin writes scratch of
@@ -1544,18 +1441,7 @@ void Adapter::bindOutputs(UInt32 frames) noexcept
         for (auto ch = 0; ch < channels; ++ch)
             table[ch] = static_cast<float*>(buffers->mBuffers[ch].mData);
 
-        auto matching = static_cast<const float* const*>(nullptr);
-        auto matchingChannels = 0;
-
-        if (bus < inputTables.size() && inputBound[bus] != 0
-            && inputTables[bus].size() == channels)
-        {
-            matching = inputTables[bus].data();
-            matchingChannels = channels;
-        }
-
-        pluginWrapper.bindOutput(
-            bus, table.data(), channels, numSamples, matching, matchingChannels);
+        tables.bindOutput(pluginWrapper, bus, channels, numSamples);
     }
 }
 
@@ -1661,67 +1547,15 @@ void Adapter::pushMidi(const MIDI::Event& event) noexcept
         stagedMidi.add(event);
 }
 
-OSStatus Adapter::HandleNoteOn(UInt8 channel,
-                               UInt8 note,
-                               UInt8 velocity,
-                               UInt32 frame) noexcept
+OSStatus Adapter::HandleMIDIEvent(
+    UInt8 status, UInt8 channel, UInt8 data1, UInt8 data2, UInt32 frame) noexcept
 {
-    pushMidi(MIDI::Event::noteOn(
-        channel, note, from7Bit(velocity), static_cast<int>(frame)));
-    return noErr;
-}
+    if (!IsInitialized())
+        return kAudioUnitErr_Uninitialized;
 
-OSStatus Adapter::HandleNoteOff(UInt8 channel,
-                                UInt8 note,
-                                UInt8 velocity,
-                                UInt32 frame) noexcept
-{
-    pushMidi(MIDI::Event::noteOff(
-        channel, note, from7Bit(velocity), static_cast<int>(frame)));
-    return noErr;
-}
+    if (auto event = channelEvent(status, channel, data1, data2, frame))
+        pushMidi(*event);
 
-OSStatus Adapter::HandleControlChange(UInt8 channel,
-                                      UInt8 controller,
-                                      UInt8 value,
-                                      UInt32 frame) noexcept
-{
-    pushMidi(MIDI::Event::controlChange(
-        channel, controller, from7Bit(value), static_cast<int>(frame)));
-    return noErr;
-}
-
-OSStatus Adapter::HandlePitchWheel(UInt8 channel,
-                                   UInt8 lsb,
-                                   UInt8 msb,
-                                   UInt32 frame) noexcept
-{
-    pushMidi(MIDI::Event::pitchBend(
-        channel, fromPitchWheel(lsb, msb), static_cast<int>(frame)));
-    return noErr;
-}
-
-OSStatus
-    Adapter::HandleChannelPressure(UInt8 channel, UInt8 value, UInt32 frame) noexcept
-{
-    pushMidi(MIDI::Event::channelAftertouch(
-        channel, from7Bit(value), static_cast<int>(frame)));
-    return noErr;
-}
-
-OSStatus Adapter::HandlePolyPressure(UInt8 channel,
-                                     UInt8 note,
-                                     UInt8 value,
-                                     UInt32 frame) noexcept
-{
-    pushMidi(MIDI::Event::polyAftertouch(
-        channel, note, from7Bit(value), static_cast<int>(frame)));
-    return noErr;
-}
-
-OSStatus Adapter::HandleProgramChange(UInt8 channel, UInt8 program) noexcept
-{
-    pushMidi(MIDI::Event::programChange(channel, program & 0x7f));
     return noErr;
 }
 
@@ -1731,29 +1565,6 @@ OSStatus Adapter::HandleSysEx(const UInt8* data, UInt32 length) noexcept
         pushMidi(*event);
 
     return noErr;
-}
-
-OSStatus Adapter::HandleNonNoteEvent(
-    UInt8 status, UInt8 channel, UInt8 data1, UInt8 data2, UInt32 frame) noexcept
-{
-    constexpr auto allSoundOff = 120;
-    constexpr auto resetAllControllers = 121;
-    constexpr auto allNotesOff = 123;
-
-    if ((status & 0xf0) == 0xb0
-        && (data1 == allSoundOff || data1 == resetAllControllers
-            || data1 == allNotesOff))
-        return HandleControlChange(channel, data1, data2, frame);
-
-    // The base drops a program change's frame too.
-    if ((status & 0xf0) == 0xc0)
-    {
-        pushMidi(MIDI::Event::programChange(
-            channel, data1 & 0x7f, static_cast<int>(frame)));
-        return noErr;
-    }
-
-    return MusicDeviceBase::HandleNonNoteEvent(status, channel, data1, data2, frame);
 }
 
 void Adapter::notifyHost(int index, AudioUnitEventType type) noexcept

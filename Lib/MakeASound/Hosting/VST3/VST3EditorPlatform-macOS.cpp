@@ -11,16 +11,6 @@ Steinberg::FIDString viewType() noexcept
     return Steinberg::kPlatformTypeNSView;
 }
 
-// ViewRects are points on macOS: AppKit scales the backing store itself.
-float scaleFor(eacp::Graphics::NativeChildSurface*, void*) noexcept
-{
-    return 1.f;
-}
-
-void watchScale(eacp::Graphics::NativeChildSurface&, std::function<void()>)
-{
-}
-
 // Some plugins guess a Retina factor and double their own size unless told 1.
 void announceBeforeAttach(Steinberg::IPlugView& view) noexcept
 {

@@ -118,23 +118,17 @@ Playhead toPlayhead(const clap_event_transport& transport,
     playhead.isLooping = has(CLAP_TRANSPORT_IS_LOOP_ACTIVE);
 
     if (has(CLAP_TRANSPORT_HAS_TEMPO))
-    {
-        playhead.bpm = transport.tempo;
-        playhead.hasTempo = true;
-    }
+        playhead.setTempo(transport.tempo);
 
     if (has(CLAP_TRANSPORT_HAS_BEATS_TIMELINE))
     {
-        playhead.ppqPosition =
-            static_cast<double>(transport.song_pos_beats) / beatFactor;
-        playhead.barStartPpq = static_cast<double>(transport.bar_start) / beatFactor;
-        playhead.loopStartPpq =
-            static_cast<double>(transport.loop_start_beats) / beatFactor;
-        playhead.loopEndPpq =
-            static_cast<double>(transport.loop_end_beats) / beatFactor;
-        playhead.hasPpqPosition = true;
-        playhead.hasBarStart = true;
-        playhead.hasLoopPoints = true;
+        auto beats = [](clap_beattime time)
+        { return static_cast<double>(time) / beatFactor; };
+
+        playhead.setPpqPosition(beats(transport.song_pos_beats));
+        playhead.setBarStart(beats(transport.bar_start));
+        playhead.setLoopPoints(beats(transport.loop_start_beats),
+                               beats(transport.loop_end_beats));
     }
 
     if (has(CLAP_TRANSPORT_HAS_SECONDS_TIMELINE))
@@ -146,11 +140,8 @@ Playhead toPlayhead(const clap_event_transport& transport,
     }
 
     if (has(CLAP_TRANSPORT_HAS_TIME_SIGNATURE))
-    {
-        playhead.timeSignature = {static_cast<int>(transport.tsig_num),
-                                  static_cast<int>(transport.tsig_denom)};
-        playhead.hasTimeSignature = true;
-    }
+        playhead.setTimeSignature(static_cast<int>(transport.tsig_num),
+                                  static_cast<int>(transport.tsig_denom));
 
     // A tempo of 0 or a 0/x meter, flagged or not, is not supplied.
     return playhead.withSafeDefaults();
@@ -279,7 +270,7 @@ void Adapter::pushParameterValue(const clap_event_param_value& event,
 
     pluginWrapper.pushParameterChange(
         index, clampedTime(event.header.time, numSamples), normalized);
-    takeAsBaseline(index);
+    moves.takeAsBaseline(index);
 }
 
 void Adapter::flush(const clap_input_events* in,
@@ -304,9 +295,7 @@ void Adapter::flush(const clap_input_events* in,
 
     // Everything completes now and the list is left empty.
     pluginWrapper.applyParameterChanges(0);
-
-    for (auto index: pluginWrapper.appliedParameters())
-        takeAsBaseline(index);
+    moves.takeAppliedAsBaseline();
 
     if (!pluginWrapper.appliedParameters().empty())
         requestLatencyCheck();
@@ -328,7 +317,7 @@ void Adapter::emitEdits(const clap_output_events& out) noexcept
 
     auto complete = true;
 
-    for (auto index: listed)
+    for (auto index: moves.indices())
         if (!emitEditsOf(out, index))
             complete = false;
 
@@ -398,32 +387,19 @@ bool Adapter::emitEditValueOf(const clap_output_events& out, int index) noexcept
     return false;
 }
 
-// One value at the block's start per listed parameter that moved since the host
-// last heard of it: a preset the plugin loaded itself, a randomize, a MIDI learn.
-// A held parameter is the editor's gesture, which its own events report, and
-// one that reports no plugin moves is left for the host to read when told.
+// One value at the block's start per plugin move.
 void Adapter::emitPluginMoves(const clap_output_events& out) noexcept
 {
     const auto& list = pluginWrapper.plugin().parameters();
 
-    for (auto index: listed)
-    {
-        auto value = pluginWrapper.getNormalizedParameter(index);
-        auto& last = lastPluginValue[static_cast<size_t>(index)];
-
-        if (value == last.load(std::memory_order_relaxed))
-            continue;
-
-        last.store(value, std::memory_order_relaxed);
-
-        const auto& entry = list.entry(index);
-
-        if (pluginWrapper.isParameterHeld(index) || !entry.reportsPluginMoves)
-            continue;
-
-        pushParamValue(
-            out, entry.clapId, toPublished(*entry.param, mappings[index], value));
-    }
+    moves.emitMoves(
+        [&](int index, float value)
+        {
+            const auto& entry = list.entry(index);
+            pushParamValue(out,
+                           entry.clapId,
+                           toPublished(*entry.param, mappings[index], value));
+        });
 }
 
 // The MIDI out buses merged by time, each sorted by process() (stably, so a

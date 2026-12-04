@@ -3,6 +3,8 @@
 #include "Gui.h"
 #include "Params.h"
 #include "Posix.h"
+#include "../Host/LatencyBaseline.h"
+#include "../Host/PluginMoveTracker.h"
 #include "../Host/PluginWrapper.h"
 
 #include <clap/clap.h>
@@ -162,7 +164,6 @@ private:
     void emitPluginMoves(const clap_output_events& out) noexcept;
     void emitMidi(const clap_output_events& out, int numSamples) noexcept;
 
-    void bindBuses(const clap_process& data) noexcept;
     void silenceOutputs(const clap_process& data) noexcept;
 
     bool isListed(int index) const noexcept;
@@ -170,9 +171,6 @@ private:
     // Message thread: an edit is waiting; while processing the next block sends
     // it, otherwise the host is asked to flush.
     void markEditsPending() noexcept;
-
-    void takeAsBaseline(int index) noexcept;
-    void takeAllAsBaseline() noexcept;
 
     // Main thread: the mappings by the parameters' current ranges, whether they
     // differ from those the host was given, and their rebuild (inactive only).
@@ -204,13 +202,11 @@ private:
     const clap_host_track_info* hostTrackInfo = nullptr;
     const clap_host_preset_load* hostPresetLoad = nullptr;
 
-    // The listed plugin indices in declaration order; the same by clap_id,
-    // sorted; each parameter's mapping, by plugin index; and the normalized
-    // value each held when the host last heard of it.
-    Vector<int> listed;
+    // The listed parameters in declaration order, with their plugin moves; the
+    // same by clap_id, sorted; and each parameter's mapping, by plugin index.
+    PluginMoveTracker moves;
     Vector<ClapSlot> byClapId;
     Vector<ValueMapping> mappings;
-    std::unique_ptr<std::atomic<float>[]> lastPluginValue;
 
     // Per MIDI output bus, the next event to send, for the merge by time.
     Vector<int> midiCursors;
@@ -241,10 +237,10 @@ private:
     // A process() before the first activation renders silence.
     bool prepared = false;
 
-    // What the host last read or was told during an activation; -1 before it
-    // knew any. A change while active asks for one restart, flagged until the
-    // next activation tells the host (host_latency.changed).
-    std::atomic<int> knownLatency {-1};
+    // What the host last read or was told during an activation. A change while
+    // active asks for one restart, flagged until the next activation tells the
+    // host (host_latency.changed).
+    LatencyBaseline knownLatency;
     std::atomic<bool> restartRequested {false};
 };
 

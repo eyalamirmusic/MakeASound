@@ -1,6 +1,7 @@
 #include "Conversion.h"
 
 #include <algorithm>
+#include <array>
 #include <limits>
 
 namespace MakeASound::AU
@@ -23,21 +24,14 @@ Playhead readPlayhead(const au::AUBase& unit,
         beatAndTempo || unit.CallHostBeatAndTempo(nullptr, &tempo) == noErr;
 
     if (hasBeat)
-    {
-        playhead.isValid = true;
-        playhead.ppqPosition = beat;
-        playhead.hasPpqPosition = true;
-    }
+        playhead.setPpqPosition(beat);
 
     if (hasTempo)
     {
         playhead.isValid = true;
 
         if (tempo > 0.0)
-        {
-            playhead.bpm = tempo;
-            playhead.hasTempo = true;
-        }
+            playhead.setTempo(tempo);
     }
 
     auto deltaToNextBeat = UInt32 {};
@@ -57,22 +51,15 @@ Playhead readPlayhead(const au::AUBase& unit,
                            == noErr;
 
     if (hasDownBeat)
-    {
-        playhead.isValid = true;
-        playhead.barStartPpq = downBeat;
-        playhead.hasBarStart = true;
-    }
+        playhead.setBarStart(downBeat);
 
     if (hasMeter)
     {
         playhead.isValid = true;
 
         if (numerator > 0.f && denominator > 0)
-        {
-            playhead.timeSignature = {static_cast<int>(numerator),
-                                      static_cast<int>(denominator)};
-            playhead.hasTimeSignature = true;
-        }
+            playhead.setTimeSignature(static_cast<int>(numerator),
+                                      static_cast<int>(denominator));
     }
 
     auto isPlaying = Boolean {};
@@ -118,11 +105,7 @@ Playhead readPlayhead(const au::AUBase& unit,
         playhead.sampleTime = static_cast<int64_t>(sampleInTimeline);
 
         if (withCycle)
-        {
-            playhead.loopStartPpq = cycleStart;
-            playhead.loopEndPpq = cycleEnd;
-            playhead.hasLoopPoints = true;
-        }
+            playhead.setLoopPoints(cycleStart, cycleEnd);
     }
     else if ((timestamp.mFlags & kAudioTimeStampSampleTimeValid) != 0)
     {
@@ -132,15 +115,15 @@ Playhead readPlayhead(const au::AUBase& unit,
     return playhead.withSafeDefaults();
 }
 
-float from7Bit(UInt8 value) noexcept
+std::optional<MIDI::Event> channelEvent(
+    UInt8 status, UInt8 channel, UInt8 data1, UInt8 data2, UInt32 frame) noexcept
 {
-    return static_cast<float>(std::min<int>(value, 127)) / 127.f;
-}
+    const auto bytes = std::array<std::uint8_t, 3> {
+        static_cast<std::uint8_t>((status & 0xf0) | (channel & 0x0f)),
+        std::min<std::uint8_t>(data1, 127),
+        std::min<std::uint8_t>(data2, 127)};
 
-float fromPitchWheel(UInt8 lsb, UInt8 msb) noexcept
-{
-    auto raw = (lsb & 0x7f) | ((msb & 0x7f) << 7);
-    return std::clamp(static_cast<float>(raw - 8192) / 8192.f, -1.f, 1.f);
+    return MIDI::convertMidi(bytes.data(), 3, static_cast<int>(frame));
 }
 
 std::optional<MIDI::Event> sysExEvent(const UInt8* data, UInt32 length) noexcept

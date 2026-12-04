@@ -6,6 +6,7 @@
 
 #include "../AU/HostParameters.h"
 #include "../Core/Description.h"
+#include "../Host/LatencyBaseline.h"
 #include "../Host/PluginWrapper.h"
 
 #import <AVFoundation/AVFoundation.h>
@@ -223,8 +224,8 @@ private:
     std::atomic<bool> resetPending {false};
     std::atomic<bool> renderingOffline {false};
 
-    // What the host last fetched; -1 while it has no baseline to be told about.
-    std::atomic<int> lastReportedLatency {-1};
+    // What the host last fetched, the base of any change it is told about.
+    LatencyBaseline knownLatency;
 
     Vector<ViewCloser> viewClosers;
 };

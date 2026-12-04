@@ -12,20 +12,12 @@ Playhead readPlayhead(const AAX_ITransport& transport) noexcept
 
     if (auto tempo = 0.0;
         transport.GetCurrentTempo(&tempo) == AAX_SUCCESS && tempo > 0.0)
-    {
-        playhead.isValid = true;
-        playhead.bpm = tempo;
-        playhead.hasTempo = true;
-    }
+        playhead.setTempo(tempo);
 
     if (auto numerator = int32_t {}, denominator = int32_t {};
         transport.GetCurrentMeter(&numerator, &denominator) == AAX_SUCCESS
         && numerator > 0 && denominator > 0)
-    {
-        playhead.isValid = true;
-        playhead.timeSignature = {numerator, denominator};
-        playhead.hasTimeSignature = true;
-    }
+        playhead.setTimeSignature(numerator, denominator);
 
     if (auto playing = false; transport.IsTransportPlaying(&playing) == AAX_SUCCESS)
     {
@@ -42,11 +34,7 @@ Playhead readPlayhead(const AAX_ITransport& transport) noexcept
 
     if (auto ticks = int64_t {};
         transport.GetCurrentTickPosition(&ticks) == AAX_SUCCESS)
-    {
-        playhead.isValid = true;
-        playhead.ppqPosition = static_cast<double>(ticks) / ticksPerQuarter;
-        playhead.hasPpqPosition = true;
-    }
+        playhead.setPpqPosition(static_cast<double>(ticks) / ticksPerQuarter);
 
     auto looping = false;
     auto loopStart = int64_t {};
@@ -55,11 +43,9 @@ Playhead readPlayhead(const AAX_ITransport& transport) noexcept
     if (transport.GetCurrentLoopPosition(&looping, &loopStart, &loopEnd)
         == AAX_SUCCESS)
     {
-        playhead.isValid = true;
         playhead.isLooping = looping;
-        playhead.loopStartPpq = static_cast<double>(loopStart) / ticksPerQuarter;
-        playhead.loopEndPpq = static_cast<double>(loopEnd) / ticksPerQuarter;
-        playhead.hasLoopPoints = true;
+        playhead.setLoopPoints(static_cast<double>(loopStart) / ticksPerQuarter,
+                               static_cast<double>(loopEnd) / ticksPerQuarter);
     }
 
     return playhead.withSafeDefaults();

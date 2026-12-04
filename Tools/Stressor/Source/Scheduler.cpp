@@ -123,12 +123,8 @@ std::string deathReason(const Hosting::WorkerResult& result,
                    + " ms, so the worker was killed" + tail;
 
         case Hosting::WorkerEnd::crashed:
-            if (result.signal != 0)
-                return "ERROR: the worker crashed in this test (signal "
-                       + std::to_string(result.signal) + ")" + tail;
-
-            return "ERROR: the worker crashed in this test (exit code "
-                   + std::to_string(result.exitCode) + ")" + tail;
+            return "ERROR: the worker crashed in this test ("
+                   + Hosting::crashCause(result) + ")" + tail;
 
         case Hosting::WorkerEnd::exited:
             break;
@@ -160,12 +156,7 @@ std::string exitWarning(const Hosting::WorkerResult& result,
                    + " ms" + after + ", so it was stopped" + tail;
 
         case Hosting::WorkerEnd::crashed:
-            if (result.signal != 0)
-                return "the worker crashed (signal " + std::to_string(result.signal)
-                       + ")" + after + ", at exit or unloading the plugin" + tail;
-
-            return "the worker crashed (exit code "
-                   + std::to_string(result.exitCode) + ")" + after
+            return "the worker crashed (" + Hosting::crashCause(result) + ")" + after
                    + ", at exit or unloading the plugin" + tail;
 
         case Hosting::WorkerEnd::exited:

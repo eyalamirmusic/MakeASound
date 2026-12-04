@@ -156,11 +156,7 @@ bool CLAPFormat::ownsTarget(std::string_view target) const
 
 ModuleScan CLAPFormat::scan(std::string_view target) const
 {
-    auto scan = ModuleScan();
-    scan.format = PluginFormat::CLAP;
-    scan.path = std::string(target);
-    scan.setStamp(stamp(target));
-
+    auto scan = startScan(target);
     auto error = std::string();
     auto module = openModule(scan.path, error);
 
@@ -192,10 +188,7 @@ ModuleScan CLAPFormat::scan(std::string_view target) const
             || !clap_version_is_compatible(descriptor->clap_version))
             continue;
 
-        auto description = PluginDescription();
-        description.format = PluginFormat::CLAP;
-        description.path = scan.path;
-        description.classId = descriptor->id;
+        auto description = classOf(scan, descriptor->id);
         description.name = clapText(descriptor->name);
         description.vendor = clapText(descriptor->vendor);
         description.version = clapText(descriptor->version);
@@ -213,18 +206,12 @@ ModuleScan CLAPFormat::scan(std::string_view target) const
 LoadResult CLAPFormat::load(const PluginDescription& description,
                             const HostInfo& host) const
 {
-    auto failure = [](std::string error)
-    {
-        auto result = LoadResult();
-        result.error = std::move(error);
-        return result;
-    };
-
     auto error = std::string();
     auto module = openModule(description.path, error);
 
     if (!module)
-        return failure(error.empty() ? "the module failed to load" : error);
+        return LoadResult::failure(error.empty() ? "the module failed to load"
+                                                 : error);
 
     const auto* factory = static_cast<const clap_plugin_factory*>(
         module->getFactory(CLAP_PLUGIN_FACTORY_ID));
@@ -232,7 +219,7 @@ LoadResult CLAPFormat::load(const PluginDescription& description,
     if (factory == nullptr || factory->get_plugin_count == nullptr
         || factory->get_plugin_descriptor == nullptr
         || factory->create_plugin == nullptr)
-        return failure("the module has no plugin factory");
+        return LoadResult::failure("the module has no plugin factory");
 
     // By id, never position: the class a selection names survives an update
     // that reorders the module's plugins.
@@ -250,7 +237,8 @@ LoadResult CLAPFormat::load(const PluginDescription& description,
     }
 
     if (chosen == nullptr)
-        return failure("the module has no plugin with id " + description.classId);
+        return LoadResult::failure("the module has no plugin with id "
+                                   + description.classId);
 
     // The id outlives the call: the descriptor is the module's, and the module
     // stays loaded as long as the plugin.

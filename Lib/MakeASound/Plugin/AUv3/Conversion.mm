@@ -73,24 +73,15 @@ Playhead readPlayhead(__unsafe_unretained AUHostMusicalContextBlock musicalConte
         && musicalContext(
             &tempo, &numerator, &denominator, &beat, &toNextBeat, &downbeat))
     {
-        playhead.isValid = true;
-        playhead.ppqPosition = beat;
-        playhead.barStartPpq = downbeat;
-        playhead.hasPpqPosition = true;
-        playhead.hasBarStart = true;
+        playhead.setPpqPosition(beat);
+        playhead.setBarStart(downbeat);
 
         if (tempo > 0.0)
-        {
-            playhead.bpm = tempo;
-            playhead.hasTempo = true;
-        }
+            playhead.setTempo(tempo);
 
         if (numerator > 0.0 && denominator > 0)
-        {
-            playhead.timeSignature = {static_cast<int>(std::lround(numerator)),
-                                      static_cast<int>(denominator)};
-            playhead.hasTimeSignature = true;
-        }
+            playhead.setTimeSignature(static_cast<int>(std::lround(numerator)),
+                                      static_cast<int>(denominator));
     }
 
     auto flags = AUHostTransportStateFlags {};
@@ -106,9 +97,7 @@ Playhead readPlayhead(__unsafe_unretained AUHostMusicalContextBlock musicalConte
         playhead.isRecording = (flags & AUHostTransportStateRecording) != 0;
         playhead.isLooping = (flags & AUHostTransportStateCycling) != 0;
         playhead.sampleTime = static_cast<int64_t>(position);
-        playhead.loopStartPpq = cycleStart;
-        playhead.loopEndPpq = cycleEnd;
-        playhead.hasLoopPoints = true;
+        playhead.setLoopPoints(cycleStart, cycleEnd);
     }
     else if (timestamp != nullptr
              && (timestamp->mFlags & kAudioTimeStampSampleTimeValid) != 0)

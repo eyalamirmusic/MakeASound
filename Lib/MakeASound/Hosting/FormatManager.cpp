@@ -19,12 +19,28 @@ ModuleStamp HostFormat::stamp(std::string_view target) const
     return moduleStamp(target);
 }
 
+ModuleScan HostFormat::startScan(std::string_view target) const
+{
+    auto scan = ModuleScan();
+    scan.format = format();
+    scan.path = std::string(target);
+    scan.setStamp(stamp(target));
+    return scan;
+}
+
+PluginDescription HostFormat::classOf(const ModuleScan& scan, std::string classId)
+{
+    auto description = PluginDescription();
+    description.format = scan.format;
+    description.path = scan.path;
+    description.classId = std::move(classId);
+    return description;
+}
+
 LoadResult HostFormat::load(const PluginDescription& description,
                             const HostInfo&) const
 {
-    auto result = LoadResult();
-    result.error = "this format cannot load " + description.path;
-    return result;
+    return LoadResult::failure("this format cannot load " + description.path);
 }
 
 FormatManager::FormatManager() = default;
@@ -113,9 +129,7 @@ LoadResult FormatManager::load(const PluginDescription& description,
     if (const auto* format = find(description.format))
         return format->load(description, host);
 
-    auto result = LoadResult();
-    result.error = "no format in this build loads " + description.name;
-    return result;
+    return LoadResult::failure("no format in this build loads " + description.name);
 }
 
 TargetScan FormatManager::scanTarget(std::string_view target) const

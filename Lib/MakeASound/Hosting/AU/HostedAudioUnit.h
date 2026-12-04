@@ -5,6 +5,8 @@
 // format-neutral goes through HostedPlugin; this header is for code that must
 // reach the unit itself (a hosted editor, a test).
 
+#include "../AudioWriteSlots.h"
+#include "../HostedParameterIndex.h"
 #include "../HostedPlugin.h"
 #include "../../Plugin/Parameters/ParameterGroup.h"
 
@@ -162,14 +164,6 @@ public:
     void parameterEdited(AudioUnitParameterID id, float plain);
 
 private:
-    struct HostedGroup : ParameterGroup
-    {
-        void addAll(Vector<OwningPointer<HostedAudioUnitParameter>>& params)
-        {
-            add(params);
-        }
-    };
-
     void readBusLayout();
     void readPrograms();
     std::vector<AudioUnitParameterID> readParameterIds() const;
@@ -185,7 +179,6 @@ private:
     void refreshValues() noexcept;
     void signalMainLoop() noexcept;
 
-    HostedAudioUnitParameter* findParameter(AudioUnitParameterID id) const noexcept;
     void parameterEvent(const AudioUnitEvent& event, AudioUnitParameterValue value);
 
     void pushMidi(const ProcessContext& context) noexcept;
@@ -254,9 +247,9 @@ private:
     BusLayout layout;
     bool consumesMidi = false;
 
-    Vector<OwningPointer<HostedAudioUnitParameter>> storage;
-    HostedGroup group;
-    Vector<HostedAudioUnitParameter*> byId;
+    HostedParameterIndex<HostedAudioUnitParameter,
+                         &HostedAudioUnitParameter::parameterId>
+        paramIndex;
 
     // Every id the unit listed when loaded, and again once prepare() initialized
     // it, sorted, the ones left out of parameters() included: a list that
@@ -268,7 +261,7 @@ private:
     // set still, not a changed one.
     bool listsOnlyOnceInitialized = false;
 
-    // Per parameter in JUCE's order, its storage index or -1.
+    // Per parameter in JUCE's order, its parameters() index or -1.
     Vector<int> juceIndices;
 
     // The factory presets' names and numbers, in the unit's order.
@@ -308,13 +301,11 @@ private:
     ProcessContext* currentContext = nullptr;
     Playhead blockPlayhead;
 
-    // Sized in prepare() (scheduledCapacity()). Per parameter, the block whose
-    // audio-thread value is at writeSlot, so a second one replaces it.
+    // Sized in prepare() (scheduledCapacity()), with where in it each
+    // parameter's audio-thread value is this block.
     std::vector<AudioUnitParameterEvent> scheduledEvents;
     int scheduledCount = 0;
-    std::vector<uint32_t> writeStamp;
-    std::vector<int> writeSlot;
-    uint32_t blockSerial = 1;
+    AudioWriteSlots audioWrites;
     std::atomic<bool> anyScheduled {false};
 
     // Set by prepare() on the message thread, and read on the unit's own thread
@@ -342,5 +333,9 @@ private:
 LoadResult loadAudioUnit(AudioComponent component,
                          PluginDescription description,
                          const HostInfo& host);
+
+// Whether a component of this type takes MIDI: an instrument, a music effect or a
+// MIDI processor.
+bool audioUnitTypeConsumesMidi(OSType type) noexcept;
 
 } // namespace MakeASound::Hosting

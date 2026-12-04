@@ -4,6 +4,9 @@
 // plugin itself (a hosted editor, a test standing in for a host's GUI). It
 // includes the CLAP headers; everything else goes through HostedPlugin.
 
+#include "../AudioWriteSlots.h"
+#include "../HostedBusBuffers.h"
+#include "../HostedParameterIndex.h"
 #include "../HostedPlugin.h"
 #include "../../Realtime/SPSCQueue.h"
 #include "CLAPEvents.h"
@@ -266,14 +269,6 @@ private:
     struct Callbacks;
     friend struct Callbacks;
 
-    struct HostedGroup : ParameterGroup
-    {
-        void addAll(Vector<OwningPointer<CLAPHostedParameter>>& params)
-        {
-            add(params);
-        }
-    };
-
     // Message thread to audio thread: a host edit, plain, and the edit
     // generation it was made in (one before the last state load is stale).
     struct ParamEdit
@@ -389,8 +384,6 @@ private:
     bool refreshInfo();
     bool parameterSetChanged() const;
 
-    CLAPHostedParameter* findParameter(clap_id id) const noexcept;
-
     static clap_event_param_value
         paramEventOf(clap_id id, void* cookie, double value, uint32_t time) noexcept;
 
@@ -463,40 +456,28 @@ private:
     BusLayout layout;
     std::vector<NotePort> notePortsIn;
 
-    Vector<OwningPointer<CLAPHostedParameter>> storage;
-    HostedGroup group;
+    HostedParameterIndex<CLAPHostedParameter, &CLAPHostedParameter::paramId>
+        paramIndex;
 
-    // By clap_id, so the audio thread resolves an id with a binary search.
-    Vector<CLAPHostedParameter*> byId;
-
-    // Per storage index: a GestureState. The audio thread's while active, the
+    // Per parameter index: a GestureState. The audio thread's while active, the
     // main thread's (a flush) while blocks are held off or inactive, as is
     // `reportedOpen`, how many are gestureReported: the gesture queue always
     // keeps that much room, one end each.
     std::vector<uint8_t> gestureOpen;
     int reportedOpen = 0;
 
-    // Per storage index, the audio thread's: where in inputEvents this block's
-    // write of it from setParameterFromAudioThread is, valid while the stamp is
-    // `blockSerial`, so a second write replaces the first without a search.
-    std::vector<uint32_t> audioWriteStamp;
-    std::vector<int> audioWriteSlot;
-    uint32_t blockSerial = 1;
+    // Where in inputEvents this block's setParameterFromAudioThread writes are.
+    AudioWriteSlots audioWrites;
 
-    // Per storage index, the main thread's: an edit the full queue refused,
+    // Per parameter index, the main thread's: an edit the full queue refused,
     // sent (at the parameter's value then) once there is room.
     std::vector<uint8_t> editOverflow;
     bool overflowPending = false;
 
-    // Sized in prepare() and only re-pointed per block. A channel the caller did
-    // not supply reads `silence` or writes `scratch`: a CLAP plugin may touch
-    // every channel of every port it declares.
+    // Sized in prepare() and only re-pointed per block.
     std::vector<clap_audio_buffer> inputBuffers;
     std::vector<clap_audio_buffer> outputBuffers;
-    std::vector<std::vector<float*>> inputTables;
-    std::vector<std::vector<float*>> outputTables;
-    std::vector<float> silence;
-    std::vector<float> scratch;
+    HostedBusBuffers buffers;
 
     // The audio thread's (and setParameterFromAudioThread's), sized in
     // prepare().

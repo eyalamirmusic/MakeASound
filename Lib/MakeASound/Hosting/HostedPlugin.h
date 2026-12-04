@@ -273,6 +273,12 @@ private:
 // What loading a plugin produced: the plugin, or why there is none.
 struct LoadResult
 {
+    static LoadResult failure(std::string error);
+
+    // The plugin, its editors made by host.editors.
+    static LoadResult loaded(OwningPointer<HostedPlugin> plugin,
+                             const HostInfo& host);
+
     OwningPointer<HostedPlugin> plugin;
     std::string error;
 };

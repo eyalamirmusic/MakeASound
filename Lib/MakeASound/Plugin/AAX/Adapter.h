@@ -4,6 +4,7 @@
 #include "AlgorithmContext.h"
 #include "Parameters.h"
 #include "../Core/Description.h"
+#include "../Host/LatencyBaseline.h"
 #include "../Host/PluginWrapper.h"
 #include "../../MIDI/MidiParser.h"
 #include "../../Realtime/SPSCQueue.h"
@@ -251,7 +252,7 @@ private:
     mutable std::string savedChunk;
 
     // What the host was last told.
-    std::atomic<int> lastReportedLatency {-1};
+    LatencyBaseline latency;
 
     // How many times the plugin marked its non-parameter state changed.
     std::atomic<int32_t> stateChanges {0};

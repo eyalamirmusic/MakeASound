@@ -7,11 +7,6 @@
 
 #include <functional>
 
-namespace eacp::Graphics
-{
-class NativeChildSurface;
-}
-
 namespace MakeASound::Hosting
 {
 
@@ -102,18 +97,6 @@ clap_window windowFor(void* nativeParent) noexcept;
 // Whether the API speaks physical pixels, so the plugin is told the scale
 // through set_scale: not cocoa's, which the spec says never to scale.
 bool usesScale() noexcept;
-
-// Physical pixels per point for the native window: 1 on macOS, the window's DPI
-// on Windows, the surface's backing scale on Linux. Either may be null before
-// the view is in a window.
-float scaleFor(eacp::Graphics::NativeChildSurface* surface,
-               void* nativeParent) noexcept;
-
-// Calls onChange when the scale moves without a resize (the surface's
-// onBackingScaleChanged on Windows and Linux); nothing on macOS, whose points
-// never change with it.
-void watchScale(eacp::Graphics::NativeChildSurface& surface,
-                std::function<void()> onChange);
 } // namespace CLAPEditorPlatform
 
 } // namespace MakeASound::Hosting

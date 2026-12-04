@@ -128,10 +128,9 @@ struct HostedAudioUnitEditor::Impl
 
         auto size = EditorSize {static_cast<int>(frame.size.width),
                                 static_cast<int>(frame.size.height)};
-        auto bounds = container->getLocalBounds();
+        auto current = container->size();
 
-        if (static_cast<int>(bounds.w) != size.width
-            || static_cast<int>(bounds.h) != size.height)
+        if (current.width != size.width || current.height != size.height)
             editor->requestOwnResize(size);
     }
 
@@ -157,7 +156,7 @@ HostedAudioUnitEditor::~HostedAudioUnitEditor()
     onRemoved();
 
     if (impl->container)
-        impl->container->onResized = {};
+        impl->container->disconnect();
 
     if (impl->frameObserver != nil)
         [[NSNotificationCenter defaultCenter] removeObserver:impl->frameObserver];
@@ -199,15 +198,9 @@ eacp::Graphics::View& HostedAudioUnitEditor::view()
 {
     if (!impl->container)
     {
-        impl->container = EA::makeOwned<NativeViewContainer>();
+        impl->container = EA::makeOwned<NativeViewContainer>(initialSize());
         impl->container->onResized = [owner = impl.get()](int width, int height)
         { owner->applyContainerSize(width, height); };
-
-        auto size = initialSize();
-        impl->container->setBounds({0.f,
-                                    0.f,
-                                    static_cast<float>(size.width),
-                                    static_cast<float>(size.height)});
     }
 
     return *impl->container;
@@ -229,10 +222,8 @@ void HostedAudioUnitEditor::onAttached()
     [parent addSubview:impl->unitView];
     impl->attached = true;
 
-    auto bounds = container.getLocalBounds();
+    auto [width, height] = container.size();
     auto frame = [impl->unitView frame];
-    auto width = static_cast<int>(bounds.w);
-    auto height = static_cast<int>(bounds.h);
     auto differs = static_cast<int>(frame.size.width) != width
                    || static_cast<int>(frame.size.height) != height;
 

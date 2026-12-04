@@ -113,6 +113,14 @@ public:
     // before setLayout() and prepare(), so the plugin can negotiate by it.
     void setHostName(std::string name);
 
+    // Message thread: the host picked program `index`. False when it is out of
+    // range or the plugin threw; otherwise the host is told every value moved
+    // (notifyHostParameterValuesChanged).
+    bool selectProgram(int index) noexcept;
+
+    // The bypass parameter, the added one or the plugin's, is on.
+    bool isBypassed() const noexcept;
+
     // Host writes; each is dropped while the parameter is held.
     void setNormalizedParameter(int index, float normalized) noexcept;
     void setParameter(int index, float plain) noexcept;

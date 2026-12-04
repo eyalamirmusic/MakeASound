@@ -1,5 +1,5 @@
 #include "HostedCLAPEditor.h"
-#include "../UI/NativeViewContainer.h"
+#include "../UI/EditorScale.h"
 
 #include <algorithm>
 #include <cmath>
@@ -36,12 +36,6 @@ uint32_t toUnits(int points, float scale) noexcept
 int unitsToPoints(uint32_t units, float scale) noexcept
 {
     return static_cast<int>(std::lround(static_cast<float>(toInt(units)) / scale));
-}
-
-EditorSize boundsOf(const eacp::Graphics::View& view)
-{
-    auto bounds = view.getLocalBounds();
-    return {static_cast<int>(bounds.w), static_cast<int>(bounds.h)};
 }
 
 bool sameSize(EditorSize a, EditorSize b) noexcept
@@ -102,10 +96,7 @@ struct HostedCLAPEditor::Impl final : CLAPGuiListener
         stopListening();
 
         if (container)
-        {
-            container->onResized = {};
-            container->onBackingScaleChanged = [](float) {};
-        }
+            container->disconnect();
     }
 
     // Everything create() needs to embed a GUI and take it down again.
@@ -120,9 +111,8 @@ struct HostedCLAPEditor::Impl final : CLAPGuiListener
     static float platformScale(eacp::Graphics::NativeChildSurface* surface,
                                void* nativeParent) noexcept
     {
-        return scaleForTesting > 0.f
-                   ? scaleForTesting
-                   : CLAPEditorPlatform::scaleFor(surface, nativeParent);
+        return scaleForTesting > 0.f ? scaleForTesting
+                                     : EditorScale::scaleFor(surface, nativeParent);
     }
 
     // Created, and not lost: a GUI calls may reach.
@@ -252,7 +242,7 @@ struct HostedCLAPEditor::Impl final : CLAPGuiListener
 
     EditorSize currentSize() const
     {
-        return container ? boundsOf(*container) : lastSize;
+        return container ? container->size() : lastSize;
     }
 
     // Whether the plugin is known to have `size` already. Compared in points,
@@ -294,7 +284,7 @@ struct HostedCLAPEditor::Impl final : CLAPGuiListener
 
         setScale(platformScale(container.get(), nativeParent));
 
-        auto size = boundsOf(*container);
+        auto size = container->size();
         lastSize = size;
         followHost(size);
     }
@@ -516,19 +506,8 @@ EditorSize HostedCLAPEditor::constrainSize(EditorSize proposed) const
 eacp::Graphics::View& HostedCLAPEditor::view()
 {
     if (!impl->container)
-    {
-        impl->container = EA::makeOwned<NativeViewContainer>();
-        impl->container->onResized = [owner = impl.get()](int, int)
-        { owner->containerResized(); };
-        CLAPEditorPlatform::watchScale(
-            *impl->container, [owner = impl.get()] { owner->containerResized(); });
-
-        auto size = initialSize();
-        impl->container->setBounds({0.f,
-                                    0.f,
-                                    static_cast<float>(size.width),
-                                    static_cast<float>(size.height)});
-    }
+        impl->container = EditorScale::makeContainer(
+            initialSize(), [owner = impl.get()] { owner->containerResized(); });
 
     return *impl->container;
 }
@@ -550,7 +529,7 @@ void HostedCLAPEditor::onAttached()
 
     // get_size, and the host asked to follow before the GUI is parented.
     if (auto reported = impl->reportedSize();
-        reported && !sameSize(*reported, boundsOf(container)))
+        reported && !sameSize(*reported, container.size()))
         requestOwnResize(*reported);
 
     if (!impl->alive())
@@ -574,7 +553,7 @@ void HostedCLAPEditor::onAttached()
     impl->attached = true;
 
     // The size the host settled on, when it is not the plugin's.
-    auto settled = boundsOf(container);
+    auto settled = container.size();
     impl->lastSize = settled;
     impl->followHost(settled);
 
