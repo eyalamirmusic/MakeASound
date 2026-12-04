@@ -713,6 +713,10 @@ if (MAKEASOUND_TEST_HOST_FIXTURES)
     target_compile_definitions(MakeASoundTests PRIVATE
             MAKEASOUND_HOST_FIXTURE_PROGRAMS_DIR="${MAKEASOUND_HOST_FIXTURE_PROGRAMS_DIR}")
 
+    add_dependencies(MakeASoundTests HostFixtureSingleObject-VST3)
+    target_compile_definitions(MakeASoundTests PRIVATE
+            MAKEASOUND_HOST_FIXTURE_SINGLE_OBJECT_DIR="${MAKEASOUND_HOST_FIXTURE_SINGLE_OBJECT_DIR}")
+
     if (TARGET HostFixtureEffect-AU)
         add_dependencies(MakeASoundTests
                 HostFixtureEffect-AU HostFixtureInstrument-AU

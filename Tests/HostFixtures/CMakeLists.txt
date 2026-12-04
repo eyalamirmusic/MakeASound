@@ -142,6 +142,71 @@ makeasound_add_plugin(HostFixturePrograms
 set(MAKEASOUND_HOST_FIXTURE_PROGRAMS_DIR "${host_fixture_dir}/Programs"
         PARENT_SCOPE)
 
+# A single-component VST3 written straight against the SDK, not through our
+# adapter, whose halves share one parameter store: its processor and controller
+# keep their own copies of its parameter, so a host that never hands the
+# controller the component's state shows it. VST3 only, laid out here by hand
+# as makeasound_add_plugin lays out a VST3, in
+# <build>/HostFixtures/SingleObject/VST3, apart so the other suites' fixture
+# folders and counts stand.
+#
+#   HostFixtureSingleObject  one parameter, 0.5 by default in the controller
+#                            and 0.2 in the component's state
+set(single_object_dir "${host_fixture_dir}/SingleObject/VST3")
+set(single_object_bundle "${single_object_dir}/HostFixtureSingleObject.vst3")
+get_target_property(single_object_main vst3sdk MAKEASOUND_VST3_SDK_MAIN)
+
+add_library(HostFixtureSingleObject-VST3 MODULE SingleObject.cpp
+        "${single_object_main}")
+target_link_libraries(HostFixtureSingleObject-VST3 PRIVATE vst3sdk)
+set_target_properties(HostFixtureSingleObject-VST3 PROPERTIES
+        FOLDER Tests/HostFixtures
+        OUTPUT_NAME HostFixtureSingleObject
+        PREFIX ""
+        UNITY_BUILD OFF
+        ARCHIVE_OUTPUT_DIRECTORY "$<1:${CMAKE_CURRENT_BINARY_DIR}>"
+        PDB_OUTPUT_DIRECTORY "$<1:${CMAKE_CURRENT_BINARY_DIR}>")
+
+if (APPLE)
+    get_target_property(single_object_plist MakeASoundVST3 MAKEASOUND_VST3_PLIST)
+    get_target_property(single_object_pkginfo MakeASoundVST3
+            MAKEASOUND_VST3_PKGINFO)
+    get_target_property(single_object_exports vst3sdk MAKEASOUND_VST3_SDK_EXPORTS)
+
+    set_target_properties(HostFixtureSingleObject-VST3 PROPERTIES
+            BUNDLE TRUE
+            BUNDLE_EXTENSION vst3
+            LIBRARY_OUTPUT_DIRECTORY "$<1:${single_object_dir}>"
+            MACOSX_BUNDLE_INFO_PLIST "${single_object_plist}"
+            MACOSX_BUNDLE_BUNDLE_NAME HostFixtureSingleObject
+            MACOSX_BUNDLE_GUI_IDENTIFIER com.makeasound.hostfixturesingleobject.vst3
+            MACOSX_BUNDLE_BUNDLE_VERSION 1.0.0
+            MACOSX_BUNDLE_SHORT_VERSION_STRING 1.0.0)
+
+    _makeasound_export_list(HostFixtureSingleObject-VST3 "${single_object_exports}")
+    _makeasound_seal_mac_bundle(HostFixtureSingleObject-VST3
+            "${single_object_bundle}" "${single_object_pkginfo}")
+elseif (WIN32)
+    _makeasound_windows_arch(single_object_arch)
+
+    set_target_properties(HostFixtureSingleObject-VST3 PROPERTIES
+            SUFFIX .vst3
+            LIBRARY_OUTPUT_DIRECTORY
+            "$<1:${single_object_bundle}/Contents/${single_object_arch}-win>")
+else ()
+    get_target_property(single_object_exports MakeASoundVST3
+            MAKEASOUND_VST3_LINUX_EXPORTS)
+
+    set_target_properties(HostFixtureSingleObject-VST3 PROPERTIES
+            SUFFIX .so
+            LIBRARY_OUTPUT_DIRECTORY
+            "$<1:${single_object_bundle}/Contents/${CMAKE_SYSTEM_PROCESSOR}-linux>")
+
+    _makeasound_export_list(HostFixtureSingleObject-VST3 "${single_object_exports}")
+endif ()
+
+set(MAKEASOUND_HOST_FIXTURE_SINGLE_OBJECT_DIR "${single_object_dir}" PARENT_SCOPE)
+
 set(MAKEASOUND_HOST_FIXTURE_VST3_DIR "${host_fixture_dir}/VST3" PARENT_SCOPE)
 set(MAKEASOUND_HOST_FIXTURE_AU_DIR "${host_fixture_dir}/AU" PARENT_SCOPE)
 
