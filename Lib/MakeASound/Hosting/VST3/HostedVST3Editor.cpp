@@ -1,7 +1,7 @@
 #include "../../Plugin/VST3/VST3Common.h"
 #include "HostedVST3Editor.h"
 #include "VST3RunLoop.h"
-#include "../UI/NativeViewContainer.h"
+#include "../UI/EditorScale.h"
 
 #include <base/source/fobject.h>
 
@@ -43,12 +43,6 @@ std::optional<EditorSize> reportedSize(IPlugView& view, float scale)
 
     return EditorSize {toPoints(rect.getWidth(), scale),
                        toPoints(rect.getHeight(), scale)};
-}
-
-EditorSize sizeOf(const eacp::Graphics::View& view)
-{
-    auto bounds = view.getLocalBounds();
-    return {static_cast<int>(bounds.w), static_cast<int>(bounds.h)};
 }
 } // namespace
 
@@ -114,10 +108,7 @@ struct HostedVST3Editor::Impl
             frame->detach();
 
         if (container)
-        {
-            container->onResized = {};
-            container->onBackingScaleChanged = [](float) {};
-        }
+            container->disconnect();
     }
 
     void setScale(float scaleToUse)
@@ -136,9 +127,9 @@ struct HostedVST3Editor::Impl
         if (!attached)
             return;
 
-        setScale(VST3EditorPlatform::scaleFor(container.get(), nativeParent));
+        setScale(EditorScale::scaleFor(container.get(), nativeParent));
 
-        auto rect = rectFor(sizeOf(*container), scale);
+        auto rect = rectFor(container->size(), scale);
         plugView->onSize(&rect);
     }
 
@@ -165,7 +156,7 @@ OwningPointer<Editor> HostedVST3Editor::create(IPlugView* view)
 HostedVST3Editor::HostedVST3Editor(IPlugView& viewToUse)
     : impl(EA::makeOwned<Impl>(*this, viewToUse))
 {
-    impl->setScale(VST3EditorPlatform::scaleFor(nullptr, nullptr));
+    impl->setScale(EditorScale::scaleFor(nullptr, nullptr));
 }
 
 HostedVST3Editor::~HostedVST3Editor()
@@ -200,19 +191,8 @@ EditorSize HostedVST3Editor::constrainSize(EditorSize proposed) const
 eacp::Graphics::View& HostedVST3Editor::view()
 {
     if (!impl->container)
-    {
-        impl->container = EA::makeOwned<NativeViewContainer>();
-        impl->container->onResized = [owner = impl.get()](int, int)
-        { owner->containerResized(); };
-        VST3EditorPlatform::watchScale(
-            *impl->container, [owner = impl.get()] { owner->containerResized(); });
-
-        auto size = initialSize();
-        impl->container->setBounds({0.f,
-                                    0.f,
-                                    static_cast<float>(size.width),
-                                    static_cast<float>(size.height)});
-    }
+        impl->container = EditorScale::makeContainer(
+            initialSize(), [owner = impl.get()] { owner->containerResized(); });
 
     return *impl->container;
 }
@@ -231,7 +211,7 @@ void HostedVST3Editor::onAttached()
         return;
 
     impl->nativeParent = parent;
-    impl->setScale(VST3EditorPlatform::scaleFor(&container, parent));
+    impl->setScale(EditorScale::scaleFor(&container, parent));
 
     impl->frame = owned(new Impl::Frame(*impl));
     impl->plugView->setFrame(impl->frame);
@@ -252,13 +232,13 @@ void HostedVST3Editor::onAttached()
     // A plugin that learned its scale only now may report another size.
     if (auto reported = reportedSize(*impl->plugView, impl->scale))
     {
-        auto current = sizeOf(container);
+        auto current = container.size();
 
         if (reported->width != current.width || reported->height != current.height)
             requestOwnResize(*reported);
     }
 
-    auto rect = rectFor(sizeOf(container), impl->scale);
+    auto rect = rectFor(container.size(), impl->scale);
     impl->plugView->onSize(&rect);
 }
 

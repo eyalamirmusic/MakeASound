@@ -6,6 +6,7 @@
 #include "Stream.h"
 #include "Text.h"
 #include "../Compat/JuceState.h"
+#include "../Host/BindHostBuses.h"
 #include "../Realtime/MessageThread.h"
 
 #include "pluginterfaces/gui/iplugview.h"
@@ -51,6 +52,7 @@ Adapter::Adapter(OwningPointer<Plugin> plugin,
                  ParameterIdentity identity,
                  bool midiControllers)
     : pluginWrapper(std::move(plugin), PluginFormat::VST3, identity)
+    , moves(pluginWrapper, [this](int index) { return isRegistered(index); })
     , controllers(identity.vst3Controllers)
     , numShadowBuses(
           midiControllers
@@ -61,16 +63,6 @@ Adapter::Adapter(OwningPointer<Plugin> plugin,
               : 0)
 {
     this->plugin().setHostEditListener(this);
-
-    const auto& list = this->plugin().parameters();
-    lastPluginValue = std::make_unique<std::atomic<float>[]>(
-        static_cast<size_t>(std::max(0, list.size())));
-
-    for (auto i = 0; i < list.size(); ++i)
-        if (isRegistered(i))
-            exposed.add(i);
-
-    takeAllAsBaseline();
 
     processContextRequirements.needTransportState()
         .needTempo()
@@ -95,7 +87,8 @@ Adapter::Adapter(OwningPointer<Plugin> plugin,
                                   entry.hostId,
                                   ", which a MIDI controller's shadow parameter "
                                   "uses; give one an explicit hostId"));
-        assert(list.identity().paramIds == ParamIdRule::JuceKeyHash
+        assert(this->plugin().parameters().identity().paramIds
+                   == ParamIdRule::JuceKeyHash
                && "a parameter's host id collides with a shadow parameter");
     }
 #endif
@@ -249,15 +242,17 @@ Vst::ParamValue Adapter::programValue()
     return static_cast<double>(std::min(current, count - 1)) / (count - 1);
 }
 
-void Adapter::selectProgram(Vst::ParamValue normalized)
+bool Adapter::selectProgram(Vst::ParamValue normalized)
 {
     auto count = std::max(1, plugin().numPrograms());
     auto index = static_cast<int>(
         std::lround(std::clamp(normalized, 0.0, 1.0) * (count - 1)));
 
-    plugin().setCurrentProgram(index);
+    if (!pluginWrapper.selectProgram(index))
+        return false;
+
     SingleComponentEffect::setParamNormalized(juceVst3ProgramId, programValue());
-    parameterValuesChanged();
+    return true;
 }
 
 void Adapter::registerShadowParameters()
@@ -340,7 +335,7 @@ tresult PLUGIN_API Adapter::setState(IBStream* state)
             pluginWrapper.loadState(document, context);
 
         // The host re-reads every value, so the next block sends none of them.
-        takeAllAsBaseline();
+        moves.takeAllAsBaseline();
         notifyHostParamValuesChanged();
         notifyHostIfLatencyChanged();
     }
@@ -414,19 +409,12 @@ tresult PLUGIN_API Adapter::setProcessing(TBool state)
 
 uint32 PLUGIN_API Adapter::getLatencySamples()
 {
-    auto latency = std::max(0, plugin().latencySamples());
-    lastReportedLatency = latency;
-    return static_cast<uint32>(latency);
+    return static_cast<uint32>(latency.read(plugin()));
 }
 
 uint32 PLUGIN_API Adapter::getTailSamples()
 {
-    auto tail = plugin().tailSamples();
-
-    if (tail == Plugin::infiniteTail)
-        return Vst::kInfiniteTail;
-
-    return tail <= 0 ? Vst::kNoTail : static_cast<uint32>(tail);
+    return tailAs<uint32>(plugin(), Vst::kInfiniteTail);
 }
 
 void Adapter::notifyHostIfLatencyChanged()
@@ -440,21 +428,8 @@ void Adapter::notifyHostIfLatencyChanged()
 
     pluginWrapper.takeLatencyChanged();
 
-    if (!componentHandler)
-        return;
-
-    auto reported = std::max(0, plugin().latencySamples());
-    auto previous = lastReportedLatency.load();
-
-    // Only the caller that moves the baseline restarts the host, so a
-    // getLatencySamples() racing in between is never restarted for a stale figure.
-    do
-    {
-        if (previous < 0 || previous == reported)
-            return;
-    } while (!lastReportedLatency.compare_exchange_weak(previous, reported));
-
-    componentHandler->restartComponent(Vst::kLatencyChanged);
+    if (componentHandler && latency.takeChange(plugin()))
+        componentHandler->restartComponent(Vst::kLatencyChanged);
 }
 
 void Adapter::notifyHostParamValuesChanged()
@@ -485,18 +460,6 @@ void Adapter::markHostDirty()
     if (auto handler =
             Steinberg::FUnknownPtr<Vst::IComponentHandler2>(componentHandler))
         handler->setDirty(true);
-}
-
-void Adapter::takeAsBaseline(int index) noexcept
-{
-    lastPluginValue[static_cast<size_t>(index)].store(
-        pluginWrapper.getNormalizedParameter(index), std::memory_order_relaxed);
-}
-
-void Adapter::takeAllAsBaseline() noexcept
-{
-    for (auto index: exposed)
-        takeAsBaseline(index);
 }
 
 tresult PLUGIN_API Adapter::process(Vst::ProcessData& data) noexcept
@@ -539,7 +502,16 @@ tresult PLUGIN_API Adapter::process(Vst::ProcessData& data) noexcept
 
     if (data.numSamples > 0)
     {
-        bindBuses(data);
+        bindHostBuses(
+            pluginWrapper,
+            data.inputs,
+            data.numInputs,
+            data.outputs,
+            data.numOutputs,
+            data.numSamples,
+            [](const Vst::AudioBusBuffers& bus)
+            { return std::max(0, static_cast<int>(bus.numChannels)); },
+            [](const Vst::AudioBusBuffers& bus) { return bus.channelBuffers32; });
         pluginWrapper.process();
 
         for (auto bus = 0; bus < data.numOutputs; ++bus)
@@ -556,35 +528,21 @@ tresult PLUGIN_API Adapter::process(Vst::ProcessData& data) noexcept
     return Steinberg::kResultOk;
 }
 
-// One point at offset 0 per exposed parameter that moved since the host last
-// heard of it: a preset the plugin loaded itself, a randomize, a MIDI learn. A
-// held parameter is the editor's gesture, which performEdit already reports, and
-// one that reports no plugin moves is left for the host to read when told.
+// One point at offset 0 per plugin move.
 void Adapter::emitParameterChanges(Vst::IParameterChanges& changes) noexcept
 {
     const auto& list = plugin().parameters();
 
-    for (auto index: exposed)
-    {
-        auto value = pluginWrapper.getNormalizedParameter(index);
-        auto& last = lastPluginValue[static_cast<size_t>(index)];
+    moves.emitMoves(
+        [&](int index, float value)
+        {
+            auto queueIndex = int32 {};
+            auto pointIndex = int32 {};
 
-        if (value == last.load(std::memory_order_relaxed))
-            continue;
-
-        last.store(value, std::memory_order_relaxed);
-
-        if (pluginWrapper.isParameterHeld(index)
-            || !list.entry(index).reportsPluginMoves)
-            continue;
-
-        auto queueIndex = int32 {};
-        auto pointIndex = int32 {};
-
-        if (auto* queue =
-                changes.addParameterData(list.entry(index).hostId, queueIndex))
-            queue->addPoint(0, value, pointIndex);
-    }
+            if (auto* queue =
+                    changes.addParameterData(list.entry(index).hostId, queueIndex))
+                queue->addPoint(0, value, pointIndex);
+        });
 }
 
 void Adapter::applyParameterChanges(Vst::IParameterChanges* changes,
@@ -627,8 +585,7 @@ void Adapter::applyParameterChanges(Vst::IParameterChanges* changes,
 
     // Not echoed back: neither a ramp carried from the last block nor a queue,
     // whose held parameter dropped it for the gesture to report.
-    for (auto index: pluginWrapper.appliedParameters())
-        takeAsBaseline(index);
+    moves.takeAppliedAsBaseline();
 
     for (auto q = 0; q < numQueues; ++q)
     {
@@ -638,7 +595,7 @@ void Adapter::applyParameterChanges(Vst::IParameterChanges* changes,
             continue;
 
         if (auto index = list.indexOfHostId(queue->getParameterId()); index >= 0)
-            takeAsBaseline(index);
+            moves.takeAsBaseline(index);
     }
 }
 
@@ -694,49 +651,6 @@ void Adapter::collectEvents(Vst::IEventList& events) noexcept
     }
 }
 
-void Adapter::bindBuses(Vst::ProcessData& data) noexcept
-{
-    const auto& layout = pluginWrapper.busLayout();
-
-    // A null table, as null channel pointers (a JUCE host's inactive bus), is the
-    // wrapper's to fill with silent scratch of the bus's width.
-    auto channelsOf = [](const Vst::AudioBusBuffers& bus)
-    { return std::max(0, static_cast<int>(bus.numChannels)); };
-
-    auto numInputs =
-        std::min(layout.inputs.size(), static_cast<int>(data.numInputs));
-
-    for (auto bus = 0; bus < numInputs; ++bus)
-    {
-        const auto& input = data.inputs[bus];
-        pluginWrapper.bindInput(
-            bus, input.channelBuffers32, channelsOf(input), data.numSamples);
-    }
-
-    auto numOutputs =
-        std::min(layout.outputs.size(), static_cast<int>(data.numOutputs));
-
-    for (auto bus = 0; bus < numOutputs; ++bus)
-    {
-        const auto& output = data.outputs[bus];
-        const float* const* matching = nullptr;
-        auto matchingChannels = 0;
-
-        if (bus < data.numInputs)
-        {
-            matching = data.inputs[bus].channelBuffers32;
-            matchingChannels = channelsOf(data.inputs[bus]);
-        }
-
-        pluginWrapper.bindOutput(bus,
-                                 output.channelBuffers32,
-                                 channelsOf(output),
-                                 data.numSamples,
-                                 matching,
-                                 matchingChannels);
-    }
-}
-
 void Adapter::emitEvents(Vst::IEventList& events) noexcept
 {
     const auto& buses = pluginWrapper.midiOut();
@@ -775,7 +689,7 @@ tresult PLUGIN_API Adapter::setParamNormalized(Vst::ParamID id,
     if (auto index = plugin().parameters().indexOfHostId(id); index >= 0)
     {
         pluginWrapper.setNormalizedParameter(index, static_cast<float>(value));
-        takeAsBaseline(index);
+        moves.takeAsBaseline(index);
         notifyHostIfLatencyChanged();
         return Steinberg::kResultTrue;
     }
@@ -784,18 +698,8 @@ tresult PLUGIN_API Adapter::setParamNormalized(Vst::ParamID id,
     // the processor's parameter changes is let go: the controller already took
     // it, and a program change allocates.
     if (publishesPrograms && id == juceVst3ProgramId)
-    {
-        try
-        {
-            selectProgram(value);
-        }
-        catch (...)
-        {
-            return Steinberg::kResultFalse;
-        }
-
-        return Steinberg::kResultTrue;
-    }
+        return selectProgram(value) ? Steinberg::kResultTrue
+                                    : Steinberg::kResultFalse;
 
     return SingleComponentEffect::setParamNormalized(id, value);
 }
@@ -864,7 +768,7 @@ void Adapter::performParameterEdit(int index, float normalized) noexcept
     if (isRegistered(index))
     {
         performEdit(plugin().parameters().entry(index).hostId, normalized);
-        takeAsBaseline(index);
+        moves.takeAsBaseline(index);
     }
 
     notifyHostIfLatencyChanged();
@@ -908,7 +812,7 @@ void Adapter::parameterInfoChanged() noexcept
 
 void Adapter::parameterValuesChanged() noexcept
 {
-    takeAllAsBaseline();
+    moves.takeAllAsBaseline();
     notifyHostParamValuesChanged();
     notifyHostIfLatencyChanged();
 }

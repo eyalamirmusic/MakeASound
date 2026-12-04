@@ -16,6 +16,7 @@ endif ()
 
 add_library(MakeASoundHosting STATIC
         FormatManager.cpp
+        HostedBusBuffers.cpp
         HostedPlugin.cpp
         JuceHostCompat.cpp
         PathText.cpp
@@ -133,6 +134,7 @@ if (TARGET eacp-graphics)
         target_sources(MakeASoundHostedEditor PRIVATE
                 AU/HostedAudioUnitEditor.mm
                 HostedEditors-macOS.cpp
+                UI/EditorScale-macOS.cpp
                 VST3/VST3EditorPlatform-macOS.cpp)
 
         target_compile_options(MakeASoundHostedEditor PRIVATE
@@ -144,6 +146,7 @@ if (TARGET eacp-graphics)
     elseif (WIN32)
         target_sources(MakeASoundHostedEditor PRIVATE
                 HostedEditors-Windows.cpp
+                UI/EditorScale-Windows.cpp
                 VST3/VST3EditorPlatform-Windows.cpp)
 
         target_compile_definitions(MakeASoundHostedEditor PRIVATE
@@ -152,6 +155,7 @@ if (TARGET eacp-graphics)
         # X11 only: an editor shows in a window on eacp's X11 backend.
         target_sources(MakeASoundHostedEditor PRIVATE
                 HostedEditors-Linux.cpp
+                UI/EditorScale-Linux.cpp
                 VST3/VST3EditorPlatform-Linux.cpp)
     endif ()
 

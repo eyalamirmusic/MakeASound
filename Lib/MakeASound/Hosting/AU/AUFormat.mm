@@ -97,6 +97,18 @@ std::string describeStatus(OSStatus status)
     return std::to_string(static_cast<int>(status));
 }
 
+std::string notInstantiated(OSStatus status)
+{
+    return "the component could not be instantiated (" + describeStatus(status)
+           + ")";
+}
+
+std::string noAnswer()
+{
+    return "the component did not answer AudioComponentInstantiate within "
+           + std::to_string(instantiateTimeout.count) + " ms";
+}
+
 std::string subCategoriesForType(OSType type)
 {
     switch (type)
@@ -110,12 +122,6 @@ std::string subCategoriesForType(OSType type)
         default:
             return "Fx";
     }
-}
-
-bool typeConsumesMidi(OSType type) noexcept
-{
-    return type == kAudioUnitType_MusicDevice || type == kAudioUnitType_MusicEffect
-           || type == kAudioUnitType_MIDIProcessor;
 }
 
 // AudioComponentCopyName answers "Manufacturer: Name". Split on the FIRST ": ", so
@@ -326,10 +332,7 @@ ModuleStamp AUFormat::stamp(std::string_view target) const
 
 ModuleScan AUFormat::scan(std::string_view target) const
 {
-    auto scan = ModuleScan();
-    scan.format = PluginFormat::AU;
-    scan.path = std::string(target);
-
+    auto scan = startScan(target);
     const auto description = parseIdentifier(target);
 
     if (!description.has_value())
@@ -346,15 +349,10 @@ ModuleScan AUFormat::scan(std::string_view target) const
         return scan;
     }
 
-    scan.setStamp(stamp(target));
-
-    auto plugin = PluginDescription();
-    plugin.format = PluginFormat::AU;
-    plugin.path = scan.path;
-    plugin.classId = scan.path;
+    auto plugin = classOf(scan, scan.path);
     plugin.category = fourCharString(description->componentType);
     plugin.subCategories = subCategoriesForType(description->componentType);
-    plugin.hasMidiInput = typeConsumesMidi(description->componentType);
+    plugin.hasMidiInput = audioUnitTypeConsumesMidi(description->componentType);
 
     auto name = CFStringRef {nullptr};
 
@@ -374,15 +372,13 @@ ModuleScan AUFormat::scan(std::string_view target) const
 
     if (!instantiated->finished)
     {
-        scan.error = "the component did not answer AudioComponentInstantiate within "
-                     + std::to_string(instantiateTimeout.count) + " ms";
+        scan.error = noAnswer();
         return scan;
     }
 
     if (instantiated->status != noErr || instantiated->instance == nullptr)
     {
-        scan.error = "the component could not be instantiated ("
-                     + describeStatus(instantiated->status) + ")";
+        scan.error = notInstantiated(instantiated->status);
         return scan;
     }
 
@@ -409,11 +405,7 @@ LoadResult AUFormat::load(const PluginDescription& description,
     auto component = findComponent(identifier);
 
     if (component == nullptr)
-    {
-        auto result = LoadResult();
-        result.error = "no Audio Unit is registered as " + identifier;
-        return result;
-    }
+        return LoadResult::failure("no Audio Unit is registered as " + identifier);
 
     return loadAudioUnit(component, description, host);
 }
@@ -422,15 +414,11 @@ LoadResult loadAudioUnit(AudioComponent component,
                          PluginDescription description,
                          const HostInfo& host)
 {
-    auto result = LoadResult();
     auto componentDescription = AudioComponentDescription();
 
     if (component == nullptr
         || AudioComponentGetDescription(component, &componentDescription) != noErr)
-    {
-        result.error = "not an Audio Unit component";
-        return result;
-    }
+        return LoadResult::failure("not an Audio Unit component");
 
     auto instance = AudioComponentInstance {nullptr};
     auto flags = componentDescription.componentFlags;
@@ -441,28 +429,21 @@ LoadResult loadAudioUnit(AudioComponent component,
         // A v2 component loads in this process, synchronously.
         if (auto status = AudioComponentInstanceNew(component, &instance);
             status != noErr || instance == nullptr)
-        {
-            result.error = "the component could not be instantiated ("
-                           + describeStatus(status) + ")";
-            return result;
-        }
+            return LoadResult::failure(notInstantiated(status));
     }
     else
     {
         // A v3 extension: out of process first, as Logic loads it, and in
         // process only if that fails.
+        auto status = OSStatus {noErr};
+
         for (auto options: {kAudioComponentInstantiation_LoadOutOfProcess,
                             kAudioComponentInstantiation_LoadInProcess})
         {
             auto attempt = instantiate(component, options);
 
             if (!attempt->finished)
-            {
-                result.error = "the component did not answer "
-                               "AudioComponentInstantiate within "
-                               + std::to_string(instantiateTimeout.count) + " ms";
-                return result;
-            }
+                return LoadResult::failure(noAnswer());
 
             if (attempt->status == noErr && attempt->instance != nullptr)
             {
@@ -470,12 +451,11 @@ LoadResult loadAudioUnit(AudioComponent component,
                 break;
             }
 
-            result.error = "the component could not be instantiated ("
-                           + describeStatus(attempt->status) + ")";
+            status = attempt->status;
         }
 
         if (instance == nullptr)
-            return result;
+            return LoadResult::failure(notInstantiated(status));
     }
 
     description.format = PluginFormat::AU;
@@ -486,11 +466,9 @@ LoadResult loadAudioUnit(AudioComponent component,
     if (description.path.empty())
         description.path = description.classId;
 
-    result.error.clear();
-    result.plugin = EA::makeOwned<HostedAudioUnit>(
+    auto plugin = EA::makeOwned<HostedAudioUnit>(
         std::move(description), instance, componentDescription);
-    result.plugin->setEditorFactory(host.editors);
-    return result;
+    return LoadResult::loaded(std::move(plugin), host);
 }
 
 } // namespace MakeASound::Hosting

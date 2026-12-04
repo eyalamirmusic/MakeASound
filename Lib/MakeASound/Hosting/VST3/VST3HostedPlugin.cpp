@@ -118,17 +118,6 @@ void addLegacyController(const LegacyMIDICCOutEvent& cc,
             break;
     }
 }
-
-int numSamplesOf(const ProcessContext& context) noexcept
-{
-    if (!context.outputs.empty())
-        return context.outputs[0].getNumSamples();
-
-    if (!context.inputs.empty())
-        return context.inputs[0].getNumSamples();
-
-    return 0;
-}
 } // namespace
 
 // The host side of every edit the plugin makes in its own GUI. In VST3 the HOST
@@ -364,7 +353,7 @@ Vector<int64_t> unitPath(UnitID unit, const std::map<UnitID, UnitID>& parents)
 
 void VST3HostedPlugin::buildParameters()
 {
-    // Per controller parameter: its storage index or -1, and its unit path.
+    // Per controller parameter: its parameters() index or -1, and its unit path.
     auto listed = Vector<int>();
     auto paths = Vector<Vector<int64_t>>();
 
@@ -384,8 +373,8 @@ void VST3HostedPlugin::buildParameters()
             // reached through MIDI rather than by index.
             if (valid && (info.flags & ParameterInfo::kIsHidden) == 0)
             {
-                listed.add(storage.size());
-                storage.add(EA::makeOwned<VST3HostedParameter>(
+                listed.add(paramIndex.size());
+                paramIndex.add(EA::makeOwned<VST3HostedParameter>(
                     *controller, info, static_cast<VST3ParameterSink&>(*this)));
             }
             else
@@ -399,17 +388,7 @@ void VST3HostedPlugin::buildParameters()
     for (auto position: Compat::juceParameterTreeOrder(paths))
         controllerIndices.add(listed[position]);
 
-    group.addAll(storage);
-
-    for (auto& param: storage)
-        byId.add(param.get());
-
-    std::sort(byId.begin(),
-              byId.end(),
-              [](const VST3HostedParameter* a, const VST3HostedParameter* b)
-              { return a->paramId() < b->paramId(); });
-
-    setParameters(ParameterList {group, hostedPluginIdentity()});
+    setParameters(ParameterList {paramIndex.build(), hostedPluginIdentity()});
 }
 
 namespace
@@ -536,7 +515,7 @@ void VST3HostedPlugin::setCurrentProgram(int index)
 
     // A host edit, as any parameter's: the controller, then the processor's
     // next block. A hidden program parameter is not listed, so it goes straight.
-    if (auto* param = findParameter(programParamId))
+    if (auto* param = paramIndex.find(programParamId))
     {
         param->setValue(normalized);
     }
@@ -551,21 +530,9 @@ void VST3HostedPlugin::setCurrentProgram(int index)
     notifyHostParameterValuesChanged();
 }
 
-VST3HostedParameter* VST3HostedPlugin::findParameter(ParamID id) const noexcept
-{
-    auto before = [](const VST3HostedParameter* param, ParamID target)
-    { return param->paramId() < target; };
-    auto found = std::lower_bound(byId.begin(), byId.end(), id, before);
-
-    if (found == byId.end() || (*found)->paramId() != id)
-        return nullptr;
-
-    return *found;
-}
-
 int VST3HostedPlugin::indexOfParamId(ParamID id) const noexcept
 {
-    return parameters().indexOf(findParameter(id));
+    return parameters().indexOf(paramIndex.find(id));
 }
 
 int VST3HostedPlugin::indexForControllerIndex(int32_t controllerIndex) const noexcept
@@ -750,32 +717,18 @@ void VST3HostedPlugin::prepare(const ProcessSpec& spec)
     // Everything process() touches, sized here: a block must not allocate.
     inputBuses.resize(layout.inputs.size());
     outputBuses.resize(layout.outputs.size());
-    inputTables.resize(layout.inputs.size());
-    outputTables.resize(layout.outputs.size());
-
-    auto channels = [](const Bus& bus)
-    { return static_cast<size_t>(std::max(0, bus.numChannels)); };
-
-    for (auto i = 0; i < layout.inputs.size(); ++i)
-        inputTables[i].assign(channels(layout.inputs[i]), nullptr);
-
-    for (auto i = 0; i < layout.outputs.size(); ++i)
-        outputTables[i].assign(channels(layout.outputs[i]), nullptr);
-
-    silence.assign(static_cast<size_t>(maxBlockSize), 0.f);
-    scratch.assign(static_cast<size_t>(maxBlockSize), 0.f);
+    buffers.prepare(layout, maxBlockSize);
 
     // The input's points: one per parameter from the audio thread, two per
     // change of a full paramChanges, the edit queue and the MIDI mapped to
     // parameters. The output's: four a parameter, which no plugin we know
     // exceeds; past them its points are refused, never allocated.
-    auto maxParameters = storage.size() + changeQueueHeadroom;
+    auto maxParameters = paramIndex.size() + changeQueueHeadroom;
     auto midiBuses = std::max(1, layout.midiInputs.size());
-    inputChanges.reserve(maxParameters,
-                         storage.size()
-                             + 2 * ProcessContext::defaultParameterChangeCapacity
-                             + editQueueCapacity
-                             + midiBuses * ProcessContext::defaultMidiCapacity);
+    inputChanges.reserve(
+        maxParameters,
+        paramIndex.size() + 2 * ProcessContext::defaultParameterChangeCapacity
+            + editQueueCapacity + midiBuses * ProcessContext::defaultMidiCapacity);
     outputChanges.reserve(maxParameters, 4 * maxParameters);
     inputEvents.setMaxSize(ProcessContext::defaultMidiCapacity);
     outputEvents.setMaxSize(ProcessContext::defaultMidiCapacity);
@@ -818,48 +771,22 @@ int VST3HostedPlugin::tailSamples() const noexcept
 
 void VST3HostedPlugin::bindAudio(ProcessContext& context, int numSamples) noexcept
 {
+    buffers.bind(context, numSamples);
+
     for (auto i = 0; i < inputBuses.size(); ++i)
     {
-        auto* supplied = i < context.inputs.size() && !context.inputs[i].isEmpty()
-                             ? &context.inputs[i]
-                             : nullptr;
-        auto& table = inputTables[i];
-
-        for (auto ch = size_t {0}; ch < table.size(); ++ch)
-        {
-            auto channel = static_cast<int>(ch);
-            table[ch] = supplied != nullptr && channel < supplied->getNumChannels()
-                            ? supplied->getChannelPointer(channel)
-                            : silence.data();
-        }
-
-        inputBuses[i].numChannels = static_cast<int32>(table.size());
-        inputBuses[i].silenceFlags = supplied != nullptr ? 0 : allChannelsSilent;
-        inputBuses[i].channelBuffers32 = table.data();
+        inputBuses[i].numChannels = buffers.numInputChannels(i);
+        inputBuses[i].silenceFlags =
+            buffers.inputSupplied(i) ? 0 : allChannelsSilent;
+        inputBuses[i].channelBuffers32 = buffers.inputChannels(i);
     }
 
     for (auto i = 0; i < outputBuses.size(); ++i)
     {
-        auto* supplied = i < context.outputs.size() && !context.outputs[i].isEmpty()
-                             ? &context.outputs[i]
-                             : nullptr;
-        auto& table = outputTables[i];
-
-        for (auto ch = size_t {0}; ch < table.size(); ++ch)
-        {
-            auto channel = static_cast<int>(ch);
-            table[ch] = supplied != nullptr && channel < supplied->getNumChannels()
-                            ? supplied->getChannelPointer(channel)
-                            : scratch.data();
-        }
-
-        outputBuses[i].numChannels = static_cast<int32>(table.size());
+        outputBuses[i].numChannels = buffers.numOutputChannels(i);
         outputBuses[i].silenceFlags = 0;
-        outputBuses[i].channelBuffers32 = table.data();
+        outputBuses[i].channelBuffers32 = buffers.outputChannels(i);
     }
-
-    // A silent input is still read by the plugin: it must hold zeros.
-    std::fill(silence.begin(), silence.begin() + numSamples, 0.f);
 }
 
 void VST3HostedPlugin::process(ProcessContext& context) noexcept
@@ -867,7 +794,7 @@ void VST3HostedPlugin::process(ProcessContext& context) noexcept
     if (!prepared.load(std::memory_order_acquire))
         return;
 
-    auto numSamples = numSamplesOf(context);
+    auto numSamples = blockLengthOf(context);
 
     // setupProcessing() promised no longer block, and the stand-ins are sized to it.
     if (numSamples <= 0 || numSamples > maxBlockSize)
@@ -917,11 +844,11 @@ void VST3HostedPlugin::process(ProcessContext& context) noexcept
 bool VST3HostedPlugin::setParameterFromAudioThread(int index,
                                                    float normalized) noexcept
 {
-    if (index < 0 || index >= storage.size() || !std::isfinite(normalized)
+    if (!paramIndex.contains(index) || !std::isfinite(normalized)
         || !prepared.load(std::memory_order_acquire))
         return false;
 
-    auto& param = *storage[index];
+    auto& param = paramIndex[index];
     auto value = std::clamp(normalized, 0.f, 1.f);
 
     // At offset 0 a repeat overwrites the point rather than adding one, so the
@@ -941,7 +868,7 @@ void VST3HostedPlugin::drainEdits() noexcept
     // then the message thread's queue: at offset 0 a later point replaces an
     // earlier one, so the message thread's edit of a parameter wins.
     if (offThreadForProcessor.exchange(false, std::memory_order_acq_rel))
-        for (auto& param: storage)
+        for (auto& param: paramIndex)
             if (param->takeEditForProcessor())
                 inputChanges.addPoint(param->paramId(), 0, param->getValue());
 
@@ -964,8 +891,8 @@ void VST3HostedPlugin::pushParameterChanges(const MakeASound::ParameterChanges& 
     {
         const auto& change = changes[position];
 
-        if (change.index < 0 || change.index >= storage.size()
-            || !std::isfinite(change.value) || !std::isfinite(change.previousValue))
+        if (!paramIndex.contains(change.index) || !std::isfinite(change.value)
+            || !std::isfinite(change.previousValue))
             continue;
 
         auto first = 0;
@@ -975,7 +902,7 @@ void VST3HostedPlugin::pushParameterChanges(const MakeASound::ParameterChanges& 
         if (last < first)
             continue;
 
-        auto& param = *storage[change.index];
+        auto& param = paramIndex[change.index];
         auto id = param.paramId();
         auto end = change.value;
 
@@ -1123,7 +1050,7 @@ void VST3HostedPlugin::readOutputParameters() noexcept
         if (queue->getPoint(last, offset, value) != kResultTrue)
             continue;
 
-        if (auto* param = findParameter(queue->getParameterId()))
+        if (auto* param = paramIndex.find(queue->getParameterId()))
         {
             // The controller is the message thread's: syncEditorWithProcessor().
             param->store(static_cast<float>(value));
@@ -1252,7 +1179,7 @@ void VST3HostedPlugin::syncEditorWithProcessor()
     if (!controller || !outputDirty.exchange(false, std::memory_order_acq_rel))
         return;
 
-    for (auto& param: storage)
+    for (auto& param: paramIndex)
         if (param->takeChangedByProcessor())
             controller->setParamNormalized(param->paramId(), param->getValue());
 }
@@ -1263,7 +1190,7 @@ void VST3HostedPlugin::parameterEdited(ParamID id, float normalized) noexcept
     // tells the controller there, and the processor hears it in its block.
     if (!isMessageThread())
     {
-        if (auto* param = findParameter(id))
+        if (auto* param = paramIndex.find(id))
             editedOffMessageThread(*param);
 
         return;
@@ -1322,7 +1249,7 @@ void VST3HostedPlugin::flushEditsToController() noexcept
     if (!offThreadForController.exchange(false, std::memory_order_acq_rel))
         return;
 
-    for (auto& param: storage)
+    for (auto& param: paramIndex)
         if (param->takeEditForController() && controller)
             controller->setParamNormalized(param->paramId(), param->getValue());
 }
@@ -1341,7 +1268,7 @@ void VST3HostedPlugin::performEdit(ParamID id, double normalized)
 
     // The controller is the one reporting it; the cache and the processor are
     // what need telling.
-    if (auto* param = findParameter(id))
+    if (auto* param = paramIndex.find(id))
         param->store(value);
 
     pendingEdits.push({id, value});
@@ -1366,7 +1293,7 @@ void VST3HostedPlugin::refreshValues()
     if (!controller)
         return;
 
-    for (auto& param: storage)
+    for (auto& param: paramIndex)
         param->store(
             static_cast<float>(controller->getParamNormalized(param->paramId())));
 }
@@ -1389,7 +1316,7 @@ bool VST3HostedPlugin::refreshInfo()
         if (controller->getParameterInfo(i, info) != kResultOk)
             continue;
 
-        if (auto* param = findParameter(info.id))
+        if (auto* param = paramIndex.find(info.id))
             changed = param->updateInfo(info) || changed;
     }
 

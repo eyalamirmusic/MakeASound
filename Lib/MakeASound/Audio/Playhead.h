@@ -53,6 +53,43 @@ struct Playhead
     bool hasBarStart = true;
     bool hasLoopPoints = true;
 
+    // A host supplied the field: each setter marks it, and the playhead valid.
+    constexpr void setTempo(double newBpm) noexcept
+    {
+        bpm = newBpm;
+        hasTempo = true;
+        isValid = true;
+    }
+
+    constexpr void setTimeSignature(int numerator, int denominator) noexcept
+    {
+        timeSignature = {numerator, denominator};
+        hasTimeSignature = true;
+        isValid = true;
+    }
+
+    constexpr void setPpqPosition(double ppq) noexcept
+    {
+        ppqPosition = ppq;
+        hasPpqPosition = true;
+        isValid = true;
+    }
+
+    constexpr void setBarStart(double ppq) noexcept
+    {
+        barStartPpq = ppq;
+        hasBarStart = true;
+        isValid = true;
+    }
+
+    constexpr void setLoopPoints(double startPpq, double endPpq) noexcept
+    {
+        loopStartPpq = startPpq;
+        loopEndPpq = endPpq;
+        hasLoopPoints = true;
+        isValid = true;
+    }
+
     // Not valid, and supplying none of the musical fields until marked; every
     // value is its default.
     static constexpr Playhead nothingSupplied() noexcept

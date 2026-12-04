@@ -65,16 +65,25 @@ bool onMainThread() noexcept
     return !onAudioThread() && eacp::Threads::isMainThread();
 }
 
-int blockLengthOf(const ProcessContext& context) noexcept
+// Set for its lifetime, seq_cst so a thread holding the audio side off sees it
+// before anything this thread reads next.
+class ScopedFlag
 {
-    if (!context.outputs.empty())
-        return context.outputs[0].getNumSamples();
+public:
+    explicit ScopedFlag(std::atomic<bool>& flagToUse) noexcept
+        : flag(flagToUse)
+    {
+        flag.store(true, std::memory_order_seq_cst);
+    }
 
-    if (!context.inputs.empty())
-        return context.inputs[0].getNumSamples();
+    ~ScopedFlag() { flag.store(false, std::memory_order_release); }
 
-    return 0;
-}
+    ScopedFlag(const ScopedFlag&) = delete;
+    ScopedFlag& operator=(const ScopedFlag&) = delete;
+
+private:
+    std::atomic<bool>& flag;
+};
 
 void clearOutputs(ProcessContext& context) noexcept
 {
@@ -604,14 +613,12 @@ LoadResult CLAPHostedPlugin::create(PluginDescription description,
 
     auto hosted = EA::makeOwned<CLAPHostedPlugin>(
         std::move(description), std::move(module), host.name);
-    auto result = LoadResult();
+    auto error = std::string();
 
-    if (!hosted->initialise(create, result.error))
-        return result;
+    if (!hosted->initialise(create, error))
+        return LoadResult::failure(std::move(error));
 
-    hosted->setEditorFactory(host.editors);
-    result.plugin = std::move(hosted);
-    return result;
+    return LoadResult::loaded(std::move(hosted), host);
 }
 
 CLAPHostedPlugin::CLAPHostedPlugin(PluginDescription description,
@@ -1084,7 +1091,7 @@ void CLAPHostedPlugin::buildParameters()
             auto value = info.default_value;
             params->get_value(plugin, info.id, &value);
 
-            storage.add(EA::makeOwned<CLAPHostedParameter>(
+            paramIndex.add(EA::makeOwned<CLAPHostedParameter>(
                 *plugin,
                 *params,
                 info,
@@ -1093,44 +1100,21 @@ void CLAPHostedPlugin::buildParameters()
         }
     }
 
-    group.addAll(storage);
+    setParameters(ParameterList {paramIndex.build(), hostedPluginIdentity()});
 
-    for (auto& param: storage)
-        byId.add(param.get());
-
-    std::sort(byId.begin(),
-              byId.end(),
-              [](const CLAPHostedParameter* a, const CLAPHostedParameter* b)
-              { return a->paramId() < b->paramId(); });
-
-    setParameters(ParameterList {group, hostedPluginIdentity()});
-
-    const auto numParams = static_cast<size_t>(storage.size());
+    const auto numParams = static_cast<size_t>(paramIndex.size());
     gestureOpen.assign(numParams, gestureClosed);
-    audioWriteStamp.assign(numParams, 0);
-    audioWriteSlot.assign(numParams, -1);
+    audioWrites.resize(paramIndex.size());
     editOverflow.assign(numParams, 0);
 
     // The queue, then every parameter's overflowed edit, then a little room.
-    flushInput.reserve(storage.size() * 2 + 1024 + eventHeadroom);
-    flushOutput.reserve(storage.size() * 3 + eventHeadroom);
-}
-
-CLAPHostedParameter* CLAPHostedPlugin::findParameter(clap_id id) const noexcept
-{
-    auto before = [](const CLAPHostedParameter* param, clap_id target)
-    { return param->paramId() < target; };
-    auto found = std::lower_bound(byId.begin(), byId.end(), id, before);
-
-    if (found == byId.end() || (*found)->paramId() != id)
-        return nullptr;
-
-    return *found;
+    flushInput.reserve(paramIndex.size() * 2 + 1024 + eventHeadroom);
+    flushOutput.reserve(paramIndex.size() * 3 + eventHeadroom);
 }
 
 int CLAPHostedPlugin::indexOfParamId(clap_id id) const noexcept
 {
-    return parameters().indexOf(findParameter(id));
+    return parameters().indexOf(paramIndex.find(id));
 }
 
 namespace
@@ -1370,13 +1354,7 @@ void CLAPHostedPlugin::reset() noexcept
 {
     // As process(): entered before prepared is read, so release() and prepare()
     // wait for it.
-    inAudioCall.store(true, std::memory_order_seq_cst);
-
-    struct Leave
-    {
-        std::atomic<bool>& flag;
-        ~Leave() { flag.store(false, std::memory_order_release); }
-    } leave {inAudioCall};
+    auto inCall = ScopedFlag(inAudioCall);
 
     if (!prepared.load(std::memory_order_seq_cst) || plugin->reset == nullptr)
         return;
@@ -1538,33 +1516,18 @@ void CLAPHostedPlugin::sizeBuffers()
                         clap_audio_buffer {});
     outputBuffers.assign(static_cast<size_t>(layout.outputs.size()),
                          clap_audio_buffer {});
-    inputTables.resize(static_cast<size_t>(layout.inputs.size()));
-    outputTables.resize(static_cast<size_t>(layout.outputs.size()));
-
-    auto channels = [](const Bus& bus)
-    { return static_cast<size_t>(std::max(0, bus.numChannels)); };
-
-    for (auto i = 0; i < layout.inputs.size(); ++i)
-        inputTables[static_cast<size_t>(i)].assign(channels(layout.inputs[i]),
-                                                   nullptr);
-
-    for (auto i = 0; i < layout.outputs.size(); ++i)
-        outputTables[static_cast<size_t>(i)].assign(channels(layout.outputs[i]),
-                                                    nullptr);
-
-    silence.assign(static_cast<size_t>(maxBlockSize), 0.f);
-    scratch.assign(static_cast<size_t>(maxBlockSize), 0.f);
+    buffers.prepare(layout, maxBlockSize);
 
     constexpr auto midiCapacity = ProcessContext::defaultMidiCapacity;
     auto midiIn = std::max(1, layout.midiInputs.size()) * midiCapacity;
     auto midiOut = std::max(1, layout.midiOutputs.size()) * midiCapacity;
 
-    inputEvents.reserve(storage.size() + 1024 + parameterChangeRoom + midiIn
+    inputEvents.reserve(paramIndex.size() + 1024 + parameterChangeRoom + midiIn
                         + eventHeadroom);
-    outputEvents.reserve(storage.size() * 3 + midiOut + eventHeadroom);
+    outputEvents.reserve(paramIndex.size() * 3 + midiOut + eventHeadroom);
 
     // Emptied: no write of this block's is in it any more.
-    ++blockSerial;
+    audioWrites.nextBlock();
 }
 
 int CLAPHostedPlugin::latencySamples() const noexcept
@@ -1594,57 +1557,28 @@ int CLAPHostedPlugin::tailSamples() const noexcept
 
 void CLAPHostedPlugin::bindAudio(ProcessContext& context, int numSamples) noexcept
 {
+    buffers.bind(context, numSamples);
+
     for (auto i = size_t {0}; i < inputBuffers.size(); ++i)
     {
         auto bus = static_cast<int>(i);
-        auto* supplied =
-            bus < context.inputs.size() && !context.inputs[bus].isEmpty()
-                ? &context.inputs[bus]
-                : nullptr;
-        auto& table = inputTables[i];
-
-        for (auto ch = size_t {0}; ch < table.size(); ++ch)
-        {
-            auto channel = static_cast<int>(ch);
-            table[ch] = supplied != nullptr && channel < supplied->getNumChannels()
-                            ? supplied->getChannelPointer(channel)
-                            : silence.data();
-        }
-
         auto& buffer = inputBuffers[i];
         buffer = clap_audio_buffer {};
-        buffer.data32 = table.data();
-        buffer.channel_count = static_cast<uint32_t>(table.size());
+        buffer.data32 = buffers.inputChannels(bus);
+        buffer.channel_count = static_cast<uint32_t>(buffers.numInputChannels(bus));
 
         // Every channel of an input not supplied is constant: silence.
-        buffer.constant_mask = supplied != nullptr ? 0 : ~uint64_t {0};
+        buffer.constant_mask = buffers.inputSupplied(bus) ? 0 : ~uint64_t {0};
     }
 
     for (auto i = size_t {0}; i < outputBuffers.size(); ++i)
     {
         auto bus = static_cast<int>(i);
-        auto* supplied =
-            bus < context.outputs.size() && !context.outputs[bus].isEmpty()
-                ? &context.outputs[bus]
-                : nullptr;
-        auto& table = outputTables[i];
-
-        for (auto ch = size_t {0}; ch < table.size(); ++ch)
-        {
-            auto channel = static_cast<int>(ch);
-            table[ch] = supplied != nullptr && channel < supplied->getNumChannels()
-                            ? supplied->getChannelPointer(channel)
-                            : scratch.data();
-        }
-
         auto& buffer = outputBuffers[i];
         buffer = clap_audio_buffer {};
-        buffer.data32 = table.data();
-        buffer.channel_count = static_cast<uint32_t>(table.size());
+        buffer.data32 = buffers.outputChannels(bus);
+        buffer.channel_count = static_cast<uint32_t>(buffers.numOutputChannels(bus));
     }
-
-    // A silent input is still read by the plugin: it must hold zeros.
-    std::fill(silence.begin(), silence.begin() + numSamples, 0.f);
 }
 
 clap_event_param_value CLAPHostedPlugin::paramEventOf(clap_id id,
@@ -1668,13 +1602,7 @@ clap_event_param_value CLAPHostedPlugin::paramEventOf(clap_id id,
 void CLAPHostedPlugin::process(ProcessContext& context) noexcept
 {
     // Entered before prepared is read, so holdOffAudio() waits for this block.
-    inAudioCall.store(true, std::memory_order_seq_cst);
-
-    struct Leave
-    {
-        std::atomic<bool>& flag;
-        ~Leave() { flag.store(false, std::memory_order_release); }
-    } leave {inAudioCall};
+    auto inCall = ScopedFlag(inAudioCall);
 
     if (!prepared.load(std::memory_order_seq_cst))
     {
@@ -1738,7 +1666,7 @@ void CLAPHostedPlugin::process(ProcessContext& context) noexcept
 
     inputEvents.clear();
     outputEvents.clear();
-    ++blockSerial;
+    audioWrites.nextBlock();
     steadyTime += numSamples;
 
     if (status == CLAP_PROCESS_ERROR)
@@ -1748,34 +1676,27 @@ void CLAPHostedPlugin::process(ProcessContext& context) noexcept
 bool CLAPHostedPlugin::setParameterFromAudioThread(int index,
                                                    float normalized) noexcept
 {
-    if (index < 0 || index >= storage.size() || !std::isfinite(normalized))
+    if (!paramIndex.contains(index) || !std::isfinite(normalized))
         return false;
 
-    inAudioCall.store(true, std::memory_order_seq_cst);
-
-    struct Leave
-    {
-        std::atomic<bool>& flag;
-        ~Leave() { flag.store(false, std::memory_order_release); }
-    } leave {inAudioCall};
+    auto inCall = ScopedFlag(inAudioCall);
 
     if (!prepared.load(std::memory_order_seq_cst))
         return false;
 
-    auto& param = *storage[index];
+    auto& param = paramIndex[index];
 
     if (param.isReadOnly())
         return false;
 
     auto plain = param.plainFromNormalized(static_cast<double>(normalized));
-    auto slot = static_cast<size_t>(index);
 
     // A second write this block replaces the first, so the list's room for one
     // per parameter is enough. The list is unsorted until the block runs, so
     // the slot is where it was added.
-    if (audioWriteStamp[slot] == blockSerial)
+    if (auto slot = audioWrites.find(index); slot >= 0)
     {
-        auto* event = inputEvents.mutableAt(audioWriteSlot[slot]);
+        auto* event = inputEvents.mutableAt(slot);
 
         if (event != nullptr && event->header.type == CLAP_EVENT_PARAM_VALUE
             && event->param.param_id == param.paramId())
@@ -1795,8 +1716,7 @@ bool CLAPHostedPlugin::setParameterFromAudioThread(int index,
         return false;
     }
 
-    audioWriteStamp[slot] = blockSerial;
-    audioWriteSlot[slot] = position;
+    audioWrites.record(index, position);
     param.store(plain);
     return true;
 }
@@ -1830,8 +1750,8 @@ void CLAPHostedPlugin::pushParameterChanges(const ParameterChanges& changes,
 
     auto usable = [this](const ParameterChange& change) noexcept
     {
-        return change.index >= 0 && change.index < storage.size()
-               && !storage[change.index]->isReadOnly()
+        return paramIndex.contains(change.index)
+               && !paramIndex[change.index].isReadOnly()
                && std::isfinite(change.value) && std::isfinite(change.previousValue);
     };
 
@@ -1852,7 +1772,7 @@ void CLAPHostedPlugin::pushParameterChanges(const ParameterChanges& changes,
             if (!isLast && inputEvents.size() + toCome >= limit)
                 return;
 
-            auto& param = *storage[change.index];
+            auto& param = paramIndex[change.index];
             auto plain = param.plainFromNormalized(
                 static_cast<double>(std::clamp(value, 0.f, 1.f)));
 
@@ -2077,7 +1997,7 @@ void CLAPHostedPlugin::readOutputParameter(const clap_event_header& header) noex
             ? reinterpret_cast<const clap_event_param_gesture&>(header).param_id
             : reinterpret_cast<const clap_event_param_value&>(header).param_id;
 
-    auto* param = findParameter(id);
+    auto* param = paramIndex.find(id);
 
     if (param == nullptr)
         return;
@@ -2311,7 +2231,7 @@ void CLAPHostedPlugin::takeEditsMadeOffMainThread() noexcept
 
     auto any = false;
 
-    for (auto& param: storage)
+    for (auto& param: paramIndex)
     {
         if (param->takeEditedOffMainThread())
         {
@@ -2367,7 +2287,7 @@ void CLAPHostedPlugin::retryOverflowedEdits() noexcept
         if (editOverflow[i] == 0)
             continue;
 
-        const auto& param = *storage[static_cast<int>(i)];
+        const auto& param = paramIndex[static_cast<int>(i)];
 
         if (!pendingEdits.push(
                 {param.paramId(), param.cookie(), param.plainValue(), generation}))
@@ -2406,7 +2326,7 @@ void CLAPHostedPlugin::flushPendingEdits(bool requested) noexcept
             if (editOverflow[i] == 0)
                 continue;
 
-            const auto& param = *storage[static_cast<int>(i)];
+            const auto& param = paramIndex[static_cast<int>(i)];
             flushInput.add(
                 paramEventOf(param.paramId(), param.cookie(), param.plainValue(), 0)
                     .header);
@@ -2617,7 +2537,7 @@ void CLAPHostedPlugin::refreshValues()
     if (params == nullptr)
         return;
 
-    for (auto& param: storage)
+    for (auto& param: paramIndex)
     {
         auto value = 0.0;
 
@@ -2628,13 +2548,13 @@ void CLAPHostedPlugin::refreshValues()
 
 void CLAPHostedPlugin::refreshParameterValue(int index)
 {
-    if (params == nullptr || index < 0 || index >= storage.size())
+    if (params == nullptr || !paramIndex.contains(index))
         return;
 
     auto value = 0.0;
 
-    if (params->get_value(plugin, storage[index]->paramId(), &value))
-        storage[index]->store(value);
+    if (params->get_value(plugin, paramIndex[index].paramId(), &value))
+        paramIndex[index].store(value);
 }
 
 bool CLAPHostedPlugin::refreshInfo()
@@ -2653,7 +2573,7 @@ bool CLAPHostedPlugin::refreshInfo()
         if (!params->get_info(plugin, i, &info))
             continue;
 
-        if (auto* param = findParameter(info.id))
+        if (auto* param = paramIndex.find(info.id))
             changed = param->updateInfo(info) || changed;
     }
 
@@ -2680,6 +2600,8 @@ bool CLAPHostedPlugin::parameterSetChanged() const
 
     std::sort(now.begin(), now.end());
     now.erase(std::unique(now.begin(), now.end()), now.end());
+
+    const auto& byId = paramIndex.sortedById();
 
     if (static_cast<int>(now.size()) != byId.size())
         return true;
@@ -2726,7 +2648,7 @@ void CLAPHostedPlugin::loadState(std::string_view data, StateContext context)
 
     // And an edit flagged off the main thread and not queued yet.
     if (editsOffMainThread.exchange(false, std::memory_order_acq_rel))
-        for (auto& param: storage)
+        for (auto& param: paramIndex)
             param->takeEditedOffMainThread();
 
     auto stream = CLAPInStream(data);

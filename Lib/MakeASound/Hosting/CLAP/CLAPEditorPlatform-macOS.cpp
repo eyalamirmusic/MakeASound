@@ -23,13 +23,4 @@ bool usesScale() noexcept
     return false;
 }
 
-float scaleFor(eacp::Graphics::NativeChildSurface*, void*) noexcept
-{
-    return 1.f;
-}
-
-void watchScale(eacp::Graphics::NativeChildSurface&, std::function<void()>)
-{
-}
-
 } // namespace MakeASound::Hosting::CLAPEditorPlatform

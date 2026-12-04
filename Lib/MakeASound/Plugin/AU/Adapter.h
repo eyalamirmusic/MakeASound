@@ -1,8 +1,10 @@
 #pragma once
 
 #include "AUCommon.h"
+#include "BufferTables.h"
 #include "HostParameters.h"
 #include "../Core/Description.h"
+#include "../Host/LatencyBaseline.h"
 #include "../Host/PluginWrapper.h"
 #include "../Realtime/RealtimeSwap.h"
 #include "../../Realtime/SpinLock.h"
@@ -144,40 +146,15 @@ public:
 
     // AUMIDIBase, from any host thread: staged under a spin lock for the next
     // render, which hands every event to MIDI-in bus 0 at its frame, since AU
-    // delivers one MIDI stream.
-    OSStatus HandleNoteOn(UInt8 channel,
-                          UInt8 note,
-                          UInt8 velocity,
-                          UInt32 frame) noexcept override;
-    OSStatus HandleNoteOff(UInt8 channel,
-                           UInt8 note,
-                           UInt8 velocity,
-                           UInt32 frame) noexcept override;
-    OSStatus HandleControlChange(UInt8 channel,
-                                 UInt8 controller,
-                                 UInt8 value,
-                                 UInt32 frame) noexcept override;
-    OSStatus HandlePitchWheel(UInt8 channel,
-                              UInt8 lsb,
-                              UInt8 msb,
-                              UInt32 frame) noexcept override;
-    OSStatus HandleChannelPressure(UInt8 channel,
-                                   UInt8 value,
-                                   UInt32 frame) noexcept override;
-    OSStatus HandlePolyPressure(UInt8 channel,
-                                UInt8 note,
-                                UInt8 value,
-                                UInt32 frame) noexcept override;
-    OSStatus HandleProgramChange(UInt8 channel, UInt8 program) noexcept override;
+    // delivers one MIDI stream. Every channel message, CC 120, 121 and 123 and
+    // program changes included, which the base's dispatch would strip of their
+    // frame, takes the bytes' own path (MIDI::convertMidi).
+    OSStatus HandleMIDIEvent(UInt8 status,
+                             UInt8 channel,
+                             UInt8 data1,
+                             UInt8 data2,
+                             UInt32 frame) noexcept override;
     OSStatus HandleSysEx(const UInt8* data, UInt32 length) noexcept override;
-
-    // The base diverts CC 120, 121 and 123 and program changes to handlers with
-    // no frame; this puts them back on the MIDI-in bus at their offset.
-    OSStatus HandleNonNoteEvent(UInt8 status,
-                                UInt8 channel,
-                                UInt8 data1,
-                                UInt8 data2,
-                                UInt32 frame) noexcept override;
 
     // HostEditListener, message thread
     void beginParameterEdit(int index) noexcept override;
@@ -225,7 +202,6 @@ private:
     BusLayout negotiatedLayout();
     bool isPublishedCount(bool input, int channels) const noexcept;
     int indexOfExposed(AudioUnitParameterID id) const noexcept;
-    bool isBypassed() const noexcept;
     OSStatus setBypass(bool on) noexcept;
 
     void pushParametersToPlugin();
@@ -316,9 +292,7 @@ private:
     // released by the destructor.
     std::vector<AUPreset> factoryPresets;
 
-    Vector<Vector<const float*>> inputTables;
-    Vector<Vector<float*>> outputTables;
-    Vector<char> inputBound;
+    BufferTables tables;
 
     // Reserved in PostConstructor; a full buffer drops the event.
     MIDI::Buffer stagedMidi;
@@ -359,8 +333,8 @@ private:
     // does not render meanwhile); setting the same value again does nothing.
     std::atomic<bool> offlineRender {false};
 
-    // What the host last fetched; -1 while it has no baseline to be told about.
-    std::atomic<int> lastReportedLatency {-1};
+    // What the host last fetched, the base of any change it is told about.
+    LatencyBaseline latency;
 
     Vector<ViewCloser> viewClosers;
 };

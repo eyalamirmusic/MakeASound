@@ -162,6 +162,25 @@ void HostedPlugin::setEditorFactory(HostedEditorFactory factoryToUse)
     editors = std::move(factoryToUse);
 }
 
+LoadResult LoadResult::failure(std::string error)
+{
+    auto result = LoadResult();
+    result.error = std::move(error);
+    return result;
+}
+
+LoadResult LoadResult::loaded(OwningPointer<HostedPlugin> plugin,
+                              const HostInfo& host)
+{
+    auto result = LoadResult();
+    result.plugin = std::move(plugin);
+
+    if (result.plugin != nullptr)
+        result.plugin->setEditorFactory(host.editors);
+
+    return result;
+}
+
 bool HostedPlugin::takeParameterInfoChanged() noexcept
 {
     return parameterInfoChanged.exchange(false, std::memory_order_acq_rel);

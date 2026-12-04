@@ -1,4 +1,5 @@
 #include "HostedAudioUnit.h"
+#include "../HostedBusBuffers.h"
 #include "../JuceHostCompat.h"
 #include "../../Common/TestPoints.h"
 
@@ -160,12 +161,6 @@ bool channelInfoFits(const AUChannelInfo& entry,
         return wantedIn == wantedOut;
 
     return true;
-}
-
-bool typeConsumesMidi(OSType type) noexcept
-{
-    return type == kAudioUnitType_MusicDevice || type == kAudioUnitType_MusicEffect
-           || type == kAudioUnitType_MIDIProcessor;
 }
 
 std::string elementName(AudioUnit unit,
@@ -347,6 +342,12 @@ ParameterOptions optionsFor(AudioUnitParameterID id,
 }
 } // namespace
 
+bool audioUnitTypeConsumesMidi(OSType type) noexcept
+{
+    return type == kAudioUnitType_MusicDevice || type == kAudioUnitType_MusicEffect
+           || type == kAudioUnitType_MIDIProcessor;
+}
+
 // --- HostedAudioUnitParameter ----------------------------------------------
 
 HostedAudioUnitParameter::HostedAudioUnitParameter(
@@ -460,7 +461,7 @@ HostedAudioUnit::HostedAudioUnit(PluginDescription description,
     : HostedPlugin(std::move(description))
     , instance(instanceToUse)
     , described(componentToUse)
-    , consumesMidi(typeConsumesMidi(componentToUse.componentType))
+    , consumesMidi(audioUnitTypeConsumesMidi(componentToUse.componentType))
 {
     readBusLayout();
     installCallbacks();
@@ -775,7 +776,7 @@ void HostedAudioUnit::buildParameters()
     listedIds = ids;
     std::sort(listedIds.begin(), listedIds.end());
 
-    // Per parameter JUCE's host listed: its storage index or -1, and its clump.
+    // Per parameter JUCE's host listed: its parameters() index or -1, and its clump.
     auto listed = Vector<int>();
     auto clumps = Vector<Vector<int64_t>>();
 
@@ -783,7 +784,7 @@ void HostedAudioUnit::buildParameters()
     {
         auto addressable = isAddressable(info);
 
-        listed.add(addressable ? storage.size() : -1);
+        listed.add(addressable ? paramIndex.size() : -1);
         clumps.add((info.flags & kAudioUnitParameterFlag_HasClump) != 0
                        ? Vector<int64_t> {static_cast<int64_t>(info.clumpID)}
                        : Vector<int64_t>());
@@ -791,7 +792,7 @@ void HostedAudioUnit::buildParameters()
         if (!addressable)
             continue;
 
-        storage.add(
+        paramIndex.add(
             EA::makeOwned<HostedAudioUnitParameter>(*this,
                                                     id,
                                                     info,
@@ -803,34 +804,12 @@ void HostedAudioUnit::buildParameters()
     for (auto position: Compat::juceParameterTreeOrder(clumps))
         juceIndices.add(listed[position]);
 
-    group.addAll(storage);
-
-    for (auto& param: storage)
-        byId.add(param.get());
-
-    auto byIdOrder = [](const auto* a, const auto* b)
-    { return a->parameterId() < b->parameterId(); };
-    std::sort(byId.begin(), byId.end(), byIdOrder);
-
-    setParameters(ParameterList {group, hostedPluginIdentity()});
-}
-
-HostedAudioUnitParameter*
-    HostedAudioUnit::findParameter(AudioUnitParameterID id) const noexcept
-{
-    auto before = [](const auto* param, AudioUnitParameterID target)
-    { return param->parameterId() < target; };
-    auto found = std::lower_bound(byId.begin(), byId.end(), id, before);
-
-    if (found == byId.end() || (*found)->parameterId() != id)
-        return nullptr;
-
-    return *found;
+    setParameters(ParameterList {paramIndex.build(), hostedPluginIdentity()});
 }
 
 int HostedAudioUnit::indexOfParameterId(AudioUnitParameterID id) const noexcept
 {
-    return parameters().indexOf(findParameter(id));
+    return parameters().indexOf(paramIndex.find(id));
 }
 
 constexpr AudioUnitPropertyID watchedProperties[] = {
@@ -867,7 +846,7 @@ void HostedAudioUnit::installListeners()
 
     // The unit's own view reports values and gestures through AUEventListener
     // notifications, delivered on the main run loop.
-    if (byId.empty()
+    if (paramIndex.empty()
         || AUEventListenerCreate(&eventArrived,
                                  this,
                                  CFRunLoopGetMain(),
@@ -881,7 +860,7 @@ void HostedAudioUnit::installListeners()
         return;
     }
 
-    for (auto* param: byId)
+    for (auto* param: paramIndex.sortedById())
     {
         auto event = AudioUnitEvent();
         event.mArgument.mParameter.mAudioUnit = instance;
@@ -1130,13 +1109,12 @@ void HostedAudioUnit::prepare(const ProcessSpec& spec)
     // Everything process() touches, sized here: the scheduled events (see
     // scheduledCapacity()), and the input pull's own memory for a unit that
     // hands none, one block a channel per input bus.
-    auto numParams = static_cast<size_t>(storage.size());
     scheduledEvents.assign(
-        numParams + ProcessContext::defaultParameterChangeCapacity,
+        static_cast<size_t>(paramIndex.size()
+                            + ProcessContext::defaultParameterChangeCapacity),
         AudioUnitParameterEvent {});
     scheduledCount = 0;
-    writeStamp.assign(numParams, 0u);
-    writeSlot.assign(numParams, -1);
+    audioWrites.resize(paramIndex.size());
     scratch.assign(static_cast<size_t>(maxBlockSize), 0.f);
     inputScratch.resize(static_cast<size_t>(layout.inputs.size()));
 
@@ -1235,8 +1213,7 @@ void HostedAudioUnit::process(ProcessContext& context) noexcept
     if (!initialized)
         return;
 
-    auto numSamples =
-        context.outputs.empty() ? 0 : context.outputs[0].getNumSamples();
+    auto numSamples = blockLengthOf(context);
 
     if (numSamples <= 0 || numSamples > maxBlockSize)
         return;
@@ -1265,10 +1242,7 @@ void HostedAudioUnit::process(ProcessContext& context) noexcept
         if (channels <= 0)
             continue;
 
-        auto* supplied =
-            bus < context.outputs.size() && !context.outputs[bus].isEmpty()
-                ? &context.outputs[bus]
-                : nullptr;
+        auto* supplied = suppliedBus(context.outputs, bus);
         auto* list = outputList(bus);
         list->mNumberBuffers = static_cast<UInt32>(channels);
 
@@ -1295,7 +1269,7 @@ void HostedAudioUnit::process(ProcessContext& context) noexcept
     {
         const auto& event = scheduledEvents[static_cast<size_t>(i)];
 
-        if (auto* param = findParameter(event.parameter))
+        if (auto* param = paramIndex.find(event.parameter))
             param->markScheduled();
     }
 
@@ -1303,7 +1277,7 @@ void HostedAudioUnit::process(ProcessContext& context) noexcept
         anyScheduled.store(true, std::memory_order_release);
 
     scheduledCount = 0;
-    ++blockSerial;
+    audioWrites.nextBlock();
     renderSampleTime += numSamples;
     currentContext = nullptr;
 }
@@ -1311,19 +1285,17 @@ void HostedAudioUnit::process(ProcessContext& context) noexcept
 bool HostedAudioUnit::setParameterFromAudioThread(int index,
                                                   float normalized) noexcept
 {
-    if (index < 0 || index >= storage.size() || !std::isfinite(normalized)
-        || !initialized)
+    if (!paramIndex.contains(index) || !std::isfinite(normalized) || !initialized)
         return false;
 
-    auto& param = *storage[index];
+    auto& param = paramIndex[index];
     auto plain = param.toPlain(std::clamp(normalized, 0.f, 1.f));
-    auto slot = static_cast<size_t>(index);
 
     // A second value this block replaces the first, so one event per parameter
     // is all the audio thread's values take.
-    if (writeStamp[slot] == blockSerial)
+    if (auto slot = audioWrites.find(index); slot >= 0)
     {
-        auto& event = scheduledEvents[static_cast<size_t>(writeSlot[slot])];
+        auto& event = scheduledEvents[static_cast<size_t>(slot)];
         event.eventValues.immediate.value = plain;
         param.store(plain);
         return true;
@@ -1335,8 +1307,7 @@ bool HostedAudioUnit::setParameterFromAudioThread(int index,
         return false;
     }
 
-    writeStamp[slot] = blockSerial;
-    writeSlot[slot] = scheduledCount;
+    audioWrites.record(index, scheduledCount);
 
     auto& event = scheduledEvents[static_cast<size_t>(scheduledCount++)];
     event.scope = kAudioUnitScope_Global;
@@ -1363,8 +1334,8 @@ void HostedAudioUnit::scheduleParameterChanges(const ParameterChanges& changes,
     {
         const auto& change = changes[position];
 
-        if (change.index < 0 || change.index >= storage.size()
-            || !std::isfinite(change.value) || !std::isfinite(change.previousValue))
+        if (!paramIndex.contains(change.index) || !std::isfinite(change.value)
+            || !std::isfinite(change.previousValue))
             continue;
 
         auto first = 0;
@@ -1380,7 +1351,7 @@ void HostedAudioUnit::scheduleParameterChanges(const ParameterChanges& changes,
             continue;
         }
 
-        auto& param = *storage[change.index];
+        auto& param = paramIndex[change.index];
         auto plainOf = [&param](float normalized) noexcept
         { return param.toPlain(std::clamp(normalized, 0.f, 1.f)); };
 
@@ -1428,7 +1399,7 @@ void HostedAudioUnit::syncEditorWithProcessor()
     if (!anyScheduled.exchange(false, std::memory_order_acq_rel))
         return;
 
-    for (auto& param: storage)
+    for (auto& param: paramIndex)
     {
         if (!param->takeScheduled())
             continue;
@@ -1449,13 +1420,13 @@ int HostedAudioUnit::indexForControllerIndex(int32_t controllerIndex) const noex
 
 void HostedAudioUnit::refreshParameterValue(int index)
 {
-    if (index >= 0 && index < storage.size())
-        storage[index]->refreshFromUnit();
+    if (paramIndex.contains(index))
+        paramIndex[index].refreshFromUnit();
 }
 
 void HostedAudioUnit::refreshValues() noexcept
 {
-    for (auto& param: storage)
+    for (auto& param: paramIndex)
         param->refreshFromUnit();
 }
 
@@ -1481,7 +1452,7 @@ void HostedAudioUnit::parameterEvent(const AudioUnitEvent& event,
                                      AudioUnitParameterValue value)
 {
     auto id = event.mArgument.mParameter.mParameterID;
-    auto* param = findParameter(id);
+    auto* param = paramIndex.find(id);
 
     if (param == nullptr)
         return;
@@ -1545,9 +1516,9 @@ bool HostedAudioUnit::refreshInfo()
     if (ids == listedIds)
     {
         auto stored = std::vector<AudioUnitParameterID>();
-        stored.reserve(static_cast<size_t>(storage.size()));
+        stored.reserve(static_cast<size_t>(paramIndex.size()));
 
-        for (auto& param: storage)
+        for (auto& param: paramIndex)
             stored.push_back(param->parameterId());
 
         infos = readInfos(instance, stored);
@@ -1568,7 +1539,7 @@ bool HostedAudioUnit::refreshInfo()
     auto changed = false;
 
     for (auto& [id, info, strings]: infos)
-        if (auto* param = findParameter(id))
+        if (auto* param = paramIndex.find(id))
             changed = param->updateInfo(std::move(strings.name),
                                         std::move(strings.units),
                                         std::move(strings.values))
@@ -1641,10 +1612,8 @@ OSStatus HostedAudioUnit::supplyInput(int bus,
     if (numFrames > static_cast<UInt32>(maxBlockSize))
         return kAudioUnitErr_TooManyFramesToProcess;
 
-    const auto* supplied = currentContext != nullptr && bus >= 0
-                                   && bus < currentContext->inputs.size()
-                                   && !currentContext->inputs[bus].isEmpty()
-                               ? &currentContext->inputs[bus]
+    const auto* supplied = currentContext != nullptr
+                               ? suppliedBus(currentContext->inputs, bus)
                                : nullptr;
 
     // The block's own samples, never past them; zeros after, up to the pull.

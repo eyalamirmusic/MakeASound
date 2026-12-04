@@ -101,6 +101,10 @@ struct WorkerResult
     }
 };
 
+// What ended a crashed worker, as reports word it: "signal 11" where there was a
+// signal, "exit code N" otherwise (a Windows exception status).
+std::string crashCause(const WorkerResult& result);
+
 // Runs child processes, N at a time, and reports each as it ends.
 //
 // A plain message-thread object with no thread of its own: all its state moves

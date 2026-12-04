@@ -56,6 +56,44 @@ std::string fourCCString(OSType code)
             static_cast<char>(code & 0xff)};
 }
 
+Vector<AUChannelInfo> publishedChannelPairs(const Plugin& plugin,
+                                            const BusLayout& layout)
+{
+    auto counts = [](bool hasBus)
+    {
+        auto result = Vector<int> {};
+
+        if (!hasBus)
+            result.add(0);
+        else
+            for (auto n = 1; n <= maxPublishedChannels; ++n)
+                result.add(n);
+
+        return result;
+    };
+
+    auto pairs = Vector<AUChannelInfo> {};
+
+    for (auto in: counts(!layout.inputs.empty()))
+    {
+        for (auto out: counts(!layout.outputs.empty()))
+        {
+            auto proposed = layout;
+
+            if (in > 0)
+                proposed.inputs[0].numChannels = in;
+
+            if (out > 0)
+                proposed.outputs[0].numChannels = out;
+
+            if (plugin.acceptsLayout(proposed))
+                pairs.add({static_cast<SInt16>(in), static_cast<SInt16>(out)});
+        }
+    }
+
+    return pairs;
+}
+
 std::string_view componentTag(Category category) noexcept
 {
     switch (category)

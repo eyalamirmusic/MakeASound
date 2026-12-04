@@ -160,9 +160,7 @@ AAX_Result Adapter::createWrapper()
     pluginWrapper->plugin().setHostEditListener(this);
     registerParameters();
 
-    auto latency = std::max(0, pluginWrapper->plugin().latencySamples());
-    lastReportedLatency = latency;
-    controller->SetSignalLatency(latency);
+    controller->SetSignalLatency(latency.read(pluginWrapper->plugin()));
     ready.store(true, std::memory_order_release);
     return AAX_SUCCESS;
 }
@@ -522,11 +520,10 @@ AAX_Result Adapter::SetChunk(AAX_CTypeID id, const AAX_SPlugInChunk* chunk)
                                 settlePending();
                         });
 
-                auto foreign = ForeignState {};
-                foreign.origin = ForeignOrigin::JuceAAX;
-                foreign.bytes = readChunk(*chunk);
-                foreign.context = StateContext::Session;
-                pluginWrapper->loadForeignState(foreign);
+                auto bytes = readChunk(*chunk);
+                pluginWrapper->loadForeignState({.origin = ForeignOrigin::JuceAAX,
+                                                 .bytes = bytes,
+                                                 .context = StateContext::Session});
             }
             else
             {
@@ -655,23 +652,14 @@ void Adapter::mirrorParametersToHost(bool all)
 
 void Adapter::notifyHostIfLatencyChanged() noexcept
 {
-    auto& plugin = pluginWrapper->plugin();
-
     if (isMessageThread())
         pluginWrapper->takeLatencyChanged();
 
-    auto reported = std::max(0, plugin.latencySamples());
-    auto previous = lastReportedLatency.load();
+    // Told even before EffectInit's first read, as AAX always has been.
+    auto changed = latency.takeChange(pluginWrapper->plugin(), true);
 
-    // Only the caller that moves the baseline tells the host.
-    do
-    {
-        if (previous == reported)
-            return;
-    } while (!lastReportedLatency.compare_exchange_weak(previous, reported));
-
-    if (auto* controller = Controller())
-        controller->SetSignalLatency(reported);
+    if (auto* controller = Controller(); changed && controller != nullptr)
+        controller->SetSignalLatency(*changed);
 }
 
 // As EffectInit prepares, at the session's rate and the SDK's block ceiling.

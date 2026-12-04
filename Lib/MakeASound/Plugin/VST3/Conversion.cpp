@@ -89,36 +89,20 @@ Playhead toPlayhead(const Vst::ProcessContext& context) noexcept
     playhead.sampleTime = context.projectTimeSamples;
 
     if (has(Context::kProjectTimeMusicValid))
-    {
-        playhead.ppqPosition = context.projectTimeMusic;
-        playhead.hasPpqPosition = true;
-    }
+        playhead.setPpqPosition(context.projectTimeMusic);
 
     if (has(Context::kBarPositionValid))
-    {
-        playhead.barStartPpq = context.barPositionMusic;
-        playhead.hasBarStart = true;
-    }
+        playhead.setBarStart(context.barPositionMusic);
 
     if (has(Context::kTempoValid))
-    {
-        playhead.bpm = context.tempo;
-        playhead.hasTempo = true;
-    }
+        playhead.setTempo(context.tempo);
 
     if (has(Context::kTimeSigValid))
-    {
-        playhead.timeSignature = {context.timeSigNumerator,
-                                  context.timeSigDenominator};
-        playhead.hasTimeSignature = true;
-    }
+        playhead.setTimeSignature(context.timeSigNumerator,
+                                  context.timeSigDenominator);
 
     if (has(Context::kCycleValid))
-    {
-        playhead.loopStartPpq = context.cycleStartMusic;
-        playhead.loopEndPpq = context.cycleEndMusic;
-        playhead.hasLoopPoints = true;
-    }
+        playhead.setLoopPoints(context.cycleStartMusic, context.cycleEndMusic);
 
     // A tempo of 0 or a 0/x meter, flagged valid or not, is not supplied.
     return playhead.withSafeDefaults();

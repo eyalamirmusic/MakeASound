@@ -59,12 +59,8 @@ Validator::TestResult judgeProcess(std::string_view test,
 
         case Hosting::WorkerEnd::crashed:
             judged.status = Validator::Status::error;
-            judged.messages.add(
-                result.signal != 0
-                    ? "ERROR: " + name + " crashed (signal "
-                          + std::to_string(result.signal) + ")"
-                    : "ERROR: " + name + " crashed (exit code "
-                          + std::to_string(result.exitCode) + ")");
+            judged.messages.add("ERROR: " + name + " crashed ("
+                                + Hosting::crashCause(result) + ")");
             break;
 
         case Hosting::WorkerEnd::exited:

@@ -201,11 +201,13 @@ const clap_plugin_params* paramsExtension() noexcept
 
 int Adapter::paramCount() const noexcept
 {
-    return listed.size();
+    return moves.indices().size();
 }
 
 bool Adapter::paramInfo(int position, clap_param_info& info) const noexcept
 {
+    const auto& listed = moves.indices();
+
     if (position < 0 || position >= listed.size())
         return false;
 

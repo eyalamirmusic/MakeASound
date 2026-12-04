@@ -1,11 +1,13 @@
 # MakeASoundAUDescribe: the component's description, both plists, the host's view
-# of a parameter and the v2 view's placement geometry. SDK-free and C++20, so the
+# of a parameter, the v2 view's placement geometry and the ClassInfo state
+# reader. SDK-free and C++20, so the
 # AUv3 adapter uses it on iOS too.
 if (NOT APPLE)
     return()
 endif ()
 
 add_library(MakeASoundAUDescribe STATIC
+        ClassInfoState.cpp
         ComponentType.cpp
         HostParameters.cpp
         Plist.cpp

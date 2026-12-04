@@ -4,6 +4,7 @@
 #include "Ports.h"
 #include "Presets.h"
 #include "State.h"
+#include "../Host/BindHostBuses.h"
 #include "../Realtime/MessageThread.h"
 
 #include <algorithm>
@@ -116,6 +117,7 @@ Adapter::Adapter(const clap_host* hostToUse,
                  ParameterIdentity identity)
     : host(hostToUse)
     , pluginWrapper(std::move(plugin), PluginFormat::CLAP, identity)
+    , moves(pluginWrapper, [this](int index) { return isListed(index); })
 {
     clap.desc = descriptor;
     clap.plugin_data = this;
@@ -135,29 +137,21 @@ Adapter::Adapter(const clap_host* hostToUse,
     const auto& list = this->plugin().parameters();
     const auto space = list.identity().clapValues;
 
-    lastPluginValue = std::make_unique<std::atomic<float>[]>(
-        static_cast<size_t>(std::max(0, list.size())));
     editSlots =
         std::make_unique<EditSlot[]>(static_cast<size_t>(std::max(0, list.size())));
     mappings.reserveAtLeast(list.size());
 
     for (auto i = 0; i < list.size(); ++i)
-    {
         mappings.add(valueMappingFor(list[i], space));
 
-        if (list.isListedInCLAP(i))
-        {
-            listed.add(i);
-            byClapId.add({list.entry(i).clapId, i});
-        }
-    }
+    for (auto index: moves.indices())
+        byClapId.add({list.entry(index).clapId, index});
 
     std::sort(byClapId.begin(),
               byClapId.end(),
               [](const ClapSlot& a, const ClapSlot& b) { return a.id < b.id; });
 
     midiCursors.resize(pluginWrapper.busLayout().midiOutputs.size());
-    takeAllAsBaseline();
 }
 
 Adapter::~Adapter()
@@ -278,11 +272,10 @@ bool Adapter::activate(double rate, uint32_t, uint32_t maxFrames) noexcept
     // Being activated is the one time a latency change may be told, rather than
     // restarted for.
     pluginWrapper.takeLatencyChanged();
-    auto current = std::max(0, plugin().latencySamples());
-    auto previous = knownLatency.exchange(current);
+    auto changed = knownLatency.rebase(plugin());
     restartRequested = false;
 
-    if (previous >= 0 && previous != current && hostLatency != nullptr)
+    if (changed && hostLatency != nullptr)
         hostLatency->changed(host);
 
     return true;
@@ -361,8 +354,7 @@ clap_process_status Adapter::process(const clap_process& data) noexcept
     pluginWrapper.applyParameterChanges(numSamples);
 
     // Not echoed back: neither a value the host sent nor a ramp carried.
-    for (auto index: pluginWrapper.appliedParameters())
-        takeAsBaseline(index);
+    moves.takeAppliedAsBaseline();
 
     pluginWrapper.setPlayhead(data.transport != nullptr
                                   ? toPlayhead(*data.transport, sampleRate)
@@ -378,7 +370,19 @@ clap_process_status Adapter::process(const clap_process& data) noexcept
 
     if (numSamples > 0)
     {
-        bindBuses(data);
+        bindHostBuses(
+            pluginWrapper,
+            data.audio_inputs,
+            static_cast<int>(data.audio_inputs_count),
+            data.audio_outputs,
+            static_cast<int>(data.audio_outputs_count),
+            numSamples,
+            [](const clap_audio_buffer& bus)
+            {
+                return static_cast<int>(
+                    std::min(bus.channel_count, uint32_t {1024}));
+            },
+            [](const clap_audio_buffer& bus) { return bus.data32; });
         pluginWrapper.process();
 
         // A plugin may write each bus out of order; CLAP's list must not be.
@@ -397,54 +401,10 @@ clap_process_status Adapter::process(const clap_process& data) noexcept
             emitMidi(*data.out_events, numSamples);
     }
 
-    if (!restartRequested.load()
-        && std::max(0, plugin().latencySamples()) != knownLatency.load())
+    if (!restartRequested.load() && !knownLatency.isCurrent(plugin()))
         requestLatencyCheck();
 
     return CLAP_PROCESS_CONTINUE;
-}
-
-void Adapter::bindBuses(const clap_process& data) noexcept
-{
-    const auto& layout = pluginWrapper.busLayout();
-    auto numSamples = static_cast<int>(data.frames_count);
-
-    // A null table, as null channel pointers, is the wrapper's to fill with
-    // silent scratch of the bus's width.
-    auto channelsOf = [](const clap_audio_buffer& bus)
-    { return static_cast<int>(std::min(bus.channel_count, uint32_t {1024})); };
-
-    auto numInputs =
-        std::min(layout.inputs.size(), static_cast<int>(data.audio_inputs_count));
-
-    for (auto bus = 0; bus < numInputs; ++bus)
-    {
-        const auto& input = data.audio_inputs[bus];
-        pluginWrapper.bindInput(bus, input.data32, channelsOf(input), numSamples);
-    }
-
-    auto numOutputs =
-        std::min(layout.outputs.size(), static_cast<int>(data.audio_outputs_count));
-
-    for (auto bus = 0; bus < numOutputs; ++bus)
-    {
-        const auto& output = data.audio_outputs[bus];
-        const float* const* matching = nullptr;
-        auto matchingChannels = 0;
-
-        if (bus < static_cast<int>(data.audio_inputs_count))
-        {
-            matching = data.audio_inputs[bus].data32;
-            matchingChannels = channelsOf(data.audio_inputs[bus]);
-        }
-
-        pluginWrapper.bindOutput(bus,
-                                 output.data32,
-                                 channelsOf(output),
-                                 numSamples,
-                                 matching,
-                                 matchingChannels);
-    }
 }
 
 const void* Adapter::extension(const char* id) noexcept
@@ -502,19 +462,12 @@ void Adapter::onMainThread() noexcept
 
 uint32_t Adapter::latency() noexcept
 {
-    auto current = std::max(0, plugin().latencySamples());
-    knownLatency = current;
-    return static_cast<uint32_t>(current);
+    return static_cast<uint32_t>(knownLatency.read(plugin()));
 }
 
 uint32_t Adapter::tail() const noexcept
 {
-    auto samples = pluginWrapper.plugin().tailSamples();
-
-    if (samples == Plugin::infiniteTail)
-        return std::numeric_limits<uint32_t>::max();
-
-    return static_cast<uint32_t>(std::max(0, samples));
+    return tailAs(pluginWrapper.plugin(), std::numeric_limits<uint32_t>::max());
 }
 
 bool Adapter::setRenderMode(clap_plugin_render_mode mode) noexcept
@@ -578,16 +531,8 @@ bool Adapter::loadPreset(uint32_t kind,
     if (program < 0 || program >= plugin().numPrograms())
         return refuse("no program has that load key");
 
-    try
-    {
-        plugin().setCurrentProgram(program);
-    }
-    catch (...)
-    {
+    if (!pluginWrapper.selectProgram(program))
         return refuse("the program did not load");
-    }
-
-    parameterValuesChanged();
 
     if (hostPresetLoad != nullptr && hostPresetLoad->loaded != nullptr)
         hostPresetLoad->loaded(host, kind, location, key);
@@ -628,10 +573,7 @@ void Adapter::checkLatency() noexcept
     if (!active)
         return;
 
-    auto current = std::max(0, plugin().latencySamples());
-    auto known = knownLatency.load();
-
-    if (known < 0 || known == current)
+    if (!knownLatency.hasMoved(plugin()))
         return;
 
     // The baseline stays what the host knows, so the activation the restart
@@ -644,18 +586,6 @@ void Adapter::requestLatencyCheck() noexcept
 {
     if (host != nullptr && !latencyCheckPending.exchange(true))
         host->request_callback(host);
-}
-
-void Adapter::takeAsBaseline(int index) noexcept
-{
-    lastPluginValue[static_cast<size_t>(index)].store(
-        pluginWrapper.getNormalizedParameter(index), std::memory_order_relaxed);
-}
-
-void Adapter::takeAllAsBaseline() noexcept
-{
-    for (auto index: listed)
-        takeAsBaseline(index);
 }
 
 bool Adapter::isListed(int index) const noexcept
@@ -692,8 +622,7 @@ void Adapter::performParameterEdit(int index, float normalized) noexcept
     if (isListed(index))
     {
         auto& slot = editSlots[static_cast<size_t>(index)];
-        lastPluginValue[static_cast<size_t>(index)].store(normalized,
-                                                          std::memory_order_relaxed);
+        moves.takeAsBaseline(index, normalized);
         slot.value.store(normalized, std::memory_order_relaxed);
         slot.dirty.store(true);
         markEditsPending();
@@ -780,7 +709,7 @@ void Adapter::parameterInfoChanged() noexcept
 
 void Adapter::parameterValuesChanged() noexcept
 {
-    takeAllAsBaseline();
+    moves.takeAllAsBaseline();
 
     if (hostParams != nullptr)
         hostParams->rescan(host, CLAP_PARAM_RESCAN_VALUES);

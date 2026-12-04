@@ -6,6 +6,8 @@
 // HostedPlugin.
 
 #include "../HostedPlugin.h"
+#include "../HostedBusBuffers.h"
+#include "../HostedParameterIndex.h"
 #include "../../Realtime/SPSCQueue.h"
 #include "VST3HostedParameter.h"
 #include "VST3ParameterChanges.h"
@@ -137,14 +139,6 @@ private:
     struct ComponentHandler;
     friend struct ComponentHandler;
 
-    struct HostedGroup : ParameterGroup
-    {
-        void addAll(Vector<OwningPointer<VST3HostedParameter>>& params)
-        {
-            add(params);
-        }
-    };
-
     // A (ParamID, normalized) pair on its way to the processor's next block.
     struct ParamEdit
     {
@@ -178,8 +172,6 @@ private:
     void refreshValues();
     bool refreshInfo();
 
-    VST3HostedParameter* findParameter(Steinberg::Vst::ParamID id) const noexcept;
-
     void bindAudio(ProcessContext& context, int numSamples) noexcept;
     void drainEdits() noexcept;
     void pushParameterChanges(const ParameterChanges& changes, int numSamples) noexcept;
@@ -200,13 +192,10 @@ private:
 
     BusLayout layout;
 
-    Vector<OwningPointer<VST3HostedParameter>> storage;
-    HostedGroup group;
+    HostedParameterIndex<VST3HostedParameter, &VST3HostedParameter::paramId>
+        paramIndex;
 
-    // By ParamID, so the audio thread resolves an id with a binary search.
-    Vector<VST3HostedParameter*> byId;
-
-    // Per controller parameter, its storage index or -1.
+    // Per controller parameter, its parameters() index or -1.
     Vector<int> controllerIndices;
 
     // The program-change parameter and the program names (readPrograms()).
@@ -219,15 +208,10 @@ private:
     Steinberg::Vst::EventList inputEvents;
     Steinberg::Vst::EventList outputEvents;
 
-    // Sized in prepare() and only re-pointed per block. A channel the caller did
-    // not supply reads `silence` or writes `scratch`: a VST3 plugin may touch
-    // every channel of every bus it declares.
+    // Sized in prepare() and only re-pointed per block.
     Vector<Steinberg::Vst::AudioBusBuffers> inputBuses;
     Vector<Steinberg::Vst::AudioBusBuffers> outputBuses;
-    Vector<std::vector<float*>> inputTables;
-    Vector<std::vector<float*>> outputTables;
-    std::vector<float> silence;
-    std::vector<float> scratch;
+    HostedBusBuffers buffers;
 
     Steinberg::Vst::ProcessContext vstContext {};
 

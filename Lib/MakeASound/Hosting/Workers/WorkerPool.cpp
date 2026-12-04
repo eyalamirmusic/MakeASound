@@ -16,6 +16,12 @@
 namespace MakeASound::Hosting
 {
 
+std::string crashCause(const WorkerResult& result)
+{
+    return result.signal != 0 ? "signal " + std::to_string(result.signal)
+                              : "exit code " + std::to_string(result.exitCode);
+}
+
 // Named rather than anonymous: Impl holds these types, and GCC warns
 // (-Wsubobject-linkage) when a unity build includes this file into its chunk.
 namespace WorkerPoolDetail

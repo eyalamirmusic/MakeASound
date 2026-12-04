@@ -3,6 +3,7 @@
 #include "Parameters.h"
 #include "State.h"
 #include "Text.h"
+#include "../AU/BufferTables.h"
 #include "../AU/ComponentType.h"
 #include "../AU/HostParameters.h"
 #include "../Core/Identity.h"
@@ -19,7 +20,8 @@ namespace MakeASound::AUv3
 
 namespace
 {
-constexpr auto maxPublishedChannels = 8;
+using AU::maxPublishedChannels;
+
 constexpr auto defaultSampleRate = 44100.0;
 constexpr auto treeSyncInterval = NSEC_PER_SEC / 30;
 
@@ -80,10 +82,6 @@ Vector<std::byte> bufferListStorage(int channels)
         offsetof(AudioBufferList, mBuffers)
         + static_cast<size_t>(std::max(1, channels)) * sizeof(AudioBuffer)));
 }
-
-// One render call's view of the plugin's buses, sized at allocate.
-template <typename Pointer>
-using Tables = Vector<Vector<Pointer>>;
 } // namespace
 
 // Everything the render block reaches: C++ and the host's blocks, held strongly
@@ -96,11 +94,8 @@ struct Adapter::Render
 
     Vector<Buffer> inputBuffers;
     Vector<Vector<std::byte>> inputLists;
-    Tables<const float*> inputTables;
-    Vector<char> inputBound;
-
     Vector<Buffer> outputBuffers;
-    Tables<float*> outputTables;
+    AU::BufferTables tables;
 
     // With several outputs the host renders bus by bus; the block runs on the
     // first call at a new time and later buses copy out what it left.
@@ -261,40 +256,13 @@ void Adapter::buildBusses()
 
 void Adapter::buildCapabilities()
 {
-    const auto& layout = pluginWrapper.busLayout();
     auto* pairs = [NSMutableArray<NSNumber*> array];
 
-    auto counts = [](bool hasBus)
+    for (const auto& pair:
+         AU::publishedChannelPairs(plugin(), pluginWrapper.busLayout()))
     {
-        auto result = Vector<int> {};
-
-        if (!hasBus)
-            result.add(0);
-        else
-            for (auto n = 1; n <= maxPublishedChannels; ++n)
-                result.add(n);
-
-        return result;
-    };
-
-    for (auto in: counts(!layout.inputs.empty()))
-    {
-        for (auto out: counts(!layout.outputs.empty()))
-        {
-            auto proposed = layout;
-
-            if (in > 0)
-                proposed.inputs[0].numChannels = in;
-
-            if (out > 0)
-                proposed.outputs[0].numChannels = out;
-
-            if (plugin().acceptsLayout(proposed))
-            {
-                [pairs addObject:@(in)];
-                [pairs addObject:@(out)];
-            }
-        }
+        [pairs addObject:@(pair.inChannels)];
+        [pairs addObject:@(pair.outChannels)];
     }
 
     capabilities = pairs;
@@ -387,15 +355,12 @@ bool Adapter::allocateRenderResources(NSError** outError)
     {
         render->inputBuffers.add(Buffer(bus.numChannels, maxFrames));
         render->inputLists.add(bufferListStorage(bus.numChannels));
-        render->inputTables.add(Vector<const float*>(bus.numChannels));
-        render->inputBound.add(0);
     }
 
     for (const auto& bus: layout.outputs)
-    {
         render->outputBuffers.add(Buffer(bus.numChannels, maxFrames));
-        render->outputTables.add(Vector<float*>(bus.numChannels));
-    }
+
+    render->tables.resize(layout);
 
     render->musicalContextOwner = owner.musicalContextBlock;
     render->transportStateOwner = owner.transportStateBlock;
@@ -468,7 +433,7 @@ AUAudioUnitStatus
         return kAudioUnitErr_TooManyFramesToProcess;
 
     if (output == nullptr || outputBus < 0
-        || outputBus >= static_cast<NSInteger>(render->outputTables.size()))
+        || outputBus >= static_cast<NSInteger>(render->tables.outputs.size()))
         return kAudioUnitErr_InvalidElement;
 
     if (!render->multipleOutputs)
@@ -546,17 +511,17 @@ void Adapter::bindInputs(const AudioTimeStamp* timestamp,
     auto numSamples = static_cast<int>(frames);
     auto bytes = static_cast<UInt32>(frames * sizeof(float));
 
-    for (auto bus = 0; bus < render.inputTables.size(); ++bus)
+    for (auto bus = 0; bus < render.tables.inputs.size(); ++bus)
     {
-        auto& table = render.inputTables[bus];
         auto& own = render.inputBuffers[bus];
         auto& list = bufferList(render.inputLists[bus]);
-        render.inputBound[bus] = 0;
+        auto channels = render.tables.inputs[bus].size();
+        render.tables.inputBound[bus] = 0;
 
         // Our memory, which the host fills or points elsewhere.
-        list.mNumberBuffers = static_cast<UInt32>(table.size());
+        list.mNumberBuffers = static_cast<UInt32>(channels);
 
-        for (auto ch = 0; ch < table.size(); ++ch)
+        for (auto ch = 0; ch < channels; ++ch)
             list.mBuffers[ch] = {1, bytes, own.getChannelPointer(ch)};
 
         auto pullFlags = AudioUnitRenderActionFlags {};
@@ -572,14 +537,7 @@ void Adapter::bindInputs(const AudioTimeStamp* timestamp,
             continue;
         }
 
-        auto channels =
-            std::min(table.size(), static_cast<int>(list.mNumberBuffers));
-
-        for (auto ch = 0; ch < channels; ++ch)
-            table[ch] = static_cast<const float*>(list.mBuffers[ch].mData);
-
-        pluginWrapper.bindInput(bus, table.data(), channels, numSamples);
-        render.inputBound[bus] = channels == table.size() ? 1 : 0;
+        render.tables.bindInput(pluginWrapper, bus, list, numSamples);
     }
 }
 
@@ -654,9 +612,9 @@ void Adapter::bindOutputs(AUAudioFrameCount frames,
     auto numSamples = static_cast<int>(frames);
     auto bytes = static_cast<UInt32>(frames * sizeof(float));
 
-    for (auto bus = 0; bus < render.outputTables.size(); ++bus)
+    for (auto bus = 0; bus < render.tables.outputs.size(); ++bus)
     {
-        auto& table = render.outputTables[bus];
+        auto& table = render.tables.outputs[bus];
         auto& own = render.outputBuffers[bus];
         auto channels = table.size();
 
@@ -684,18 +642,7 @@ void Adapter::bindOutputs(AUAudioFrameCount frames,
                 table[ch] = own.getChannelPointer(ch);
         }
 
-        auto matching = static_cast<const float* const*>(nullptr);
-        auto matchingChannels = 0;
-
-        if (bus < render.inputTables.size() && render.inputBound[bus] != 0
-            && render.inputTables[bus].size() == channels)
-        {
-            matching = render.inputTables[bus].data();
-            matchingChannels = channels;
-        }
-
-        pluginWrapper.bindOutput(
-            bus, table.data(), channels, numSamples, matching, matchingChannels);
+        render.tables.bindOutput(pluginWrapper, bus, channels, numSamples);
     }
 }
 
@@ -906,19 +853,15 @@ void Adapter::hostWrites(int index, float plain) noexcept
 
 NSTimeInterval Adapter::latency()
 {
-    auto latency = std::max(0, plugin().latencySamples());
-    lastReportedLatency = latency;
-    return static_cast<NSTimeInterval>(latency) / outputSampleRate();
+    return static_cast<NSTimeInterval>(knownLatency.read(plugin()))
+           / outputSampleRate();
 }
 
 NSTimeInterval Adapter::tailTime() const
 {
-    auto tail = pluginWrapper.plugin().tailSamples();
-
-    if (tail == Plugin::infiniteTail)
-        return std::numeric_limits<NSTimeInterval>::infinity();
-
-    return static_cast<NSTimeInterval>(std::max(0, tail)) / outputSampleRate();
+    return tailAs(pluginWrapper.plugin(),
+                  std::numeric_limits<NSTimeInterval>::infinity())
+           / outputSampleRate();
 }
 
 void Adapter::notifyKeyChanged(NSString* key) const
@@ -933,25 +876,13 @@ void Adapter::notifyHostIfLatencyChanged()
     if (isMessageThread())
         pluginWrapper.takeLatencyChanged();
 
-    auto reported = std::max(0, plugin().latencySamples());
-    auto previous = lastReportedLatency.load();
-
-    // Only the caller that moves the baseline tells the host, so a latency read
-    // racing in between is never told about a stale figure.
-    do
-    {
-        if (previous < 0 || previous == reported)
-            return;
-    } while (!lastReportedLatency.compare_exchange_weak(previous, reported));
-
-    notifyKeyChanged(@"latency");
+    if (knownLatency.takeChange(plugin()))
+        notifyKeyChanged(@"latency");
 }
 
 bool Adapter::shouldBypassEffect() const noexcept
 {
-    const auto& list = pluginWrapper.plugin().parameters();
-    auto index = list.bypassIndex();
-    return index >= 0 && list[index].getNormalized() >= 0.5f;
+    return pluginWrapper.isBypassed();
 }
 
 // The parameter's path, so a gesture holding it drops the write, and the tree
@@ -991,34 +922,15 @@ void Adapter::setFullState(NSDictionary<NSString*, id>* fullState,
 {
     try
     {
-        if (auto document = readState(fullState, description))
-        {
-            pluginWrapper.loadState(*document, context);
-        }
-        else if (auto juceState = readJuceState(fullState, description))
-        {
-            // What a JUCE build saved; off the message thread it runs later, and
-            // its parameterValuesChanged syncs the tree then.
-            auto foreign = ForeignState {};
-            foreign.origin = ForeignOrigin::JuceAUv3;
-            foreign.bytes = *juceState;
-            foreign.context = context;
-            pluginWrapper.loadForeignState(foreign);
-        }
-        else if (auto plugState = readTamberPlugState(fullState, description))
-        {
-            // A Tamber Plug build's v2 ClassInfo, as the JUCE one above; where
-            // the identity makes it native its parameters land now, as ours do.
-            auto foreign = ForeignState {};
-            foreign.origin = ForeignOrigin::TamberPlugAU;
-            foreign.bytes = *plugState;
-            foreign.context = context;
-            pluginWrapper.loadForeignState(foreign);
-        }
-        else
-        {
+        auto saved = readState(fullState, description);
+
+        if (!saved)
             return;
-        }
+
+        // A JUCE or Tamber Plug build's runs later off the message thread, and
+        // its parameterValuesChanged syncs the tree then; Plug's, where the
+        // identity makes it native, sets the parameters now, as ours does.
+        saved->loadInto(pluginWrapper, context);
 
         // Off the message thread the timer carries the values into the tree.
         if (isMessageThread())

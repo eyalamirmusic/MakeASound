@@ -306,7 +306,8 @@ a host that passes none gets no editors. `createEditor()` answers a
   window exists. Sizes are points to the host; on Windows the plugin's
   `ViewRect`s are pixels, converted against the child window's DPI, and the
   plugin is told the scale through `setContentScaleFactor`, the only way it learns
-  it there. On macOS it is told 1 before attaching. Linux is pixels too, at the
+  it there, again (with an `onSize`) when a move to another display changes the
+  DPI. On macOS it is told 1 before attaching. Linux is pixels too, at the
   surface's `backingScale()` (the X11 window's `Xft.dpi` over 96): the plugin is
   told it through `setContentScaleFactor` before `attached()`, and again, followed
   by an `onSize` at the new pixel size, whenever `onBackingScaleChanged` fires. A
@@ -377,6 +378,7 @@ whether or not the view is resizable, and the plugin hears that it took (VST3
 `kResultOk`).
 
 The platform parts are per-platform TUs (`HostedEditors-<os>.cpp`,
+`UI/EditorScale-<os>.cpp`, the scale VST3 and CLAP share,
 `VST3/VST3EditorPlatform-<os>.cpp`, `CLAP/CLAPEditorPlatform-<os>.cpp`, `AU/` on
 macOS). Each `HostedEditors-<os>.cpp` asks `hostedCLAPEditor()`
 (`HostedEditorsCLAP.h`) for a CLAP plugin's editor, defined in
