@@ -527,7 +527,10 @@ tresult PLUGIN_API Adapter::process(Vst::ProcessData& data) noexcept
     pluginWrapper.setPlayhead(data.processContext != nullptr
                                   ? toPlayhead(*data.processContext)
                                   : Playhead {});
-    pluginWrapper.setOffline(processSetup.processMode == Vst::kOffline);
+    // The block's own mode: the spec has it match setupProcessing()'s, but some
+    // hosts set it only here. A block that disagrees keeps the prepared spec, as
+    // re-preparing is for setActive() and never on the audio thread.
+    pluginWrapper.setOffline(data.processMode == Vst::kOffline);
 
     if (data.inputEvents != nullptr)
         collectEvents(*data.inputEvents);
