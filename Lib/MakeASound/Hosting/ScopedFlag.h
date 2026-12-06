@@ -10,13 +10,8 @@ namespace MakeASound::Hosting
 class ScopedFlag
 {
 public:
-    explicit ScopedFlag(std::atomic<bool>& flagToUse) noexcept
-        : flag(flagToUse)
-    {
-        flag.store(true, std::memory_order_seq_cst);
-    }
-
-    ~ScopedFlag() { flag.store(false, std::memory_order_release); }
+    explicit ScopedFlag(std::atomic<bool>& flagToUse) noexcept;
+    ~ScopedFlag();
 
     ScopedFlag(const ScopedFlag&) = delete;
     ScopedFlag& operator=(const ScopedFlag&) = delete;
@@ -30,13 +25,8 @@ private:
 class ScopedCount
 {
 public:
-    explicit ScopedCount(int& depthToUse) noexcept
-        : depth(depthToUse)
-    {
-        ++depth;
-    }
-
-    ~ScopedCount() { --depth; }
+    explicit ScopedCount(int& depthToUse) noexcept;
+    ~ScopedCount();
 
     ScopedCount(const ScopedCount&) = delete;
     ScopedCount& operator=(const ScopedCount&) = delete;

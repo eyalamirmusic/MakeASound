@@ -10,14 +10,12 @@ namespace MakeASound
 class PendingFlag
 {
 public:
-    void raise() noexcept { flag.store(true, std::memory_order_release); }
-    void clear() noexcept { flag.store(false, std::memory_order_release); }
-    bool take() noexcept { return flag.exchange(false, std::memory_order_acq_rel); }
-    bool pending() const noexcept { return flag.load(std::memory_order_acquire); }
+    void raise() noexcept;
+    void clear() noexcept;
+    bool take() noexcept;
+    bool pending() const noexcept;
 
 private:
-    static_assert(std::atomic<bool>::is_always_lock_free);
-
     std::atomic<bool> flag {false};
 };
 
