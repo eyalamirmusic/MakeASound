@@ -107,19 +107,15 @@ void readMidi(const AAX_CMidiStream& stream,
 std::optional<AAX_CMidiPacket> packetFor(const MIDI::Event& event,
                                          int sampleOffset) noexcept
 {
-    if (event.isSysEx())
-        return std::nullopt;
+    auto bytes = MIDI::channelMessageBytes(event);
 
-    auto bytes = MIDI::toBytes(event);
-
-    if (bytes.size <= 0 || bytes.size > 3 || (bytes.data[0] & 0x80) == 0
-        || bytes.data[0] >= 0xf0)
+    if (!bytes)
         return std::nullopt;
 
     auto packet = AAX_CMidiPacket {};
     packet.mTimestamp = static_cast<uint32_t>(std::max(0, sampleOffset));
-    packet.mLength = static_cast<uint32_t>(bytes.size);
-    std::memcpy(packet.mData, bytes.data.data(), static_cast<size_t>(bytes.size));
+    packet.mLength = static_cast<uint32_t>(bytes->size);
+    std::memcpy(packet.mData, bytes->data.data(), static_cast<size_t>(bytes->size));
     packet.mIsImmediate = false;
     return packet;
 }

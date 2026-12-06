@@ -26,10 +26,6 @@ Playhead readPlayhead(const au::AUBase& unit,
 std::optional<MIDI::Event> channelEvent(
     UInt8 status, UInt8 channel, UInt8 data1, UInt8 data2, UInt32 frame) noexcept;
 
-// A whole F0..F7 message of any length; past MIDI::SysEx::inlineBytes it refers
-// to `data` (Event::sysExReferring), so add it to a Buffer before `data` goes.
-std::optional<MIDI::Event> sysExEvent(const UInt8* data, UInt32 length) noexcept;
-
 // Appends the event as one packet stamped with its sample offset. Null when the
 // list is full, as MIDIPacketListAdd answers; an event with no bytes adds nothing.
 MIDIPacket* addPacket(MIDIPacketList& list,

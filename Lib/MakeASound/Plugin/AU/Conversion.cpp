@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <array>
-#include <limits>
 
 namespace MakeASound::AU
 {
@@ -124,15 +123,6 @@ std::optional<MIDI::Event> channelEvent(
         std::min<std::uint8_t>(data2, 127)};
 
     return MIDI::convertMidi(bytes.data(), 3, static_cast<int>(frame));
-}
-
-std::optional<MIDI::Event> sysExEvent(const UInt8* data, UInt32 length) noexcept
-{
-    if (data == nullptr || length == 0
-        || length > static_cast<UInt32>(std::numeric_limits<int>::max()))
-        return std::nullopt;
-
-    return MIDI::Event::sysExReferring(data, static_cast<int>(length));
 }
 
 MIDIPacket* addPacket(MIDIPacketList& list,
