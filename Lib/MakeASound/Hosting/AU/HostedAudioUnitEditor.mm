@@ -1,5 +1,6 @@
 #include "HostedAudioUnitEditor.h"
 #include "../UI/NativeViewContainer.h"
+#include "../../Common/AudioUnitProperties-Apple.h"
 
 #import <AudioUnit/AUCocoaUIView.h>
 #import <Cocoa/Cocoa.h>
@@ -25,17 +26,9 @@ bool isUsable(NSSize size)
 // The unit's own view, through the factory class its CocoaUI info names.
 NSView* makeCustomView(AudioUnit unit)
 {
-    auto size = UInt32 {0};
-    auto writable = Boolean {0};
+    auto size = propertySize(unit, kAudioUnitProperty_CocoaUI);
 
-    if (AudioUnitGetPropertyInfo(unit,
-                                 kAudioUnitProperty_CocoaUI,
-                                 kAudioUnitScope_Global,
-                                 0,
-                                 &size,
-                                 &writable)
-            != noErr
-        || size < sizeof(AudioUnitCocoaViewInfo))
+    if (size < sizeof(AudioUnitCocoaViewInfo))
         return nil;
 
     auto* info = static_cast<AudioUnitCocoaViewInfo*>(std::malloc(size));

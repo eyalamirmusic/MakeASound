@@ -5,6 +5,7 @@
 #include "CocoaUI.h"
 #include "ViewPlacement.h"
 #include "../UI/GenericEditor.h"
+#include "../../Common/AudioUnitProperties-Apple.h"
 
 #include <eacp/Core/Utils/Environment.h>
 #include <eacp/Graphics/View/View.h>
@@ -352,14 +353,8 @@ constexpr auto containIntervalSeconds = 0.05;
     (void) preferredSize;
 
     auto* adapter = static_cast<Adapter*>(nullptr);
-    auto size = static_cast<UInt32>(sizeof(adapter));
 
-    if (AudioUnitGetProperty(unit,
-                             MakeASound::AU::adapterProperty,
-                             kAudioUnitScope_Global,
-                             0,
-                             &adapter,
-                             &size)
+    if (MakeASound::getProperty(unit, MakeASound::AU::adapterProperty, adapter)
             != noErr
         || adapter == nullptr)
         return nil;

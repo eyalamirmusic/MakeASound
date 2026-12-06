@@ -2,6 +2,7 @@
 #include "HostedAudioUnit.h"
 #include "../AudioUnitTriple.h"
 #include "../../Plugin/Realtime/MessageThread.h"
+#include "../../Common/AudioUnitProperties-Apple.h"
 
 #include <eacp/Core/Apple/CFStrings.h>
 #include <eacp/Core/Threads/EventLoop.h>
@@ -136,10 +137,8 @@ std::string versionString(UInt32 version)
 int countChannels(AudioComponentInstance instance, AudioUnitScope scope)
 {
     auto elements = UInt32 {0};
-    auto size = UInt32 {sizeof(elements)};
 
-    if (AudioUnitGetProperty(
-            instance, kAudioUnitProperty_ElementCount, scope, 0, &elements, &size)
+    if (getProperty(instance, kAudioUnitProperty_ElementCount, elements, scope)
         != noErr)
         return 0;
 
@@ -148,14 +147,9 @@ int countChannels(AudioComponentInstance instance, AudioUnitScope scope)
     for (auto element = UInt32 {0}; element < elements; ++element)
     {
         auto format = AudioStreamBasicDescription();
-        auto formatSize = UInt32 {sizeof(format)};
 
-        if (AudioUnitGetProperty(instance,
-                                 kAudioUnitProperty_StreamFormat,
-                                 scope,
-                                 element,
-                                 &format,
-                                 &formatSize)
+        if (getProperty(
+                instance, kAudioUnitProperty_StreamFormat, format, scope, element)
             == noErr)
             total += static_cast<int>(format.mChannelsPerFrame);
     }
@@ -168,17 +162,7 @@ int countChannels(AudioComponentInstance instance, AudioUnitScope scope)
 // doesn't count.
 bool hasCustomEditor(AudioComponentInstance instance)
 {
-    auto size = UInt32 {0};
-    auto writable = Boolean {0};
-
-    const auto status = AudioUnitGetPropertyInfo(instance,
-                                                 kAudioUnitProperty_CocoaUI,
-                                                 kAudioUnitScope_Global,
-                                                 0,
-                                                 &size,
-                                                 &writable);
-
-    return status == noErr && size > 0;
+    return propertySize(instance, kAudioUnitProperty_CocoaUI) > 0;
 }
 
 // One instantiate attempt, shared with the completion handler, which can outlive
