@@ -15,6 +15,7 @@ if (NOT TARGET vst3sdk-hosting)
 endif ()
 
 add_library(MakeASoundHosting STATIC
+        AudioUnitTriple.cpp
         FormatManager.cpp
         HostedBusBuffers.cpp
         HostedPlugin.cpp

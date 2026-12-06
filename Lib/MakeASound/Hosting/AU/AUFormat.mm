@@ -1,5 +1,6 @@
 #include "AUFormat.h"
 #include "HostedAudioUnit.h"
+#include "../AudioUnitTriple.h"
 #include "../../Plugin/Realtime/MessageThread.h"
 
 #include <eacp/Core/Apple/CFStrings.h>
@@ -29,48 +30,28 @@ constexpr auto hostableTypes = std::array<OSType, 4> {kAudioUnitType_Effect,
                                                       kAudioUnitType_MusicEffect,
                                                       kAudioUnitType_MIDIProcessor};
 
-bool isCodeCharacter(char character) noexcept
-{
-    const auto value = static_cast<unsigned char>(character);
-
-    return value >= 0x20 && value < 0x7f && character != ':';
-}
-
-std::string fourCharString(OSType code)
-{
-    return {static_cast<char>((code >> 24) & 0xff),
-            static_cast<char>((code >> 16) & 0xff),
-            static_cast<char>((code >> 8) & 0xff),
-            static_cast<char>(code & 0xff)};
-}
-
-OSType fourCharCode(std::string_view text) noexcept
-{
-    auto code = OSType {0};
-
-    for (auto character: text)
-        code = (code << 8) | static_cast<unsigned char>(character);
-
-    return code;
-}
-
 std::string componentIdentifier(const AudioComponentDescription& description)
 {
-    return fourCharString(description.componentType) + ":"
-           + fourCharString(description.componentSubType) + ":"
-           + fourCharString(description.componentManufacturer);
+    const auto triple =
+        AudioUnitTriple {FourCC::fromUint32(description.componentType),
+                         FourCC::fromUint32(description.componentSubType),
+                         FourCC::fromUint32(description.componentManufacturer)};
+
+    return triple.toString();
 }
 
 // Zero flags and mask: matches any component with the triple.
 std::optional<AudioComponentDescription> parseIdentifier(std::string_view text)
 {
-    if (!looksLikeAudioUnitIdentifier(text))
+    const auto triple = AudioUnitTriple::parse(text);
+
+    if (!triple)
         return std::nullopt;
 
     auto description = AudioComponentDescription();
-    description.componentType = fourCharCode(text.substr(0, 4));
-    description.componentSubType = fourCharCode(text.substr(5, 4));
-    description.componentManufacturer = fourCharCode(text.substr(10, 4));
+    description.componentType = triple->type.toUint32();
+    description.componentSubType = triple->subtype.toUint32();
+    description.componentManufacturer = triple->manufacturer.toUint32();
 
     return description;
 }
@@ -89,10 +70,10 @@ AudioComponent findComponent(std::string_view identifier)
 // when it is one, the number otherwise.
 std::string describeStatus(OSStatus status)
 {
-    const auto asCode = fourCharString(static_cast<OSType>(status));
+    const auto asCode = FourCC::fromUint32(static_cast<uint32_t>(status));
 
-    if (std::all_of(asCode.begin(), asCode.end(), isCodeCharacter))
-        return "'" + asCode + "'";
+    if (asCode.isPrintable())
+        return "'" + asCode.toString() + "'";
 
     return std::to_string(static_cast<int>(status));
 }
@@ -252,19 +233,6 @@ std::shared_ptr<InstantiateState>
 }
 } // namespace
 
-bool looksLikeAudioUnitIdentifier(std::string_view text) noexcept
-{
-    if (text.size() != 14 || text[4] != ':' || text[9] != ':')
-        return false;
-
-    for (auto start: {0, 5, 10})
-        for (auto i = start; i < start + 4; ++i)
-            if (!isCodeCharacter(text[static_cast<std::size_t>(i)]))
-                return false;
-
-    return true;
-}
-
 PluginFormat AUFormat::format() const
 {
     return PluginFormat::AU;
@@ -309,7 +277,7 @@ Vector<std::string> AUFormat::findTargets(const Vector<std::string>&) const
 
 bool AUFormat::ownsTarget(std::string_view target) const
 {
-    return looksLikeAudioUnitIdentifier(target);
+    return AudioUnitTriple::parse(target).has_value();
 }
 
 bool AUFormat::targetExists(std::string_view target) const
@@ -350,7 +318,7 @@ ModuleScan AUFormat::scan(std::string_view target) const
     }
 
     auto plugin = classOf(scan, scan.path);
-    plugin.category = fourCharString(description->componentType);
+    plugin.category = FourCC::fromUint32(description->componentType).toString();
     plugin.subCategories = subCategoriesForType(description->componentType);
     plugin.hasMidiInput = audioUnitTypeConsumesMidi(description->componentType);
 

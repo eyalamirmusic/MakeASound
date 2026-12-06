@@ -707,7 +707,7 @@ auto tLoad = test("HostedAU/aRegisteredComponentLoads") = []
 
     check(unit->name() == "Gain");
     check(unit->description().format == PluginFormat::AU);
-    check(looksLikeAudioUnitIdentifier(unit->description().classId));
+    check(AudioUnitTriple::parse(unit->description().classId).has_value());
     check(unit->description().path == unit->description().classId);
     check(!unit->wantsHostBypass());
     check(unit->audioUnit() != nullptr);
