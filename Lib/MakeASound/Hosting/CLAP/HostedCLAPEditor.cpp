@@ -1,4 +1,5 @@
 #include "HostedCLAPEditor.h"
+#include "../ScopedFlag.h"
 #include "../UI/EditorScale.h"
 
 #include <algorithm>
@@ -42,23 +43,6 @@ bool sameSize(EditorSize a, EditorSize b) noexcept
 {
     return a.width == b.width && a.height == b.height;
 }
-
-// Counts a call into the GUI for as long as it runs.
-struct CLAPGuiCallScope
-{
-    explicit CLAPGuiCallScope(int& depthToUse) noexcept
-        : depth(depthToUse)
-    {
-        ++depth;
-    }
-
-    ~CLAPGuiCallScope() { --depth; }
-
-    CLAPGuiCallScope(const CLAPGuiCallScope&) = delete;
-    CLAPGuiCallScope& operator=(const CLAPGuiCallScope&) = delete;
-
-    int& depth;
-};
 } // namespace CLAPEditorSizes
 } // namespace
 
@@ -123,7 +107,7 @@ struct HostedCLAPEditor::Impl final : CLAPGuiListener
     template <typename Call>
     bool callGui(Call&& call)
     {
-        auto scope = CLAPGuiCallScope(callDepth);
+        auto scope = ScopedCount(callDepth);
         return call();
     }
 
@@ -181,7 +165,7 @@ struct HostedCLAPEditor::Impl final : CLAPGuiListener
         pluginUnits.reset();
 
         {
-            auto scope = CLAPGuiCallScope(callDepth);
+            auto scope = ScopedCount(callDepth);
 
             if (wasShown)
                 gui->hide(clap);

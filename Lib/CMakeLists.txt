@@ -10,7 +10,8 @@ add_library(MakeASoundCore STATIC
         MakeASound/MIDI/MidiInfo.cpp
         MakeASound/MIDI/MidiParser.cpp
         MakeASound/MIDI/MidiValues.cpp
-        MakeASound/MIDI/MIDI.cpp)
+        MakeASound/MIDI/MIDI.cpp
+        MakeASound/Realtime/PendingFlag.cpp)
 
 add_library(MakeASound::Core ALIAS MakeASoundCore)
 

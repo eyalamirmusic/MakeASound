@@ -373,7 +373,7 @@ bool Adapter::allocateRenderResources(NSError** outError)
 
     state = std::move(render);
 
-    resetPending = false;
+    resetPending.clear();
     pluginWrapper.reset();
     return true;
 }
@@ -393,7 +393,7 @@ void Adapter::setRenderingOffline(bool offline)
 
     pluginWrapper.prepare(outputSampleRate(), state->maxFrames, offline);
 
-    resetPending = false;
+    resetPending.clear();
     pluginWrapper.reset();
 }
 
@@ -481,7 +481,7 @@ void Adapter::renderBlock(AudioUnitRenderActionFlags*,
 {
     auto& render = *state;
 
-    if (resetPending.exchange(false))
+    if (resetPending.take())
         pluginWrapper.reset();
 
     pluginWrapper.clearMidi();
@@ -902,7 +902,7 @@ void Adapter::setShouldBypassEffect(bool bypass)
 void Adapter::reset() noexcept
 {
     // The base class does not serialise reset against render: the next block does.
-    resetPending = true;
+    resetPending.raise();
 }
 
 NSDictionary<NSString*, id>* Adapter::fullState(StateContext context)

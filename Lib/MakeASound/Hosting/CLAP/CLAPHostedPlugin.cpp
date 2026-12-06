@@ -1,6 +1,7 @@
 #include "CLAPHostedPlugin.h"
 #include "CLAPModule.h"
 #include "CLAPStreams.h"
+#include "../ScopedFlag.h"
 
 #include <clap/factory/preset-discovery.h>
 #include <clap/fixedpoint.h>
@@ -46,15 +47,6 @@ constexpr auto maxServicePasses = 8;
 // process(), or inside a call the main thread makes while it holds process() off.
 thread_local int audioThreadDepth = 0;
 
-struct AudioThreadScope
-{
-    AudioThreadScope() noexcept { ++audioThreadDepth; }
-    ~AudioThreadScope() { --audioThreadDepth; }
-
-    AudioThreadScope(const AudioThreadScope&) = delete;
-    AudioThreadScope& operator=(const AudioThreadScope&) = delete;
-};
-
 bool onAudioThread() noexcept
 {
     return audioThreadDepth > 0;
@@ -64,26 +56,6 @@ bool onMainThread() noexcept
 {
     return !onAudioThread() && eacp::Threads::isMainThread();
 }
-
-// Set for its lifetime, seq_cst so a thread holding the audio side off sees it
-// before anything this thread reads next.
-class ScopedFlag
-{
-public:
-    explicit ScopedFlag(std::atomic<bool>& flagToUse) noexcept
-        : flag(flagToUse)
-    {
-        flag.store(true, std::memory_order_seq_cst);
-    }
-
-    ~ScopedFlag() { flag.store(false, std::memory_order_release); }
-
-    ScopedFlag(const ScopedFlag&) = delete;
-    ScopedFlag& operator=(const ScopedFlag&) = delete;
-
-private:
-    std::atomic<bool>& flag;
-};
 
 void clearOutputs(ProcessContext& context) noexcept
 {
@@ -231,7 +203,7 @@ struct CLAPHostedPlugin::Callbacks
     static void requestRestart(const clap_host* host) noexcept
     {
         auto& self = of(host);
-        self.restartRequested.store(true);
+        self.restartRequested.raise();
         self.requestService();
     }
 
@@ -242,7 +214,7 @@ struct CLAPHostedPlugin::Callbacks
     static void requestCallback(const clap_host* host) noexcept
     {
         auto& self = of(host);
-        self.callbackRequested.store(true);
+        self.callbackRequested.raise();
         self.requestService();
     }
 
@@ -281,7 +253,7 @@ struct CLAPHostedPlugin::Callbacks
     static void requestFlush(const clap_host* host) noexcept
     {
         auto& self = of(host);
-        self.flushRequested.store(true);
+        self.flushRequested.raise();
         self.requestService();
     }
 
@@ -302,7 +274,7 @@ struct CLAPHostedPlugin::Callbacks
         if (self.activating)
             return;
 
-        self.restartRequested.store(true);
+        self.restartRequested.raise();
         self.requestService();
     }
 
@@ -1359,7 +1331,7 @@ void CLAPHostedPlugin::reset() noexcept
     if (!prepared.load(std::memory_order_seq_cst) || plugin->reset == nullptr)
         return;
 
-    auto scope = AudioThreadScope();
+    auto scope = ScopedCount(audioThreadDepth);
     plugin->reset(plugin);
 }
 
@@ -1418,7 +1390,7 @@ void CLAPHostedPlugin::deactivate()
 {
     if (processing.load())
     {
-        auto scope = AudioThreadScope();
+        auto scope = ScopedCount(audioThreadDepth);
         plugin->stop_processing(plugin);
         processing.store(false);
     }
@@ -1545,7 +1517,7 @@ int CLAPHostedPlugin::tailSamples() const noexcept
     auto ask = [this] { return tail->get(plugin); };
     auto samples = onMainThread() ? ask() : [&ask]
     {
-        auto scope = AudioThreadScope();
+        auto scope = ScopedCount(audioThreadDepth);
         return ask();
     }();
 
@@ -1619,7 +1591,7 @@ void CLAPHostedPlugin::process(ProcessContext& context) noexcept
         return;
     }
 
-    auto scope = AudioThreadScope();
+    auto scope = ScopedCount(audioThreadDepth);
     blocksRun.fetch_add(1, std::memory_order_relaxed);
 
     if (!processing.load(std::memory_order_relaxed))
@@ -1634,7 +1606,7 @@ void CLAPHostedPlugin::process(ProcessContext& context) noexcept
     }
 
     // This block carries whatever a flush would have.
-    flushRequested.store(false);
+    flushRequested.clear();
 
     bindAudio(context, numSamples);
     fillTransport(playheadFor(context.playhead, numSamples, sampleRate));
@@ -1985,7 +1957,7 @@ void CLAPHostedPlugin::pushGesture(GestureEvent::Kind kind,
 {
     // Room was made sure of first: gestureRoomFor, or an end's reserved slot.
     if (gestures.push({kind, index, normalized}))
-        gesturesPending.store(true, std::memory_order_release);
+        gesturesPending.raise();
 }
 
 void CLAPHostedPlugin::readOutputParameter(const clap_event_header& header) noexcept
@@ -2182,7 +2154,7 @@ void CLAPHostedPlugin::drainGestures() noexcept
 
     draining = true;
 
-    while (gesturesPending.exchange(false, std::memory_order_acq_rel))
+    while (gesturesPending.take())
     {
         auto event = GestureEvent();
 
@@ -2203,7 +2175,7 @@ void CLAPHostedPlugin::parameterEdited(CLAPHostedParameter& param,
     if (!eacp::Threads::isMainThread())
     {
         param.markEditedOffMainThread();
-        editsOffMainThread.store(true, std::memory_order_release);
+        editsOffMainThread.raise();
         return;
     }
 
@@ -2226,7 +2198,7 @@ void CLAPHostedPlugin::parameterEdited(CLAPHostedParameter& param,
 
 void CLAPHostedPlugin::takeEditsMadeOffMainThread() noexcept
 {
-    if (!editsOffMainThread.exchange(false, std::memory_order_acq_rel))
+    if (!editsOffMainThread.take())
         return;
 
     auto any = false;
@@ -2345,7 +2317,7 @@ void CLAPHostedPlugin::flushPendingEdits(bool requested) noexcept
         // caller has seen to that.
         if (active)
         {
-            auto scope = AudioThreadScope();
+            auto scope = ScopedCount(audioThreadDepth);
             params->flush(plugin, flushInput.get(), flushOutput.get());
         }
         else
@@ -2395,7 +2367,7 @@ void CLAPHostedPlugin::flushWhileIdle() noexcept
     holdOffAudio();
 
     editsWaiting = false;
-    flushPendingEdits(flushRequested.exchange(false));
+    flushPendingEdits(flushRequested.take());
 
     prepared.store(true, std::memory_order_seq_cst);
 }
@@ -2451,20 +2423,20 @@ void CLAPHostedPlugin::serviceMainThread()
     {
         auto any = false;
 
-        if (callbackRequested.exchange(false))
+        if (callbackRequested.take())
         {
             any = true;
             plugin->on_main_thread(plugin);
         }
 
-        if (restartRequested.exchange(false))
+        if (restartRequested.take())
         {
             any = true;
             idle = false;
             restart();
         }
 
-        if (!active && flushRequested.exchange(false))
+        if (!active && flushRequested.take())
         {
             any = true;
             flushPendingEdits(true);
@@ -2473,7 +2445,7 @@ void CLAPHostedPlugin::serviceMainThread()
         // Active, the next block carries a flush request and the queued edits;
         // with no block lately, a flush as the audio thread does.
         if (idle && active && prepared.load()
-            && (flushRequested.load() || editsWaiting))
+            && (flushRequested.pending() || editsWaiting))
         {
             any = true;
             flushWhileIdle();
@@ -2647,7 +2619,7 @@ void CLAPHostedPlugin::loadState(std::string_view data, StateContext context)
     editsWaiting = false;
 
     // And an edit flagged off the main thread and not queued yet.
-    if (editsOffMainThread.exchange(false, std::memory_order_acq_rel))
+    if (editsOffMainThread.take())
         for (auto& param: paramIndex)
             param->takeEditedOffMainThread();
 

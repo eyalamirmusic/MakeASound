@@ -7,6 +7,7 @@
 #include "../Host/LatencyBaseline.h"
 #include "../Host/PluginWrapper.h"
 #include "../Realtime/RealtimeSwap.h"
+#include "../../Realtime/PendingFlag.h"
 #include "../../Realtime/SpinLock.h"
 
 #include <AudioToolbox/AudioUnitUtilities.h>
@@ -324,7 +325,7 @@ private:
     RealtimeSwap<AUMIDIOutputCallbackStruct> midiOutputCallback;
     Vector<Byte> midiPacketBuffer;
 
-    std::atomic<bool> resetPending {false};
+    PendingFlag resetPending;
 
     // kAudioUnitProperty_OfflineRender, which the SDK does not handle: the
     // ProcessSpec::isOffline Initialize() prepares the plugin with, and each

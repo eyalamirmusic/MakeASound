@@ -463,7 +463,7 @@ OSStatus Adapter::Initialize()
         lastHostValue[slot] = host ? *host : hostValueOf(index);
     }
 
-    resetPending = false;
+    resetPending.clear();
     pluginWrapper.reset();
     dropScheduled();
 
@@ -478,14 +478,14 @@ void Adapter::prepareAgain()
                           static_cast<int>(GetMaxFramesPerSlice()),
                           offlineRender.load(std::memory_order_relaxed));
 
-    resetPending = false;
+    resetPending.clear();
     pluginWrapper.reset();
 }
 
 OSStatus Adapter::Reset(AudioUnitScope scope, AudioUnitElement element)
 {
     // The SDK does not serialise Reset against Render: the next block resets.
-    resetPending = true;
+    resetPending.raise();
     return MusicDeviceBase::Reset(scope, element);
 }
 
@@ -1496,7 +1496,7 @@ OSStatus Adapter::Render(AudioUnitRenderActionFlags& flags,
 {
     renderedThisPull = true;
 
-    if (resetPending.exchange(false))
+    if (resetPending.take())
         pluginWrapper.reset();
 
     takeStagedMidi();

@@ -169,12 +169,12 @@ bool CLAPHostedParameter::updateInfo(const clap_param_info& info)
 
 void CLAPHostedParameter::markEditedOffMainThread() noexcept
 {
-    editedOffMainThread.store(true, std::memory_order_release);
+    editedOffMainThread.raise();
 }
 
 bool CLAPHostedParameter::takeEditedOffMainThread() noexcept
 {
-    return editedOffMainThread.exchange(false, std::memory_order_acq_rel);
+    return editedOffMainThread.take();
 }
 
 } // namespace MakeASound::Hosting

@@ -22,6 +22,7 @@ add_library(MakeASoundHosting STATIC
         JuceHostCompat.cpp
         PathText.cpp
         PluginCache.cpp
+        ScopedFlag.cpp
         Scan/ExecutablePath.cpp
         Scan/ScanCoordinator.cpp
         Scan/Scanner.cpp

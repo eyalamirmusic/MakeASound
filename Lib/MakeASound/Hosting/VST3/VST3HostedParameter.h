@@ -3,6 +3,7 @@
 // VST3-only, after VST3Common.h.
 
 #include "../../Plugin/Parameters/Parameter.h"
+#include "../../Realtime/PendingFlag.h"
 
 #include <pluginterfaces/vst/ivsteditcontroller.h>
 
@@ -86,9 +87,9 @@ private:
     float initial;
     int steps;
     std::atomic<float> value;
-    std::atomic<bool> changedByProcessor {false};
-    std::atomic<bool> editForProcessor {false};
-    std::atomic<bool> editForController {false};
+    PendingFlag changedByProcessor;
+    PendingFlag editForProcessor;
+    PendingFlag editForController;
 };
 
 } // namespace MakeASound::Hosting

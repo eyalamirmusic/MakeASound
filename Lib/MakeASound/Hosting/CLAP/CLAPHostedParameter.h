@@ -3,6 +3,7 @@
 // CLAP-only: includes the CLAP headers.
 
 #include "../../Plugin/Parameters/Parameter.h"
+#include "../../Realtime/PendingFlag.h"
 
 #include <clap/ext/params.h>
 #include <clap/plugin.h>
@@ -115,7 +116,7 @@ private:
     bool boolean;
     bool readOnly;
     std::atomic<double> value;
-    std::atomic<bool> editedOffMainThread {false};
+    PendingFlag editedOffMainThread;
 };
 
 } // namespace MakeASound::Hosting

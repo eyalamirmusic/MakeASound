@@ -39,7 +39,7 @@ void Engine::prepare(Processor& processorToUse, int sampleRate, int maxBlockSize
     bin.setSize(1, maxBlockSize);
     midiSync.reset();
 
-    restartPending = false;
+    restartPending.clear();
     pendingSampleRate = 0;
     pendingBlockSize = 0;
 
@@ -113,14 +113,14 @@ void Engine::stop()
 {
     devices.stop();
 
-    restartPending = false;
+    restartPending.clear();
     pendingSampleRate = 0;
     pendingBlockSize = 0;
 }
 
 bool Engine::takeRestartRequest() noexcept
 {
-    return restartPending.exchange(false);
+    return restartPending.take();
 }
 
 bool Engine::isRunning() const
@@ -199,7 +199,7 @@ void Engine::requestRestart(const AudioCallbackInfo& info) noexcept
 
     pendingSampleRate.store(info.sampleRate, std::memory_order_relaxed);
     pendingBlockSize.store(block, std::memory_order_relaxed);
-    restartPending.store(true, std::memory_order_release);
+    restartPending.raise();
 }
 
 void Engine::bindBuses(AudioCallbackInfo& info) noexcept

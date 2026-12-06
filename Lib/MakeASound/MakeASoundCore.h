@@ -4,6 +4,7 @@
 // device backend behind them. MakeASound.h adds the devices on top.
 
 #include "Common/Common.h"
+#include "Realtime/PendingFlag.h"
 #include "Realtime/SPSCQueue.h"
 #include "Realtime/ScopedNoDenormals.h"
 #include "Realtime/Smoother.h"

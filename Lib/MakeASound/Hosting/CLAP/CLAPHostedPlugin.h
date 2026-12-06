@@ -8,6 +8,7 @@
 #include "../HostedBusBuffers.h"
 #include "../HostedParameterIndex.h"
 #include "../HostedPlugin.h"
+#include "../../Realtime/PendingFlag.h"
 #include "../../Realtime/SPSCQueue.h"
 #include "CLAPEvents.h"
 #include "CLAPFdWatches.h"
@@ -508,14 +509,14 @@ private:
     std::atomic<int> latencyNow {0};
     bool latencyKnown = false;
 
-    std::atomic<bool> callbackRequested {false};
-    std::atomic<bool> restartRequested {false};
-    std::atomic<bool> flushRequested {false};
-    std::atomic<bool> gesturesPending {false};
+    PendingFlag callbackRequested;
+    PendingFlag restartRequested;
+    PendingFlag flushRequested;
+    PendingFlag gesturesPending;
 
     // Set after a parameter was flagged by an edit off the main thread, so the
     // service looks through the parameters only when there is one to find.
-    std::atomic<bool> editsOffMainThread {false};
+    PendingFlag editsOffMainThread;
 
     // clap.gui: the listener (set and read on the main thread; another thread
     // only asks whether there is one), and what the plugin asked of it from

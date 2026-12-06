@@ -1,17 +1,19 @@
 // Tests for the header-only realtime helpers of the device library: the
-// parameter smoother and the denormal guard.
+// parameter smoother, the denormal guard and the pending flag.
 
 #include <MakeASound/MakeASound.h>
 
 #include <NanoTest/NanoTest.h>
 
 #include <cmath>
+#include <thread>
 
 namespace RealtimeTests
 {
 using namespace nano;
 
 using MakeASound::Buffer;
+using MakeASound::PendingFlag;
 using MakeASound::ScopedNoDenormals;
 using MakeASound::Smoother;
 
@@ -208,6 +210,50 @@ auto tNests = test("ScopedNoDenormals/innerGuardKeepsTheOuterOne") = []
 
     check(denormalProduct() == 0.f);
 #endif
+};
+
+auto tPendingTakesOnce = test("PendingFlag/raisedIsTakenOnce") = []
+{
+    auto flag = PendingFlag();
+    check(!flag.pending());
+    check(!flag.take());
+
+    flag.raise();
+    flag.raise();
+    check(flag.pending());
+    check(flag.take());
+    check(!flag.pending());
+    check(!flag.take());
+};
+
+auto tPendingClears = test("PendingFlag/clearDropsARaise") = []
+{
+    auto flag = PendingFlag();
+    flag.raise();
+    flag.clear();
+
+    check(!flag.pending());
+    check(!flag.take());
+};
+
+// What the raiser wrote before raise() is what the taker reads.
+auto tPendingPublishes = test("PendingFlag/takePublishesTheRaisersWrites") = []
+{
+    auto flag = PendingFlag();
+    auto payload = 0;
+
+    auto raiser = std::thread(
+        [&]
+        {
+            payload = 42;
+            flag.raise();
+        });
+
+    while (!flag.take())
+        std::this_thread::yield();
+
+    check(payload == 42);
+    raiser.join();
 };
 } // namespace
 } // namespace RealtimeTests

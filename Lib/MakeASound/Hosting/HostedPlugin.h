@@ -2,6 +2,7 @@
 
 #include "PluginDescription.h"
 #include "../Audio/Playhead.h"
+#include "../Realtime/PendingFlag.h"
 
 #include <atomic>
 #include <functional>
@@ -264,9 +265,9 @@ private:
     Playhead fallback;
     int64_t fallbackSampleTime = 0;
 
-    std::atomic<bool> parameterInfoChanged {false};
-    std::atomic<bool> ioChanged {false};
-    std::atomic<bool> latencyChanged {false};
+    PendingFlag parameterInfoChanged;
+    PendingFlag ioChanged;
+    PendingFlag latencyChanged;
     std::atomic<int> droppedParameterChanges {0};
 };
 
