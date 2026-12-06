@@ -2,6 +2,7 @@
 #include "VST3HostedPlugin.h"
 #include "../JuceHostCompat.h"
 #include "../../Plugin/Realtime/MessageThread.h"
+#include "../../Plugin/VST3/LegacyMIDI.h"
 #include "VST3Strings.h"
 
 #include <base/source/fobject.h>
@@ -73,51 +74,6 @@ float unitValue(float value) noexcept
     return std::clamp(value, 0.f, 1.f);
 }
 
-float from7Bit(int value) noexcept
-{
-    return static_cast<float>(std::clamp(value, 0, 127)) / 127.f;
-}
-
-// A controller, channel pressure, bend or program change the plugin sent out:
-// VST3 carries those as LegacyMIDICCOutEvent, in 7-bit values.
-void addLegacyController(const LegacyMIDICCOutEvent& cc,
-                         int offset,
-                         MIDI::Buffer& target) noexcept
-{
-    auto channel = static_cast<int>(cc.channel);
-
-    if (cc.controlNumber < 128)
-    {
-        target.add(MIDI::Event::controlChange(
-            channel, cc.controlNumber, from7Bit(cc.value), offset));
-        return;
-    }
-
-    switch (cc.controlNumber)
-    {
-        case kAfterTouch:
-            target.add(
-                MIDI::Event::channelAftertouch(channel, from7Bit(cc.value), offset));
-            break;
-
-        case kPitchBend:
-        {
-            constexpr auto centre = 8192.f;
-            auto raw = (cc.value & 0x7f) | ((cc.value2 & 0x7f) << 7);
-            target.add(MIDI::Event::pitchBend(
-                channel, (static_cast<float>(raw) - centre) / centre, offset));
-            break;
-        }
-
-        case kCtrlProgramChange:
-            target.add(MIDI::Event::programChange(
-                channel, std::clamp(static_cast<int>(cc.value), 0, 127), offset));
-            break;
-
-        default:
-            break;
-    }
-}
 } // namespace
 
 // The host side of every edit the plugin makes in its own GUI. In VST3 the HOST
@@ -1100,7 +1056,9 @@ void VST3HostedPlugin::readOutputEvents(ProcessContext& context) noexcept
                 break;
 
             case Event::kLegacyMIDICCOutEvent:
-                addLegacyController(event.midiCCOut, event.sampleOffset, target);
+                if (auto converted = MakeASound::VST3::fromLegacyCC(
+                        event.midiCCOut, event.sampleOffset))
+                    target.add(*converted);
                 break;
 
             case Event::kDataEvent:

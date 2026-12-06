@@ -1561,7 +1561,8 @@ OSStatus Adapter::HandleMIDIEvent(
 
 OSStatus Adapter::HandleSysEx(const UInt8* data, UInt32 length) noexcept
 {
-    if (auto event = sysExEvent(data, length))
+    // Past MIDI::SysEx::inlineBytes it refers to `data`, which pushMidi copies.
+    if (auto event = MIDI::Event::checkedSysExReferring(data, length))
         pushMidi(*event);
 
     return noErr;

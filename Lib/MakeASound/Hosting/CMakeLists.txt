@@ -122,8 +122,13 @@ endif ()
 
 target_link_libraries(MakeASoundHosting
         PUBLIC MakeASoundPlugin
-        PRIVATE eacp-core vst3sdk-hosting)
+        PRIVATE eacp-core vst3sdk-hosting MakeASoundVST3MIDI)
 makeasound_library_settings(MakeASoundHosting)
+
+# Source properties are per directory: keep LegacyMIDI.cpp out of unity here too.
+get_target_property(vst3_midi_sources MakeASoundVST3MIDI INTERFACE_SOURCES)
+set_source_files_properties(${vst3_midi_sources} PROPERTIES
+        SKIP_UNITY_BUILD_INCLUSION ON)
 
 # MakeASoundHostedEditor: a hosted plugin's own editor in an eacp view. A host
 # that shows editors links it and passes hostedEditors() as HostInfo::editors.

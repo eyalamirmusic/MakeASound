@@ -54,6 +54,83 @@ auto midiCase = test("Core/MIDI") = []
     check(parsed->asNoteOn()->pitch == 64);
 };
 
+auto midiValuesCase = test("Core/MIDI/sevenBitValuesKeepTheirEdges") = []
+{
+    using namespace MakeASound::MIDI;
+
+    check(from7Bit(0) == 0.f);
+    check(from7Bit(127) == 1.f);
+    check(from7Bit(254) == 2.f);
+    check(clampedFrom7Bit(-5) == 0.f);
+    check(clampedFrom7Bit(200) == 1.f);
+
+    check(to7Bit(0.f) == 0);
+    check(to7Bit(1.f) == 127);
+    check(to7Bit(0.5f) == 64);
+    check(to7Bit(-1.f) == 0);
+    check(to7Bit(2.f) == 127);
+
+    for (auto value = 0; value <= 127; ++value)
+        check(to7Bit(from7Bit(value)) == value);
+};
+
+auto bendValuesCase = test("Core/MIDI/bendValuesKeepTheirEdges") = []
+{
+    using namespace MakeASound::MIDI;
+
+    check(bendFrom14Bit(0) == -1.f);
+    check(bendFrom14Bit(8192) == 0.f);
+    check(bendFrom14Bit(16383) == 8191.f / 8192.f);
+    check(bendFromBytes(0x7F, 0x7F) == 8191.f / 8192.f);
+    check(bendFromBytes(0xFF, 0xC0) == bendFromBytes(0x7F, 0x40));
+    check(bendFromBytes(0, 0x40) == 0.f);
+
+    check(bendTo14Bit(-1.f) == 0);
+    check(bendTo14Bit(0.f) == 8192);
+    check(bendTo14Bit(1.f) == 16383);
+    check(bendTo14Bit(-2.f) == 0);
+    check(bendTo14Bit(2.f) == 16383);
+
+    auto top = bendToBytes(1.f);
+    check(top.lsb == 0x7F && top.msb == 0x7F);
+
+    auto centre = bendToBytes(0.f);
+    check(centre.lsb == 0 && centre.msb == 0x40);
+
+    for (auto raw = 0; raw <= 16383; ++raw)
+        check(bendTo14Bit(bendFrom14Bit(raw)) == raw);
+};
+
+auto channelBytesCase = test("Core/MIDI/channelMessageBytesSkipSysEx") = []
+{
+    using namespace MakeASound::MIDI;
+
+    auto bend = channelMessageBytes(Event::pitchBend(2, 0.f));
+    check(bend.has_value() && bend->size == 3);
+    check(bend->data[0] == 0xE2 && bend->data[1] == 0 && bend->data[2] == 0x40);
+
+    auto program = channelMessageBytes(Event::programChange(0, 5));
+    check(program.has_value() && program->size == 2);
+
+    auto dump = std::array<std::uint8_t, 3> {0xF0, 0x01, 0xF7};
+    check(!channelMessageBytes(Event::sysEx(dump.data(), 3)).has_value());
+};
+
+auto checkedSysExCase = test("Core/MIDI/checkedSysExRefusesWhatCannotBeOne") = []
+{
+    using namespace MakeASound::MIDI;
+
+    auto dump = std::array<std::uint8_t, 3> {0xF0, 0x01, 0xF7};
+
+    check(!Event::checkedSysExReferring(nullptr, 3).has_value());
+    check(!Event::checkedSysExReferring(dump.data(), 0).has_value());
+    check(!Event::checkedSysExReferring(dump.data(), 0x80000000u).has_value());
+
+    auto event = Event::checkedSysExReferring(dump.data(), 3, 7);
+    check(event.has_value() && event->sampleOffset == 7);
+    check(event->asSysEx() != nullptr && event->asSysEx()->size == 3);
+};
+
 // SysEx past the inline size lives in the buffer's arena: copied in, dropped and
 // counted when it does not fit, and carried correctly by copies and moves.
 std::vector<std::uint8_t> sysExDump(int size, int seed = 0)

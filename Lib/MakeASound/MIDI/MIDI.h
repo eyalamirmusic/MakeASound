@@ -152,6 +152,12 @@ public:
                                 int size,
                                 int sampleOffset = 0) noexcept;
 
+    // sysExReferring for a host's unsigned size: nullopt when `bytes` is null or
+    // `size` is 0 or past INT_MAX.
+    static std::optional<Event> checkedSysExReferring(const uint8_t* bytes,
+                                                      std::uint32_t size,
+                                                      int sampleOffset = 0) noexcept;
+
     bool isNoteOn() const noexcept;
     bool isNoteOff() const noexcept;
     bool isControlChange() const noexcept;
@@ -280,6 +286,10 @@ RawBytes toBytes(const Event& event) noexcept;
 // else encoded by toBytes() into `scratch`, which the result may point into.
 // Empty for an event with no bytes. Allocation-free.
 Span<const std::uint8_t> wireBytes(const Event& event, RawBytes& scratch) noexcept;
+
+// toBytes() for a one-to-three-byte channel message; nullopt for a SysEx or
+// anything else. Allocation-free.
+std::optional<RawBytes> channelMessageBytes(const Event& event) noexcept;
 
 std::string toString(const Event& event);
 

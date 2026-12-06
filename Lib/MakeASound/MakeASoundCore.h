@@ -15,3 +15,4 @@
 #include "MIDI/MidiFile.h"
 #include "MIDI/MidiInfo.h"
 #include "MIDI/MidiParser.h"
+#include "MIDI/MidiValues.h"

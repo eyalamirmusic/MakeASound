@@ -1,6 +1,8 @@
 #include "VST3Common.h"
 #include "Conversion.h"
+#include "LegacyMIDI.h"
 #include "Text.h"
+#include "../../MIDI/MidiValues.h"
 
 #include "pluginterfaces/vst/ivstchannelcontextinfo.h"
 #include "pluginterfaces/vst/ivstmidicontrollers.h"
@@ -15,19 +17,6 @@ namespace
 {
 using Context = Vst::ProcessContext;
 
-constexpr auto bendCentre = 8192;
-
-float from7Bit(int value) noexcept
-{
-    return static_cast<float>(std::clamp(value, 0, 127)) / 127.f;
-}
-
-Steinberg::int8 to7Bit(float normalized) noexcept
-{
-    auto scaled = static_cast<int>(std::lround(normalized * 127.f));
-    return static_cast<Steinberg::int8>(std::clamp(scaled, 0, 127));
-}
-
 void legacyCC(
     Vst::Event& out, int controller, int channel, int value, int value2 = 0) noexcept
 {
@@ -36,44 +25,6 @@ void legacyCC(
     out.midiCCOut.channel = static_cast<Steinberg::int8>(channel);
     out.midiCCOut.value = static_cast<Steinberg::int8>(value);
     out.midiCCOut.value2 = static_cast<Steinberg::int8>(value2);
-}
-
-bool fromLegacyCC(const Vst::LegacyMIDICCOutEvent& cc,
-                  int offset,
-                  MIDI::Event& out) noexcept
-{
-    auto channel = static_cast<int>(cc.channel);
-
-    if (cc.controlNumber < 128)
-    {
-        out = MIDI::Event::controlChange(
-            channel, cc.controlNumber, from7Bit(cc.value), offset);
-        return true;
-    }
-
-    switch (cc.controlNumber)
-    {
-        case Vst::kAfterTouch:
-            out =
-                MIDI::Event::channelAftertouch(channel, from7Bit(cc.value), offset);
-            return true;
-
-        case Vst::kPitchBend:
-        {
-            auto raw = (cc.value & 0x7f) | ((cc.value2 & 0x7f) << 7);
-            auto bend = static_cast<float>(raw - bendCentre) / bendCentre;
-            out = MIDI::Event::pitchBend(channel, bend, offset);
-            return true;
-        }
-
-        case Vst::kCtrlProgramChange:
-            out = MIDI::Event::programChange(
-                channel, std::clamp(static_cast<int>(cc.value), 0, 127), offset);
-            return true;
-
-        default:
-            return false;
-    }
 }
 } // namespace
 
@@ -133,20 +84,31 @@ bool fromVst3(const Vst::Event& in, MIDI::Event& out) noexcept
 
         case Vst::Event::kDataEvent:
         {
-            auto size = static_cast<int>(in.data.size);
-
-            if (in.data.type != Vst::DataEvent::kMidiSysEx
-                || in.data.bytes == nullptr || size <= 0)
+            if (in.data.type != Vst::DataEvent::kMidiSysEx)
                 return false;
 
             // Any length: a long one refers to the host's bytes until
             // pushMidiIn copies it into the bus's arena.
-            out = MIDI::Event::sysExReferring(in.data.bytes, size, offset);
+            auto sysEx = MIDI::Event::checkedSysExReferring(
+                in.data.bytes, in.data.size, offset);
+
+            if (!sysEx)
+                return false;
+
+            out = *sysEx;
             return true;
         }
 
         case Vst::Event::kLegacyMIDICCOutEvent:
-            return fromLegacyCC(in.midiCCOut, offset, out);
+        {
+            auto converted = fromLegacyCC(in.midiCCOut, offset);
+
+            if (!converted)
+                return false;
+
+            out = *converted;
+            return true;
+        }
 
         default:
             return false;
@@ -191,22 +153,22 @@ bool toVst3(const MIDI::Event& in, int bus, Vst::Event& out) noexcept
         },
         [&](const MIDI::ControlChange& cc)
         {
-            legacyCC(
-                out, std::clamp(cc.controller, 0, 127), channel, to7Bit(cc.value));
+            legacyCC(out,
+                     std::clamp(cc.controller, 0, 127),
+                     channel,
+                     MIDI::to7Bit(cc.value));
             return true;
         },
         [&](const MIDI::ChannelAftertouch& pressure)
         {
-            legacyCC(out, Vst::kAfterTouch, channel, to7Bit(pressure.pressure));
+            legacyCC(
+                out, Vst::kAfterTouch, channel, MIDI::to7Bit(pressure.pressure));
             return true;
         },
         [&](const MIDI::PitchBend& bend)
         {
-            auto raw = std::clamp(
-                static_cast<int>(std::lround(bend.value * bendCentre)) + bendCentre,
-                0,
-                16383);
-            legacyCC(out, Vst::kPitchBend, channel, raw & 0x7f, (raw >> 7) & 0x7f);
+            auto bytes = MIDI::bendToBytes(bend.value);
+            legacyCC(out, Vst::kPitchBend, channel, bytes.lsb, bytes.msb);
             return true;
         },
         [&](const MIDI::ProgramChange& program)

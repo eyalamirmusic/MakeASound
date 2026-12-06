@@ -1,4 +1,5 @@
 #include "MIDI.h"
+#include "MidiValues.h"
 
 #include "../Common/Algorithms.h"
 
@@ -7,6 +8,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <limits>
 #include <utility>
 
 namespace MakeASound::MIDI
@@ -288,6 +290,17 @@ Event Event::sysExReferring(const uint8_t* bytes,
     return event;
 }
 
+std::optional<Event> Event::checkedSysExReferring(const uint8_t* bytes,
+                                                  std::uint32_t size,
+                                                  int sampleOffset) noexcept
+{
+    if (bytes == nullptr || size == 0
+        || size > static_cast<std::uint32_t>(std::numeric_limits<int>::max()))
+        return std::nullopt;
+
+    return sysExReferring(bytes, static_cast<int>(size), sampleOffset);
+}
+
 bool Event::isNoteOn() const noexcept
 {
     return std::holds_alternative<NoteOn>(payload);
@@ -371,27 +384,21 @@ std::optional<Event>
         auto vel = byteAt(2);
         if (vel == 0)
             return Event::noteOff(channel, byteAt(1), 0.f, sampleOffset);
-        return Event::noteOn(
-            channel, byteAt(1), static_cast<float>(vel) / 127.f, sampleOffset);
+        return Event::noteOn(channel, byteAt(1), from7Bit(vel), sampleOffset);
     }
     if (status == 0x80 && size >= 3)
-        return Event::noteOff(
-            channel, byteAt(1), static_cast<float>(byteAt(2)) / 127.f, sampleOffset);
+        return Event::noteOff(channel, byteAt(1), from7Bit(byteAt(2)), sampleOffset);
     if (status == 0xB0 && size >= 3)
         return Event::controlChange(
-            channel, byteAt(1), static_cast<float>(byteAt(2)) / 127.f, sampleOffset);
+            channel, byteAt(1), from7Bit(byteAt(2)), sampleOffset);
     if (status == 0xE0 && size >= 3)
-    {
-        auto raw = (byteAt(2) << 7) | byteAt(1);
-        auto bend = (static_cast<float>(raw) - 8192.f) / 8192.f;
-        return Event::pitchBend(channel, bend, sampleOffset);
-    }
+        return Event::pitchBend(
+            channel, bendFrom14Bit((byteAt(2) << 7) | byteAt(1)), sampleOffset);
     if (status == 0xD0 && size >= 2)
-        return Event::channelAftertouch(
-            channel, static_cast<float>(byteAt(1)) / 127.f, sampleOffset);
+        return Event::channelAftertouch(channel, from7Bit(byteAt(1)), sampleOffset);
     if (status == 0xA0 && size >= 3)
         return Event::polyAftertouch(
-            channel, byteAt(1), static_cast<float>(byteAt(2)) / 127.f, sampleOffset);
+            channel, byteAt(1), from7Bit(byteAt(2)), sampleOffset);
     if (status == 0xC0 && size >= 2)
         return Event::programChange(channel, byteAt(1), sampleOffset);
 
@@ -400,15 +407,9 @@ std::optional<Event>
 
 namespace
 {
-std::uint8_t to7bit(float normalized) noexcept
+int statusByte(int status, int channel) noexcept
 {
-    auto scaled = static_cast<int>(std::lround(normalized * 127.f));
-    return static_cast<std::uint8_t>(std::clamp(scaled, 0, 127));
-}
-
-std::uint8_t statusByte(int status, int channel) noexcept
-{
-    return static_cast<std::uint8_t>(status | (channel & 0x0F));
+    return status | (channel & 0x0F);
 }
 } // namespace
 
@@ -416,54 +417,54 @@ RawBytes toBytes(const Event& event) noexcept
 {
     auto out = RawBytes {};
 
-    auto push = [&](std::uint8_t byte) noexcept
+    auto push = [&](int byte) noexcept
     {
         if (out.size < RawBytes::maxBytes)
-            out.data[static_cast<std::size_t>(out.size++)] = byte;
+            out.data[static_cast<std::size_t>(out.size++)] =
+                static_cast<std::uint8_t>(byte);
     };
 
     event.visit(overloaded {
         [&](const NoteOn& n)
         {
             push(statusByte(0x90, event.channel));
-            push(static_cast<std::uint8_t>(n.pitch & 0x7F));
-            push(to7bit(n.velocity));
+            push(n.pitch & 0x7F);
+            push(to7Bit(n.velocity));
         },
         [&](const NoteOff& n)
         {
             push(statusByte(0x80, event.channel));
-            push(static_cast<std::uint8_t>(n.pitch & 0x7F));
-            push(to7bit(n.velocity));
+            push(n.pitch & 0x7F);
+            push(to7Bit(n.velocity));
         },
         [&](const ControlChange& cc)
         {
             push(statusByte(0xB0, event.channel));
-            push(static_cast<std::uint8_t>(cc.controller & 0x7F));
-            push(to7bit(cc.value));
+            push(cc.controller & 0x7F);
+            push(to7Bit(cc.value));
         },
         [&](const PitchBend& pb)
         {
-            auto raw = std::clamp(
-                static_cast<int>(std::lround(pb.value * 8192.f)) + 8192, 0, 16383);
+            auto bend = bendToBytes(pb.value);
             push(statusByte(0xE0, event.channel));
-            push(static_cast<std::uint8_t>(raw & 0x7F));
-            push(static_cast<std::uint8_t>((raw >> 7) & 0x7F));
+            push(bend.lsb);
+            push(bend.msb);
         },
         [&](const ChannelAftertouch& at)
         {
             push(statusByte(0xD0, event.channel));
-            push(to7bit(at.pressure));
+            push(to7Bit(at.pressure));
         },
         [&](const PolyAftertouch& pa)
         {
             push(statusByte(0xA0, event.channel));
-            push(static_cast<std::uint8_t>(pa.pitch & 0x7F));
-            push(to7bit(pa.pressure));
+            push(pa.pitch & 0x7F);
+            push(to7Bit(pa.pressure));
         },
         [&](const ProgramChange& pc)
         {
             push(statusByte(0xC0, event.channel));
-            push(static_cast<std::uint8_t>(pc.program & 0x7F));
+            push(pc.program & 0x7F);
         },
         [&](const SysEx& sx)
         {
@@ -486,6 +487,20 @@ Span<const std::uint8_t> wireBytes(const Event& event, RawBytes& scratch) noexce
 
     scratch = toBytes(event);
     return {scratch.data.data(), scratch.size};
+}
+
+std::optional<RawBytes> channelMessageBytes(const Event& event) noexcept
+{
+    if (event.isSysEx())
+        return std::nullopt;
+
+    auto bytes = toBytes(event);
+
+    if (bytes.size <= 0 || bytes.size > 3 || (bytes.data[0] & 0x80) == 0
+        || bytes.data[0] >= 0xF0)
+        return std::nullopt;
+
+    return bytes;
 }
 
 std::string toString(const Event& event)
