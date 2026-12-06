@@ -2,6 +2,7 @@
 #include "../Devices/AudioSession.h"
 #include "../Devices/DeviceQueries.h"
 #include "../Devices/VoiceProcessing.h"
+#include "../Common/AudioUnitProperties-Apple.h"
 
 #include <eacp/Core/Utils/Time.h>
 
@@ -72,19 +73,9 @@ AudioStreamBasicDescription makePlanarFloat(double rate, int channels)
     return format;
 }
 
-OSStatus setUInt32(AudioUnit unit,
-                   AudioUnitPropertyID property,
-                   AudioUnitScope scope,
-                   AudioUnitElement element,
-                   UInt32 value)
-{
-    return AudioUnitSetProperty(
-        unit, property, scope, element, &value, sizeof(value));
-}
-
 OSStatus setFlag(AudioUnit unit, AudioUnitPropertyID property, bool value)
 {
-    return setUInt32(unit, property, kAudioUnitScope_Global, 0, value ? 1 : 0);
+    return setProperty(unit, property, UInt32 {value ? 1u : 0u});
 }
 
 UInt32 toDuckingLevel(OtherAudioDucking ducking)
@@ -292,14 +283,8 @@ int DeviceManager::resolveSampleRateLocked() const
         return config.sampleRate;
 
     auto hardware = AudioStreamBasicDescription {};
-    auto size = static_cast<UInt32>(sizeof(hardware));
-
-    auto status = AudioUnitGetProperty(unit,
-                                       kAudioUnitProperty_StreamFormat,
-                                       kAudioUnitScope_Output,
-                                       0,
-                                       &hardware,
-                                       &size);
+    auto status = getProperty(
+        unit, kAudioUnitProperty_StreamFormat, hardware, kAudioUnitScope_Output);
 
     if (status == noErr && hardware.mSampleRate > 0.0)
         return static_cast<int>(std::lround(hardware.mSampleRate));
@@ -311,12 +296,8 @@ Error DeviceManager::configureUnitLocked(int rate)
 {
     auto input = makePlanarFloat(rate, 1);
 
-    auto status = AudioUnitSetProperty(unit,
-                                       kAudioUnitProperty_StreamFormat,
-                                       kAudioUnitScope_Output,
-                                       1,
-                                       &input,
-                                       sizeof(input));
+    auto status = setProperty(
+        unit, kAudioUnitProperty_StreamFormat, input, kAudioUnitScope_Output, 1);
 
     if (status != noErr)
         return toError(status);
@@ -325,13 +306,10 @@ Error DeviceManager::configureUnitLocked(int rate)
     // one channel rather than failing the open.
     auto setOutputFormat = [this, rate](int channels)
     {
-        auto output = makePlanarFloat(rate, channels);
-        return AudioUnitSetProperty(unit,
-                                    kAudioUnitProperty_StreamFormat,
-                                    kAudioUnitScope_Input,
-                                    0,
-                                    &output,
-                                    sizeof(output));
+        return setProperty(unit,
+                           kAudioUnitProperty_StreamFormat,
+                           makePlanarFloat(rate, channels),
+                           kAudioUnitScope_Input);
     };
 
     status = setOutputFormat(unitOutputChannels);
@@ -346,30 +324,23 @@ Error DeviceManager::configureUnitLocked(int rate)
     if (status != noErr)
         return toError(status);
 
-    setUInt32(unit,
-              kAudioUnitProperty_MaximumFramesPerSlice,
-              kAudioUnitScope_Global,
-              0,
-              kMaxFramesPerSlice);
+    setProperty(unit,
+                kAudioUnitProperty_MaximumFramesPerSlice,
+                static_cast<UInt32>(kMaxFramesPerSlice));
 
-    auto inputCallback = AURenderCallbackStruct {inputProc, this};
-    status = AudioUnitSetProperty(unit,
-                                  kAudioOutputUnitProperty_SetInputCallback,
-                                  kAudioUnitScope_Global,
-                                  1,
-                                  &inputCallback,
-                                  sizeof(inputCallback));
+    status = setProperty(unit,
+                         kAudioOutputUnitProperty_SetInputCallback,
+                         AURenderCallbackStruct {inputProc, this},
+                         kAudioUnitScope_Global,
+                         1);
 
     if (status != noErr)
         return toError(status);
 
-    auto renderCallback = AURenderCallbackStruct {renderProc, this};
-    status = AudioUnitSetProperty(unit,
-                                  kAudioUnitProperty_SetRenderCallback,
-                                  kAudioUnitScope_Input,
-                                  0,
-                                  &renderCallback,
-                                  sizeof(renderCallback));
+    status = setProperty(unit,
+                         kAudioUnitProperty_SetRenderCallback,
+                         AURenderCallbackStruct {renderProc, this},
+                         kAudioUnitScope_Input);
 
     return toError(status);
 }
@@ -395,12 +366,8 @@ Error DeviceManager::applyOptionsLocked(const VoiceProcessingOptions& options)
         ducking.mDuckingLevel = static_cast<AUVoiceIOOtherAudioDuckingLevel>(
             toDuckingLevel(options.ducking));
 
-        AudioUnitSetProperty(unit,
-                             kAUVoiceIOProperty_OtherAudioDuckingConfiguration,
-                             kAudioUnitScope_Global,
-                             0,
-                             &ducking,
-                             sizeof(ducking));
+        setProperty(
+            unit, kAUVoiceIOProperty_OtherAudioDuckingConfiguration, ducking);
     }
 
     return setError(toError(status));
@@ -448,12 +415,13 @@ Error DeviceManager::openLocked()
         return setError(toError(status));
     };
 
-    auto status = setUInt32(
-        unit, kAudioOutputUnitProperty_EnableIO, kAudioUnitScope_Input, 1, 1);
+    auto enable = UInt32 {1};
+    auto status = setProperty(
+        unit, kAudioOutputUnitProperty_EnableIO, enable, kAudioUnitScope_Input, 1);
 
     if (status == noErr)
-        status = setUInt32(
-            unit, kAudioOutputUnitProperty_EnableIO, kAudioUnitScope_Output, 0, 1);
+        status = setProperty(
+            unit, kAudioOutputUnitProperty_EnableIO, enable, kAudioUnitScope_Output);
 
     if (status != noErr)
         return fail(status);
@@ -490,13 +458,7 @@ Error DeviceManager::openLocked()
     overflowed = false;
 
     auto unitLatency = Float64 {};
-    auto latencySize = static_cast<UInt32>(sizeof(unitLatency));
-    AudioUnitGetProperty(unit,
-                         kAudioUnitProperty_Latency,
-                         kAudioUnitScope_Global,
-                         0,
-                         &unitLatency,
-                         &latencySize);
+    getProperty(unit, kAudioUnitProperty_Latency, unitLatency);
 
     auto routeLatency = getRouteLatency(config.input->device, true);
 
@@ -662,14 +624,8 @@ void DeviceManager::onUnitRunningChanged(AudioUnit changedUnit)
         return;
 
     auto running = UInt32 {};
-    auto size = static_cast<UInt32>(sizeof(running));
 
-    if (AudioUnitGetProperty(changedUnit,
-                             kAudioOutputUnitProperty_IsRunning,
-                             kAudioUnitScope_Global,
-                             0,
-                             &running,
-                             &size)
+    if (getProperty(changedUnit, kAudioOutputUnitProperty_IsRunning, running)
         != noErr)
         return;
 
