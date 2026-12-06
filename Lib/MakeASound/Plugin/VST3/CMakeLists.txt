@@ -4,11 +4,14 @@ if (NOT TARGET vst3sdk OR IOS OR ANDROID)
     return()
 endif ()
 
-# MakeASoundVST3MIDI: VST3's legacy MIDI events, shared by the format and the
-# hosting library, which must not link the format.
-add_library(MakeASoundVST3MIDI STATIC LegacyMIDI.cpp)
-target_link_libraries(MakeASoundVST3MIDI PUBLIC MakeASoundCore vst3sdk)
-makeasound_library_settings(MakeASoundVST3MIDI)
+# MakeASoundVST3MIDI: VST3's legacy MIDI events, compiled into the format and into
+# the hosting library, which must not link the format. Out of every unity batch,
+# so each archive holds it as a lone object and a binary linking both pulls one.
+set(legacy_midi ${CMAKE_CURRENT_LIST_DIR}/LegacyMIDI.cpp)
+add_library(MakeASoundVST3MIDI INTERFACE)
+target_sources(MakeASoundVST3MIDI INTERFACE ${legacy_midi})
+target_link_libraries(MakeASoundVST3MIDI INTERFACE MakeASoundCore vst3sdk)
+set_source_files_properties(${legacy_midi} PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
 
 add_library(MakeASoundVST3 STATIC
         Adapter.cpp
