@@ -8,6 +8,7 @@
 #include "../HostedPlugin.h"
 #include "../HostedBusBuffers.h"
 #include "../HostedParameterIndex.h"
+#include "../../Realtime/PendingFlag.h"
 #include "../../Realtime/SPSCQueue.h"
 #include "VST3HostedParameter.h"
 #include "VST3ParameterChanges.h"
@@ -223,8 +224,8 @@ private:
     // (VST3HostedParameter::markEditedOffMessageThread), so the audio thread
     // and the message thread look through the parameters only when there is
     // something to find; and whether a flush is posted to the message thread.
-    std::atomic<bool> offThreadForProcessor {false};
-    std::atomic<bool> offThreadForController {false};
+    PendingFlag offThreadForProcessor;
+    PendingFlag offThreadForController;
     std::atomic<bool> controllerFlushPosted {false};
 
     // Shared with the flush posted to the message loop, which checks it is
@@ -243,7 +244,7 @@ private:
     int64_t continuousSamples = 0;
 
     std::atomic<int> latency {0};
-    std::atomic<bool> outputDirty {false};
+    PendingFlag outputDirty;
     std::atomic<bool> prepared {false};
 
     bool active = false;

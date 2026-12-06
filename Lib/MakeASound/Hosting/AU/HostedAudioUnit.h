@@ -9,6 +9,7 @@
 #include "../HostedParameterIndex.h"
 #include "../HostedPlugin.h"
 #include "../../Plugin/Parameters/ParameterGroup.h"
+#include "../../Realtime/PendingFlag.h"
 
 #include <AudioToolbox/AudioToolbox.h>
 #include <AudioToolbox/AudioUnitUtilities.h>
@@ -84,7 +85,7 @@ private:
     int steps;
     bool boolean;
     std::atomic<float> value;
-    std::atomic<bool> scheduled {false};
+    PendingFlag scheduled;
 };
 
 class HostedAudioUnit : public HostedPlugin
@@ -281,10 +282,10 @@ private:
     // inside the unit's own notification.
     CFRunLoopRef mainRunLoop = nullptr;
     std::atomic<CFRunLoopSourceRef> mainLoopSource {nullptr};
-    std::atomic<bool> infoDirty {false};
-    std::atomic<bool> latencyTold {false};
-    std::atomic<bool> tailTold {false};
-    std::atomic<bool> latencyMoved {false};
+    PendingFlag infoDirty;
+    PendingFlag latencyTold;
+    PendingFlag tailTold;
+    PendingFlag latencyMoved;
 
     // A unit that lists only once initialized is initialized briefly to refresh
     // its names; what it tells about them meanwhile is that refresh's.
@@ -306,7 +307,7 @@ private:
     std::vector<AudioUnitParameterEvent> scheduledEvents;
     int scheduledCount = 0;
     AudioWriteSlots audioWrites;
-    std::atomic<bool> anyScheduled {false};
+    PendingFlag anyScheduled;
 
     // Set by prepare() on the message thread, and read on the unit's own thread
     // too, where it announces its latency or tail.

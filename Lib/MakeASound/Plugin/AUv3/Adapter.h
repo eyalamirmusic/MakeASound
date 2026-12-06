@@ -8,6 +8,7 @@
 #include "../Core/Description.h"
 #include "../Host/LatencyBaseline.h"
 #include "../Host/PluginWrapper.h"
+#include "../../Realtime/PendingFlag.h"
 
 #import <AVFoundation/AVFoundation.h>
 #import <AudioToolbox/AudioToolbox.h>
@@ -221,7 +222,7 @@ private:
     // What the render block captures: C++ only, sized at allocate.
     OwningPointer<Render> state;
 
-    std::atomic<bool> resetPending {false};
+    PendingFlag resetPending;
     std::atomic<bool> renderingOffline {false};
 
     // What the host last fetched, the base of any change it is told about.

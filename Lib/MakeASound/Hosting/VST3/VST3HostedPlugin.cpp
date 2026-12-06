@@ -858,7 +858,7 @@ bool VST3HostedPlugin::setParameterFromAudioThread(int index,
 
     param.store(value);
     param.markChangedByProcessor();
-    outputDirty.store(true, std::memory_order_release);
+    outputDirty.raise();
     return true;
 }
 
@@ -867,7 +867,7 @@ void VST3HostedPlugin::drainEdits() noexcept
     // The edits made off the message thread first, each at its latest value,
     // then the message thread's queue: at offset 0 a later point replaces an
     // earlier one, so the message thread's edit of a parameter wins.
-    if (offThreadForProcessor.exchange(false, std::memory_order_acq_rel))
+    if (offThreadForProcessor.take())
         for (auto& param: paramIndex)
             if (param->takeEditForProcessor())
                 inputChanges.addPoint(param->paramId(), 0, param->getValue());
@@ -931,7 +931,7 @@ void VST3HostedPlugin::pushParameterChanges(const MakeASound::ParameterChanges& 
 
         param.store(unitValue(end));
         param.markChangedByProcessor();
-        outputDirty.store(true, std::memory_order_release);
+        outputDirty.raise();
     }
 }
 
@@ -1055,7 +1055,7 @@ void VST3HostedPlugin::readOutputParameters() noexcept
             // The controller is the message thread's: syncEditorWithProcessor().
             param->store(static_cast<float>(value));
             param->markChangedByProcessor();
-            outputDirty.store(true, std::memory_order_release);
+            outputDirty.raise();
         }
     }
 }
@@ -1176,7 +1176,7 @@ void VST3HostedPlugin::syncEditorWithProcessor()
 {
     flushEditsToController();
 
-    if (!controller || !outputDirty.exchange(false, std::memory_order_acq_rel))
+    if (!controller || !outputDirty.take())
         return;
 
     for (auto& param: paramIndex)
@@ -1209,8 +1209,8 @@ void VST3HostedPlugin::editedOffMessageThread(VST3HostedParameter& param) noexce
     // The parameter first, then the summaries, so whoever sees a summary set
     // finds the parameter flagged.
     param.markEditedOffMessageThread();
-    offThreadForProcessor.store(true, std::memory_order_release);
-    offThreadForController.store(true, std::memory_order_release);
+    offThreadForProcessor.raise();
+    offThreadForController.raise();
     postControllerFlush();
 }
 
@@ -1246,7 +1246,7 @@ void VST3HostedPlugin::postControllerFlush() noexcept
 
 void VST3HostedPlugin::flushEditsToController() noexcept
 {
-    if (!offThreadForController.exchange(false, std::memory_order_acq_rel))
+    if (!offThreadForController.take())
         return;
 
     for (auto& param: paramIndex)

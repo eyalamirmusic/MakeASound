@@ -4,6 +4,7 @@
 #include "../Audio/Processor.h"
 #include "../MIDI/MidiManager.h"
 #include "../MIDI/MidiBlockSync.h"
+#include "../Realtime/PendingFlag.h"
 
 #include <atomic>
 
@@ -129,7 +130,7 @@ private:
 
     // Written by process() when a block does not fit, read and cleared by the
     // host thread: the request, and the shape restart() prepares for.
-    std::atomic<bool> restartPending {false};
+    PendingFlag restartPending;
     std::atomic<int> pendingSampleRate {0};
     std::atomic<int> pendingBlockSize {0};
 

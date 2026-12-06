@@ -183,17 +183,17 @@ LoadResult LoadResult::loaded(OwningPointer<HostedPlugin> plugin,
 
 bool HostedPlugin::takeParameterInfoChanged() noexcept
 {
-    return parameterInfoChanged.exchange(false, std::memory_order_acq_rel);
+    return parameterInfoChanged.take();
 }
 
 bool HostedPlugin::takeIoChanged() noexcept
 {
-    return ioChanged.exchange(false, std::memory_order_acq_rel);
+    return ioChanged.take();
 }
 
 bool HostedPlugin::takeLatencyChanged() noexcept
 {
-    return latencyChanged.exchange(false, std::memory_order_acq_rel);
+    return latencyChanged.take();
 }
 
 void HostedPlugin::setFallbackPlayhead(const Playhead& playheadToUse) noexcept
@@ -203,17 +203,17 @@ void HostedPlugin::setFallbackPlayhead(const Playhead& playheadToUse) noexcept
 
 void HostedPlugin::raiseParameterInfoChanged() noexcept
 {
-    parameterInfoChanged.store(true, std::memory_order_release);
+    parameterInfoChanged.raise();
 }
 
 void HostedPlugin::raiseIoChanged() noexcept
 {
-    ioChanged.store(true, std::memory_order_release);
+    ioChanged.raise();
 }
 
 void HostedPlugin::raiseLatencyChanged() noexcept
 {
-    latencyChanged.store(true, std::memory_order_release);
+    latencyChanged.raise();
 }
 
 int HostedPlugin::takeDroppedParameterChanges() noexcept

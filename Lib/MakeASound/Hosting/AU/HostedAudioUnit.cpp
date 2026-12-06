@@ -1,6 +1,7 @@
 #include "HostedAudioUnit.h"
 #include "../HostedBusBuffers.h"
 #include "../JuceHostCompat.h"
+#include "../ScopedFlag.h"
 #include "../../Common/TestPoints.h"
 
 #include <eacp/Core/Apple/CFStrings.h>
@@ -15,6 +16,7 @@
 #include <cstring>
 #include <limits>
 #include <map>
+#include <optional>
 
 namespace MakeASound::Hosting
 {
@@ -445,12 +447,12 @@ bool HostedAudioUnitParameter::updateInfo(std::string nameToUse,
 
 void HostedAudioUnitParameter::markScheduled() noexcept
 {
-    scheduled.store(true, std::memory_order_release);
+    scheduled.raise();
 }
 
 bool HostedAudioUnitParameter::takeScheduled() noexcept
 {
-    return scheduled.exchange(false, std::memory_order_acq_rel);
+    return scheduled.take();
 }
 
 // --- HostedAudioUnit -------------------------------------------------------
@@ -1274,7 +1276,7 @@ void HostedAudioUnit::process(ProcessContext& context) noexcept
     }
 
     if (scheduledCount > 0)
-        anyScheduled.store(true, std::memory_order_release);
+        anyScheduled.raise();
 
     scheduledCount = 0;
     audioWrites.nextBlock();
@@ -1396,7 +1398,7 @@ void HostedAudioUnit::scheduleParameters() noexcept
 
 void HostedAudioUnit::syncEditorWithProcessor()
 {
-    if (!anyScheduled.exchange(false, std::memory_order_acq_rel))
+    if (!anyScheduled.take())
         return;
 
     for (auto& param: paramIndex)
@@ -1496,16 +1498,14 @@ bool HostedAudioUnit::refreshInfo()
     // for the read and uninitialized after. What it tells meanwhile, as many do
     // on initialize, is what this reads, so it is not read again for that.
     auto briefly = listsOnlyOnceInitialized && !initialized;
+    auto initializing = std::optional<ScopedFlag>();
 
     if (briefly)
     {
-        initializingBriefly.store(true, std::memory_order_release);
+        initializing.emplace(initializingBriefly);
 
         if (AudioUnitInitialize(instance) != noErr)
-        {
-            initializingBriefly.store(false, std::memory_order_release);
             return false;
-        }
     }
 
     auto ids = readParameterIds();
@@ -1527,7 +1527,7 @@ bool HostedAudioUnit::refreshInfo()
     if (briefly)
     {
         AudioUnitUninitialize(instance);
-        initializingBriefly.store(false, std::memory_order_release);
+        initializing.reset();
     }
 
     if (ids != listedIds)
@@ -1550,7 +1550,7 @@ bool HostedAudioUnit::refreshInfo()
 
 void HostedAudioUnit::refreshInfoIfDirty()
 {
-    if (!infoDirty.exchange(false, std::memory_order_acq_rel) || !refreshInfo())
+    if (!infoDirty.take() || !refreshInfo())
         return;
 
     raiseParameterInfoChanged();
@@ -1703,12 +1703,12 @@ void HostedAudioUnit::propertyChanged(void* ticket,
     switch (property)
     {
         case kAudioUnitProperty_Latency:
-            unit.latencyTold.store(true, std::memory_order_release);
+            unit.latencyTold.raise();
             unit.signalMainLoop();
             break;
 
         case kAudioUnitProperty_TailTime:
-            unit.tailTold.store(true, std::memory_order_release);
+            unit.tailTold.raise();
             unit.signalMainLoop();
             break;
 
@@ -1722,7 +1722,7 @@ void HostedAudioUnit::propertyChanged(void* ticket,
             if (unit.initializingBriefly.load(std::memory_order_acquire))
                 break;
 
-            unit.infoDirty.store(true, std::memory_order_release);
+            unit.infoDirty.raise();
             unit.signalMainLoop();
             break;
 
@@ -1747,14 +1747,14 @@ void HostedAudioUnit::onMainLoop(void* self)
     unit.refreshInfoIfDirty();
     unit.readToldLatency();
 
-    if (unit.latencyMoved.exchange(false, std::memory_order_acq_rel))
+    if (unit.latencyMoved.take())
         unit.notifyHostLatencyChanged();
 }
 
 void HostedAudioUnit::readToldLatency()
 {
-    auto latencyWasTold = latencyTold.exchange(false, std::memory_order_acq_rel);
-    auto tailWasTold = tailTold.exchange(false, std::memory_order_acq_rel);
+    auto latencyWasTold = latencyTold.take();
+    auto tailWasTold = tailTold.take();
 
     if (!latencyWasTold && !tailWasTold)
         return;
@@ -1768,7 +1768,7 @@ void HostedAudioUnit::readToldLatency()
     // prepares again when told would otherwise never stop.
     if (latencyWasTold && latency.load() != before)
     {
-        latencyMoved.store(true, std::memory_order_release);
+        latencyMoved.raise();
         signalMainLoop();
     }
 }

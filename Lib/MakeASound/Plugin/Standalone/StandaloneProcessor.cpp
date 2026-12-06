@@ -78,12 +78,12 @@ bool StandaloneProcessor::isInputMuted() const noexcept
 
 void StandaloneProcessor::playTestTone() noexcept
 {
-    toneRequested.store(true, std::memory_order_relaxed);
+    toneRequested.raise();
 }
 
 void StandaloneProcessor::addTestTone(ProcessContext& context) noexcept
 {
-    if (toneRequested.exchange(false, std::memory_order_relaxed))
+    if (toneRequested.take())
         tonePosition = 0;
 
     if (tonePosition >= toneLength || context.outputs.empty())
