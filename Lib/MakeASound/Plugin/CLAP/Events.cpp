@@ -90,14 +90,15 @@ bool fromClap(const clap_event_header& header,
             const auto& sysEx =
                 reinterpret_cast<const clap_event_midi_sysex&>(header);
 
-            if (sysEx.buffer == nullptr || sysEx.size == 0
-                || sysEx.size > static_cast<uint32_t>(INT32_MAX))
+            // A long one refers to the host's buffer until pushMidiIn copies it.
+            auto converted =
+                MIDI::Event::checkedSysExReferring(sysEx.buffer, sysEx.size, time);
+
+            if (!converted)
                 return false;
 
-            // A long one refers to the host's buffer until pushMidiIn copies it.
             port = sysEx.port_index;
-            out = MIDI::Event::sysExReferring(
-                sysEx.buffer, static_cast<int>(sysEx.size), time);
+            out = *converted;
             return true;
         }
 
@@ -168,17 +169,17 @@ bool pushMidi(const clap_output_events& out,
         return out.try_push(&out, &message.header);
     }
 
-    auto bytes = MIDI::toBytes(event);
+    auto bytes = MIDI::channelMessageBytes(event);
 
-    if (bytes.size <= 0 || bytes.size > 3)
+    if (!bytes)
         return false;
 
     auto message = clap_event_midi {};
     message.header = headerOf(sizeof(clap_event_midi), CLAP_EVENT_MIDI, time);
     message.port_index = portIndex;
 
-    for (auto i = 0; i < bytes.size; ++i)
-        message.data[i] = bytes.data[static_cast<size_t>(i)];
+    for (auto i = 0; i < bytes->size; ++i)
+        message.data[i] = bytes->data[static_cast<size_t>(i)];
 
     return out.try_push(&out, &message.header);
 }
