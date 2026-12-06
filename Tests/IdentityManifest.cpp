@@ -431,7 +431,7 @@ std::string describeIdentity(const ModuleDescription& module,
     auto lines = Lines {};
     lines.push_back(print("plugin \"{}\" code {} scheme {} category {}",
                           plugin.name,
-                          fourCC(plugin.pluginCode.toUint32()).c_str(),
+                          plugin.pluginCode.toString().c_str(),
                           schemeName(plugin.idScheme),
                           categoryName(plugin.category)));
 
@@ -456,16 +456,6 @@ bool isDescribedHere(std::string_view line)
                 return true;
 
     return false;
-}
-
-std::string fourCC(uint32_t code)
-{
-    auto text = std::string(4, ' ');
-
-    for (auto i = 0; i < 4; ++i)
-        text[static_cast<size_t>(i)] = static_cast<char>(code >> (24 - 8 * i));
-
-    return text;
 }
 
 } // namespace IdentityManifest

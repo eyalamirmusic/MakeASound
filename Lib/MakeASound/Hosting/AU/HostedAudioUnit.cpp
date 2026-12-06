@@ -3,6 +3,7 @@
 #include "../JuceHostCompat.h"
 #include "../ScopedFlag.h"
 #include "../../Common/TestPoints.h"
+#include "../../Common/AudioUnitProperties-Apple.h"
 
 #include <eacp/Core/Apple/CFStrings.h>
 #include <eacp/Core/Threads/Mutex.h>
@@ -171,10 +172,8 @@ std::string elementName(AudioUnit unit,
                         const std::string& fallback)
 {
     auto name = CFStringRef {nullptr};
-    auto size = UInt32 {sizeof(name)};
 
-    if (AudioUnitGetProperty(
-            unit, kAudioUnitProperty_ElementName, scope, element, &name, &size)
+    if (getProperty(unit, kAudioUnitProperty_ElementName, name, scope, element)
             != noErr
         || name == nullptr)
         return fallback;
@@ -187,14 +186,12 @@ std::string elementName(AudioUnit unit,
 bool readInfo(AudioUnit unit, AudioUnitParameterID id, AudioUnitParameterInfo& info)
 {
     info = AudioUnitParameterInfo();
-    auto size = UInt32 {sizeof(info)};
 
-    return AudioUnitGetProperty(unit,
-                                kAudioUnitProperty_ParameterInfo,
-                                kAudioUnitScope_Global,
-                                id,
-                                &info,
-                                &size)
+    return getProperty(unit,
+                       kAudioUnitProperty_ParameterInfo,
+                       info,
+                       kAudioUnitScope_Global,
+                       id)
            == noErr;
 }
 
@@ -256,14 +253,12 @@ InfoStrings takeStrings(AudioUnit unit,
     if (info.unit == kAudioUnitParameterUnit_Indexed)
     {
         auto values = CFArrayRef {nullptr};
-        auto size = UInt32 {sizeof(values)};
 
-        if (AudioUnitGetProperty(unit,
-                                 kAudioUnitProperty_ParameterValueStrings,
-                                 kAudioUnitScope_Global,
-                                 id,
-                                 &values,
-                                 &size)
+        if (getProperty(unit,
+                        kAudioUnitProperty_ParameterValueStrings,
+                        values,
+                        kAudioUnitScope_Global,
+                        id)
                 == noErr
             && values != nullptr)
         {
@@ -479,15 +474,8 @@ namespace
 eacp::CFRef<CFArrayRef> copyFactoryPresets(AudioUnit unit)
 {
     auto presets = CFArrayRef {nullptr};
-    auto size = UInt32 {sizeof(presets)};
 
-    if (AudioUnitGetProperty(unit,
-                             kAudioUnitProperty_FactoryPresets,
-                             kAudioUnitScope_Global,
-                             0,
-                             &presets,
-                             &size)
-        != noErr)
+    if (getProperty(unit, kAudioUnitProperty_FactoryPresets, presets) != noErr)
         return {};
 
     return {presets};
@@ -531,16 +519,9 @@ std::string HostedAudioUnit::programName(int index) const
 int HostedAudioUnit::currentProgram() const
 {
     auto present = AUPreset {};
-    auto size = UInt32 {sizeof(present)};
 
     if (presetNumbers.empty()
-        || AudioUnitGetProperty(instance,
-                                kAudioUnitProperty_PresentPreset,
-                                kAudioUnitScope_Global,
-                                0,
-                                &present,
-                                &size)
-               != noErr)
+        || getProperty(instance, kAudioUnitProperty_PresentPreset, present) != noErr)
         return -1;
 
     // The caller owns the name.
@@ -576,13 +557,7 @@ void HostedAudioUnit::setCurrentProgram(int index)
             || preset->presetNumber != presetNumbers[static_cast<size_t>(index)])
             continue;
 
-        auto chosen = *preset;
-        AudioUnitSetProperty(instance,
-                             kAudioUnitProperty_PresentPreset,
-                             kAudioUnitScope_Global,
-                             0,
-                             &chosen,
-                             sizeof(chosen));
+        setProperty(instance, kAudioUnitProperty_PresentPreset, *preset);
         break;
     }
 
@@ -616,23 +591,19 @@ void HostedAudioUnit::readBusLayout()
         [this](AudioUnitScope scope, Vector<Bus>& target, const char* label)
     {
         auto elements = UInt32 {0};
-        auto size = UInt32 {sizeof(elements)};
-        auto count = kAudioUnitProperty_ElementCount;
 
-        if (AudioUnitGetProperty(instance, count, scope, 0, &elements, &size)
+        if (getProperty(instance, kAudioUnitProperty_ElementCount, elements, scope)
             != noErr)
             return;
 
         for (auto element = UInt32 {0}; element < elements; ++element)
         {
             auto format = AudioStreamBasicDescription();
-            auto formatSize = UInt32 {sizeof(format)};
-            auto known = AudioUnitGetProperty(instance,
-                                              kAudioUnitProperty_StreamFormat,
-                                              scope,
-                                              element,
-                                              &format,
-                                              &formatSize)
+            auto known = getProperty(instance,
+                                     kAudioUnitProperty_StreamFormat,
+                                     format,
+                                     scope,
+                                     element)
                          == noErr;
 
             auto fallback = std::string(label);
@@ -659,14 +630,8 @@ void HostedAudioUnit::readBusLayout()
 
     // A unit with MIDI out names its outputs here, one per bus.
     auto names = CFArrayRef {nullptr};
-    auto size = UInt32 {sizeof(names)};
 
-    if (AudioUnitGetProperty(instance,
-                             kAudioUnitProperty_MIDIOutputCallbackInfo,
-                             kAudioUnitScope_Global,
-                             0,
-                             &names,
-                             &size)
+    if (getProperty(instance, kAudioUnitProperty_MIDIOutputCallbackInfo, names)
             == noErr
         && names != nullptr)
     {
@@ -683,31 +648,8 @@ void HostedAudioUnit::readBusLayout()
 
 std::vector<AudioUnitParameterID> HostedAudioUnit::readParameterIds() const
 {
-    auto ids = std::vector<AudioUnitParameterID>();
-    auto size = UInt32 {0};
-
-    if (AudioUnitGetPropertyInfo(instance,
-                                 kAudioUnitProperty_ParameterList,
-                                 kAudioUnitScope_Global,
-                                 0,
-                                 &size,
-                                 nullptr)
-            != noErr
-        || size == 0)
-        return ids;
-
-    ids.resize(size / sizeof(AudioUnitParameterID));
-
-    if (AudioUnitGetProperty(instance,
-                             kAudioUnitProperty_ParameterList,
-                             kAudioUnitScope_Global,
-                             0,
-                             ids.data(),
-                             &size)
-        != noErr)
-        return {};
-
-    ids.resize(size / sizeof(AudioUnitParameterID));
+    auto ids = getPropertyArray<AudioUnitParameterID>(
+        instance, kAudioUnitProperty_ParameterList);
 
     // An id listed twice is one parameter, where it first appears.
     auto sorted = ids;
@@ -736,23 +678,12 @@ void HostedAudioUnit::installCallbacks()
     host.musicalTimeLocationProc = &musicalTime;
     host.transportStateProc = &transportStateV1;
     host.transportStateProc2 = &transportState;
-    AudioUnitSetProperty(instance,
-                         kAudioUnitProperty_HostCallbacks,
-                         kAudioUnitScope_Global,
-                         0,
-                         &host,
-                         sizeof(host));
+    setProperty(instance, kAudioUnitProperty_HostCallbacks, host);
 
     if (!layout.midiOutputs.empty())
-    {
-        auto midiOut = AUMIDIOutputCallbackStruct {&midiOutput, this};
-        AudioUnitSetProperty(instance,
-                             kAudioUnitProperty_MIDIOutputCallback,
-                             kAudioUnitScope_Global,
-                             0,
-                             &midiOut,
-                             sizeof(midiOut));
-    }
+        setProperty(instance,
+                    kAudioUnitProperty_MIDIOutputCallback,
+                    AUMIDIOutputCallbackStruct {&midiOutput, this});
 }
 
 void HostedAudioUnit::buildParameters()
@@ -917,15 +848,8 @@ void HostedAudioUnit::removeListeners() noexcept
 void HostedAudioUnit::readLatencyAndTail() noexcept
 {
     auto seconds = Float64 {0.0};
-    auto size = UInt32 {sizeof(seconds)};
 
-    if (AudioUnitGetProperty(instance,
-                             kAudioUnitProperty_Latency,
-                             kAudioUnitScope_Global,
-                             0,
-                             &seconds,
-                             &size)
-        == noErr)
+    if (getProperty(instance, kAudioUnitProperty_Latency, seconds) == noErr)
     {
         TestPoints::reach("HostedAudioUnit::readLatencyAndTail", this);
         latencySeconds.store(static_cast<double>(seconds));
@@ -933,15 +857,8 @@ void HostedAudioUnit::readLatencyAndTail() noexcept
     }
 
     seconds = 0.0;
-    size = sizeof(seconds);
 
-    if (AudioUnitGetProperty(instance,
-                             kAudioUnitProperty_TailTime,
-                             kAudioUnitScope_Global,
-                             0,
-                             &seconds,
-                             &size)
-        == noErr)
+    if (getProperty(instance, kAudioUnitProperty_TailTime, seconds) == noErr)
         tail.store(static_cast<double>(seconds));
 }
 
@@ -979,26 +896,19 @@ bool HostedAudioUnit::applyStreamFormat(AudioUnitScope scope,
     format.mBytesPerFrame = sizeof(Float32);
     format.mBytesPerPacket = sizeof(Float32);
 
-    if (AudioUnitSetProperty(instance,
-                             kAudioUnitProperty_StreamFormat,
-                             scope,
-                             static_cast<AudioUnitElement>(element),
-                             &format,
-                             sizeof(format))
+    auto unitElement = static_cast<AudioUnitElement>(element);
+
+    if (setProperty(
+            instance, kAudioUnitProperty_StreamFormat, format, scope, unitElement)
         == noErr)
         return true;
 
     // Turned down: still taken if the unit already holds that very format, as
     // some refuse to set what they have.
     auto current = AudioStreamBasicDescription();
-    auto size = UInt32 {sizeof(current)};
 
-    if (AudioUnitGetProperty(instance,
-                             kAudioUnitProperty_StreamFormat,
-                             scope,
-                             static_cast<AudioUnitElement>(element),
-                             &current,
-                             &size)
+    if (getProperty(
+            instance, kAudioUnitProperty_StreamFormat, current, scope, unitElement)
         != noErr)
         return false;
 
@@ -1029,17 +939,10 @@ bool HostedAudioUnit::acceptsLayout(const BusLayout& proposed) const
 
     auto wantedIn = proposed.inputs.empty() ? 0 : proposed.inputs[0].numChannels;
     auto wantedOut = proposed.outputs.empty() ? 0 : proposed.outputs[0].numChannels;
-    auto size = UInt32 {0};
+    auto size = propertySize(instance, kAudioUnitProperty_SupportedNumChannels);
 
     // No SupportedNumChannels: the unit takes what it already has.
-    if (AudioUnitGetPropertyInfo(instance,
-                                 kAudioUnitProperty_SupportedNumChannels,
-                                 kAudioUnitScope_Global,
-                                 0,
-                                 &size,
-                                 nullptr)
-            != noErr
-        || size == 0)
+    if (size == 0)
     {
         auto currentIn = layout.inputs.empty() ? 0 : layout.inputs[0].numChannels;
         auto currentOut = layout.outputs.empty() ? 0 : layout.outputs[0].numChannels;
@@ -1138,24 +1041,16 @@ void HostedAudioUnit::prepare(const ProcessSpec& spec)
             (bytes + sizeof(std::uint64_t) - 1) / sizeof(std::uint64_t), 0u);
     }
 
-    auto maxFrames = static_cast<UInt32>(maxBlockSize);
-    AudioUnitSetProperty(instance,
-                         kAudioUnitProperty_MaximumFramesPerSlice,
-                         kAudioUnitScope_Global,
-                         0,
-                         &maxFrames,
-                         sizeof(maxFrames));
+    setProperty(instance,
+                kAudioUnitProperty_MaximumFramesPerSlice,
+                static_cast<UInt32>(maxBlockSize));
 
     // Offline or not, said every time, so a unit prepared offline before goes
     // back to real time. A unit that does not take the property renders as it
     // always does.
-    auto offline = UInt32 {spec.isOffline ? 1u : 0u};
-    AudioUnitSetProperty(instance,
-                         kAudioUnitProperty_OfflineRender,
-                         kAudioUnitScope_Global,
-                         0,
-                         &offline,
-                         sizeof(offline));
+    setProperty(instance,
+                kAudioUnitProperty_OfflineRender,
+                UInt32 {spec.isOffline ? 1u : 0u});
 
     // A bus whose format or input the unit turns down would render buffers that
     // do not match what it holds: the unit is left uninitialized, and process()
@@ -1177,12 +1072,11 @@ void HostedAudioUnit::prepare(const ProcessSpec& spec)
     callback.inputProcRefCon = this;
 
     for (auto i = 0; i < layout.inputs.size(); ++i)
-        if (AudioUnitSetProperty(instance,
-                                 kAudioUnitProperty_SetRenderCallback,
-                                 kAudioUnitScope_Input,
-                                 static_cast<AudioUnitElement>(i),
-                                 &callback,
-                                 sizeof(callback))
+        if (setProperty(instance,
+                        kAudioUnitProperty_SetRenderCallback,
+                        callback,
+                        kAudioUnitScope_Input,
+                        static_cast<AudioUnitElement>(i))
                 != noErr
             && layout.inputs[i].numChannels > 0)
             ready = false;
@@ -1959,15 +1853,8 @@ OSStatus HostedAudioUnit::transportStateV1(void* self,
 std::string HostedAudioUnit::saveState(StateContext)
 {
     auto classInfo = CFPropertyListRef {nullptr};
-    auto size = UInt32 {sizeof(classInfo)};
 
-    if (AudioUnitGetProperty(instance,
-                             kAudioUnitProperty_ClassInfo,
-                             kAudioUnitScope_Global,
-                             0,
-                             &classInfo,
-                             &size)
-            != noErr
+    if (getProperty(instance, kAudioUnitProperty_ClassInfo, classInfo) != noErr
         || classInfo == nullptr)
         return {};
 
@@ -2006,12 +1893,7 @@ void HostedAudioUnit::loadState(std::string_view data, StateContext)
     if (plist == nullptr)
         return;
 
-    AudioUnitSetProperty(instance,
-                         kAudioUnitProperty_ClassInfo,
-                         kAudioUnitScope_Global,
-                         0,
-                         &plist,
-                         sizeof(plist));
+    setProperty(instance, kAudioUnitProperty_ClassInfo, plist);
     CFRelease(plist);
 
     // Every value may have moved: the unit's view and the cache both re-read.

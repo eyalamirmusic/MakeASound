@@ -1,5 +1,7 @@
 #include "VoiceIOPlatform.h"
 #include "../Devices/CoreAudioDevices-macOS.h"
+#include "../Devices/AudioObjectProperties-macOS.h"
+#include "../Common/AudioUnitProperties-Apple.h"
 
 #include <CoreAudio/CoreAudio.h>
 
@@ -98,11 +100,8 @@ private:
         }
 
         auto alive = UInt32 {1};
-        auto size = static_cast<UInt32>(sizeof(alive));
-        auto address = globalAddress(kAudioDevicePropertyDeviceIsAlive);
-
         auto status =
-            AudioObjectGetPropertyData(object, &address, 0, nullptr, &size, &alive);
+            getObjectProperty(object, kAudioDevicePropertyDeviceIsAlive, alive);
 
         if (status != noErr || alive == 0)
             handler(PlatformEvent::DeviceLost);
@@ -117,12 +116,11 @@ void selectDevices(AudioUnit unit, const StreamConfig& config)
 {
     auto select = [unit](AudioObjectID device, AudioUnitElement element)
     {
-        AudioUnitSetProperty(unit,
-                             kAudioOutputUnitProperty_CurrentDevice,
-                             kAudioUnitScope_Global,
-                             element,
-                             &device,
-                             sizeof(device));
+        setProperty(unit,
+                    kAudioOutputUnitProperty_CurrentDevice,
+                    device,
+                    kAudioUnitScope_Global,
+                    element);
     };
 
     if (auto input = findPinnedDevice(config.input, true))

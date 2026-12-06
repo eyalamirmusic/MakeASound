@@ -56,6 +56,4 @@ std::string print(std::string_view pattern, const Args&... args)
     return eacp::Strings::format(pattern, args...);
 }
 
-std::string fourCC(uint32_t code);
-
 } // namespace IdentityManifest

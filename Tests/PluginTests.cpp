@@ -179,6 +179,52 @@ auto tDescribeModule = test("Plugin/theModuleCreatesItsPlugins") = []
     check(Module::lastCreated == &echo.plugin());
 };
 
+using MakeASound::FourCC;
+
+static_assert(FourCC("aumu").toUint32() == 0x61756d75u);
+
+auto tFourCCText = test("Plugin/aFourCCIsFourPrintableCharacters") = []
+{
+    check(FourCC::fromUint32(0x61756d75u) == FourCC("aumu"));
+    check(FourCC::fromString("dls ") == FourCC("dls "));
+    check(FourCC::fromString("Gain") == FourCC("Gain"));
+    check(FourCC::fromString("    ") == FourCC("    "));
+    check(FourCC::fromString("~!:/") == FourCC("~!:/"));
+
+    check(!FourCC::fromString(""));
+    check(!FourCC::fromString("Gai"));
+    check(!FourCC::fromString("Gains"));
+    check(!FourCC::fromString("Ga\x01n"));
+    check(!FourCC::fromString("Gai\x7f"));
+    check(!FourCC::fromString(std::string_view {"Ga\0n", 4}));
+    check(!FourCC::fromString("G\xc3\xa9n"));
+    check(!FourCC::fromString("\xa9Gai"));
+};
+
+auto tFourCCRoundTrip = test("Plugin/aFourCCRoundTripsThroughTextAndItsWord") = []
+{
+    for (auto text: {"Gain", "aufx", "dls ", "MaSo", "~!:/"})
+    {
+        auto code = FourCC::fromString(text);
+
+        check(code.has_value());
+        check(code->toString() == text);
+        check(FourCC::fromUint32(code->toUint32()) == *code);
+    }
+
+    for (auto word: {0u, 0x01020304u, 0x7f8090ffu, 0xffffffffu})
+    {
+        auto code = FourCC::fromUint32(word);
+
+        check(code.toUint32() == word);
+        check(code.toString().size() == 4);
+        check(!code.isPrintable());
+    }
+
+    check(FourCC::fromUint32(0x4d61536fu).toString() == "MaSo");
+    check(FourCC().toString() == std::string(4, '\0'));
+};
+
 auto tAcceptsDeclared = test("Plugin/theDefaultAcceptsOnlyTheDeclaredLayout") = []
 {
     auto wrapper = makeWrapper<SynthPlugin>();

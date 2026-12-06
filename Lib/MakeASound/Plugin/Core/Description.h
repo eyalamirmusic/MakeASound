@@ -2,6 +2,7 @@
 
 #include "../../Common/Common.h"
 #include "../Parameters/ParameterIdentity.h"
+#include "FourCC.h"
 
 #include <array>
 #include <cstdint>
@@ -13,31 +14,6 @@ namespace MakeASound
 {
 
 class Plugin;
-
-// Four characters, the identity AU uses natively. VST3's 128-bit UID is derived
-// from the module's manufacturerCode plus the plugin's pluginCode, so a stable
-// four-character code is all anyone writes: `.pluginCode = "Gain"`.
-struct FourCC
-{
-    constexpr FourCC() = default;
-
-    constexpr FourCC(const char (&s)[5])
-        : chars {s[0], s[1], s[2], s[3]}
-    {
-    }
-
-    constexpr uint32_t toUint32() const noexcept
-    {
-        return (uint32_t(static_cast<unsigned char>(chars[0])) << 24)
-               | (uint32_t(static_cast<unsigned char>(chars[1])) << 16)
-               | (uint32_t(static_cast<unsigned char>(chars[2])) << 8)
-               | uint32_t(static_cast<unsigned char>(chars[3]));
-    }
-
-    constexpr bool operator==(const FourCC&) const = default;
-
-    char chars[4] {};
-};
 
 enum class Category
 {

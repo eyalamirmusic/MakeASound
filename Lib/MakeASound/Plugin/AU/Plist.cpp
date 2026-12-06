@@ -100,9 +100,12 @@ void writeComponent(std::ofstream& out,
     auto inner = depth + 1;
 
     out << indent(depth) << "<dict>\n";
-    writeKey(out, "type", fourCCString(info.type), inner);
-    writeKey(out, "subtype", fourCCString(info.subtype), inner);
-    writeKey(out, "manufacturer", fourCCString(info.manufacturer), inner);
+    writeKey(out, "type", FourCC::fromUint32(info.type).toString(), inner);
+    writeKey(out, "subtype", FourCC::fromUint32(info.subtype).toString(), inner);
+    writeKey(out,
+             "manufacturer",
+             FourCC::fromUint32(info.manufacturer).toString(),
+             inner);
     writeKey(out, "name", name, inner);
     writeKey(out, "description", plugin.name, inner);
     out << indent(inner) << "<key>version</key><integer>"
