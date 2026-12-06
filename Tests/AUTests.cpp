@@ -359,8 +359,7 @@ auto tComponentType = test("AU/componentTypesFollowTheCategory") = []
     check(echo.type == kAudioUnitType_MusicDevice);
     check(echo.numInputBuses == 0 && echo.numOutputBuses == 1);
 
-    check(AU::fourCCString(kAudioUnitType_MusicDevice) == "aumu");
-    check(AU::fourCCString(FourCC("Echo").toUint32()) == "Echo");
+    check(FourCC::fromUint32(kAudioUnitType_MusicDevice) == FourCC("aumu"));
     check(AU::findPlugin(module, FourCC("Echo").toUint32()) == &module.plugins[1]);
     check(AU::findPlugin(module, FourCC("Nope").toUint32()) == nullptr);
     check(AU::versionNumber("1.2.3") == 0x010203);

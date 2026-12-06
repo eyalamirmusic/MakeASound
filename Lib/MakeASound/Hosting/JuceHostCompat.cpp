@@ -1,5 +1,6 @@
 #include "../Plugin/VST3/VST3Common.h"
 #include "JuceHostCompat.h"
+#include "AudioUnitTriple.h"
 
 #include <public.sdk/source/vst/utility/uid.h>
 
@@ -36,33 +37,16 @@ std::optional<::VST3::UID> vst3ClassId(std::string_view text)
     return *uid;
 }
 
-std::optional<uint32_t> fourCharCode(std::string_view text) noexcept
-{
-    if (text.size() != 4)
-        return std::nullopt;
-
-    auto code = uint32_t {0};
-
-    for (auto c: text)
-        code = (code << 8) | static_cast<uint8_t>(c);
-
-    return code;
-}
-
 // type ^ subtype ^ manufacturer of "tttt:ssss:mmmm".
 int32_t audioUnitId(std::string_view classId) noexcept
 {
-    if (classId.size() != 14 || classId[4] != ':' || classId[9] != ':')
+    const auto triple = Hosting::AudioUnitTriple::parse(classId);
+
+    if (!triple)
         return 0;
 
-    auto type = fourCharCode(classId.substr(0, 4));
-    auto subtype = fourCharCode(classId.substr(5, 4));
-    auto manufacturer = fourCharCode(classId.substr(10, 4));
-
-    if (!type || !subtype || !manufacturer)
-        return 0;
-
-    return static_cast<int32_t>(*type ^ *subtype ^ *manufacturer);
+    return static_cast<int32_t>(triple->type.toUint32() ^ triple->subtype.toUint32()
+                                ^ triple->manufacturer.toUint32());
 }
 
 // One group of the tree: its children in creation order, each a listed

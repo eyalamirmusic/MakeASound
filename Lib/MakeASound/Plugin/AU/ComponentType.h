@@ -33,8 +33,6 @@ ComponentInfo componentInfoFor(const ModuleDescription& module,
 const PluginDescription* findPlugin(const ModuleDescription& module,
                                     OSType subtype) noexcept;
 
-std::string fourCCString(OSType code);
-
 constexpr auto maxPublishedChannels = 8;
 
 // The main input and output channel counts an Audio Unit publishes

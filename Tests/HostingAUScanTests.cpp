@@ -70,22 +70,6 @@ ModuleScan scanThroughWorker(const FormatManager& formats, const std::string& ta
     return scans.size() == 1 ? scans[0] : ModuleScan();
 }
 
-auto tSpelling = test("HostingAUScan/anIdentifierIsThreeFourCharacterCodes") = []
-{
-    check(looksLikeAudioUnitIdentifier("aufx:dely:appl"));
-    check(looksLikeAudioUnitIdentifier("aumu:dls :appl"));
-    check(looksLikeAudioUnitIdentifier("    :    :    "));
-
-    check(!looksLikeAudioUnitIdentifier(""));
-    check(!looksLikeAudioUnitIdentifier("aufx:dely"));
-    check(!looksLikeAudioUnitIdentifier("aufx:dely:appl:"));
-    check(!looksLikeAudioUnitIdentifier("aufx-dely-appl"));
-    check(!looksLikeAudioUnitIdentifier("aufx:de:y:appl"));
-    check(!looksLikeAudioUnitIdentifier("/Library/Audio/x.component"));
-    check(!looksLikeAudioUnitIdentifier("au\x01x:dely:appl"));
-    check(!looksLikeAudioUnitIdentifier("aufx:d\xc3\xa9y:appl"));
-};
-
 auto tDefaults = test("HostingAUScan/theDefaultFormatsAreVST3ThenAU") = []
 {
     const auto formats = DefaultFormats();
@@ -109,7 +93,7 @@ auto tRegistry = test("HostingAUScan/theRegistrySweepFindsApplesUnits") = []
 
     for (const auto& target: targets)
     {
-        check(looksLikeAudioUnitIdentifier(target));
+        check(AudioUnitTriple::parse(target).has_value());
         check(target.starts_with("aufx") || target.starts_with("aumu")
               || target.starts_with("aumf") || target.starts_with("aumi"));
     }

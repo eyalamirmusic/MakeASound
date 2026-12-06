@@ -303,7 +303,8 @@ if (MAKEASOUND_BUILD_PLUGIN)
         endif ()
 
         list(APPEND MAKEASOUND_TEST_SOURCES
-                HostingCacheTests.cpp HostingJuceCompatTests.cpp HostingScanTests.cpp
+                HostingAudioUnitTripleTests.cpp HostingCacheTests.cpp
+                HostingJuceCompatTests.cpp HostingScanTests.cpp
                 HostingVST3StringsTests.cpp HostingWorkerPoolTests.cpp)
         list(APPEND MAKEASOUND_TEST_TARGETS MakeASoundHosting MakeASoundScanProtocol)
 

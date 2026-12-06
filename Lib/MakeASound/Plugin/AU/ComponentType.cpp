@@ -48,14 +48,6 @@ const PluginDescription* findPlugin(const ModuleDescription& module,
     return nullptr;
 }
 
-std::string fourCCString(OSType code)
-{
-    return {static_cast<char>((code >> 24) & 0xff),
-            static_cast<char>((code >> 16) & 0xff),
-            static_cast<char>((code >> 8) & 0xff),
-            static_cast<char>(code & 0xff)};
-}
-
 Vector<AUChannelInfo> publishedChannelPairs(const Plugin& plugin,
                                             const BusLayout& layout)
 {

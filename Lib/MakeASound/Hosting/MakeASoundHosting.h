@@ -10,6 +10,7 @@
 #include "HostFormat.h"
 #include "FormatManager.h"
 #include "JuceHostCompat.h"
+#include "AudioUnitTriple.h"
 #include "Scan/ExecutablePath.h"
 #include "Scan/Scanner.h"
 #include "Scan/WorkerCommand.h"
