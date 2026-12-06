@@ -10,6 +10,7 @@ add_library(MakeASoundPlugin STATIC
         Core/BypassDelay.cpp
         Core/Description.cpp
         Core/Editor.cpp
+        Core/FourCC.cpp
         Core/Identity.cpp
         Core/Plugin.cpp
         Host/PluginWrapper.cpp

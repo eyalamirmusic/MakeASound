@@ -2,7 +2,6 @@
 
 #include "../Plugin/Core/FourCC.h"
 
-#include <algorithm>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -16,30 +15,11 @@ namespace MakeASound::Hosting
 // may hold spaces ("aumu:dls :appl").
 struct AudioUnitTriple
 {
-    static constexpr std::optional<AudioUnitTriple>
-        parse(std::string_view text) noexcept
-    {
-        if (text.size() != 14 || text[4] != ':' || text[9] != ':'
-            || std::count(text.begin(), text.end(), ':') != 2)
-            return std::nullopt;
+    static std::optional<AudioUnitTriple> parse(std::string_view text) noexcept;
 
-        auto type = FourCC::fromString(text.substr(0, 4));
-        auto subtype = FourCC::fromString(text.substr(5, 4));
-        auto manufacturer = FourCC::fromString(text.substr(10, 4));
+    std::string toString() const;
 
-        if (!type || !subtype || !manufacturer)
-            return std::nullopt;
-
-        return AudioUnitTriple {*type, *subtype, *manufacturer};
-    }
-
-    std::string toString() const
-    {
-        return type.toString() + ":" + subtype.toString() + ":"
-               + manufacturer.toString();
-    }
-
-    constexpr bool operator==(const AudioUnitTriple&) const = default;
+    bool operator==(const AudioUnitTriple&) const = default;
 
     FourCC type;
     FourCC subtype;

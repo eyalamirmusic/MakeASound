@@ -182,12 +182,11 @@ auto tDescribeModule = test("Plugin/theModuleCreatesItsPlugins") = []
 using MakeASound::FourCC;
 
 static_assert(FourCC("aumu").toUint32() == 0x61756d75u);
-static_assert(FourCC::fromUint32(0x61756d75u) == FourCC("aumu"));
-static_assert(FourCC::fromString("dls ") == FourCC("dls "));
-static_assert(!FourCC::fromString("dls"));
 
 auto tFourCCText = test("Plugin/aFourCCIsFourPrintableCharacters") = []
 {
+    check(FourCC::fromUint32(0x61756d75u) == FourCC("aumu"));
+    check(FourCC::fromString("dls ") == FourCC("dls "));
     check(FourCC::fromString("Gain") == FourCC("Gain"));
     check(FourCC::fromString("    ") == FourCC("    "));
     check(FourCC::fromString("~!:/") == FourCC("~!:/"));

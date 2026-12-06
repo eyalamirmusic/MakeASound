@@ -11,10 +11,7 @@ using namespace nano;
 using namespace MakeASound;
 using namespace MakeASound::Hosting;
 
-constexpr auto delay = AudioUnitTriple {"aufx", "dely", "appl"};
-
-static_assert(AudioUnitTriple::parse("aufx:dely:appl") == delay);
-static_assert(!AudioUnitTriple::parse("aufx:de:y:appl"));
+const auto delay = AudioUnitTriple {"aufx", "dely", "appl"};
 
 bool parses(std::string_view text)
 {
@@ -55,6 +52,7 @@ auto tParts = test("HostingAudioUnitTriple/theCodesAreTheTokensInOrder") = []
 auto tRoundTrip =
     test("HostingAudioUnitTriple/anIdentifierRoundTripsThroughText") = []
 {
+    check(AudioUnitTriple::parse("aufx:dely:appl") == delay);
     check(delay.toString() == "aufx:dely:appl");
 
     for (auto text: {"aufx:dely:appl", "aumu:dls :appl", "aumf:Pbfx:ModX"})

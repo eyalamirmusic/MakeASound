@@ -1,6 +1,5 @@
 #pragma once
 
-#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -23,32 +22,10 @@ struct FourCC
     {
     }
 
-    static constexpr FourCC fromUint32(uint32_t code) noexcept
-    {
-        auto result = FourCC {};
-
-        for (auto i = 0; i < 4; ++i)
-            result.chars[i] = static_cast<char>((code >> (24 - 8 * i)) & 0xff);
-
-        return result;
-    }
+    static FourCC fromUint32(uint32_t code) noexcept;
 
     // Exactly four printable ASCII characters, spaces included.
-    static constexpr std::optional<FourCC> fromString(std::string_view text) noexcept
-    {
-        if (text.size() != 4)
-            return std::nullopt;
-
-        auto result = FourCC {};
-
-        for (auto i = 0; i < 4; ++i)
-            result.chars[i] = text[static_cast<size_t>(i)];
-
-        if (!result.isPrintable())
-            return std::nullopt;
-
-        return result;
-    }
+    static std::optional<FourCC> fromString(std::string_view text) noexcept;
 
     constexpr uint32_t toUint32() const noexcept
     {
@@ -59,20 +36,9 @@ struct FourCC
     }
 
     // The four characters as they are, unprintable ones included.
-    std::string toString() const { return std::string(chars, 4); }
+    std::string toString() const;
 
-    constexpr bool isPrintable() const noexcept
-    {
-        for (auto c: chars)
-        {
-            const auto value = static_cast<unsigned char>(c);
-
-            if (value < 0x20 || value >= 0x7f)
-                return false;
-        }
-
-        return true;
-    }
+    bool isPrintable() const noexcept;
 
     constexpr bool operator==(const FourCC&) const = default;
 
