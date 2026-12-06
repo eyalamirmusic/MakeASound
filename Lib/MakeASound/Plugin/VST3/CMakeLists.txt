@@ -4,6 +4,12 @@ if (NOT TARGET vst3sdk OR IOS OR ANDROID)
     return()
 endif ()
 
+# MakeASoundVST3MIDI: VST3's legacy MIDI events, shared by the format and the
+# hosting library, which must not link the format.
+add_library(MakeASoundVST3MIDI STATIC LegacyMIDI.cpp)
+target_link_libraries(MakeASoundVST3MIDI PUBLIC MakeASoundCore vst3sdk)
+makeasound_library_settings(MakeASoundVST3MIDI)
+
 add_library(MakeASoundVST3 STATIC
         Adapter.cpp
         HostParameters.cpp
@@ -12,7 +18,9 @@ add_library(MakeASoundVST3 STATIC
         Stream.cpp
         Factory.cpp)
 
-target_link_libraries(MakeASoundVST3 PUBLIC MakeASoundPlugin vst3sdk PRIVATE eacp-core)
+target_link_libraries(MakeASoundVST3
+        PUBLIC MakeASoundPlugin vst3sdk
+        PRIVATE MakeASoundVST3MIDI eacp-core)
 
 # The view type and scaling the host hands over, and the run loop it can lend
 # (Linux's IRunLoop; nothing elsewhere).

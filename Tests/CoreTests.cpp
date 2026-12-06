@@ -58,11 +58,11 @@ auto midiValuesCase = test("Core/MIDI/sevenBitValuesKeepTheirEdges") = []
 {
     using namespace MakeASound::MIDI;
 
-    static_assert(from7Bit(0) == 0.f);
-    static_assert(from7Bit(127) == 1.f);
-    static_assert(from7Bit(254) == 2.f);
-    static_assert(clampedFrom7Bit(-5) == 0.f);
-    static_assert(clampedFrom7Bit(200) == 1.f);
+    check(from7Bit(0) == 0.f);
+    check(from7Bit(127) == 1.f);
+    check(from7Bit(254) == 2.f);
+    check(clampedFrom7Bit(-5) == 0.f);
+    check(clampedFrom7Bit(200) == 1.f);
 
     check(to7Bit(0.f) == 0);
     check(to7Bit(1.f) == 127);
@@ -78,12 +78,12 @@ auto bendValuesCase = test("Core/MIDI/bendValuesKeepTheirEdges") = []
 {
     using namespace MakeASound::MIDI;
 
-    static_assert(bendFrom14Bit(0) == -1.f);
-    static_assert(bendFrom14Bit(8192) == 0.f);
-    static_assert(bendFrom14Bit(16383) == 8191.f / 8192.f);
-    static_assert(bendFromBytes(0x7F, 0x7F) == 8191.f / 8192.f);
-    static_assert(bendFromBytes(0xFF, 0xC0) == bendFromBytes(0x7F, 0x40));
-    static_assert(bendFromBytes(0, 0x40) == 0.f);
+    check(bendFrom14Bit(0) == -1.f);
+    check(bendFrom14Bit(8192) == 0.f);
+    check(bendFrom14Bit(16383) == 8191.f / 8192.f);
+    check(bendFromBytes(0x7F, 0x7F) == 8191.f / 8192.f);
+    check(bendFromBytes(0xFF, 0xC0) == bendFromBytes(0x7F, 0x40));
+    check(bendFromBytes(0, 0x40) == 0.f);
 
     check(bendTo14Bit(-1.f) == 0);
     check(bendTo14Bit(0.f) == 8192);

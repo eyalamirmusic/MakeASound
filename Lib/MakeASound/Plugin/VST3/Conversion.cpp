@@ -2,6 +2,7 @@
 #include "Conversion.h"
 #include "LegacyMIDI.h"
 #include "Text.h"
+#include "../../MIDI/MidiValues.h"
 
 #include "pluginterfaces/vst/ivstchannelcontextinfo.h"
 #include "pluginterfaces/vst/ivstmidicontrollers.h"

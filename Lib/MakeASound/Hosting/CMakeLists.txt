@@ -121,7 +121,7 @@ endif ()
 
 target_link_libraries(MakeASoundHosting
         PUBLIC MakeASoundPlugin
-        PRIVATE eacp-core vst3sdk-hosting)
+        PRIVATE eacp-core vst3sdk-hosting MakeASoundVST3MIDI)
 makeasound_library_settings(MakeASoundHosting)
 
 # MakeASoundHostedEditor: a hosted plugin's own editor in an eacp view. A host
