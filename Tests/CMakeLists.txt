@@ -46,14 +46,16 @@ function(_makeasound_test_target target)
 endfunction()
 
 nano_add_executable(MakeASoundCoreTests
-        SOURCES CoreTests.cpp CoreByteOrderTests.cpp
+        SOURCES CoreTests.cpp CoreHashTests.cpp
         TARGETS MakeASoundCore)
 _makeasound_test_target(MakeASoundCoreTests)
 
 # The audio-file library over the core alone, so it runs in a core-only build too.
+# The core's byte-order helpers are tested here, beside the readers built on them.
 nano_add_executable(MakeASoundFilesTests
         SOURCES FilesWavReaderTests.cpp FilesWavWriterTests.cpp
         FilesAiffReaderTests.cpp FilesStreamTests.cpp FilesHardeningTests.cpp
+        CoreByteOrderTests.cpp
         FilesAllocationHook.cpp
         TARGETS MakeASoundFiles)
 _makeasound_test_target(MakeASoundFilesTests)
@@ -119,7 +121,8 @@ if (MAKEASOUND_BUILD_PLUGIN)
             EditorTests.cpp
             JuceCompatTests.cpp
             JuceIdentityTests.cpp
-            TamberPlugStateTests.cpp)
+            TamberPlugStateTests.cpp
+            VersionTests.cpp)
 
     # Every id a host stores, against the goldens in Identity/. Each format built
     # adds its own lines (IdentityManifest.h).
