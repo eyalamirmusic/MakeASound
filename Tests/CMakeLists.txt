@@ -310,8 +310,8 @@ if (MAKEASOUND_BUILD_PLUGIN)
         list(APPEND MAKEASOUND_TEST_SOURCES
                 HostingAudioUnitTripleTests.cpp HostingCacheTests.cpp
                 HostingJuceCompatTests.cpp HostingScanTests.cpp
-                HostingScopedFlagTests.cpp HostingVST3StringsTests.cpp
-                HostingWorkerPoolTests.cpp)
+                HostingScopedFlagTests.cpp HostingSearchFoldersTests.cpp
+                HostingVST3StringsTests.cpp HostingWorkerPoolTests.cpp)
         list(APPEND MAKEASOUND_TEST_TARGETS MakeASoundHosting MakeASoundScanProtocol)
 
         # The spellings of one Windows path that the cache must treat as one, and

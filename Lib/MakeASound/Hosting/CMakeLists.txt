@@ -27,6 +27,7 @@ add_library(MakeASoundHosting STATIC
         Scan/ScanCoordinator.cpp
         Scan/Scanner.cpp
         Scan/ScanSession.cpp
+        Scan/SearchFolders.cpp
         VST3/VST3Format.cpp
         VST3/VST3HostedParameter.cpp
         VST3/VST3HostedPlugin.cpp
@@ -86,7 +87,6 @@ endif ()
 if (MAKEASOUND_BUILD_CLAP AND TARGET clap)
     target_sources(MakeASoundHosting PRIVATE
             CLAP/CLAPEvents.cpp
-            CLAP/CLAPFolders.cpp
             CLAP/CLAPFormat.cpp
             CLAP/CLAPHost.cpp
             CLAP/CLAPHostedParameter.cpp
