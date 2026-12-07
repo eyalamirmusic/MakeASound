@@ -1,9 +1,46 @@
 #pragma once
 
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
 
 namespace MakeASound
 {
+
+// Quarter notes in a bar of numerator/denominator, each part at least 1.
+constexpr double quartersPerBar(int numerator, int denominator) noexcept
+{
+    return 4.0 * std::max(1, numerator) / std::max(1, denominator);
+}
+
+// The zero-based bar a position falls in. The epsilon keeps a position a
+// rounding error short of a bar line in the new bar.
+inline double barIndexFor(double ppq, double quartersInBar) noexcept
+{
+    return std::floor(ppq / quartersInBar + 1e-9);
+}
+
+inline double barStartFor(double ppq, double quartersInBar) noexcept
+{
+    return barIndexFor(ppq, quartersInBar) * quartersInBar;
+}
+
+// 0 without a positive sample rate and tempo.
+constexpr double samplesPerQuarter(double sampleRate, double bpm) noexcept
+{
+    return sampleRate > 0.0 && bpm > 0.0 ? sampleRate * 60.0 / bpm : 0.0;
+}
+
+constexpr double secondsToQuarters(double seconds, double bpm) noexcept
+{
+    return seconds * bpm / 60.0;
+}
+
+// 0 without a positive tempo.
+constexpr double quartersToSeconds(double quarters, double bpm) noexcept
+{
+    return bpm > 0.0 ? quarters * 60.0 / bpm : 0.0;
+}
 
 struct TimeSignature
 {
