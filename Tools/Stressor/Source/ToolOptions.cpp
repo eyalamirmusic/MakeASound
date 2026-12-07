@@ -116,7 +116,7 @@ std::optional<Vector<int>> parseWholeNumberList(std::string_view text)
 
 Vector<std::string> parseDisabledTests(std::string_view text)
 {
-    const auto path = eacp::FilePath(text);
+    const auto path = eacp::FilePath::fromNative(text);
 
     if (text.empty() || !eacp::Files::isFile(path))
         return splitList(text);

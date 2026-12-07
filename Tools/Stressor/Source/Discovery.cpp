@@ -1,14 +1,15 @@
 #include "Discovery.h"
 
+#include <MakeASound/Common/FilePath.h>
 #include <MakeASound/Hosting/Scan/ScanCoordinator.h>
 #include <MakeASound/Validator/Locale.h>
 
 #include <ScanProtocol/ScanWorker.h>
 
 #include <eacp/Core/Threads/ThreadUtils.h>
+#include <eacp/Core/Utils/Files.h>
 
 #include <algorithm>
-#include <filesystem>
 #include <unordered_map>
 
 namespace MakeASound::Stressor
@@ -16,8 +17,6 @@ namespace MakeASound::Stressor
 
 namespace
 {
-namespace fs = std::filesystem;
-
 void addOnce(Vector<std::string>& list, const std::string& item)
 {
     if (std::find(list.begin(), list.end(), item) == list.end())
@@ -29,14 +28,14 @@ void addOnce(Vector<std::string>& list, const std::string& item)
 // unknown target rather than a folder searched for plugins.
 bool isPlainFolder(const std::string& path)
 {
-    auto folder = fs::path(path);
-    auto error = std::error_code();
+    auto folder = FilePath::fromNative(path);
 
-    if (!fs::is_directory(folder, error))
+    if (!eacp::Files::isDirectory(folder))
         return false;
 
-    if (!folder.has_filename())
-        folder = folder.parent_path();
+    // A trailing separator names the folder before it.
+    if (folder.fileName().empty())
+        folder = folder.parentDirectory();
 
     const auto extension = folder.extension();
 
