@@ -1,5 +1,6 @@
 #include "AiffReader.h"
-#include "ByteOrder.h"
+#include "../Common/ByteOrder.h"
+#include "PresentBytes.h"
 #include "FourCC.h"
 #include "FrameReading.h"
 
@@ -14,7 +15,7 @@ using Detail::PresentBytes;
 
 FourCC idAt(const std::uint8_t* bytes) noexcept
 {
-    return FourCC::fromLittleEndian(Detail::loadU32LE(bytes));
+    return FourCC::fromLittleEndian(ByteOrder::loadU32LE(bytes));
 }
 
 // The IEEE 754 80-bit extended number of a COMM chunk's rate: sign, 15-bit
@@ -149,7 +150,7 @@ bool AiffReader::open(ByteSource& newSource)
     if (idAt(header) != FourCC("FORM") || (!isAifc && formType != FourCC("AIFF")))
         return false;
 
-    auto limit = Detail::walkLimit(Detail::loadU32BE(header + 4), total);
+    auto limit = Detail::walkLimit(ByteOrder::loadU32BE(header + 4), total);
     auto common = Common {};
     auto commonSeen = false;
     auto soundSeen = false;
@@ -164,7 +165,7 @@ bool AiffReader::open(ByteSource& newSource)
             break;
 
         auto id = idAt(chunkHeader);
-        auto size = (std::int64_t) Detail::loadU32BE(chunkHeader + 4);
+        auto size = (std::int64_t) ByteOrder::loadU32BE(chunkHeader + 4);
         auto payload = pos + 8;
         auto room = limit - payload;
 
@@ -182,7 +183,7 @@ bool AiffReader::open(ByteSource& newSource)
         {
             std::uint8_t offsetBytes[4] = {};
             newSource.read(payload, offsetBytes);
-            auto offset = (std::int64_t) Detail::loadU32BE(offsetBytes);
+            auto offset = (std::int64_t) ByteOrder::loadU32BE(offsetBytes);
 
             soundSeen = true;
             soundStart = payload + 8 + offset;

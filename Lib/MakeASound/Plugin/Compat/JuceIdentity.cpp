@@ -1,4 +1,5 @@
 #include "JuceIdentity.h"
+#include "../../Common/ByteOrder.h"
 
 #include <algorithm>
 
@@ -7,12 +8,6 @@ namespace MakeASound::Compat
 
 namespace
 {
-uint32_t bigEndianWord(const std::array<uint8_t, 16>& bytes, size_t first) noexcept
-{
-    return (uint32_t(bytes[first]) << 24) | (uint32_t(bytes[first + 1]) << 16)
-           | (uint32_t(bytes[first + 2]) << 8) | uint32_t(bytes[first + 3]);
-}
-
 // AAXPluginId's validChars.
 constexpr std::string_view aaxLetters =
     "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
@@ -32,10 +27,7 @@ Vst3ClassId juceVst2ClassId(uint32_t vstUniqueId, std::string_view name) noexcep
     bytes[0] = 'V';
     bytes[1] = 'S';
     bytes[2] = 'T';
-    bytes[3] = static_cast<uint8_t>(vstUniqueId >> 24);
-    bytes[4] = static_cast<uint8_t>(vstUniqueId >> 16);
-    bytes[5] = static_cast<uint8_t>(vstUniqueId >> 8);
-    bytes[6] = static_cast<uint8_t>(vstUniqueId);
+    ByteOrder::storeU32BE(bytes.data() + 3, vstUniqueId);
 
     // JUCE stops at the first NUL of its C string.
     for (auto index = size_t {7}; index < bytes.size() && !name.empty(); ++index)
@@ -49,10 +41,10 @@ Vst3ClassId juceVst2ClassId(uint32_t vstUniqueId, std::string_view name) noexcep
         name.remove_prefix(1);
     }
 
-    return {bigEndianWord(bytes, 0),
-            bigEndianWord(bytes, 4),
-            bigEndianWord(bytes, 8),
-            bigEndianWord(bytes, 12)};
+    return {ByteOrder::loadU32BE(bytes.data()),
+            ByteOrder::loadU32BE(bytes.data() + 4),
+            ByteOrder::loadU32BE(bytes.data() + 8),
+            ByteOrder::loadU32BE(bytes.data() + 12)};
 }
 
 int juceAAXChannelSetIndex(int channels) noexcept

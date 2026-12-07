@@ -1,5 +1,5 @@
 #include "FrameReading.h"
-#include "ByteOrder.h"
+#include "../Common/ByteOrder.h"
 #include "ConversionRules.h"
 
 #include <algorithm>
@@ -10,6 +10,8 @@ namespace MakeASound::Files::Detail
 {
 namespace FrameDecoding
 {
+using namespace ByteOrder;
+
 constexpr int sampleBytes(Encoding encoding) noexcept
 {
     switch (encoding)

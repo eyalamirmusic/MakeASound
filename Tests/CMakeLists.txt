@@ -51,9 +51,11 @@ nano_add_executable(MakeASoundCoreTests
 _makeasound_test_target(MakeASoundCoreTests)
 
 # The audio-file library over the core alone, so it runs in a core-only build too.
+# The core's byte-order helpers are tested here, beside the readers built on them.
 nano_add_executable(MakeASoundFilesTests
         SOURCES FilesWavReaderTests.cpp FilesWavWriterTests.cpp
         FilesAiffReaderTests.cpp FilesStreamTests.cpp FilesHardeningTests.cpp
+        CoreByteOrderTests.cpp
         FilesAllocationHook.cpp
         TARGETS MakeASoundFiles)
 _makeasound_test_target(MakeASoundFilesTests)

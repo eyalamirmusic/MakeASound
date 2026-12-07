@@ -1,5 +1,6 @@
 #include "WavReader.h"
-#include "ByteOrder.h"
+#include "../Common/ByteOrder.h"
+#include "PresentBytes.h"
 #include "FrameReading.h"
 #include "WavFormat.h"
 
@@ -25,7 +26,7 @@ constexpr auto maxListEntries = 4096;
 
 FourCC fourCCAt(const std::uint8_t* bytes) noexcept
 {
-    return FourCC::fromLittleEndian(Detail::loadU32LE(bytes));
+    return FourCC::fromLittleEndian(ByteOrder::loadU32LE(bytes));
 }
 
 struct Format
@@ -385,15 +386,15 @@ bool WavReader::open(ByteSource& newSource)
         std::uint8_t ds64[36];
 
         if (newSource.read(12, ds64) != 36 || fourCCAt(ds64) != FourCC("ds64")
-            || Detail::loadU32LE(ds64 + 4) < 28)
+            || ByteOrder::loadU32LE(ds64 + 4) < 28)
             return false;
 
-        limit = Detail::walkLimit(Detail::loadU64LE(ds64 + 8), total);
-        ds64DataSize = Detail::loadU64LE(ds64 + 16);
+        limit = Detail::walkLimit(ByteOrder::loadU64LE(ds64 + 8), total);
+        ds64DataSize = ByteOrder::loadU64LE(ds64 + 16);
     }
     else
     {
-        auto riffSize = Detail::loadU32LE(header + 4);
+        auto riffSize = ByteOrder::loadU32LE(header + 4);
 
         if (riffSize != Detail::sizeUnknown)
             limit = Detail::walkLimit(riffSize, total);
@@ -415,7 +416,7 @@ bool WavReader::open(ByteSource& newSource)
             break;
 
         auto id = fourCCAt(chunkHeader);
-        auto size = (std::uint64_t) Detail::loadU32LE(chunkHeader + 4);
+        auto size = (std::uint64_t) ByteOrder::loadU32LE(chunkHeader + 4);
         auto payload = pos + 8;
         auto room = (std::uint64_t) (limit - payload);
         auto available = (std::int64_t) std::min(size, room);

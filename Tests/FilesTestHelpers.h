@@ -7,6 +7,7 @@
 // global operator new lives in FilesAllocationHook.cpp.
 
 #include <MakeASound/Files/MakeASoundFiles.h>
+#include <MakeASound/Common/ByteOrder.h>
 #include <MakeASound/Common/Hash.h>
 
 #include <NanoTest/NanoTest.h>
@@ -254,20 +255,17 @@ inline Bytes aiffFile(std::string_view formType, const std::vector<Bytes>& chunk
 
 inline std::uint32_t readU32(const Bytes& bytes, std::size_t offset)
 {
-    return (std::uint32_t) bytes[offset] | ((std::uint32_t) bytes[offset + 1] << 8)
-           | ((std::uint32_t) bytes[offset + 2] << 16)
-           | ((std::uint32_t) bytes[offset + 3] << 24);
+    return MakeASound::ByteOrder::loadU32LE(bytes.data() + offset);
 }
 
 inline std::uint16_t readU16(const Bytes& bytes, std::size_t offset)
 {
-    return (std::uint16_t) (bytes[offset] | (bytes[offset + 1] << 8));
+    return MakeASound::ByteOrder::loadU16LE(bytes.data() + offset);
 }
 
 inline std::uint64_t readU64(const Bytes& bytes, std::size_t offset)
 {
-    return (std::uint64_t) readU32(bytes, offset)
-           | ((std::uint64_t) readU32(bytes, offset + 4) << 32);
+    return MakeASound::ByteOrder::loadU64LE(bytes.data() + offset);
 }
 
 inline std::string textAt(const Bytes& bytes, std::size_t offset, std::size_t count)

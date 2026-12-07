@@ -599,10 +599,7 @@ auto tHostileFormats = test("Files/Hardening/hostileFormatChunks") = []
     {
         std::uint8_t guid[16];
         std::copy(std::begin(pcmGuid), std::end(pcmGuid), guid);
-        guid[0] = (std::uint8_t) high;
-        guid[1] = (std::uint8_t) (high >> 8);
-        guid[2] = (std::uint8_t) (high >> 16);
-        guid[3] = (std::uint8_t) (high >> 24);
+        MakeASound::ByteOrder::storeU32LE(guid, high);
         check(!opens(extensibleFormat(2, 44100, 16, 3, guid)));
     }
 

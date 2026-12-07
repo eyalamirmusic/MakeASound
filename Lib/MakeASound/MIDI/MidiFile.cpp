@@ -1,4 +1,5 @@
 #include "MidiFile.h"
+#include "../Common/ByteOrder.h"
 
 #include <algorithm>
 #include <cmath>
@@ -49,16 +50,14 @@ void appendId(Bytes& out, const char* id)
 
 void appendBE16(Bytes& out, std::uint32_t value)
 {
-    out.push_back(byte(value >> 8));
-    out.push_back(byte(value));
+    out.resize(out.size() + 2);
+    ByteOrder::storeU16BE(out.data() + out.size() - 2, value);
 }
 
 void appendBE32(Bytes& out, std::uint32_t value)
 {
-    out.push_back(byte(value >> 24));
-    out.push_back(byte(value >> 16));
-    out.push_back(byte(value >> 8));
-    out.push_back(byte(value));
+    out.resize(out.size() + 4);
+    ByteOrder::storeU32BE(out.data() + out.size() - 4, value);
 }
 
 // The shortest form: 7-bit groups, most significant first, every byte but the
@@ -76,17 +75,6 @@ void appendVlq(Bytes& out, std::uint32_t value)
 
     for (auto i = count - 1; i >= 0; --i)
         out.push_back(i > 0 ? byte(groups[i] | 0x80u) : groups[i]);
-}
-
-std::uint32_t readBE16(const std::uint8_t* bytes) noexcept
-{
-    return (std::uint32_t(bytes[0]) << 8) | std::uint32_t(bytes[1]);
-}
-
-std::uint32_t readBE32(const std::uint8_t* bytes) noexcept
-{
-    return (std::uint32_t(bytes[0]) << 24) | (std::uint32_t(bytes[1]) << 16)
-           | (std::uint32_t(bytes[2]) << 8) | std::uint32_t(bytes[3]);
 }
 
 bool idIs(const std::uint8_t* bytes, const char* id) noexcept
@@ -344,10 +332,7 @@ public:
         }
 
         auto length = static_cast<std::uint32_t>(out.size() - lengthAt - 4);
-        out[lengthAt] = byte(length >> 24);
-        out[lengthAt + 1] = byte(length >> 16);
-        out[lengthAt + 2] = byte(length >> 8);
-        out[lengthAt + 3] = byte(length);
+        ByteOrder::storeU32BE(out.data() + lengthAt, length);
     }
 
 private:
@@ -655,14 +640,14 @@ bool File::readFrom(Span<const std::uint8_t> data)
     if (size < chunkHeaderSize + headerDataSize || !idIs(bytes, headerId))
         return false;
 
-    auto headerLength = static_cast<std::int64_t>(readBE32(bytes + 4));
+    auto headerLength = static_cast<std::int64_t>(ByteOrder::loadU32BE(bytes + 4));
 
     if (headerLength < headerDataSize || chunkHeaderSize + headerLength > size)
         return false;
 
-    auto format = static_cast<int>(readBE16(bytes + 8));
-    auto declaredTracks = static_cast<int>(readBE16(bytes + 10));
-    auto division = readBE16(bytes + 12);
+    auto format = static_cast<int>(ByteOrder::loadU16BE(bytes + 8));
+    auto declaredTracks = static_cast<int>(ByteOrder::loadU16BE(bytes + 10));
+    auto division = ByteOrder::loadU16BE(bytes + 12);
     auto isSmpte = (division & 0x8000) != 0;
 
     if (format > 2 || division == 0 || (isSmpte && (division & 0xFF) == 0))
@@ -677,7 +662,8 @@ bool File::readFrom(Span<const std::uint8_t> data)
            && size - position >= chunkHeaderSize)
     {
         auto chunk = bytes + position;
-        auto declaredLength = static_cast<std::int64_t>(readBE32(chunk + 4));
+        auto declaredLength =
+            static_cast<std::int64_t>(ByteOrder::loadU32BE(chunk + 4));
         position += chunkHeaderSize;
 
         auto length = std::min(declaredLength, size - position);
