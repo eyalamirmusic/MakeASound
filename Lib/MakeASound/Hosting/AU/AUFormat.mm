@@ -1,6 +1,7 @@
 #include "AUFormat.h"
 #include "HostedAudioUnit.h"
 #include "../AudioUnitTriple.h"
+#include "../../Plugin/Core/Version.h"
 #include "../../Plugin/Realtime/MessageThread.h"
 #include "../../Common/AudioUnitProperties-Apple.h"
 
@@ -123,14 +124,6 @@ void splitComponentName(const std::string& full,
 
     vendor = full.substr(0, separator);
     name = full.substr(separator + 2);
-}
-
-// Core Audio packs a version as 0xMMMMmmbb.
-std::string versionString(UInt32 version)
-{
-    return std::to_string((version >> 16) & 0xffff) + "."
-           + std::to_string((version >> 8) & 0xff) + "."
-           + std::to_string(version & 0xff);
 }
 
 // Total channels across every element (bus) of one scope.
