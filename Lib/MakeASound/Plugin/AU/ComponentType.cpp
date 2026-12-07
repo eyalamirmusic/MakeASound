@@ -1,9 +1,6 @@
 #include "ComponentType.h"
 #include "../Core/Plugin.h"
-
-#include <algorithm>
-#include <array>
-#include <charconv>
+#include "../Core/Version.h"
 
 namespace MakeASound::AU
 {
@@ -103,26 +100,7 @@ std::string_view componentTag(Category category) noexcept
 
 UInt32 versionNumber(std::string_view version) noexcept
 {
-    constexpr auto limits = std::array<UInt32, 3> {0xffff, 0xff, 0xff};
-    auto parts = std::array<UInt32, 3> {};
-
-    for (auto i = 0; i < 3; ++i)
-    {
-        auto dot = version.find('.');
-        auto text = version.substr(0, dot);
-        auto value = 0u;
-
-        if (std::from_chars(text.data(), text.data() + text.size(), value).ec
-            == std::errc {})
-            parts[i] = std::min(value, limits[i]);
-
-        if (dot == std::string_view::npos)
-            break;
-
-        version.remove_prefix(dot + 1);
-    }
-
-    return parts[0] << 16 | parts[1] << 8 | parts[2];
+    return packVersion(parseVersion(version), 0xffff);
 }
 
 } // namespace MakeASound::AU

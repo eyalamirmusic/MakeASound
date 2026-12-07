@@ -38,6 +38,52 @@ auto bufferCase = test("Core/Buffer") = []
     check(buffer.getChannelPointer(0)[4] == 0.0f);
 };
 
+auto clearChannelsCase = test("Core/Buffer/clearChannelsSkipsNullChannels") = []
+{
+    auto left = std::array {1.0f, 1.0f, 1.0f};
+    auto right = std::array {2.0f, 2.0f, 2.0f};
+    auto table = std::array<float*, 3> {left.data(), nullptr, right.data()};
+
+    MakeASound::clearChannels(table.data(), 3, 2);
+
+    check(left[0] == 0.0f && left[1] == 0.0f && left[2] == 1.0f);
+    check(right[0] == 0.0f && right[1] == 0.0f && right[2] == 2.0f);
+
+    MakeASound::clearChannels(table.data(), 3, -1);
+    check(left[2] == 1.0f);
+
+    MakeASound::clearChannels(nullptr, 2, 2);
+};
+
+auto tempoCase = test("Core/Playhead/tempoAndBarMaths") = []
+{
+    using namespace MakeASound;
+
+    check(quartersPerBar(4, 4) == 4.0);
+    check(quartersPerBar(6, 8) == 3.0);
+    check(quartersPerBar(7, 16) == 1.75);
+    check(quartersPerBar(0, 0) == 4.0);
+
+    check(barStartFor(0.0, 4.0) == 0.0);
+    check(barStartFor(9.5, 4.0) == 8.0);
+    check(barStartFor(3.0, 3.0) == 3.0);
+    check(barStartFor(3.0 - 1e-12, 3.0) == 3.0);
+    check(barStartFor(-0.5, 4.0) == -4.0);
+    check(barIndexFor(12.0, 4.0) == 3.0);
+    check(barIndexFor(11.99, 4.0) == 2.0);
+
+    check(samplesPerQuarter(48000.0, 120.0) == 24000.0);
+    check(samplesPerQuarter(0.0, 120.0) == 0.0);
+    check(samplesPerQuarter(48000.0, 0.0) == 0.0);
+
+    check(secondsToQuarters(1.5, 120.0) == 3.0);
+    check(quartersToSeconds(3.0, 120.0) == 1.5);
+    check(quartersToSeconds(3.0, 0.0) == 0.0);
+
+    static_assert(quartersPerBar(3, 4) == 3.0);
+    static_assert(samplesPerQuarter(44100.0, 60.0) == 44100.0);
+};
+
 auto midiCase = test("Core/MIDI") = []
 {
     auto events = MakeASound::MIDI::Buffer {};

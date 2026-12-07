@@ -323,13 +323,9 @@ void Adapter::silenceOutputs(const clap_process& data) noexcept
     for (auto bus = uint32_t {0}; bus < data.audio_outputs_count; ++bus)
     {
         auto& output = data.audio_outputs[bus];
-
-        if (output.data32 == nullptr)
-            continue;
-
-        for (auto ch = uint32_t {0}; ch < output.channel_count; ++ch)
-            if (auto* channel = output.data32[ch])
-                std::fill_n(channel, data.frames_count, 0.f);
+        clearChannels(output.data32,
+                      static_cast<int>(output.channel_count),
+                      static_cast<int>(data.frames_count));
     }
 }
 
