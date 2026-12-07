@@ -1,6 +1,7 @@
 #include "GuiModel.h"
 #include "CommandLine.h"
 
+#include <MakeASound/Common/Clock.h>
 #include <MakeASound/Hosting/Scan/ScanSession.h>
 
 #include <ScanProtocol/ScanWorker.h>
@@ -10,7 +11,6 @@
 
 #include <algorithm>
 #include <cctype>
-#include <chrono>
 #include <filesystem>
 #include <unordered_set>
 #include <utility>
@@ -22,13 +22,6 @@ namespace MakeASound::Stressor
 // beside Session.cpp and App.cpp, whose anonymous helpers have the same names.
 namespace GuiModelHelpers
 {
-std::int64_t steadyNowMs()
-{
-    const auto now = std::chrono::steady_clock::now().time_since_epoch();
-
-    return std::chrono::duration_cast<std::chrono::milliseconds>(now).count();
-}
-
 // A path as the formats spell targets: no trailing separator (a picked bundle
 // may come with one).
 std::string trimmedPath(std::string path)
@@ -272,7 +265,7 @@ std::string TestRow::statusText() const
 std::int64_t TestRow::durationMs() const
 {
     if (running)
-        return GuiModelHelpers::steadyNowMs() - startedMs;
+        return steadyNowMs() - startedMs;
 
     return result.durationMs;
 }
@@ -284,7 +277,7 @@ GuiRun::GuiRun(const Hosting::PluginDescription& plugin,
                const Validator::EditorSupport& editors)
     : description(plugin)
     , runSession(std::move(options), editors)
-    , startedMs(GuiModelHelpers::steadyNowMs())
+    , startedMs(steadyNowMs())
 {
     runSession.limitToClass(plugin.classId);
     connect();
@@ -334,7 +327,7 @@ std::int64_t GuiRun::durationMs() const
     if (runSession.isFinished() && finishedMs > 0)
         return finishedMs - startedMs;
 
-    return GuiModelHelpers::steadyNowMs() - startedMs;
+    return steadyNowMs() - startedMs;
 }
 
 const Vector<TestRow>& GuiRun::tests() const
@@ -411,7 +404,7 @@ void GuiRun::connect()
     {
         auto& row = rowFor(event.test, event.repeat);
         row.running = true;
-        row.startedMs = GuiModelHelpers::steadyNowMs();
+        row.startedMs = steadyNowMs();
         addLog("Started " + event.test);
     };
 
@@ -455,7 +448,7 @@ void GuiRun::connect()
 
     runSession.onFinished = [this]
     {
-        finishedMs = GuiModelHelpers::steadyNowMs();
+        finishedMs = steadyNowMs();
         syncSetupResults();
 
         if (!runSession.problem().empty())
@@ -476,7 +469,7 @@ TestRow& GuiRun::rowFor(std::string_view test, int repeat)
     auto& row = rows.create();
     row.test = std::string(test);
     row.repeat = repeat;
-    row.startedMs = GuiModelHelpers::steadyNowMs();
+    row.startedMs = steadyNowMs();
     return row;
 }
 

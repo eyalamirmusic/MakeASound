@@ -3,6 +3,7 @@
 #include "External.h"
 #include "Scheduler.h"
 
+#include <MakeASound/Common/Clock.h>
 #include <MakeASound/Hosting/Scan/ExecutablePath.h>
 #include <MakeASound/Validator/MakeASoundValidator.h>
 
@@ -12,7 +13,6 @@
 #include <eacp/Core/Utils/Strings.h>
 
 #include <algorithm>
-#include <chrono>
 #include <filesystem>
 #include <map>
 #include <optional>
@@ -28,13 +28,6 @@ namespace Strings = eacp::Strings;
 
 using Validator::Status;
 using Validator::TestResult;
-
-std::int64_t nowMs()
-{
-    const auto now = std::chrono::steady_clock::now().time_since_epoch();
-
-    return std::chrono::duration_cast<std::chrono::milliseconds>(now).count();
-}
 
 // What a plugin that could not be validated at all reports, as one test.
 TestResult setupError(std::string_view test, std::string message)
@@ -246,7 +239,7 @@ struct Session::Impl
         }
 
         targets = expandTargets(formats, tool.paths);
-        startedMs = nowMs();
+        startedMs = steadyNowMs();
 
         report.command = tool.command;
         report.startTime = Validator::currentTimestamp();
@@ -504,7 +497,7 @@ struct Session::Impl
     {
         // Each plugin's wall clock, from its first job's start to its last
         // one's end.
-        const auto now = nowMs();
+        const auto now = steadyNowMs();
         auto& span = spans.try_emplace(pluginKey(plugin), now, now).first->second;
         span.first = std::min(span.first, now - result.durationMs);
         span.second = now;
@@ -582,7 +575,7 @@ struct Session::Impl
             peak = scheduler->peakWorkers();
         }
 
-        report.durationMs = nowMs() - startedMs;
+        report.durationMs = steadyNowMs() - startedMs;
         writeReports(report, tool);
 
         state = SessionState::finished;

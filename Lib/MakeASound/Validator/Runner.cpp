@@ -2,6 +2,7 @@
 #include "Locale.h"
 #include "Random.h"
 #include "TestContext.h"
+#include "../Common/Clock.h"
 
 #include <chrono>
 #include <exception>
@@ -12,13 +13,6 @@ namespace MakeASound::Validator
 
 namespace
 {
-std::int64_t millisecondsSince(std::chrono::steady_clock::time_point start)
-{
-    return std::chrono::duration_cast<std::chrono::milliseconds>(
-               std::chrono::steady_clock::now() - start)
-        .count();
-}
-
 // The events of one job, to the caller's sink and into the result.
 struct JobReporter
 {

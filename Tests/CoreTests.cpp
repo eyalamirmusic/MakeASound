@@ -6,11 +6,13 @@
 
 #include <MakeASound/MakeASoundCore.h>
 #include <MakeASound/Common/Algorithms.h>
+#include <MakeASound/Common/Clock.h>
 
 #include <NanoTest/NanoTest.h>
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <utility>
 #include <vector>
@@ -604,5 +606,34 @@ auto spscPeekCase = test("Core/SPSCQueuePeek") = []
     check(queue.pop(value) && value == 2);
     check(queue.pop(value) && value == 3);
     check(!queue.peek(value) && value == 3);
+};
+
+auto clockReadingsCase = test("Core/Clock/readingsShareSteadyClocksEpoch") = []
+{
+    static_assert(noexcept(MakeASound::steadyNowUs()));
+    static_assert(noexcept(MakeASound::steadyNowMs()));
+
+    const auto before = std::chrono::steady_clock::now().time_since_epoch();
+    const auto ms = MakeASound::steadyNowMs();
+    const auto us = MakeASound::steadyNowUs();
+    const auto later = MakeASound::steadyNowMs();
+
+    check(std::chrono::floor<std::chrono::milliseconds>(before).count() <= ms);
+    check(ms <= later);
+    check(ms * 1000 <= us && us < (later + 1) * 1000);
+};
+
+auto clockElapsedCase =
+    test("Core/Clock/millisecondsSinceCountsWholeMilliseconds") = []
+{
+    const auto now = std::chrono::steady_clock::now();
+    static_assert(noexcept(MakeASound::millisecondsSince(now)));
+
+    const auto elapsed =
+        MakeASound::millisecondsSince(now - std::chrono::seconds {2});
+
+    check(MakeASound::millisecondsSince(now) >= 0);
+    check(elapsed >= 2000 && elapsed < 60000);
+    check(MakeASound::millisecondsSince(now + std::chrono::seconds {60}) < 0);
 };
 } // namespace

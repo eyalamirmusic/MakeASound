@@ -1,10 +1,11 @@
 #include "LiveStatus.h"
 
+#include <MakeASound/Common/Clock.h>
+
 #include <eacp/Core/Utils/Console.h>
 #include <eacp/Core/Utils/Environment.h>
 
 #include <algorithm>
-#include <chrono>
 #include <cstdio>
 #include <utility>
 
@@ -47,13 +48,6 @@ std::string firstCodePoints(std::string_view text, int limit)
     }
 
     return std::string(text.substr(0, end));
-}
-
-std::int64_t steadyNowMs()
-{
-    const auto now = std::chrono::steady_clock::now().time_since_epoch();
-
-    return std::chrono::duration_cast<std::chrono::milliseconds>(now).count();
 }
 } // namespace LiveStatusHelpers
 
@@ -160,10 +154,7 @@ bool LiveConsole::isLive() const noexcept
 
 void LiveConsole::jobStarted(std::string key, std::string plugin, std::string test)
 {
-    jobs.started(std::move(key),
-                 std::move(plugin),
-                 std::move(test),
-                 LiveStatusHelpers::steadyNowMs());
+    jobs.started(std::move(key), std::move(plugin), std::move(test), steadyNowMs());
     refresh();
 }
 
@@ -212,7 +203,7 @@ void LiveConsole::refresh()
         return;
 
     const auto columns = terminalColumns().value_or(80);
-    const auto now = LiveStatusHelpers::steadyNowMs();
+    const auto now = steadyNowMs();
     const auto text = jobs.statusLine(done, total, now, columns);
 
     if (text == shown)
