@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../Common/ByteOrder.h"
+
 #include <array>
 #include <cstdint>
 #include <string>
@@ -24,17 +26,13 @@ struct FourCC
     // FourCC("data").asLittleEndian() == 0x61746164.
     constexpr std::uint32_t asLittleEndian() const noexcept
     {
-        return (std::uint32_t) bytes[0] | ((std::uint32_t) bytes[1] << 8)
-               | ((std::uint32_t) bytes[2] << 16) | ((std::uint32_t) bytes[3] << 24);
+        return ByteOrder::loadU32LE(bytes.data());
     }
 
     static constexpr FourCC fromLittleEndian(std::uint32_t word) noexcept
     {
         auto code = FourCC {};
-        code.bytes = {(std::uint8_t) word,
-                      (std::uint8_t) (word >> 8),
-                      (std::uint8_t) (word >> 16),
-                      (std::uint8_t) (word >> 24)};
+        ByteOrder::storeU32LE(code.bytes.data(), word);
         return code;
     }
 

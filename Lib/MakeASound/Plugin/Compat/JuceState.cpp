@@ -1,6 +1,7 @@
 #include "JuceState.h"
 #include "JuceTree.h"
 #include "../Core/FourCC.h"
+#include "../../Common/ByteOrder.h"
 
 #include <array>
 #include <cstring>
@@ -61,26 +62,19 @@ T hashOf(std::string_view utf8) noexcept
     return result;
 }
 
+const uint8_t* bytesAt(std::string_view bytes, size_t at) noexcept
+{
+    return reinterpret_cast<const uint8_t*>(bytes.data() + at);
+}
+
 uint32_t littleU32(std::string_view bytes, size_t at) noexcept
 {
-    auto value = uint32_t {0};
-
-    for (auto i = size_t {0}; i < 4; ++i)
-        value |= static_cast<uint32_t>(static_cast<uint8_t>(bytes[at + i]))
-                 << (8 * i);
-
-    return value;
+    return ByteOrder::loadU32LE(bytesAt(bytes, at));
 }
 
 uint64_t littleU64(std::string_view bytes, size_t at) noexcept
 {
-    auto value = uint64_t {0};
-
-    for (auto i = size_t {0}; i < 8; ++i)
-        value |= static_cast<uint64_t>(static_cast<uint8_t>(bytes[at + i]))
-                 << (8 * i);
-
-    return value;
+    return ByteOrder::loadU64LE(bytesAt(bytes, at));
 }
 
 constexpr int32_t magic(FourCC code) noexcept
@@ -116,12 +110,7 @@ public:
         if (!raw)
             return std::nullopt;
 
-        auto value = uint32_t {0};
-
-        for (auto c: *raw)
-            value = (value << 8) | static_cast<uint8_t>(c);
-
-        return static_cast<int32_t>(value);
+        return static_cast<int32_t>(ByteOrder::loadU32BE(bytesAt(*raw, 0)));
     }
 
     std::optional<float> f32()

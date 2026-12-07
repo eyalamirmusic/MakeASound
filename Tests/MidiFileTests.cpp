@@ -6,6 +6,7 @@
 // arithmetic, the tolerances (short last chunk, trailing bytes) and round trips.
 
 #include <MakeASound/MIDI/MidiFile.h>
+#include <MakeASound/Common/ByteOrder.h>
 
 #include <NanoTest/NanoTest.h>
 
@@ -78,21 +79,18 @@ Bytes concat(std::initializer_list<Bytes> parts)
 
 Bytes be32(std::uint32_t value)
 {
-    return {(std::uint8_t) (value >> 24),
-            (std::uint8_t) (value >> 16),
-            (std::uint8_t) (value >> 8),
-            (std::uint8_t) value};
+    auto result = Bytes(4);
+    MakeASound::ByteOrder::storeU32BE(result.data(), value);
+    return result;
 }
 
 Bytes header(int format, int numTracks, int division)
 {
-    return concat({hex("4d546864 00000006"),
-                   {(std::uint8_t) (format >> 8),
-                    (std::uint8_t) format,
-                    (std::uint8_t) (numTracks >> 8),
-                    (std::uint8_t) numTracks,
-                    (std::uint8_t) (division >> 8),
-                    (std::uint8_t) division}});
+    auto fields = Bytes(6);
+    MakeASound::ByteOrder::storeU16BE(fields.data(), (std::uint32_t) format);
+    MakeASound::ByteOrder::storeU16BE(fields.data() + 2, (std::uint32_t) numTracks);
+    MakeASound::ByteOrder::storeU16BE(fields.data() + 4, (std::uint32_t) division);
+    return concat({hex("4d546864 00000006"), fields});
 }
 
 // A chunk whose length field says `declared` (the real size by default).

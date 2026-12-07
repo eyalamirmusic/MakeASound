@@ -1,5 +1,5 @@
 #include "WavWriter.h"
-#include "ByteOrder.h"
+#include "../Common/ByteOrder.h"
 #include "ConversionRules.h"
 #include "WavFormat.h"
 
@@ -127,10 +127,10 @@ void appendChunk(ByteBuilder& out, const Bwav& bwav)
     putFixedText(payload, 288, bwav.originatorReference, 32);
     putFixedText(payload, 320, bwav.originationDate, 10);
     putFixedText(payload, 330, bwav.originationTime, 8);
-    Detail::storeU32LE(payload.data() + 338, (std::uint32_t) bwav.timeReference);
-    Detail::storeU32LE(payload.data() + 342,
-                       (std::uint32_t) (bwav.timeReference >> 32));
-    Detail::storeU16LE(payload.data() + 346, bwav.version);
+    ByteOrder::storeU32LE(payload.data() + 338, (std::uint32_t) bwav.timeReference);
+    ByteOrder::storeU32LE(payload.data() + 342,
+                          (std::uint32_t) (bwav.timeReference >> 32));
+    ByteOrder::storeU16LE(payload.data() + 346, bwav.version);
     std::copy(bwav.umid.begin(), bwav.umid.end(), payload.begin() + 348);
     std::copy(bwav.reserved.begin(), bwav.reserved.end(), payload.begin() + 412);
     std::copy(
@@ -339,7 +339,7 @@ void store(std::uint8_t* out, Sample sample) noexcept
         else
             value = Detail::fromFullScale(sample);
 
-        Detail::storeU32LE(out, std::bit_cast<std::uint32_t>(value));
+        ByteOrder::storeU32LE(out, std::bit_cast<std::uint32_t>(value));
     }
     else
     {
@@ -370,7 +370,7 @@ void store(std::uint8_t* out, Sample sample) noexcept
         }
         else
         {
-            Detail::storeU32LE(out, word);
+            ByteOrder::storeU32LE(out, word);
         }
     }
 }
