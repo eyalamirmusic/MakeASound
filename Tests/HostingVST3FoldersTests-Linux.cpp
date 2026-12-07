@@ -2,12 +2,11 @@
 
 #include <MakeASound/Hosting/MakeASoundHosting.h>
 
-#include <eacp/Core/Utils/Environment.h>
+#include "ScopedVariable.h"
 
 #include <NanoTest/NanoTest.h>
 
 #include <filesystem>
-#include <optional>
 #include <string>
 
 namespace HostingVST3FoldersTests
@@ -19,31 +18,7 @@ namespace
 {
 namespace fs = std::filesystem;
 
-class ScopedVariable
-{
-public:
-    ScopedVariable(const char* nameToUse, const std::string& value)
-        : name(nameToUse)
-        , previous(eacp::getEnv(nameToUse))
-    {
-        eacp::setEnv(name, value);
-    }
-
-    ~ScopedVariable()
-    {
-        if (previous)
-            eacp::setEnv(name, *previous);
-        else
-            eacp::unsetEnv(name);
-    }
-
-    ScopedVariable(const ScopedVariable&) = delete;
-    ScopedVariable& operator=(const ScopedVariable&) = delete;
-
-private:
-    const char* name;
-    std::optional<std::string> previous;
-};
+using TestEnvironment::ScopedVariable;
 
 auto tPath = test("HostingVST3Scan/vst3PathComesFirstOnLinux") = []
 {

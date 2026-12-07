@@ -8,9 +8,9 @@
 
 #include <ScanProtocol/ScanWorker.h>
 
+#include "ScopedVariable.h"
 #include "TestFiles.h"
 
-#include <eacp/Core/Utils/Environment.h>
 #include <eacp/Core/Utils/FilePath.h>
 #include <eacp/Core/Utils/Time.h>
 
@@ -20,7 +20,6 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
-#include <optional>
 #include <string>
 
 #ifndef MAKEASOUND_HOST_FIXTURE_CLAP_DIR
@@ -64,31 +63,7 @@ struct DefaultFormats : FormatManager
     DefaultFormats() { addDefaultFormats(); }
 };
 
-class ScopedVariable
-{
-public:
-    ScopedVariable(const char* nameToUse, const std::string& value)
-        : name(nameToUse)
-        , previous(eacp::getEnv(nameToUse))
-    {
-        eacp::setEnv(name, value);
-    }
-
-    ~ScopedVariable()
-    {
-        if (previous)
-            eacp::setEnv(name, *previous);
-        else
-            eacp::unsetEnv(name);
-    }
-
-    ScopedVariable(const ScopedVariable&) = delete;
-    ScopedVariable& operator=(const ScopedVariable&) = delete;
-
-private:
-    const char* name;
-    std::optional<std::string> previous;
-};
+using TestEnvironment::ScopedVariable;
 
 WorkerCommand realWorker()
 {
