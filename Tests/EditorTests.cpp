@@ -20,11 +20,6 @@ using namespace MakeASound;
 // would otherwise collide at link time.
 namespace
 {
-bool same(EditorSize a, EditorSize b)
-{
-    return a.width == b.width && a.height == b.height;
-}
-
 bool near(EditorSize a, EditorSize b, int tolerance)
 {
     return std::abs(a.width - b.width) <= tolerance
@@ -73,10 +68,25 @@ auto tClamp = test("Editor/constrainClampsEachSide") = []
 {
     auto limits = EditorConstraints {.minimum = {100, 50}, .maximum = {800, 600}};
 
-    check(same(limits.constrain({10, 10}), {100, 50}));
-    check(same(limits.constrain({1000, 1000}), {800, 600}));
-    check(same(limits.constrain({10, 1000}), {100, 600}));
-    check(same(limits.constrain({300, 200}), {300, 200}));
+    check(limits.constrain({10, 10}) == EditorSize {100, 50});
+    check(limits.constrain({1000, 1000}) == EditorSize {800, 600});
+    check(limits.constrain({10, 1000}) == EditorSize {100, 600});
+    check(limits.constrain({300, 200}) == EditorSize {300, 200});
+};
+
+auto tScaled = test("Editor/scaledRoundsEachSideToTheNearest") = []
+{
+    check(scaled({100, 201}, 1.5f) == EditorSize {150, 302});
+    check(scaled({301, 300}, 1.25f) == EditorSize {376, 375});
+    check(unscaled({601, 300}, 1.5f) == EditorSize {401, 200});
+    check(unscaled(scaled({400, 250}, 2.f), 2.f) == EditorSize {400, 250});
+};
+
+auto tRounded = test("Editor/roundedEditorSizeRoundsHalfAwayFromZero") = []
+{
+    check(roundedEditorSize(399.4, 0.5) == EditorSize {399, 1});
+    check(roundedEditorSize(2.5, -2.5) == EditorSize {3, -3});
+    check(EditorSize {1, 2} != EditorSize {2, 1});
 };
 
 auto tDefaults = test("Editor/defaultConstraintsAreFixedAndUnbounded") = []
@@ -84,8 +94,8 @@ auto tDefaults = test("Editor/defaultConstraintsAreFixedAndUnbounded") = []
     auto limits = EditorConstraints {};
 
     check(!limits.resizable);
-    check(same(limits.constrain({640, 480}), {640, 480}));
-    check(same(limits.constrain({0, -5}), {1, 1}));
+    check(limits.constrain({640, 480}) == EditorSize {640, 480});
+    check(limits.constrain({0, -5}) == EditorSize {1, 1});
 };
 
 auto tSnap = test("Editor/aRatioSnapsAProposalOntoIt") = []
@@ -104,8 +114,8 @@ auto tSnap = test("Editor/aRatioSnapsAProposalOntoIt") = []
         }
     }
 
-    check(same(ratioLocked({3, 2}).constrain({600, 400}), {600, 400}));
-    check(same(ratioLocked({600, 400}).constrain({600, 400}), {600, 400}));
+    check(ratioLocked({3, 2}).constrain({600, 400}) == EditorSize {600, 400});
+    check(ratioLocked({600, 400}).constrain({600, 400}) == EditorSize {600, 400});
 };
 
 auto tIdempotent = test("Editor/constrainingAConstrainedSizeBarelyMovesIt") = []
@@ -165,8 +175,8 @@ auto tZeroSide = test("Editor/aRatioWithAZeroSideLocksNothing") = []
     {
         auto limits = ratioLocked(ratio);
 
-        check(same(limits.constrain({700, 400}), {700, 400}));
-        check(same(limits.constrain({50, 5000}), {200, 1000}));
+        check(limits.constrain({700, 400}) == EditorSize {700, 400});
+        check(limits.constrain({50, 5000}) == EditorSize {200, 1000});
     }
 };
 
@@ -180,7 +190,7 @@ auto tNoSize = test("Editor/aRatioTheBoundsCannotHoldTakesTheMinimum") = []
     // The smallest size on the ratio that meets the minimum, whatever was asked.
     for (auto proposal:
          {EditorSize {1, 1}, EditorSize {120, 120}, EditorSize {900, 300}})
-        check(same(limits.constrain(proposal), {300, 100}));
+        check(limits.constrain(proposal) == EditorSize {300, 100});
 };
 
 auto tNoHost = test("Editor/requestResizeWithNoHostIsFalse") = []
@@ -216,12 +226,12 @@ auto tReaches = test("Editor/requestResizeHandsTheHostTheConstrainedSize") = []
     check(editor.canRequestResize());
     check(editor.requestResize({1000, 50}));
     check(host.requests.size() == 1);
-    check(same(host.requests.back(), {800, 100}));
+    check(host.requests.back() == EditorSize {800, 100});
 
     host.accepts = false;
     check(!editor.requestResize({300, 300}));
     check(host.requests.size() == 2);
-    check(same(host.requests.back(), {300, 300}));
+    check(host.requests.back() == EditorSize {300, 300});
 
     editor.setHost(nullptr);
     check(!editor.requestResize({300, 300}));
@@ -242,7 +252,7 @@ auto tOwnFixed = test("Editor/aFixedEditorsOwnResizeReachesTheHost") = []
     check(!editor.canRequestResize());
     check(editor.requestOwnResize({1000, 50}));
     check(host.requests.size() == 1);
-    check(same(host.requests.back(), {800, 100}));
+    check(host.requests.back() == EditorSize {800, 100});
 
     host.accepts = false;
     check(!editor.requestOwnResize({300, 300}));
@@ -259,7 +269,7 @@ auto tOwnResizable = test("Editor/aResizableEditorsOwnResizeIsARequestResize") =
     check(editor.requestOwnResize({900, 500}));
     check(editor.requestResize({900, 500}));
     check(host.requests.size() == 2);
-    check(same(host.requests[0], host.requests[1]));
+    check(host.requests[0] == host.requests[1]);
     check(onRatio(host.requests[0], {3, 2}));
 };
 } // namespace

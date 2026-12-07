@@ -232,11 +232,6 @@ auto tAppleView = test("HostedEditor/applesDelayShowsItsOwnView") = []
 // that refused it for not being user-resizable would leave the plugin drawing
 // into the wrong size.
 
-bool sameSize(EditorSize a, EditorSize b)
-{
-    return a.width == b.width && a.height == b.height;
-}
-
 // Pumps the loop until the host got the fixture's own resize.
 bool receivedOwnResize(RecordingHost& host)
 {
@@ -244,7 +239,7 @@ bool receivedOwnResize(RecordingHost& host)
         [&]
         {
             for (auto& size: host.requests)
-                if (sameSize(size, HostFixtures::resizedSize))
+                if (size == HostFixtures::resizedSize)
                     return true;
 
             return false;
@@ -311,13 +306,13 @@ auto tVST3OwnResize = test("HostedEditor/aFixedSizeVST3ViewResizesItself") = []
             return;
 
         check(!hosted->constraints().resizable);
-        check(sameSize(hosted->initialSize(), HostFixtures::initialSize));
+        check(hosted->initialSize() == HostFixtures::initialSize);
 
         auto embedding = Embedding(*hosted);
         check(receivedOwnResize(embedding.host));
 
         // resizeView returned kResultOk, so the plugin took the size.
-        check(sameSize(hosted->initialSize(), HostFixtures::resizedSize));
+        check(hosted->initialSize() == HostFixtures::resizedSize);
     }
 };
 
@@ -347,11 +342,11 @@ auto tAudioUnitOwnResize =
 
         check(hosted->hasCustomView());
         check(!hosted->constraints().resizable);
-        check(sameSize(hosted->initialSize(), HostFixtures::initialSize));
+        check(hosted->initialSize() == HostFixtures::initialSize);
 
         auto embedding = Embedding(*hosted);
         check(receivedOwnResize(embedding.host));
-        check(sameSize(hosted->initialSize(), HostFixtures::resizedSize));
+        check(hosted->initialSize() == HostFixtures::resizedSize);
     }
 };
 } // namespace

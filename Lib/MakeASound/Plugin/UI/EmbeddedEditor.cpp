@@ -4,19 +4,10 @@
 #include <eacp/Graphics/View/View.h>
 #include <eacp/Graphics/Window/EmbeddedView.h>
 
-#include <cmath>
 #include <utility>
 
 namespace MakeASound
 {
-
-namespace
-{
-int scaleBy(int value, float factor) noexcept
-{
-    return static_cast<int>(std::lround(static_cast<float>(value) * factor));
-}
-} // namespace
 
 void releaseEmbeddedEditorDevices()
 {
@@ -47,14 +38,13 @@ bool EmbeddedEditor::resizable() const
 
 EditorSize EmbeddedEditor::toUnits(EditorSize points) const noexcept
 {
-    auto factor = unitScale();
-    return {scaleBy(points.width, factor), scaleBy(points.height, factor)};
+    return scaled(points, unitScale());
 }
 
+// Times the reciprocal, not unscaled(): a quotient can round the other way.
 EditorSize EmbeddedEditor::toPoints(EditorSize units) const noexcept
 {
-    auto factor = 1.f / unitScale();
-    return {scaleBy(units.width, factor), scaleBy(units.height, factor)};
+    return scaled(units, 1.f / unitScale());
 }
 
 EditorSize EmbeddedEditor::openingSize() const

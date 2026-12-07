@@ -13,7 +13,17 @@ struct EditorSize
 {
     int width = 400;
     int height = 300;
+
+    bool operator==(const EditorSize&) const = default;
 };
+
+// Each side times factor, or divided by it, rounded to the nearest whole unit:
+// points to a host's pixels or units and back.
+EditorSize scaled(EditorSize size, float factor) noexcept;
+EditorSize unscaled(EditorSize size, float factor) noexcept;
+
+// A fractional size, each side rounded to the nearest whole unit.
+EditorSize roundedEditorSize(double width, double height) noexcept;
 
 // An editor's size policy, in points. Only the proportion of aspectRatio is
 // read, so {3, 2} and {600, 400} mean the same; a zero side locks nothing.

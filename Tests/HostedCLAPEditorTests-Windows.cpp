@@ -73,11 +73,6 @@ bool startHost()
     return true;
 }
 
-bool sameSize(EditorSize a, EditorSize b)
-{
-    return a.width == b.width && a.height == b.height;
-}
-
 bool sameScale(double a, double b)
 {
     return std::abs(a - b) < 1e-4;
@@ -170,7 +165,7 @@ struct FollowingHost : EditorHost
     bool received(EditorSize size) const
     {
         for (auto& request: requests)
-            if (sameSize(request, size))
+            if (request == size)
                 return true;
 
         return false;
@@ -301,20 +296,17 @@ auto tEffect =
         check(pumpUntil(
             [&]
             {
-                return sameSize(pixelSizeOf(pluginWindow),
-                                inPixels(sizeOfView(hosted->view()), scale));
+                return pixelSizeOf(pluginWindow)
+                       == inPixels(sizeOfView(hosted->view()), scale);
             }));
 
         auto target = hosted->constrainSize({size.width + 40, size.height + 30});
-        check(!sameSize(target, size));
+        check(target != size);
         setSize(hosted->view(), target);
 
         check(pumpUntil(
-            [&]
-            {
-                return sameSize(pixelSizeOf(pluginWindow), inPixels(target, scale));
-            }));
-        check(sameSize(pixelSizeOf(surface), inPixels(target, scale)));
+            [&] { return pixelSizeOf(pluginWindow) == inPixels(target, scale); }));
+        check(pixelSizeOf(surface) == inPixels(target, scale));
     }
 
     // Removed with the embedding: hidden, destroyed, its window gone.
@@ -346,7 +338,7 @@ auto tOwnResize =
         return;
 
     check(!hosted->constraints().resizable);
-    check(sameSize(hosted->initialSize(), HostFixtures::initialSize));
+    check(hosted->initialSize() == HostFixtures::initialSize);
 
     auto surface = HWND {};
 
@@ -360,14 +352,13 @@ auto tOwnResize =
 
         check(pumpUntil(
             [&] { return embedding.host.received(HostFixtures::resizedSize); }));
-        check(sameSize(sizeOfView(hosted->view()), HostFixtures::resizedSize));
-        check(sameSize(hosted->initialSize(), HostFixtures::resizedSize));
+        check(sizeOfView(hosted->view()) == HostFixtures::resizedSize);
+        check(hosted->initialSize() == HostFixtures::resizedSize);
 
         auto pixelsWanted = inPixels(HostFixtures::resizedSize, scaleOf(surface));
-        check(sameSize(pixelSizeOf(surface), pixelsWanted));
+        check(pixelSizeOf(surface) == pixelsWanted);
         check(pumpUntil(
-            [&]
-            { return sameSize(pixelSizeOf(firstChild(surface)), pixelsWanted); }));
+            [&] { return pixelSizeOf(firstChild(surface)) == pixelsWanted; }));
     }
 
     check(!hosted->isGuiCreated());
@@ -442,9 +433,9 @@ auto tStubAttach =
             check(stub.precededBy(mark, "set_parent", "get_size"));
 
             // The surface is the size the plugin reported, in pixels.
-            check(sameSize(pixelSizeOf(surface),
-                           {static_cast<int>(stub.size.width),
-                            static_cast<int>(stub.size.height)}));
+            check(pixelSizeOf(surface)
+                  == EditorSize {static_cast<int>(stub.size.width),
+                                 static_cast<int>(stub.size.height)});
 
             setSize(hosted->view(), {360, 240});
             check(pumpUntil(
@@ -454,12 +445,12 @@ auto tStubAttach =
                            && stub.sizesSet.back().is(pixels(360, scale),
                                                       pixels(240, scale));
                 }));
-            check(sameSize(pixelSizeOf(surface), inPixels({360, 240}, scale)));
+            check(pixelSizeOf(surface) == inPixels({360, 240}, scale));
 
             // Taken, with no set_size echoing it however late the surface hears.
             auto setBefore = stub.sizesSet.size();
             check(stub.requestResize(pixels(420, scale), pixels(280, scale)));
-            check(sameSize(sizeOfView(hosted->view()), {420, 280}));
+            check(sizeOfView(hosted->view()) == EditorSize {420, 280});
             pumpBriefly();
             check(stub.sizesSet.size() == setBefore);
 
@@ -520,7 +511,7 @@ auto tScaleChange = test("HostedCLAPEditor/aGuiFollowsTheWindowsScale") = []
         SendMessageW(surface, dpiChangedAfterParent, 0, 0);
         pumpBriefly();
         check(stub.callsSince(mark).empty());
-        check(sameSize(pixelSizeOf(surface), inPixels(points, scale)));
+        check(pixelSizeOf(surface) == inPixels(points, scale));
 
         {
             auto moved = scale + 1.f;
@@ -533,7 +524,7 @@ auto tScaleChange = test("HostedCLAPEditor/aGuiFollowsTheWindowsScale") = []
             check(!stub.sizesSet.empty()
                   && stub.sizesSet.back().is(pixels(points.width, moved),
                                              pixels(points.height, moved)));
-            check(sameSize(sizeOfView(hosted->view()), points));
+            check(sizeOfView(hosted->view()) == points);
 
             // A host resize at the new scale is in its pixels.
             setSize(hosted->view(), {400, 300});
@@ -546,7 +537,7 @@ auto tScaleChange = test("HostedCLAPEditor/aGuiFollowsTheWindowsScale") = []
 
             // The plugin's own resize is read at it too.
             check(stub.requestResize(pixels(500, moved), pixels(350, moved)));
-            check(sameSize(sizeOfView(hosted->view()), {500, 350}));
+            check(sizeOfView(hosted->view()) == EditorSize {500, 350});
         }
 
         // Back on the window's own DPI.

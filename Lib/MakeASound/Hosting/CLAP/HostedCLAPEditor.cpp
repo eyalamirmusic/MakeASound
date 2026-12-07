@@ -34,14 +34,9 @@ uint32_t toUnits(int points, float scale) noexcept
         std::max(0L, std::lround(static_cast<float>(points) * scale)));
 }
 
-int unitsToPoints(uint32_t units, float scale) noexcept
+EditorSize unitsToPoints(uint32_t width, uint32_t height, float scale) noexcept
 {
-    return static_cast<int>(std::lround(static_cast<float>(toInt(units)) / scale));
-}
-
-bool sameSize(EditorSize a, EditorSize b) noexcept
-{
-    return a.width == b.width && a.height == b.height;
+    return unscaled({toInt(width), toInt(height)}, scale);
 }
 } // namespace CLAPEditorSizes
 } // namespace
@@ -194,8 +189,7 @@ struct HostedCLAPEditor::Impl final : CLAPGuiListener
 
     EditorSize pointsOf(UnitSize units) const noexcept
     {
-        return {unitsToPoints(units.width, scale),
-                unitsToPoints(units.height, scale)};
+        return unitsToPoints(units.width, units.height, scale);
     }
 
     std::optional<EditorSize> reportedSize()
@@ -234,7 +228,7 @@ struct HostedCLAPEditor::Impl final : CLAPGuiListener
     // and back at a fractional scale (601 px at 1.5 is 401 pt, which is 602 px).
     bool pluginHas(EditorSize size) const noexcept
     {
-        return pluginUnits && sameSize(pointsOf(*pluginUnits), size);
+        return pluginUnits && pointsOf(*pluginUnits) == size;
     }
 
     // set_size, as the spec has it for a refused resize the plugin was already
@@ -484,7 +478,7 @@ EditorSize HostedCLAPEditor::constrainSize(EditorSize proposed) const
         || width == 0 || height == 0)
         return target;
 
-    return {unitsToPoints(width, scale), unitsToPoints(height, scale)};
+    return unitsToPoints(width, height, scale);
 }
 
 eacp::Graphics::View& HostedCLAPEditor::view()
@@ -513,7 +507,7 @@ void HostedCLAPEditor::onAttached()
 
     // get_size, and the host asked to follow before the GUI is parented.
     if (auto reported = impl->reportedSize();
-        reported && !sameSize(*reported, container.size()))
+        reported && *reported != container.size())
         requestOwnResize(*reported);
 
     if (!impl->alive())

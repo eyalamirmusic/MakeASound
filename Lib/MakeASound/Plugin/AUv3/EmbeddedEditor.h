@@ -26,6 +26,12 @@ namespace MakeASound::AUv3
 
 class Adapter;
 
+// A view's size (an NSSize is a CGSize), rounded to whole points.
+inline EditorSize editorSizeOf(CGSize size) noexcept
+{
+    return roundedEditorSize(size.width, size.height);
+}
+
 // The plugin's editor, or GenericEditor, embedded through eacp over a view
 // controller's view, and the editor's EditorHost: a resize request becomes the
 // controller's preferredContentSize, which is how an AUv3 asks its host for a

@@ -6,6 +6,7 @@
 
 #include <MakeASound/Plugin/UI/GenericEditor.h>
 #include <MakeASound/Plugin/UI/ResizeGrip.h>
+#include <MakeASound/Plugin/UI/EditorGeometry.h>
 
 #include <NanoTest/NanoTest.h>
 
@@ -27,11 +28,6 @@ namespace Graphics = eacp::Graphics;
 // would otherwise collide at link time.
 namespace
 {
-bool same(EditorSize a, EditorSize b)
-{
-    return a.width == b.width && a.height == b.height;
-}
-
 bool within(EditorSize size, const EditorConstraints& limits)
 {
     return size.width >= limits.minimum.width && size.width <= limits.maximum.width
@@ -106,6 +102,19 @@ Graphics::MouseEvent mouseAt(Graphics::Point pos, Graphics::Point downPos)
     return event;
 }
 
+auto tGeometry = test("PluginUI/editorGeometryRoundsToWholePoints") = []
+{
+    check(toEditorSize(Graphics::Point {10.5f, 3.4f}) == EditorSize {11, 3});
+    check(toEditorSize(Graphics::Rect {5.f, 5.f, 299.6f, 200.2f})
+          == EditorSize {300, 200});
+
+    auto point = toPoint({300, 200});
+    check(point.x == 300.f && point.y == 200.f);
+
+    auto rect = toRect({300, 200});
+    check(rect.x == 0.f && rect.y == 0.f && rect.w == 300.f && rect.h == 200.f);
+};
+
 auto tPolicy = test("PluginUI/genericEditorIsResizableWithinItsBounds") = []
 {
     auto gain = GainPlugin {};
@@ -123,7 +132,7 @@ auto tPolicy = test("PluginUI/genericEditorIsResizableWithinItsBounds") = []
 
         auto initial = editor.initialSize();
         check(within(initial, limits));
-        check(same(limits.constrain(initial), initial));
+        check(limits.constrain(initial) == initial);
     }
 };
 
@@ -211,7 +220,7 @@ void dragFollowsThePointer(bool hostAccepts)
             editor.limits.constrain({400 + static_cast<int>(std::lround(step.dx)),
                                      300 + static_cast<int>(std::lround(step.dy))});
 
-        check(same(host.requests.back(), expected));
+        check(host.requests.back() == expected);
     }
 
     view.removeSubview(grip);

@@ -1,7 +1,7 @@
 #include "ResizeGrip.h"
+#include "EditorGeometry.h"
 
 #include <algorithm>
-#include <cmath>
 
 namespace MakeASound
 {
@@ -66,20 +66,17 @@ void ResizeGrip::mouseDown(const MouseEvent&)
     if (parentView == nullptr)
         return;
 
-    auto area = parentView->getLocalBounds();
-    sizeAtDragStart = {static_cast<int>(std::lround(area.w)),
-                       static_cast<int>(std::lround(area.h))};
+    sizeAtDragStart = toEditorSize(parentView->getLocalBounds());
 }
 
 void ResizeGrip::mouseDragged(const MouseEvent& event)
 {
     // Both points are in this view's current coordinates, so their difference is
     // the pointer's travel since mouseDown however far the grip moved since.
-    auto travelled = event.pos - event.downPos;
+    auto travelled = toEditorSize(event.pos - event.downPos);
 
-    editor.requestResize(
-        {sizeAtDragStart.width + static_cast<int>(std::lround(travelled.x)),
-         sizeAtDragStart.height + static_cast<int>(std::lround(travelled.y))});
+    editor.requestResize({sizeAtDragStart.width + travelled.width,
+                          sizeAtDragStart.height + travelled.height});
 }
 
 } // namespace MakeASound
