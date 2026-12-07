@@ -21,7 +21,7 @@ Public umbrellas: `<MakeASound/MakeASoundCore.h>`, `<MakeASound/MakeASound.h>` (
 
 ## Build
 
-CPM fetches every dependency at configure time. Linux also needs `libasound2-dev`, plus the eacp graphics and libcurl dev packages; see the apt step in `.github/workflows/ci.yml`.
+CPM fetches every dependency at configure time. Linux also needs `libasound2-dev`, plus the eacp graphics and libcurl dev packages; see the apt step in `.github/workflows/ci.yml`. A core-only build still fetches eacp: with `-DEACP_BUILD_GRAPHICS=OFF` it needs only libcurl (the `core` job).
 
 ```bash
 cmake -S . -B build -G Ninja
