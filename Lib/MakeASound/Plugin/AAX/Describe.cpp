@@ -4,11 +4,9 @@
 #include "View.h"
 #include "../Core/Identity.h"
 #include "../Core/Plugin.h"
+#include "../Core/Version.h"
 
 #include <AAX_Exception.h>
-
-#include <algorithm>
-#include <charconv>
 
 namespace MakeASound::AAX
 {
@@ -24,26 +22,9 @@ constexpr StemPair allStemPairs[] = {
     {AAX_eStemFormat_None, AAX_eStemFormat_Stereo},
 };
 
-// "major.minor.patch" as major << 16 | minor << 8 | patch, a bad part 0.
 uint32_t packageVersion(std::string_view version) noexcept
 {
-    auto result = uint32_t {0};
-
-    for (auto shift: {16, 8, 0})
-    {
-        auto dot = version.find('.');
-        auto part = version.substr(0, dot);
-        auto value = 0u;
-        std::from_chars(part.data(), part.data() + part.size(), value);
-        result |= std::min(value, 255u) << shift;
-
-        if (dot == std::string_view::npos)
-            break;
-
-        version.remove_prefix(dot + 1);
-    }
-
-    return result;
+    return packVersion(parseVersion(version), 0xff);
 }
 
 // Pro Tools picks the longest name that fits where it shows one.
