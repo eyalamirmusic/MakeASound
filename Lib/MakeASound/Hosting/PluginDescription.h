@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Text.h"
+#include "../Common/Text.h"
 #include "../Common/Common.h"
 #include "../Plugin/Core/Plugin.h"
 

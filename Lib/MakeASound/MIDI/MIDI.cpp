@@ -2,6 +2,7 @@
 #include "MidiValues.h"
 
 #include "../Common/Algorithms.h"
+#include "../Common/Text.h"
 
 #include <algorithm>
 #include <cassert>
@@ -593,15 +594,7 @@ std::string toString(const Event& event)
         },
         [&](const SysEx& sx)
         {
-            auto out = std::string {"SysEx ["};
-            const auto* bytes = sx.bytes();
-            for (auto i = 0; i < sx.size; ++i)
-            {
-                char byte[6];
-                std::snprintf(
-                    byte, sizeof byte, "%s%02X", i == 0 ? "" : " ", bytes[i]);
-                out += byte;
-            }
+            auto out = "SysEx [" + Text::hexBytes({sx.begin(), sx.end()}, true);
             char tail[32];
             std::snprintf(tail, sizeof tail, "] @%d", event.sampleOffset);
             out += tail;

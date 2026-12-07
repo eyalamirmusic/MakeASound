@@ -1,5 +1,6 @@
 #include "Plist.h"
 #include "ComponentType.h"
+#include "../../Common/Text.h"
 
 #include <fstream>
 #include <string>
@@ -15,31 +16,6 @@ enum class Form
     AppExtension
 };
 
-std::string escaped(std::string_view text)
-{
-    auto result = std::string {};
-
-    for (auto c: text)
-    {
-        switch (c)
-        {
-            case '&':
-                result += "&amp;";
-                break;
-            case '<':
-                result += "&lt;";
-                break;
-            case '>':
-                result += "&gt;";
-                break;
-            default:
-                result += c;
-        }
-    }
-
-    return result;
-}
-
 std::string indent(int depth)
 {
     return std::string(static_cast<size_t>(depth) * 4, ' ');
@@ -50,8 +26,8 @@ void writeKey(std::ofstream& out,
               std::string_view value,
               int depth = 1)
 {
-    out << indent(depth) << "<key>" << key << "</key><string>" << escaped(value)
-        << "</string>\n";
+    out << indent(depth) << "<key>" << key << "</key><string>"
+        << Text::escapeXml(value) << "</string>\n";
 }
 
 void writeHeader(std::ofstream& out)
@@ -119,7 +95,8 @@ void writeComponent(std::ofstream& out,
 
     if (form == Form::AppExtension)
         out << indent(inner) << "<key>tags</key><array><string>"
-            << escaped(componentTag(plugin.category)) << "</string></array>\n";
+            << Text::escapeXml(componentTag(plugin.category))
+            << "</string></array>\n";
 
     out << indent(depth) << "</dict>\n";
 }

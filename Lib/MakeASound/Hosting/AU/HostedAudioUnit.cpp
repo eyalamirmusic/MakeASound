@@ -5,6 +5,7 @@
 #include "../../Common/TestPoints.h"
 #include "../../Common/Math.h"
 #include "../../Common/AudioUnitProperties-Apple.h"
+#include "../../Common/Text.h"
 
 #include <eacp/Core/Apple/CFStrings.h>
 #include <eacp/Core/Threads/Mutex.h>
@@ -422,7 +423,7 @@ std::string HostedAudioUnitParameter::valueToText(float plain) const
 float HostedAudioUnitParameter::textToValue(std::string_view text) const
 {
     for (auto i = size_t {0}; i < valueStrings.size(); ++i)
-        if (equalsIgnoringCase(valueStrings[i], trim(text)))
+        if (Text::equalsIgnoringCase(valueStrings[i], Text::trimmed(text)))
             return low + static_cast<float>(i);
 
     return Parameter::textToValue(text);

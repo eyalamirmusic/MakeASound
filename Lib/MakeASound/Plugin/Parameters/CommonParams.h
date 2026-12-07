@@ -3,6 +3,7 @@
 #include "FloatParam.h"
 #include "../../Common/Math.h"
 #include "ChoiceParam.h"
+#include "../../Common/Text.h"
 
 #include <cmath>
 #include <string>
@@ -84,7 +85,7 @@ struct HzParam : FloatParam
         if (!typed)
             return defaultValue();
 
-        return containsIgnoringCase(text, "khz") ? *typed * 1000.f : *typed;
+        return Text::containsIgnoringCase(text, "khz") ? *typed * 1000.f : *typed;
     }
 };
 
@@ -123,12 +124,12 @@ struct TimeParam : FloatParam
         if (!typed)
             return defaultValue();
 
-        if (containsIgnoringCase(text, "ms"))
+        if (Text::containsIgnoringCase(text, "ms"))
             return *typed * 0.001f;
 
         // A bare number reads in whichever unit lands inside the range, so
         // trimming "500 ms" to "300" means 300 ms rather than five minutes.
-        if (containsIgnoringCase(text, "s") || isWithinRange(*typed))
+        if (Text::containsIgnoringCase(text, "s") || isWithinRange(*typed))
             return *typed;
 
         return *typed * 0.001f;

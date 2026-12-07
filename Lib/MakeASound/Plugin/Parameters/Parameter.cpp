@@ -1,9 +1,9 @@
 #include "Parameter.h"
+#include "../../Common/Text.h"
 
 #include "../../Common/Math.h"
 #include <eacp/Core/Utils/Format.h>
 
-#include <cctype>
 #include <cerrno>
 #include <cmath>
 #include <cstdlib>
@@ -14,10 +14,6 @@ namespace
 {
 using Math::clampUnit;
 
-char lower(char c) noexcept
-{
-    return static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-}
 } // namespace
 
 Parameter::Parameter(std::string_view nameToUse, ParameterOptions options)
@@ -155,7 +151,7 @@ bool Parameter::fromStateText(std::string_view text)
 
 std::optional<float> Parameter::parseNumber(std::string_view text)
 {
-    auto terminated = std::string {trim(text)};
+    auto terminated = std::string {Text::trimmed(text)};
     auto* end = static_cast<char*>(nullptr);
 
     errno = 0;
@@ -175,42 +171,6 @@ std::string Parameter::formatNumber(std::string_view pattern, float value)
 std::string Parameter::shortestText(float value)
 {
     return eacp::Strings::shortestRoundTrip(value);
-}
-
-std::string_view Parameter::trim(std::string_view text) noexcept
-{
-    while (!text.empty() && std::isspace(static_cast<unsigned char>(text.front())))
-        text.remove_prefix(1);
-
-    while (!text.empty() && std::isspace(static_cast<unsigned char>(text.back())))
-        text.remove_suffix(1);
-
-    return text;
-}
-
-bool Parameter::equalsIgnoringCase(std::string_view a, std::string_view b) noexcept
-{
-    if (a.size() != b.size())
-        return false;
-
-    for (auto i = std::size_t {0}; i < a.size(); ++i)
-        if (lower(a[i]) != lower(b[i]))
-            return false;
-
-    return true;
-}
-
-bool Parameter::containsIgnoringCase(std::string_view text,
-                                     std::string_view part) noexcept
-{
-    if (part.size() > text.size())
-        return false;
-
-    for (auto i = std::size_t {0}; i + part.size() <= text.size(); ++i)
-        if (equalsIgnoringCase(text.substr(i, part.size()), part))
-            return true;
-
-    return false;
 }
 
 } // namespace MakeASound

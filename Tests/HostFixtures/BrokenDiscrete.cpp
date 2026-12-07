@@ -16,6 +16,7 @@
 // value "Plugin state" left it at, so both restores start from the same value.
 
 #include <MakeASound/Plugin/MakeASoundPlugin.h>
+#include <MakeASound/Common/Text.h>
 
 #include <algorithm>
 #include <atomic>
@@ -72,10 +73,10 @@ public:
     // The bug: the step is written only when it changes.
     bool fromStateText(std::string_view text) override
     {
-        const auto word = trim(text);
-        const auto on = equalsIgnoringCase(word, "true");
+        const auto word = Text::trimmed(text);
+        const auto on = Text::equalsIgnoringCase(word, "true");
 
-        if (!on && !equalsIgnoringCase(word, "false"))
+        if (!on && !Text::equalsIgnoringCase(word, "false"))
             return false;
 
         if (on != isOn())
