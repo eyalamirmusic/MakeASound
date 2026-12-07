@@ -13,6 +13,7 @@ add_library(MakeASoundPlugin STATIC
         Core/FourCC.cpp
         Core/Identity.cpp
         Core/Plugin.cpp
+        Core/Version.cpp
         Host/PluginWrapper.cpp
         Parameters/Parameter.cpp
         Parameters/FloatParam.cpp

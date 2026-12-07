@@ -1,4 +1,5 @@
 #include "Random.h"
+#include "../Common/Hash.h"
 
 namespace MakeASound::Validator
 {
@@ -52,14 +53,7 @@ std::uint64_t
     seedFor(std::int64_t runSeed, std::string_view testName, int repeat) noexcept
 {
     // FNV-1a over the name, so the mix depends on its text alone.
-    auto hash = 0xcbf29ce484222325ull;
-
-    for (auto character: testName)
-    {
-        hash ^= static_cast<unsigned char>(character);
-        hash *= 0x100000001b3ull;
-    }
-
+    auto hash = fnv1a64(testName);
     auto seed = mixBits(static_cast<std::uint64_t>(runSeed) ^ hash);
     return mixBits(seed + static_cast<std::uint64_t>(repeat));
 }
