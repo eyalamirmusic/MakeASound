@@ -7,6 +7,7 @@
 // global operator new lives in FilesAllocationHook.cpp.
 
 #include <MakeASound/Files/MakeASoundFiles.h>
+#include <MakeASound/Common/Hash.h>
 
 #include <NanoTest/NanoTest.h>
 
@@ -291,18 +292,7 @@ inline float floatOf(std::uint32_t bits)
     return std::bit_cast<float>(bits);
 }
 
-inline std::uint64_t fnv1a64(const Bytes& bytes)
-{
-    auto hash = std::uint64_t {0xcbf29ce484222325ull};
-
-    for (auto byte: bytes)
-    {
-        hash ^= byte;
-        hash *= 0x100000001b3ull;
-    }
-
-    return hash;
-}
+using MakeASound::fnv1a64;
 
 // The generator the pinned WAV files' input was made with.
 struct Lcg
