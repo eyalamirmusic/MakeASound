@@ -4,7 +4,8 @@
 
 #include "FilesTestHelpers.h"
 
-#include <filesystem>
+#include <eacp/Core/Utils/Files.h>
+
 #include <limits>
 
 namespace FilesWavReaderTests
@@ -15,6 +16,7 @@ using namespace FilesTestHelpers;
 using Files::BitDepth;
 using Files::MemorySource;
 using Files::WavReader;
+using MakeASound::FilePath;
 
 namespace
 {
@@ -1063,8 +1065,8 @@ auto tRF64RoundTrip = test("Files/WavReader/alwaysRF64RoundTrips") = []
 
 auto tFileRoundTrip = test("Files/WavReader/throughARealFile") = []
 {
-    auto dir = std::filesystem::temp_directory_path() / "MakeASoundFilesTests";
-    std::filesystem::create_directories(dir);
+    auto dir = FilePath::tempDirectory() / "MakeASoundFilesTests";
+    eacp::Files::createDirectories(dir);
     auto path = dir / "reader-roundtrip.wav";
     auto input = synthetic(2, 300, 3);
 
@@ -1092,7 +1094,7 @@ auto tFileRoundTrip = test("Files/WavReader/throughARealFile") = []
         check(sameBits(readAll(reader), input));
     }
 
-    std::filesystem::remove(path);
+    eacp::Files::removeFile(path);
 };
 
 auto tGoldenDecode = test("Files/Golden/longMonoRangeReads") = []

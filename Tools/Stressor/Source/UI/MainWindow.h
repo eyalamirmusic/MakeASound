@@ -16,7 +16,7 @@
 #include <functional>
 #include <string>
 
-// Stressor's window (plan.md, "UI (eacp only)"). Everything it shows is the
+// Stressor's window. Everything it shows is the
 // GuiModel's (../GuiModel.h, graphics-free and tested without a display): the
 // widgets here draw it and forward what the user does, and the app's timer
 // calls MainWindow::poll(), which polls the model and redraws what changed.

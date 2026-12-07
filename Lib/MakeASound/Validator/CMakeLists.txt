@@ -50,7 +50,6 @@ endif ()
 
 target_link_libraries(MakeASoundValidator
         PUBLIC MakeASoundHosting
-        PRIVATE eacp-core
         INTERFACE AllocationsChecker)
 
 target_include_directories(MakeASoundValidator PRIVATE

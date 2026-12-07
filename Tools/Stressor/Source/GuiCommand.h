@@ -18,7 +18,7 @@ namespace MakeASound::Stressor
 struct GuiRequest
 {
     // The plugin given on the command line, as given; empty for none. Kept for
-    // plugin selection (plan.md, phase 4, R4).
+    // plugin selection.
     std::string pluginPath;
 };
 

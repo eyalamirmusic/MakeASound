@@ -43,7 +43,7 @@ endif ()
 option(MAKEASOUND_BUILD_DEVICES
        "Build MakeASound, the device library (audio and MIDI I/O; fetches miniaudio)" ON)
 option(MAKEASOUND_BUILD_MSAMPLER
-       "Build MSampler, sample playback for games (fetches eacp)" ON)
+       "Build MSampler, sample playback for games" ON)
 # Auto is Core MIDI, WinMM or the ALSA sequencer, and the null backend where the
 # platform has none (Android, Emscripten).
 set(MAKEASOUND_MIDI_BACKEND "Auto" CACHE STRING
@@ -56,7 +56,7 @@ option(MAKEASOUND_BUILD_ALL
        ${PROJECT_IS_TOP_LEVEL})
 option(MAKEASOUND_BUILD_APPS "Build the example/demo apps (with MAKEASOUND_BUILD_ALL only)" ON)
 option(MAKEASOUND_BUILD_TESTS "Build the unit tests (with MAKEASOUND_BUILD_ALL only)" ON)
-option(MAKEASOUND_BUILD_PLUGIN "Build MakeASoundPlugin, the SDK-free plugin core (needs eacp)"
+option(MAKEASOUND_BUILD_PLUGIN "Build MakeASoundPlugin, the SDK-free plugin core"
        ${MAKEASOUND_BUILD_ALL})
 option(MAKEASOUND_BUILD_HOSTING
        "Build MakeASoundHosting, scanning and loading third-party plugins (needs MAKEASOUND_BUILD_PLUGIN)"
@@ -197,12 +197,11 @@ function(makeasound_isolate_windows_sources)
 endfunction()
 
 # Every dependency of ours, in one place. Miro first, so its revision is the
-# one eacp gets. eacp only where something links it, so a core-only consumer
-# (no devices, no MSampler, no plugin) fetches none.
+# one eacp gets. eacp always, since MakeASoundCore links eacp-core.
 find_package(Miro REQUIRED)
+find_package(eacp REQUIRED)
 
 if (MAKEASOUND_BUILD_DEVICES OR MAKEASOUND_BUILD_MSAMPLER OR MAKEASOUND_BUILD_PLUGIN)
-    find_package(eacp REQUIRED)
     find_package(ResEmbed REQUIRED)
 endif ()
 

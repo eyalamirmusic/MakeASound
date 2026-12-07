@@ -1,9 +1,9 @@
 #pragma once
 
 #include "ByteStreams.h"
+#include "../Common/FilePath.h"
 
 #include <cstdio>
-#include <filesystem>
 
 namespace MakeASound::Files
 {
@@ -12,7 +12,7 @@ namespace MakeASound::Files
 class FileSource : public ByteSource
 {
 public:
-    explicit FileSource(const std::filesystem::path& path);
+    explicit FileSource(const FilePath& path);
     ~FileSource() override;
 
     FileSource(const FileSource&) = delete;
@@ -39,7 +39,7 @@ private:
 class FileSink : public ByteSink
 {
 public:
-    explicit FileSink(const std::filesystem::path& path);
+    explicit FileSink(const FilePath& path);
 
     // Closes the file if close() was not called; a failure there is lost.
     ~FileSink() override;

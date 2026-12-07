@@ -18,7 +18,7 @@ namespace MakeASound::Validator
 //                              expects nothing but survival
 //
 // A layout is channel counts here, so the named layouts are those counts' names
-// (JUCE's named set of each count from 1 to 8): see plan.md, phase 2.
+// (JUCE's named set of each count from 1 to 8).
 Catalogue busTests();
 
 } // namespace MakeASound::Validator

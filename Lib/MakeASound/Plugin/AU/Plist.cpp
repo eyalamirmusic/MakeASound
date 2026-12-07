@@ -2,6 +2,8 @@
 #include "ComponentType.h"
 #include "../../Common/Text.h"
 
+#include <eacp/Core/Utils/StdPath.h>
+
 #include <fstream>
 #include <string>
 
@@ -121,10 +123,10 @@ bool writeAudioComponentsPlist(const ModuleDescription& module,
                                std::string_view bundleName,
                                std::string_view bundleId,
                                std::string_view executable,
-                               const std::filesystem::path& output,
+                               const FilePath& output,
                                bool hostsPlugins)
 {
-    auto out = std::ofstream(output);
+    auto out = std::ofstream(eacp::toStdPath(output));
 
     if (!out)
         return false;
@@ -150,9 +152,9 @@ bool writeAudioComponentsPlist(const ModuleDescription& module,
 
 bool writeAppExtensionPlist(const ModuleDescription& module,
                             const AppExtensionPlist& bundle,
-                            const std::filesystem::path& output)
+                            const FilePath& output)
 {
-    auto out = std::ofstream(output);
+    auto out = std::ofstream(eacp::toStdPath(output));
 
     if (!out)
         return false;

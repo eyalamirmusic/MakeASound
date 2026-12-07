@@ -23,7 +23,7 @@ add_library(MakeASoundStandaloneCore STATIC
         StandaloneHost.cpp
         StandaloneHostDefault.cpp)
 
-target_link_libraries(MakeASoundStandaloneCore PUBLIC MakeASoundPlugin MakeASound eacp-core)
+target_link_libraries(MakeASoundStandaloneCore PUBLIC MakeASoundPlugin MakeASound)
 
 # Each in a TU of its own, out of the batch, so linking it pulls in no
 # StandaloneHost default constructor, which needs a describeModule():

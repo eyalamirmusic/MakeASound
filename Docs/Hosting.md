@@ -398,7 +398,7 @@ There are to be two libraries:
 
 | target | holds | links |
 | --- | --- | --- |
-| `MakeASoundHosting` | formats, scanning, the cache, loading and processing | `MakeASoundPlugin`, `vst3sdk-hosting`, eacp-core, AudioToolbox on macOS |
+| `MakeASoundHosting` | formats, scanning, the cache, loading and processing | `MakeASoundPlugin` (and eacp-core through the core), `vst3sdk-hosting`, AudioToolbox on macOS |
 | `MakeASoundHostedEditor` | a hosted plugin's own editor in an eacp view | the above, eacp-graphics, Cocoa and CoreAudioKit on macOS |
 
 The split keeps a scanner's worker process, which loads a plugin only to describe

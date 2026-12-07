@@ -5,11 +5,14 @@
 
 #include "FilesTestHelpers.h"
 
+#include <eacp/Core/Utils/Files.h>
+#include <eacp/Core/Utils/StdPath.h>
+
 #include <algorithm>
 #include <filesystem>
-#include <fstream>
 #include <limits>
 #include <stdexcept>
+#include <string_view>
 #include <system_error>
 
 namespace FilesHardeningTests
@@ -17,6 +20,7 @@ namespace FilesHardeningTests
 using namespace nano;
 using namespace FilesTestHelpers;
 
+using MakeASound::FilePath;
 using Files::AiffReader;
 using Files::BitDepth;
 using Files::MemorySink;
@@ -330,8 +334,8 @@ auto tNoAllocation = test("Files/Hardening/readsNeverAllocate") = []
     }
 
     // And from a real file, through FileSource.
-    auto dir = std::filesystem::temp_directory_path() / "MakeASoundFilesTests";
-    std::filesystem::create_directories(dir);
+    auto dir = FilePath::tempDirectory() / "MakeASoundFilesTests";
+    eacp::Files::createDirectories(dir);
     auto path = dir / "hardening-no-allocation.wav";
 
     {
@@ -354,7 +358,7 @@ auto tNoAllocation = test("Files/Hardening/readsNeverAllocate") = []
         check(readsWithoutAllocating(reader), "WAV from a file");
     }
 
-    std::filesystem::remove(path);
+    eacp::Files::removeFile(path);
 };
 
 // --- Reads across the decode buffer's boundaries --------------------------------
@@ -505,8 +509,8 @@ auto tLargeOffsets = test("Files/Hardening/fileOffsetsPastTwoGigabytes") = []
     // little disk.
     constexpr auto junk = (std::int64_t {1} << 31) + 4096;
 
-    auto dir = std::filesystem::temp_directory_path() / "MakeASoundFilesTests";
-    std::filesystem::create_directories(dir);
+    auto dir = FilePath::tempDirectory() / "MakeASoundFilesTests";
+    eacp::Files::createDirectories(dir);
     auto path = dir / "hardening-large-offsets.wav";
 
     {
@@ -517,8 +521,10 @@ auto tLargeOffsets = test("Files/Hardening/fileOffsetsPastTwoGigabytes") = []
         check(sink.close());
     }
 
+    // eacp has no resize, so this one stays on std::filesystem.
     auto error = std::error_code();
-    std::filesystem::resize_file(path, (std::uintmax_t) (20 + junk), error);
+    std::filesystem::resize_file(
+        eacp::toStdPath(path), (std::uintmax_t) (20 + junk), error);
     check(!error, "resize_file");
 
     auto samples = ByteWriter {};
@@ -527,13 +533,9 @@ auto tLargeOffsets = test("Files/Hardening/fileOffsetsPastTwoGigabytes") = []
     tail.append(riffChunk("fmt ", plainFormat(1, 1, 44100, 16)))
         .append(riffChunk("data", samples.bytes));
 
-    {
-        auto out = std::ofstream(path, std::ios::binary | std::ios::app);
-        out.write((const char*) tail.bytes.data(),
-                  (std::streamsize) tail.bytes.size());
-        out.close();
-        check(!out.fail());
-    }
+    check(eacp::Files::appendFile(
+        path,
+        std::string_view((const char*) tail.bytes.data(), tail.bytes.size())));
 
     {
         auto source = Files::FileSource(path);
@@ -555,7 +557,7 @@ auto tLargeOffsets = test("Files/Hardening/fileOffsetsPastTwoGigabytes") = []
                    0x00010000}}));
     }
 
-    std::filesystem::remove(path);
+    eacp::Files::removeFile(path);
 };
 
 // --- Hostile headers ----------------------------------------------------------

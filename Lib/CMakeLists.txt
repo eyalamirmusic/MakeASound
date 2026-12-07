@@ -1,7 +1,8 @@
 set(CMAKE_FOLDER Lib)
 
 # MakeASoundCore: the audio and MIDI vocabulary and the processing types. No
-# device backend: it includes no Devices/ header and links only Miro.
+# device backend: it includes no Devices/ header and links only Miro and
+# eacp-core (FilePath, Common/FilePath.h).
 add_library(MakeASoundCore STATIC
         MakeASound/Common/Clock.cpp
         MakeASound/Audio/Buffer.cpp
@@ -19,7 +20,7 @@ add_library(MakeASoundCore STATIC
 
 add_library(MakeASound::Core ALIAS MakeASoundCore)
 
-target_link_libraries(MakeASoundCore PUBLIC Miro)
+target_link_libraries(MakeASoundCore PUBLIC Miro eacp-core)
 target_include_directories(MakeASoundCore PUBLIC ${CMAKE_CURRENT_LIST_DIR})
 makeasound_library_settings(MakeASoundCore)
 
@@ -55,8 +56,6 @@ endif ()
 
 add_subdirectory(MakeASound/Files)
 
-# MSampler links eacp-core, so a core-only consumer that wants no eacp fetch
-# turns MAKEASOUND_BUILD_MSAMPLER off.
 if (MAKEASOUND_BUILD_MSAMPLER)
     add_subdirectory(MakeASound/MSampler)
 else ()

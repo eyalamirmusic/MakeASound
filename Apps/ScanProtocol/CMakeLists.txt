@@ -5,8 +5,6 @@
 add_library(MakeASoundScanProtocol STATIC ScanArgs.cpp ScanWorker.cpp)
 
 target_include_directories(MakeASoundScanProtocol PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..)
-target_link_libraries(MakeASoundScanProtocol
-        PUBLIC MakeASoundHosting
-        PRIVATE eacp-core)
+target_link_libraries(MakeASoundScanProtocol PUBLIC MakeASoundHosting)
 
 set_makeasound_target_settings(MakeASoundScanProtocol)

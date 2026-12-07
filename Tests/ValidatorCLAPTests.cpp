@@ -93,7 +93,7 @@ auto tLargerBlock =
 
 // The bus tests over a CLAP plugin. MakeASound's own CLAP adapter offers
 // neither clap.configurable-audio-ports nor clap.audio-ports-config, so the
-// effect hosted as CLAP takes only the layout it declares (plan.md, phase 2):
+// effect hosted as CLAP takes only the layout it declares:
 // stereo main buses and a mono sidechain, always on. "Basic bus" lists only
 // those counts, cannot disable the sidechain (a warning, since CLAP ports
 // cannot be switched off) and restores the layout; "Bus layout processing"

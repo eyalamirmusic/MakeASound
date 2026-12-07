@@ -2,8 +2,7 @@ set(CMAKE_FOLDER Lib/MSampler)
 
 # MSampler: decoded samples and a game-style mixer (a music voice and a pool of
 # one-shot voices), on the core plus MakeASoundFiles, with no device backend.
-# eacp-core PRIVATE backs the reaper behind makeMessageThreadPtr(); no eacp type
-# reaches a public header.
+# eacp-core, which the core links, backs the reaper behind makeMessageThreadPtr().
 add_library(MSampler STATIC
         MessageThreadPtr.cpp
         Sample.cpp
@@ -13,9 +12,7 @@ add_library(MSampler STATIC
 
 add_library(MakeASound::MSampler ALIAS MSampler)
 
-target_link_libraries(MSampler
-        PUBLIC MakeASoundCore MakeASoundFiles
-        PRIVATE eacp-core)
+target_link_libraries(MSampler PUBLIC MakeASoundCore MakeASoundFiles)
 makeasound_library_settings(MSampler)
 
 # MSamplerPlayer: a Mixer on the default output device, a target of its own so
@@ -24,9 +21,7 @@ if (TARGET MakeASound)
     add_library(MSamplerPlayer STATIC Player.cpp)
     add_library(MakeASound::MSamplerPlayer ALIAS MSamplerPlayer)
 
-    target_link_libraries(MSamplerPlayer
-            PUBLIC MSampler MakeASound
-            PRIVATE eacp-core)
+    target_link_libraries(MSamplerPlayer PUBLIC MSampler MakeASound)
 
     set_makeasound_target_settings(MSamplerPlayer)
 else ()

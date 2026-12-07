@@ -13,7 +13,7 @@ add_library(MakeASoundAUDescribe STATIC
         Plist.cpp
         ViewPlacement.cpp)
 target_link_libraries(MakeASoundAUDescribe PUBLIC MakeASoundPlugin
-        "-framework AudioToolbox" "-framework CoreFoundation" PRIVATE eacp-core)
+        "-framework AudioToolbox" "-framework CoreFoundation")
 makeasound_library_settings(MakeASoundAUDescribe)
 
 # The main of <Name>-Describe, which an iOS tree's host sub-build links against
@@ -33,8 +33,7 @@ add_library(MakeASoundAU STATIC
         Conversion.cpp
         State.cpp)
 
-target_link_libraries(MakeASoundAU PUBLIC MakeASoundPlugin MakeASoundAUDescribe ausdk
-        PRIVATE eacp-core)
+target_link_libraries(MakeASoundAU PUBLIC MakeASoundPlugin MakeASoundAUDescribe ausdk)
 
 if (makeasound_editor_views)
     set(view_source "${CMAKE_CURRENT_LIST_DIR}/CocoaUI.mm")

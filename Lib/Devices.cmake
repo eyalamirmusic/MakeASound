@@ -123,8 +123,7 @@ else ()
     target_sources(MakeASound PRIVATE MakeASound/NullMIDI/NullMIDI-Factory.cpp)
 endif ()
 
-# eacp-core PRIVATE: no eacp type reaches a public header.
 target_link_libraries(MakeASound
         PUBLIC MakeASoundCore
-        PRIVATE miniaudio eacp-core)
+        PRIVATE miniaudio)
 makeasound_library_settings(MakeASound)
