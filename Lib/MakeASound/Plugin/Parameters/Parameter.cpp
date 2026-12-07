@@ -1,6 +1,6 @@
 #include "Parameter.h"
-#include "../../Common/Math.h"
 
+#include "../../Common/Math.h"
 #include <eacp/Core/Utils/Format.h>
 
 #include <cctype>

@@ -7,8 +7,8 @@
 #include "Text.h"
 #include "../Compat/JuceState.h"
 #include "../Host/BindHostBuses.h"
-#include "../Realtime/MessageThread.h"
 #include "../../Common/Math.h"
+#include "../Realtime/MessageThread.h"
 
 #include "pluginterfaces/gui/iplugview.h"
 #include "pluginterfaces/vst/ivsthostapplication.h"

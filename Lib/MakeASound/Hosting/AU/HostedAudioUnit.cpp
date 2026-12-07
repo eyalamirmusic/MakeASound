@@ -3,8 +3,8 @@
 #include "../JuceHostCompat.h"
 #include "../ScopedFlag.h"
 #include "../../Common/TestPoints.h"
-#include "../../Common/AudioUnitProperties-Apple.h"
 #include "../../Common/Math.h"
+#include "../../Common/AudioUnitProperties-Apple.h"
 
 #include <eacp/Core/Apple/CFStrings.h>
 #include <eacp/Core/Threads/Mutex.h>

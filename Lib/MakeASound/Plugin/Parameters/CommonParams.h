@@ -1,8 +1,8 @@
 #pragma once
 
 #include "FloatParam.h"
-#include "ChoiceParam.h"
 #include "../../Common/Math.h"
+#include "ChoiceParam.h"
 
 #include <string>
 
