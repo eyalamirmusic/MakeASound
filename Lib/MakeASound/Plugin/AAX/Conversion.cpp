@@ -56,7 +56,8 @@ Playhead advance(Playhead playhead, int samples, double sampleRate) noexcept
     playhead.sampleTime += samples;
 
     if (playhead.isPlaying && sampleRate > 0.0)
-        playhead.ppqPosition += samples / sampleRate * playhead.bpm / 60.0;
+        playhead.ppqPosition +=
+            secondsToQuarters(samples / sampleRate, playhead.bpm);
 
     return playhead;
 }
