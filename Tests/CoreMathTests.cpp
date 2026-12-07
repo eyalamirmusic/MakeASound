@@ -24,15 +24,16 @@ bool approx(float a, float b) noexcept
     return std::abs(a - b) < 1.0e-5f;
 }
 
-static_assert(clampUnit(-0.5f) == 0.f);
-static_assert(clampUnit(0.25f) == 0.25f);
-static_assert(clampUnit(2.0) == 1.0);
 static_assert(twoPi<float> == 2.f * std::numbers::pi_v<float>);
 static_assert(twoPi<double> == 6.283185307179586);
 
 auto clampUnitCase = test("Core/Math/clampUnitKeepsTheEdgesAndPassesNaN") = []
 {
     check(clampUnit(-1.f) == 0.f);
+    check(clampUnit(-0.5f) == 0.f);
+    check(clampUnit(0.25f) == 0.25f);
+    check(clampUnit(2.0) == 1.0);
+    check(clampUnit(-0.5) == 0.0);
     check(clampUnit(0.f) == 0.f);
     check(clampUnit(0.5f) == 0.5f);
     check(clampUnit(1.f) == 1.f);

@@ -4,6 +4,7 @@
 #include "../../Common/Math.h"
 #include "ChoiceParam.h"
 
+#include <cmath>
 #include <string>
 
 namespace MakeASound

@@ -5,6 +5,7 @@ set(CMAKE_FOLDER Lib)
 add_library(MakeASoundCore STATIC
         MakeASound/Audio/Buffer.cpp
         MakeASound/Audio/ParameterChanges.cpp
+        MakeASound/Common/Math.cpp
         MakeASound/Audio/ProcessContext.cpp
         MakeASound/MIDI/MidiFile.cpp
         MakeASound/MIDI/MidiInfo.cpp
