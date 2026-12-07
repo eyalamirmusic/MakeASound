@@ -3,6 +3,7 @@
 #include "ParameterGroup.h"
 #include "ParameterIdentity.h"
 #include "../../Common/Common.h"
+#include "../../Common/Hash.h"
 
 #include <cstdint>
 #include <string>
@@ -15,15 +16,7 @@ namespace MakeASound
 // from the id alone so inserting a parameter never moves another one's automation.
 constexpr uint32_t hostIdFor(std::string_view id) noexcept
 {
-    auto hash = uint32_t {2166136261u};
-
-    for (auto c: id)
-    {
-        hash ^= static_cast<uint8_t>(c);
-        hash *= 16777619u;
-    }
-
-    return hash & 0x7fffffffu;
+    return fnv1a32(id) & 0x7fffffffu;
 }
 
 // The flat registry of a parameter group, depth-first in registration order.
