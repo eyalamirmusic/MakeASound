@@ -4,8 +4,6 @@
 #include <eacp/Core/App/AppEnvironment.h>
 #include <eacp/Core/Utils/Files.h>
 
-#include <filesystem>
-
 namespace MakeASound::Hosting
 {
 
@@ -16,24 +14,23 @@ std::string executablePathFromPlatform()
 
 std::string currentExecutablePath()
 {
-    namespace fs = std::filesystem;
-
     const auto& arguments = eacp::Apps::getAppEnvironment().commandLineArgs;
 
     const auto own = arguments.size() > 0 && !arguments[0].empty()
                          ? arguments[0]
                          : executablePathFromPlatform();
 
-    const auto asGiven = stdPath(own);
+    const auto asGiven = FilePath::fromNative(own);
 
     // A bare name came off PATH; see the header for why it stays bare.
-    if (!asGiven.has_parent_path())
+    if (asGiven.parentDirectory().empty())
         return own;
 
-    auto ec = std::error_code();
-    const auto absolute = fs::absolute(asGiven, ec);
+    // std::filesystem::absolute underneath, as before: "." and ".." stay on
+    // POSIX and go on Windows.
+    const auto absolute = eacp::Files::absolute(asGiven);
 
-    return ec ? own : pathText(absolute);
+    return absolute.empty() ? own : pathText(absolute);
 }
 
 } // namespace MakeASound::Hosting

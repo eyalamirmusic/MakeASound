@@ -1,8 +1,8 @@
 #pragma once
 
 #include "../../Common/Common.h"
+#include "../../Common/FilePath.h"
 
-#include <filesystem>
 #include <string>
 #include <string_view>
 
@@ -13,7 +13,7 @@ namespace MakeASound::Hosting::SearchFolders
 
 // Adds `folder` when it is a directory, normalised (no trailing separator, no
 // "." or ".." left), unless it is there.
-void addIfPresent(Vector<std::string>& folders, const std::filesystem::path& folder);
+void addIfPresent(Vector<std::string>& folders, const FilePath& folder);
 
 // Adds each directory $variable lists, in order, split at `separator`, skipping
 // empty entries. With `expandHome`, a leading "~" or "~/" is $HOME (not ~user).

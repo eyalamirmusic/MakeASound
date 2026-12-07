@@ -2,6 +2,7 @@
 #include "../PathText.h"
 
 #include <eacp/Core/Utils/Environment.h>
+#include <eacp/Core/Utils/Files.h>
 #include <eacp/Core/Utils/Strings.h>
 
 namespace MakeASound::Hosting::SearchFolders
@@ -9,28 +10,38 @@ namespace MakeASound::Hosting::SearchFolders
 
 namespace
 {
-std::filesystem::path expanded(std::string_view entry, const std::string& home)
+FilePath expanded(std::string_view entry, const std::string& home)
 {
     if (entry != "~" && !entry.starts_with("~/"))
-        return stdPath(entry);
+        return FilePath::fromNative(entry);
 
     if (home.empty())
         return {};
 
-    return stdPath(home + std::string(entry.substr(1)));
+    return FilePath::fromNative(home + std::string(entry.substr(1)));
+}
+
+// lexicallyNormal() keeps one trailing separator ("a/b/"). Drop it unless it is
+// the root's own ("/", "C:/"), as std::filesystem's has_relative_path() &&
+// !has_filename() decided.
+FilePath withoutTrailingSlash(const FilePath& path)
+{
+    const auto& text = path.str();
+    const auto isRoot =
+        text == "/" || text == "//" || (text.size() == 3 && text[1] == ':');
+
+    if (!text.ends_with('/') || isRoot)
+        return path;
+
+    return FilePath(text.substr(0, text.size() - 1));
 }
 } // namespace
 
-void addIfPresent(Vector<std::string>& folders, const std::filesystem::path& folder)
+void addIfPresent(Vector<std::string>& folders, const FilePath& folder)
 {
-    auto normal = folder.lexically_normal();
+    const auto normal = withoutTrailingSlash(folder.lexicallyNormal());
 
-    if (normal.has_relative_path() && !normal.has_filename())
-        normal = normal.parent_path();
-
-    auto ec = std::error_code();
-
-    if (!normal.empty() && std::filesystem::is_directory(normal, ec))
+    if (!normal.empty() && eacp::Files::isDirectory(normal))
         folders.addIfNotThere(pathText(normal));
 }
 
@@ -47,7 +58,9 @@ void addSearchPath(Vector<std::string>& folders,
         if (entry.empty())
             continue;
 
-        addIfPresent(folders, expandHome ? expanded(entry, home) : stdPath(entry));
+        addIfPresent(folders,
+                     expandHome ? expanded(entry, home)
+                                : FilePath::fromNative(entry));
     }
 }
 
@@ -58,7 +71,7 @@ void addBelow(Vector<std::string>& folders,
     const auto root = eacp::getEnv(variable);
 
     if (root && !root->empty())
-        addIfPresent(folders, stdPath(*root) / stdPath(below));
+        addIfPresent(folders, FilePath::fromNative(*root) / below);
 }
 
 void addBelowHome(Vector<std::string>& folders, std::string_view below)

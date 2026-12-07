@@ -14,6 +14,8 @@
 #include <pluginterfaces/vst/ivsteditcontroller.h>
 #include <pluginterfaces/vst/ivstmessage.h>
 
+#include <eacp/Core/Utils/StdPath.h>
+
 #include <cstring>
 #include <filesystem>
 
@@ -162,7 +164,7 @@ public:
     {
         namespace fs = std::filesystem;
 
-        auto path = stdPath(bundle);
+        auto path = eacp::toStdPath(FilePath::fromNative(bundle));
         auto error = std::error_code();
         previous = fs::current_path(error);
 

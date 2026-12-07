@@ -2,16 +2,14 @@
 #include "PathText.h"
 #include "Scan/Scanner.h"
 
-#include <filesystem>
+#include <eacp/Core/Utils/Files.h>
 
 namespace MakeASound::Hosting
 {
 
 bool HostFormat::targetExists(std::string_view target) const
 {
-    auto ec = std::error_code();
-
-    return !target.empty() && std::filesystem::exists(stdPath(target), ec) && !ec;
+    return !target.empty() && eacp::Files::exists(FilePath::fromNative(target));
 }
 
 ModuleStamp HostFormat::stamp(std::string_view target) const
