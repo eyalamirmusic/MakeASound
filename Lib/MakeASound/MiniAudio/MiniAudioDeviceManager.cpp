@@ -1,10 +1,10 @@
 #include "MiniAudioDeviceManager.h"
 #include "../Devices/DeviceQueries.h"
+#include "../Common/Clock.h"
 
 #include <eacp/Core/Utils/Time.h>
 
 #include <algorithm>
-#include <chrono>
 
 namespace MakeASound::MiniAudio
 {
@@ -27,12 +27,6 @@ constexpr auto kDropoutMarginUs = std::int64_t {1000};
 
 // Past this a host is not draining them, and the oldest are the least interesting.
 constexpr auto kMaxPendingNotifications = 64;
-
-std::int64_t nowUs()
-{
-    const auto now = std::chrono::steady_clock::now().time_since_epoch();
-    return std::chrono::duration_cast<std::chrono::microseconds>(now).count();
-}
 
 ma_device_config makeDeviceConfig(const StreamConfig& streamConfig,
                                   const ma_device_id* playbackId,
@@ -751,7 +745,7 @@ void DeviceManager::onCallback(void* output, const void* input, ma_uint32 frameC
 {
     // Before the early-out: a stream whose host set no callback is still alive, and
     // this is the watchdog's only proof of it.
-    auto arrived = nowUs();
+    auto arrived = steadyNowUs();
     auto previous = lastCallbackUs.exchange(arrived);
 
     if (!callback)
@@ -926,7 +920,7 @@ bool DeviceManager::isStarved() const
 
     // 0 means no callback has run since the open: wait for the first one rather than
     // tearing down a device that is still spinning up.
-    return last > 0 && nowUs() - last > kStarvationTimeoutUs;
+    return last > 0 && steadyNowUs() - last > kStarvationTimeoutUs;
 }
 
 void DeviceManager::ensureRecoveryThread()

@@ -7,6 +7,7 @@
 #include "ProcessingTests.h"
 #include "Signal.h"
 #include "TestContext.h"
+#include "../Common/Clock.h"
 
 #include <algorithm>
 #include <chrono>
@@ -20,13 +21,6 @@ namespace MakeASound::Validator
 namespace
 {
 using Clock = std::chrono::steady_clock;
-
-std::int64_t elapsedMs(Clock::time_point start)
-{
-    return std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now()
-                                                                 - start)
-        .count();
-}
 
 // The first rate and block size the run asks for, the spec of the tests that
 // process at one spec only.
@@ -86,7 +80,7 @@ void openCold(TestContext& test)
 {
     const auto start = Clock::now();
     auto loaded = test.loadInstance();
-    const auto elapsed = elapsedMs(start);
+    const auto elapsed = millisecondsSince(start);
 
     test.expect(loaded.plugin != nullptr, "the plugin loads: " + loaded.error);
     test.log("Time taken to open plugin (cold): " + std::to_string(elapsed) + " ms");
@@ -101,7 +95,7 @@ void openWarm(TestContext& test)
 
     const auto start = Clock::now();
     auto second = test.loadInstance();
-    const auto elapsed = elapsedMs(start);
+    const auto elapsed = millisecondsSince(start);
 
     test.expect(second.plugin != nullptr,
                 "the plugin loads a second time: " + second.error);

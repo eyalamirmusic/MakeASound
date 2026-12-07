@@ -1,5 +1,6 @@
 #include "ScanSession.h"
 #include "Scanner.h"
+#include "../../Common/Clock.h"
 
 #include <chrono>
 
@@ -208,9 +209,7 @@ struct ScanSession::Impl
         summary.ok = okCount;
         summary.failed = errorCount;
         summary.crashed = crashedCount;
-        summary.elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(
-                                std::chrono::steady_clock::now() - startedAt)
-                                .count();
+        summary.elapsedMs = millisecondsSince(startedAt);
         summary.cachePath = cachePath;
         summary.saved = cache.save();
         summary.cancelled = cancelling;

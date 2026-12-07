@@ -3,11 +3,11 @@
 #include "../Devices/DeviceQueries.h"
 #include "../Devices/VoiceProcessing.h"
 #include "../Common/AudioUnitProperties-Apple.h"
+#include "../Common/Clock.h"
 
 #include <eacp/Core/Utils/Time.h>
 
 #include <algorithm>
-#include <chrono>
 #include <cmath>
 
 namespace MakeASound::VoiceIO
@@ -29,12 +29,6 @@ constexpr auto kFallbackSampleRate = 48000;
 constexpr auto kRecoveryRetryInterval = eacp::Time::MS {250};
 constexpr auto kWatchdogInterval = eacp::Time::MS {250};
 constexpr auto kStarvationTimeoutUs = std::int64_t {1000000};
-
-std::int64_t nowUs()
-{
-    const auto now = std::chrono::steady_clock::now().time_since_epoch();
-    return std::chrono::duration_cast<std::chrono::microseconds>(now).count();
-}
 
 Error toError(OSStatus status)
 {
@@ -545,7 +539,7 @@ OSStatus DeviceManager::onRender(AudioUnitRenderActionFlags*,
                                  UInt32 frames,
                                  AudioBufferList* output)
 {
-    lastCallbackUs = nowUs();
+    lastCallbackUs = steadyNowUs();
 
     auto total = static_cast<int>(frames);
 
@@ -685,7 +679,7 @@ bool DeviceManager::isStarved() const
         return false;
 
     auto last = lastCallbackUs.load();
-    return last > 0 && nowUs() - last > kStarvationTimeoutUs;
+    return last > 0 && steadyNowUs() - last > kStarvationTimeoutUs;
 }
 
 void DeviceManager::ensureRecoveryThread()

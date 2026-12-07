@@ -2,13 +2,13 @@
 #include "External.h"
 #include "WorkerProtocol.h"
 
+#include <MakeASound/Common/Clock.h>
 #include <MakeASound/Hosting/Scan/Scanner.h>
 
 #include <eacp/Core/Utils/Files.h>
 #include <eacp/Core/Utils/TemporaryFile.h>
 
 #include <algorithm>
-#include <chrono>
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -20,13 +20,6 @@ namespace MakeASound::Stressor
 
 namespace
 {
-std::int64_t nowMs()
-{
-    const auto now = std::chrono::steady_clock::now().time_since_epoch();
-
-    return std::chrono::duration_cast<std::chrono::milliseconds>(now).count();
-}
-
 enum class UnitKind
 {
     validate, // our tests, in a worker of ours
@@ -374,7 +367,7 @@ struct Scheduler::Impl
             return;
 
         const auto limit = settings.timeoutMs + settings.graceMs;
-        const auto now = nowMs();
+        const auto now = steadyNowMs();
         auto waitMs = static_cast<std::int64_t>(capMs);
 
         for (const auto& [id, worker]: workers)
@@ -476,7 +469,7 @@ struct Scheduler::Impl
         peakCount = std::max(peakCount, pool.runningCount());
 
         auto& worker = found->second;
-        worker.startedAtMs = nowMs();
+        worker.startedAtMs = steadyNowMs();
         worker.progressAtMs = worker.startedAtMs;
 
         // An external validator streams no events, so its one job starts
@@ -514,7 +507,7 @@ struct Scheduler::Impl
         if (index < 0)
             return;
 
-        worker.progressAtMs = nowMs();
+        worker.progressAtMs = steadyNowMs();
 
         if (event->kind == Validator::EventKind::started)
             worker.current = index;
@@ -528,7 +521,7 @@ struct Scheduler::Impl
         {
             // Settling may cancel this worker (--fail-fast), so nothing of it
             // is touched after.
-            worker.progressAtMs = nowMs();
+            worker.progressAtMs = steadyNowMs();
             worker.lastFinished = index;
             settle(worker, index);
         }
@@ -747,9 +740,10 @@ struct Scheduler::Impl
             builder.add(
                 eventFor(Validator::EventKind::started, worker.unit.jobs[culprit]));
 
-        const auto since = worker.progressAtMs != 0 ? worker.progressAtMs : nowMs();
+        const auto since =
+            worker.progressAtMs != 0 ? worker.progressAtMs : steadyNowMs();
         builder.finishAsError(deathReason(result, settings.executable, limitMs),
-                              nowMs() - since);
+                              steadyNowMs() - since);
         worker.current = culprit;
         settle(worker, culprit);
 
@@ -790,7 +784,7 @@ struct Scheduler::Impl
     void killOverdue()
     {
         const auto limit = settings.timeoutMs + settings.graceMs;
-        const auto now = nowMs();
+        const auto now = steadyNowMs();
         auto overdue = Vector<Hosting::WorkerJobId>();
 
         for (const auto& [id, worker]: workers)

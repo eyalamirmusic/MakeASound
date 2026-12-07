@@ -1,4 +1,5 @@
 #include "WorkerPool.h"
+#include "../../Common/Clock.h"
 
 #include <eacp/Core/Process/Process.h>
 #include <eacp/Core/Threads/Mutex.h>
@@ -30,13 +31,6 @@ using Clock = std::chrono::steady_clock;
 
 constexpr auto never = std::numeric_limits<std::int64_t>::max();
 
-std::int64_t nowMs()
-{
-    const auto now = Clock::now().time_since_epoch();
-
-    return std::chrono::duration_cast<std::chrono::milliseconds>(now).count();
-}
-
 // What waitForActivity() sleeps on. Raised from eacp's reader threads (a whole
 // line arrived) and the exit watchers (a child ended), each after it changed
 // what hasWorkNow() reads, so a raise is only a hint to look again; woken by
@@ -54,7 +48,7 @@ struct ActivitySignal
     void raise() { set(raised); }
     void wake() { set(woken); }
 
-    // Until a raise or a wake, or `deadlineMs` on nowMs()'s clock. Lowers what
+    // Until a raise or a wake, or `deadlineMs` on steadyNowMs()'s clock. Lowers what
     // it returns: a wake first, since a raise is looked into anyway.
     Outcome waitUntil(std::int64_t deadlineMs)
     {
@@ -331,7 +325,7 @@ struct WorkerPool::Impl
     // delivered) goes back to sleep, so the wait ends only for real work.
     bool waitForActivity(int waitMs)
     {
-        const auto callerDeadline = nowMs() + std::max(waitMs, 0);
+        const auto callerDeadline = steadyNowMs() + std::max(waitMs, 0);
 
         while (true)
         {
@@ -486,7 +480,7 @@ struct WorkerPool::Impl
 
         if (!entry.exit->hasEnded())
         {
-            const auto now = nowMs();
+            const auto now = steadyNowMs();
 
             if (now < deadlineOf(entry))
                 return std::nullopt;
@@ -519,7 +513,7 @@ struct WorkerPool::Impl
         result.stopRequested = entry.stopRequested;
         result.output = process.output();
         result.errorOutput = process.errorOutput();
-        result.durationMs = static_cast<int>(nowMs() - entry.startedAtMs);
+        result.durationMs = static_cast<int>(steadyNowMs() - entry.startedAtMs);
 
         return result;
     }
@@ -549,7 +543,7 @@ struct WorkerPool::Impl
             return true;
         }
 
-        if (stopGraceMs <= 0 || !requestStop(*entry, nowMs()))
+        if (stopGraceMs <= 0 || !requestStop(*entry, steadyNowMs()))
         {
             entry->stopRequested = true;
             entry->killed = true;
@@ -639,7 +633,7 @@ struct WorkerPool::Impl
             };
         }
 
-        entry.startedAtMs = nowMs();
+        entry.startedAtMs = steadyNowMs();
         entry.process =
             std::make_shared<eacp::Processes::Process>(std::move(options));
 

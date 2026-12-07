@@ -3,6 +3,7 @@
 #include "TestContext.h"
 #include "TimedRounds.h"
 #include "../Plugin/Realtime/MessageThread.h"
+#include "../Common/Clock.h"
 
 #include <eacp/Core/Threads/Thread.h>
 
@@ -25,11 +26,9 @@ namespace EditorTestsDetail
 {
 using Clock = std::chrono::steady_clock;
 
-std::string millisecondsSince(Clock::time_point start)
+std::string elapsedText(Clock::time_point start)
 {
-    const auto elapsed =
-        std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - start);
-    return std::to_string(elapsed.count()) + " ms";
+    return std::to_string(millisecondsSince(start)) + " ms";
 }
 
 double firstRate(const TestContext& test)
@@ -186,8 +185,7 @@ void editor(TestContext& test)
     {
         const auto shown = test.showEditor();
         test.expect(shown != nullptr, "Unable to create editor");
-        test.logVerbose("Time taken to open editor (cold): "
-                        + millisecondsSince(start));
+        test.logVerbose("Time taken to open editor (cold): " + elapsedText(start));
     }
 
     start = Clock::now();
@@ -195,8 +193,7 @@ void editor(TestContext& test)
     {
         const auto shown = test.showEditor();
         test.expect(shown != nullptr, "Unable to create editor on second attempt");
-        test.logVerbose("Time taken to open editor (warm): "
-                        + millisecondsSince(start));
+        test.logVerbose("Time taken to open editor (warm): " + elapsedText(start));
     }
 }
 
