@@ -1,7 +1,8 @@
 set(CMAKE_FOLDER Lib/Plugin)
 
 # MakeASoundPlugin: the SDK-free plugin core; format adapters add their SDK on top.
-# eacp-core is kept out of every public header.
+# eacp-core comes through the core. Public headers still include eacp only where
+# they need it (FilePath through Common/FilePath.h), and never a format SDK.
 add_library(MakeASoundPlugin STATIC
         Compat/ApvtsXml.cpp
         Compat/JuceIdentity.cpp
@@ -40,7 +41,7 @@ else ()
 endif ()
 
 # The core, not the device library: only the standalone format links MakeASound.
-target_link_libraries(MakeASoundPlugin PUBLIC MakeASoundCore PRIVATE eacp-core)
+target_link_libraries(MakeASoundPlugin PUBLIC MakeASoundCore)
 makeasound_library_settings(MakeASoundPlugin)
 
 # MakeASound<Format>Entry: the module entry every <Name>-<Format> links as

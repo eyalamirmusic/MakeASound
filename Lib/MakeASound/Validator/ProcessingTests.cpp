@@ -252,8 +252,7 @@ void localeStability(TestContext& test)
 // maxSamplesPerBlock, an Audio Unit's MaximumFramesPerSlice and a CLAP plugin's
 // activate max_frames_count each bound every block (an AUv3's
 // maximumFramesToRender and AAX's maximum the same), and the hosted adapters
-// size their own buffers to the prepared block. The larger block for a format
-// where it is legal is in plan.md.
+// size their own buffers to the prepared block.
 void largerThanPreparedBlockSize(TestContext& test)
 {
     test.log("INFO: Skipping test for plugin format");

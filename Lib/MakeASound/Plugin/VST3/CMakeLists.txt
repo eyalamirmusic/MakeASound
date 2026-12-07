@@ -23,7 +23,7 @@ add_library(MakeASoundVST3 STATIC
 
 target_link_libraries(MakeASoundVST3
         PUBLIC MakeASoundPlugin vst3sdk
-        PRIVATE MakeASoundVST3MIDI eacp-core)
+        PRIVATE MakeASoundVST3MIDI)
 
 # The view type and scaling the host hands over, and the run loop it can lend
 # (Linux's IRunLoop; nothing elsewhere).

@@ -911,7 +911,7 @@ void MainWindow::layoutTopBar(Widgets::Rect area)
     progress.setBounds(area.inset(0.f, 4.f));
 }
 
-// The run options (plan.md: seed, repeats, randomise, timeout, run mode,
+// The run options (seed, repeats, randomise, timeout, run mode,
 // workers; no realtime check, and no in-process run mode, which would stall the
 // window). Each item applies at once; the next run uses them.
 void MainWindow::showOptions()

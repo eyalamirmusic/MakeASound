@@ -11,10 +11,9 @@
 
 #include <CoreFoundation/CoreFoundation.h>
 
+#include <eacp/Core/Utils/Files.h>
+
 #include <array>
-#include <filesystem>
-#include <fstream>
-#include <iterator>
 #include <string>
 #include <utility>
 
@@ -31,10 +30,9 @@ namespace
 // A parsed plist, released on the way out.
 struct Plist
 {
-    explicit Plist(const std::filesystem::path& path)
+    explicit Plist(const FilePath& path)
     {
-        auto file = std::ifstream(path, std::ios::binary);
-        auto bytes = std::string(std::istreambuf_iterator<char>(file), {});
+        auto bytes = eacp::Files::readFile(path);
         auto* data = CFDataCreate(kCFAllocatorDefault,
                                   reinterpret_cast<const UInt8*>(bytes.data()),
                                   static_cast<CFIndex>(bytes.size()));
@@ -129,9 +127,9 @@ bool isTrue(CFDictionaryRef dictionary, const char* key)
            && CFBooleanGetValue(static_cast<CFBooleanRef>(value));
 }
 
-std::filesystem::path scratchFile(const char* name)
+FilePath scratchFile(const char* name)
 {
-    return std::filesystem::temp_directory_path() / name;
+    return FilePath::tempDirectory() / name;
 }
 
 auto tTags = test("AUPlist/componentTagsFollowTheCategory") = []
@@ -168,7 +166,7 @@ auto tComponent = test("AUPlist/theComponentPlistNamesTheFactory") = []
     check(valueOf(gain, "resourceUsage") == nullptr);
     check(valueOf(gain, "tags") == nullptr);
 
-    std::filesystem::remove(path);
+    eacp::Files::removeFile(path);
 };
 
 auto tAppex = test("AUPlist/theAppExtensionPlistDeclaresItsComponents") = []
@@ -231,7 +229,7 @@ auto tAppex = test("AUPlist/theAppExtensionPlistDeclaresItsComponents") = []
                    "NSExtensionPointIdentifier")
           == "com.apple.AudioUnit");
 
-    std::filesystem::remove(path);
+    eacp::Files::removeFile(path);
 };
 
 // HOSTS_PLUGINS: every component trades sandboxSafe for Tamber Plug's
@@ -262,7 +260,7 @@ auto tHostsPlugins = test("AUPlist/aPluginThatHostsPluginsDeclaresItsResources")
         check(isTrue(usage, "temporary-exception.files.all.read-write"));
     }
 
-    std::filesystem::remove(path);
+    eacp::Files::removeFile(path);
 };
 
 // A port keeping its JUCE build's JucePlugin_AUMainType registers under it in
@@ -296,8 +294,8 @@ auto tAUType = test("AUPlist/bothPlistsTakeTheDescriptionsAUType") = []
     check(listed != nullptr);
     check(stringOf(componentAt(listed, 0), "type") == "aumf");
 
-    std::filesystem::remove(component);
-    std::filesystem::remove(appex);
+    eacp::Files::removeFile(component);
+    eacp::Files::removeFile(appex);
 };
 } // namespace
 } // namespace AUPlistTests

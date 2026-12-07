@@ -5,7 +5,7 @@
 add_executable(PluginScanner Main.cpp)
 
 makeasound_enable_hosting(PluginScanner)
-target_link_libraries(PluginScanner PRIVATE MakeASoundScanProtocol eacp-core)
+target_link_libraries(PluginScanner PRIVATE MakeASoundScanProtocol)
 set_makeasound_target_settings(PluginScanner)
 
 # The --help text, embedded. The ResEmbed runtime key is the file's basename, so

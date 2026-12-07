@@ -299,7 +299,7 @@ a `ScanSessionOptions` field: `--output` (`cachePath`), `--folder`
 (repeatable), `--force`, `--jobs` (at least 1) and `--timeout` in milliseconds (at
 least 0). The parser handles `--help` and reports a bad argument as exit code 2;
 the worker check still runs before it, so a worker's command line never reaches
-it. The caller includes `<eacp/Core/App/Args.h>` and links `eacp-core`. A GUI does the same with `setAutoPoll(true)`, reads
+it. The caller includes `<eacp/Core/App/Args.h>`; `eacp-core` comes with the MakeASound core. A GUI does the same with `setAutoPoll(true)`, reads
 `session.cache()` as results land to fill its list, and calls `cancel()` from a
 button: what was scanned is still saved, and `onFinished` fires with `cancelled`
 set. Keep stdout empty outside worker mode; it is the protocol's.

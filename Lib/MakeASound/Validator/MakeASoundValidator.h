@@ -1,8 +1,7 @@
 #pragma once
 
 // MakeASoundValidator: validating plugins through the hosting library, for
-// Stressor and any other validation tool. See plan.md, "Stressor: a native
-// plugin validator".
+// Stressor and any other validation tool.
 
 #include "Options.h"
 #include "Random.h"

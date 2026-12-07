@@ -15,9 +15,9 @@
 #include <string>
 #include <string_view>
 
-// What `Stressor gui` shows and does, without a widget (plan.md, "UI (eacp
-// only)", phase 4's R4 and R5): the scanned plugins and their filter, the one
-// picked, the runs with their tests and logs, the progress and the status line.
+// What `Stressor gui` shows and does, without a widget: the scanned plugins and
+// their filter, the one picked, the runs with their tests and logs, the progress
+// and the status line.
 // The window (Source/UI/) only draws this and forwards what the user does, so
 // all of it is tested in MakeASoundTests with no display. A message-thread
 // object: poll() moves the scans and the run on, and every change happens there.

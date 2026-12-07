@@ -1,7 +1,7 @@
 # Stressor: validates plugins with MakeASoundValidator's tests, each test (or
 # each plugin) in a worker process, which is this binary relaunched. One binary
 # is the command line, its own validation and scan workers, and the eacp GUI
-# (`Stressor gui`; plan.md, phase 4).
+# (`Stressor gui`).
 #
 #   StressorCore   the session (one run, from options to reports), the
 #                     scheduler, the worker protocol, the command line, the
@@ -77,7 +77,7 @@ target_compile_definitions(StressorCore PRIVATE
 
 target_include_directories(StressorCore PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/Source)
 target_link_libraries(StressorCore
-        PUBLIC MakeASoundHosting MakeASoundScanProtocol eacp-core
+        PUBLIC MakeASoundHosting MakeASoundScanProtocol
         INTERFACE MakeASoundValidator)
 set_makeasound_target_settings(StressorCore)
 
@@ -118,7 +118,7 @@ endif ()
 target_include_directories(StressorEditors PUBLIC
         ${CMAKE_CURRENT_SOURCE_DIR}/Source)
 target_link_libraries(StressorEditors
-        PUBLIC MakeASoundHosting eacp-core
+        PUBLIC MakeASoundHosting
         INTERFACE MakeASoundValidator)
 set_makeasound_target_settings(StressorEditors)
 
@@ -164,7 +164,7 @@ target_include_directories(StressorUI PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/Source)
 # The window draws the core's GuiModel but links the core INTERFACE only, which
 # would otherwise bring the validator's interposers into this archive.
 target_link_libraries(StressorUI
-        PUBLIC MakeASound::Core eacp-core
+        PUBLIC MakeASound::Core
         PRIVATE MakeASoundHosting
         INTERFACE StressorCore)
 set_makeasound_target_settings(StressorUI)

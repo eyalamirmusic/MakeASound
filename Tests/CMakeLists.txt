@@ -66,7 +66,7 @@ _makeasound_test_target(MakeASoundFilesTests)
 # the message thread; MSamplerPlayer too where the device library is built.
 if (TARGET MSampler)
     set(MSAMPLER_TEST_SOURCES MSamplerTests.cpp FilesAllocationHook.cpp)
-    set(MSAMPLER_TEST_TARGETS MSampler eacp-core)
+    set(MSAMPLER_TEST_TARGETS MSampler)
 
     if (TARGET MSamplerPlayer)
         list(APPEND MSAMPLER_TEST_SOURCES MSamplerPlayerTests.cpp)
@@ -102,9 +102,9 @@ set(MAKEASOUND_TEST_SOURCES
         TestSynthTests.cpp)
 
 # miniaudio for the suites that drive the backend behind DeviceManager's pimpl
-# directly; eacp-core, which the device library links privately, for threads,
-# locks, sleeps and the message loop.
-set(MAKEASOUND_TEST_TARGETS MakeASound MakeASoundDSP miniaudio eacp-core)
+# directly. eacp-core, for threads, locks, sleeps and the message loop, comes
+# through the core.
+set(MAKEASOUND_TEST_TARGETS MakeASound MakeASoundDSP miniaudio)
 
 # A Debug assertion on Windows otherwise opens a dialog no CI runner dismisses;
 # this TU routes it to stderr and aborts, so a case fails instead.
@@ -334,7 +334,7 @@ if (MAKEASOUND_BUILD_PLUGIN)
         # the streaming, faulting and spawning modes the worker pool's suite uses.
         add_executable(FakeScanWorker FakeScanWorker.cpp)
         makeasound_enable_hosting(FakeScanWorker)
-        target_link_libraries(FakeScanWorker PRIVATE MakeASoundScanProtocol eacp-core)
+        target_link_libraries(FakeScanWorker PRIVATE MakeASoundScanProtocol)
 
         # Its abort, and the crash fixture's, must end the process rather than
         # open a dialog no CI runner dismisses; and its stdout is binary, so the
@@ -481,7 +481,7 @@ if (MAKEASOUND_BUILD_PLUGIN)
             endif ()
 
             add_executable(FakeValidateWorker FakeValidateWorker.cpp)
-            target_link_libraries(FakeValidateWorker PRIVATE MakeASoundHosting eacp-core)
+            target_link_libraries(FakeValidateWorker PRIVATE MakeASoundHosting)
 
             # Its fault must end the process rather than open a dialog.
             if (WIN32)

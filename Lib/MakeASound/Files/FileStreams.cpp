@@ -6,7 +6,7 @@
 
 namespace MakeASound::Files
 {
-FileSource::FileSource(const std::filesystem::path& path)
+FileSource::FileSource(const FilePath& path)
     : file(Detail::openFile(path, false))
 {
     if (file == nullptr)
@@ -60,7 +60,7 @@ int FileSource::read(std::int64_t offset, Span<std::uint8_t> dest) noexcept
     return (int) std::fread(dest.data(), 1, (std::size_t) count, file);
 }
 
-FileSink::FileSink(const std::filesystem::path& path)
+FileSink::FileSink(const FilePath& path)
     : file(Detail::openFile(path, true))
 {
 }

@@ -3,7 +3,8 @@
 
 #include "FilesTestHelpers.h"
 
-#include <filesystem>
+#include <eacp/Core/Utils/Files.h>
+
 #include <limits>
 
 namespace FilesStreamTests
@@ -16,13 +17,14 @@ using Files::FileSource;
 using Files::FourCC;
 using Files::MemorySink;
 using Files::MemorySource;
+using MakeASound::FilePath;
 
 namespace
 {
-std::filesystem::path scratchPath(const std::string& name)
+FilePath scratchPath(const std::string& name)
 {
-    auto dir = std::filesystem::temp_directory_path() / "MakeASoundFilesTests";
-    std::filesystem::create_directories(dir);
+    auto dir = FilePath::tempDirectory() / "MakeASoundFilesTests";
+    eacp::Files::createDirectories(dir);
     return dir / name;
 }
 
@@ -210,7 +212,7 @@ auto tFileRoundTrip = test("Files/Streams/fileSinkThenFileSource") = []
         check(source.read(-5, part) == 0);
     }
 
-    std::filesystem::remove(path);
+    eacp::Files::removeFile(path);
 };
 
 auto tFileSinkTruncates = test("Files/Streams/fileSinkTruncatesAnExistingFile") = []
@@ -237,7 +239,7 @@ auto tFileSinkTruncates = test("Files/Streams/fileSinkTruncatesAnExistingFile") 
         check(source.size() == 2);
     }
 
-    std::filesystem::remove(path);
+    eacp::Files::removeFile(path);
 };
 
 auto tFileFailures = test("Files/Streams/missingFilesFailQuietly") = []

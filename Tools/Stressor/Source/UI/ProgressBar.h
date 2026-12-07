@@ -8,7 +8,7 @@
 // A determinate progress bar, written as an eacp stock widget is (Widgets.h):
 // drawn in its host's theme under keys of its own, which fall back to the
 // shared roles, with an accent colour of its own winning over both. Kept free of
-// Stressor so it can move to eacp's UI/Widgets as it is (plan.md, "UI"),
+// Stressor so it can move to eacp's UI/Widgets as it is,
 // its keys into eacp's ThemeKeys.h under the same names.
 namespace MakeASound::Stressor::UI
 {

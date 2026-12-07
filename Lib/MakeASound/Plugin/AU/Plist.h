@@ -1,8 +1,8 @@
 #pragma once
 
 #include "../Core/Description.h"
+#include "../../Common/FilePath.h"
 
-#include <filesystem>
 #include <string_view>
 
 namespace MakeASound::AU
@@ -21,7 +21,7 @@ bool writeAudioComponentsPlist(const ModuleDescription& module,
                                std::string_view bundleName,
                                std::string_view bundleId,
                                std::string_view executable,
-                               const std::filesystem::path& output,
+                               const FilePath& output,
                                bool hostsPlugins = false);
 
 // What an AUv3 app extension's plist names beyond describeModule().
@@ -44,6 +44,6 @@ struct AppExtensionPlist
 // CFBundleSupportedPlatforms, UIDeviceFamily) are the packaging's to add.
 bool writeAppExtensionPlist(const ModuleDescription& module,
                             const AppExtensionPlist& bundle,
-                            const std::filesystem::path& output);
+                            const FilePath& output);
 
 } // namespace MakeASound::AU
