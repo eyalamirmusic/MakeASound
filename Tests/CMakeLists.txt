@@ -119,7 +119,8 @@ if (MAKEASOUND_BUILD_PLUGIN)
             EditorTests.cpp
             JuceCompatTests.cpp
             JuceIdentityTests.cpp
-            TamberPlugStateTests.cpp)
+            TamberPlugStateTests.cpp
+            VersionTests.cpp)
 
     # Every id a host stores, against the goldens in Identity/. Each format built
     # adds its own lines (IdentityManifest.h).
