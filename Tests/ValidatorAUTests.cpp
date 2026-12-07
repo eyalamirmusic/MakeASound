@@ -17,8 +17,9 @@
 
 #include <NanoTest/NanoTest.h>
 
+#include <eacp/Core/Utils/FilePath.h>
+
 #include <dlfcn.h>
-#include <filesystem>
 #include <map>
 #include <string>
 #include <string_view>
@@ -53,7 +54,7 @@ AudioComponent registeredComponent(const Fixture& fixture)
     if (auto found = registered.find(fixture.name); found != registered.end())
         return found->second;
 
-    auto binary = std::filesystem::path(fixture.folder)
+    auto binary = eacp::FilePath(fixture.folder)
                   / (std::string(fixture.name) + ".component") / "Contents" / "MacOS"
                   / fixture.name;
     auto* module = dlopen(binary.c_str(), RTLD_NOW | RTLD_LOCAL);

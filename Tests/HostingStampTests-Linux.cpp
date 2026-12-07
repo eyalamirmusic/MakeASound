@@ -5,9 +5,12 @@
 
 #include <NanoTest/NanoTest.h>
 
+#include <eacp/Core/Utils/FilePath.h>
+#include <eacp/Core/Utils/Files.h>
+#include <eacp/Core/Utils/StdPath.h>
+
 #include <chrono>
 #include <filesystem>
-#include <fstream>
 
 namespace HostingStampTests
 {
@@ -16,28 +19,28 @@ using namespace MakeASound::Hosting;
 
 namespace
 {
-namespace fs = std::filesystem;
-
 // What HostingFixtures.h's Plug database has for its modules.
 constexpr auto plugSeconds = std::int64_t {1791931959};
 
 auto tUnix = test("HostingCache/aStampIsUnixSecondsOnLinux") = []
 {
-    const auto root = fs::temp_directory_path() / "MakeASoundHostingStampTests";
-    fs::remove_all(root);
+    const auto root =
+        eacp::FilePath::tempDirectory() / "MakeASoundHostingStampTests";
+    eacp::Files::removeAll(root);
 
     const auto binary =
         root / "Stamped.vst3" / "Contents" / "aarch64-linux" / "Stamped.so";
-    fs::create_directories(binary.parent_path());
-    std::ofstream(binary, std::ios::binary) << "module";
+    eacp::Files::writeFile(binary, "module");
 
+    // eacp cannot set a modification time, so this stays on std::filesystem.
     const auto when = std::chrono::sys_seconds {std::chrono::seconds {plugSeconds}};
-    fs::last_write_time(binary, std::chrono::file_clock::from_sys(when));
+    std::filesystem::last_write_time(eacp::toStdPath(binary),
+                                     std::chrono::file_clock::from_sys(when));
 
-    check(moduleStamp(binary.string()).lastModified == plugSeconds);
-    check(moduleStamp((root / "Stamped.vst3").string()).lastModified == plugSeconds);
+    check(moduleStamp(binary.str()).lastModified == plugSeconds);
+    check(moduleStamp((root / "Stamped.vst3").str()).lastModified == plugSeconds);
 
-    fs::remove_all(root);
+    eacp::Files::removeAll(root);
 };
 } // namespace
 } // namespace HostingStampTests

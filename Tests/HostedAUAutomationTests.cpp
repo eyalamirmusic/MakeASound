@@ -15,8 +15,9 @@
 
 #include <NanoTest/NanoTest.h>
 
+#include <eacp/Core/Utils/FilePath.h>
+
 #include <dlfcn.h>
-#include <filesystem>
 #include <string>
 
 #ifndef MAKEASOUND_HOST_FIXTURE_AUTOMATION_DIR
@@ -43,7 +44,7 @@ AudioComponent registeredFixture()
     if (component != nullptr)
         return component;
 
-    auto binary = std::filesystem::path(MAKEASOUND_HOST_FIXTURE_AUTOMATION_DIR) / "AU"
+    auto binary = eacp::FilePath(MAKEASOUND_HOST_FIXTURE_AUTOMATION_DIR) / "AU"
                   / (std::string(fixtureName) + ".component") / "Contents" / "MacOS"
                   / fixtureName;
     auto* module = dlopen(binary.c_str(), RTLD_NOW | RTLD_LOCAL);

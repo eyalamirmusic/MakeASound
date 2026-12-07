@@ -14,12 +14,11 @@
 #include <Miro/Reflection/Serialize.h>
 
 #include <eacp/Core/Utils/FilePath.h>
+#include <eacp/Core/Utils/Files.h>
 
 #include <NanoTest/NanoTest.h>
 
 #include <cctype>
-#include <filesystem>
-#include <fstream>
 #include <string>
 
 namespace HostingPathKeyTests
@@ -32,19 +31,17 @@ using MakeASound::Hosting::PluginDescription;
 
 namespace
 {
-namespace fs = std::filesystem;
+using eacp::FilePath;
 
-fs::path freshFolder(const char* name)
+FilePath freshFolder(const char* name)
 {
     return TestFiles::freshFolder("MakeASoundHostingPathKeyTests", name);
 }
 
-void makeBundle(const fs::path& path)
+void makeBundle(const FilePath& path)
 {
-    fs::create_directories(path / "Contents" / "x86_64-win");
-    auto out = std::ofstream(path / "Contents" / "x86_64-win" / "binary.vst3",
-                             std::ios::binary | std::ios::trunc);
-    out << std::string(64, 'x');
+    eacp::Files::writeFile(path / "Contents" / "x86_64-win" / "binary.vst3",
+                           std::string(64, 'x'));
 }
 
 ModuleScan scanOf(const std::string& path, bool succeeded = true)
@@ -287,23 +284,22 @@ auto tStamps =
     makeBundle(bad);
 
     auto cache = PluginCache("unused.json");
-    cache.apply(scanOf(eacp::FilePath(good).nativeString()));
-    cache.apply(scanOf(eacp::FilePath(bad).nativeString(), false));
+    cache.apply(scanOf(good.nativeString()));
+    cache.apply(scanOf(bad.nativeString(), false));
 
-    const auto goodText = withLowerDrive(eacp::FilePath(good).str());
-    const auto badText = withLowerDrive(eacp::FilePath(bad).str());
+    const auto goodText = withLowerDrive(good.str());
+    const auto badText = withLowerDrive(bad.str());
 
     check(cache.modulesNeedingScan({goodText, badText}).empty());
     check(cache.isBlacklisted(badText));
 
-    const auto goodUpper = upperCased(eacp::FilePath(good).str());
-    const auto badUpper = upperCased(eacp::FilePath(bad).str());
+    const auto goodUpper = upperCased(good.str());
+    const auto badUpper = upperCased(bad.str());
 
     check(cache.modulesNeedingScan({goodUpper, badUpper}).empty());
     check(cache.isBlacklisted(badUpper));
 
-    auto ec = std::error_code();
-    fs::remove_all(folder, ec);
+    eacp::Files::removeAll(folder);
 };
 
 auto tWalk = test("HostingPathKey/overlappingSearchPathsFindAModuleOnce") = []
@@ -314,20 +310,18 @@ auto tWalk = test("HostingPathKey/overlappingSearchPathsFindAModuleOnce") = []
 
     // A search path that is a module counts as one by its own text, so these
     // reach the result without the walk's visited set in between.
-    const auto slashes = eacp::FilePath(module).str();
-    const auto modules =
-        findModulesWithExtension({eacp::FilePath(module).nativeString(),
-                                  slashes,
-                                  withLowerDrive(slashes),
-                                  upperCased(slashes),
-                                  eacp::FilePath(root).nativeString() + "\\"},
-                                 ".vst3");
+    const auto slashes = module.str();
+    const auto modules = findModulesWithExtension({module.nativeString(),
+                                                   slashes,
+                                                   withLowerDrive(slashes),
+                                                   upperCased(slashes),
+                                                   root.nativeString() + "\\"},
+                                                  ".vst3");
 
     check(modules.size() == 1);
     check(!modules.empty() && modules[0] == slashes);
 
-    auto ec = std::error_code();
-    fs::remove_all(root, ec);
+    eacp::Files::removeAll(root);
 };
 
 // What a cache from before one key per module can hold: the walk spelled a module
@@ -355,11 +349,10 @@ auto tOldDuplicates =
         old.modules.add(scanOf(described, false));
         old.modules.add(scanOf(typed));
 
-        auto out = std::ofstream(file, std::ios::binary | std::ios::trunc);
-        out << Miro::toJSONString(old, 2);
+        eacp::Files::writeFile(file, Miro::toJSONString(old, 2));
     }
 
-    auto cache = PluginCache(eacp::FilePath(file).str());
+    auto cache = PluginCache(file.str());
     check(cache.load());
 
     const auto& modules = cache.document().modules;
@@ -384,13 +377,12 @@ auto tOldDuplicates =
     check(occurrences(written, "twice.vst3") == 0);
     check(occurrences(written, "Other.vst3") == 2);
 
-    auto reloaded = PluginCache(eacp::FilePath(file).str());
+    auto reloaded = PluginCache(file.str());
     check(reloaded.load());
     check(reloaded.document().modules.size() == 2);
     check(reloaded.plugins().size() == 2);
 
-    auto ec = std::error_code();
-    fs::remove_all(folder, ec);
+    eacp::Files::removeAll(folder);
 };
 
 // A plugin that crashed the scan worker under the walk's spelling but described
@@ -414,11 +406,10 @@ auto tOldFailureFirst =
         old.modules.add(scanOf(other));
         old.modules.add(scanOf(described));
 
-        auto out = std::ofstream(file, std::ios::binary | std::ios::trunc);
-        out << Miro::toJSONString(old, 2);
+        eacp::Files::writeFile(file, Miro::toJSONString(old, 2));
     }
 
-    auto cache = PluginCache(eacp::FilePath(file).str());
+    auto cache = PluginCache(file.str());
     check(cache.load());
 
     const auto& modules = cache.document().modules;
@@ -432,8 +423,7 @@ auto tOldFailureFirst =
     check(!cache.isBlacklisted(walked));
     check(!cache.isBlacklisted(described));
 
-    auto ec = std::error_code();
-    fs::remove_all(folder, ec);
+    eacp::Files::removeAll(folder);
 };
 } // namespace
 } // namespace HostingPathKeyTests

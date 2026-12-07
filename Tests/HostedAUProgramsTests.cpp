@@ -12,8 +12,9 @@
 
 #include <NanoTest/NanoTest.h>
 
+#include <eacp/Core/Utils/FilePath.h>
+
 #include <dlfcn.h>
-#include <filesystem>
 #include <string>
 
 #ifndef MAKEASOUND_HOST_FIXTURE_PROGRAMS_DIR
@@ -42,7 +43,7 @@ AudioComponent registerFixture(const char* folder,
 {
     using Factory = void* (*)(const AudioComponentDescription*);
 
-    auto binary = std::filesystem::path(folder) / "AU"
+    auto binary = eacp::FilePath(folder) / "AU"
                   / (std::string(name) + ".component") / "Contents" / "MacOS" / name;
     auto* module = dlopen(binary.c_str(), RTLD_NOW | RTLD_LOCAL);
     check(module != nullptr);

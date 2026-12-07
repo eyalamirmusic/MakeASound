@@ -2,6 +2,7 @@
 #include "CommandLine.h"
 
 #include <MakeASound/Common/Clock.h>
+#include <MakeASound/Common/FilePath.h>
 #include <MakeASound/Hosting/Scan/ScanSession.h>
 
 #include <ScanProtocol/ScanWorker.h>
@@ -11,7 +12,6 @@
 
 #include <algorithm>
 #include <cctype>
-#include <filesystem>
 #include <unordered_set>
 #include <utility>
 
@@ -1151,7 +1151,7 @@ bool GuiModel::saveReports(const std::string& jsonPath)
     auto tool = ToolOptions();
     tool.jsonResults = jsonPath;
     tool.junitXml =
-        std::filesystem::path(jsonPath).replace_extension(".xml").string();
+        FilePath::fromNative(jsonPath).withExtension(".xml").nativeString();
 
     writeReports(run->session().report(), tool);
     impl->say("Saved " + tool.jsonResults + " and " + tool.junitXml);

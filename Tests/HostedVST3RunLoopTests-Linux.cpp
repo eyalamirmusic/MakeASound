@@ -11,10 +11,10 @@
 #include <base/source/fobject.h>
 
 #include <eacp/Core/Threads/EventLoop.h>
+#include <eacp/Core/Utils/FilePath.h>
 
 #include <NanoTest/NanoTest.h>
 
-#include <filesystem>
 #include <functional>
 
 #include <unistd.h>
@@ -227,10 +227,10 @@ struct DefaultFormats : FormatManager
 
 auto tContext = test("HostedVST3RunLoop/aLoadsHostContextAnswersTheRunLoop") = []
 {
-    const auto bundle = std::filesystem::path(MAKEASOUND_HOST_FIXTURE_VST3_DIR)
-                        / "HostFixtureEffect.vst3";
+    const auto bundle =
+        eacp::FilePath(MAKEASOUND_HOST_FIXTURE_VST3_DIR) / "HostFixtureEffect.vst3";
     const auto formats = DefaultFormats();
-    auto scan = formats.scanTarget(bundle.string()).scan;
+    auto scan = formats.scanTarget(bundle.str()).scan;
     check(!scan.classes.empty());
 
     if (scan.classes.empty())

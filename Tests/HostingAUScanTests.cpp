@@ -17,10 +17,11 @@
 
 #include <NanoTest/NanoTest.h>
 
+#include <eacp/Core/Utils/FilePath.h>
+#include <eacp/Core/Utils/Files.h>
 #include <eacp/Core/Utils/Time.h>
 
 #include <chrono>
-#include <filesystem>
 
 namespace HostingAUScanTests
 {
@@ -31,8 +32,6 @@ using namespace MakeASound::ScanProtocol;
 
 namespace
 {
-namespace fs = std::filesystem;
-
 constexpr auto appleDelay = "aufx:dely:appl";
 constexpr auto appleSynth = "aumu:dls :appl";
 
@@ -180,10 +179,10 @@ auto tBlacklist = test("HostingAUScan/aCrashedAudioUnitStaysBlacklisted") = []
     auto crashed = crashedScan(
         appleDelay, "killed", formats.stampTarget(appleDelay), PluginFormat::AU);
 
-    const auto folder = fs::temp_directory_path() / "MakeASoundHostingAUTests";
-    fs::remove_all(folder);
+    const auto folder = eacp::FilePath::tempDirectory() / "MakeASoundHostingAUTests";
+    eacp::Files::removeAll(folder);
 
-    auto cache = PluginCache((folder / "blacklist" / "Plugins.json").string());
+    auto cache = PluginCache((folder / "blacklist" / "Plugins.json").str());
     useFormatStamps(cache, formats);
     cache.apply(crashed);
 

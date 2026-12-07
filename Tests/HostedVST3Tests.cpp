@@ -18,6 +18,7 @@
 
 #include <eacp/Core/Threads/EventLoop.h>
 #include <eacp/Core/Threads/Thread.h>
+#include <eacp/Core/Utils/FilePath.h>
 
 #include <NanoTest/NanoTest.h>
 
@@ -25,7 +26,6 @@
 #include <array>
 #include <cmath>
 #include <cstdlib>
-#include <filesystem>
 #include <string>
 
 #ifndef MAKEASOUND_HOST_FIXTURE_VST3_DIR
@@ -40,7 +40,7 @@ using namespace MakeASound::Hosting;
 
 namespace
 {
-namespace fs = std::filesystem;
+using eacp::FilePath;
 
 constexpr auto blockSize = 64;
 
@@ -51,9 +51,9 @@ struct DefaultFormats : FormatManager
 
 std::string fixture(const char* name)
 {
-    const auto folder = fs::path(MAKEASOUND_HOST_FIXTURE_VST3_DIR);
+    const auto folder = FilePath(MAKEASOUND_HOST_FIXTURE_VST3_DIR);
 
-    return (folder / (std::string(name) + ".vst3")).string();
+    return (folder / (std::string(name) + ".vst3")).str();
 }
 
 Hosting::PluginDescription describe(const FormatManager& formats, const char* name)
@@ -558,7 +558,7 @@ auto tNonAsciiFolder = test("HostedVST3/aPluginInANonAsciiFolderScansAndLoads") 
     const auto path = HostFixtureCopies::copyIntoNonAsciiFolder(
         MAKEASOUND_HOST_FIXTURE_VST3_DIR,
         "HostFixtureEffect",
-        fs::temp_directory_path() / "MakeASoundHostedVST3Tests" / "nonAsciiFolder");
+        FilePath::tempDirectory() / "MakeASoundHostedVST3Tests" / "nonAsciiFolder");
 
     const auto scanned = formats.scanTarget(path);
     check(scanned.request == TargetRequest::ok);
@@ -2005,9 +2005,9 @@ auto tSingleObjectInitialSync = test(
     // share one store): its controller defaults Value to 0.5, while its
     // component starts at 0.2 and says so in its state.
     const auto formats = DefaultFormats();
-    const auto path = (fs::path(MAKEASOUND_HOST_FIXTURE_SINGLE_OBJECT_DIR)
+    const auto path = (FilePath(MAKEASOUND_HOST_FIXTURE_SINGLE_OBJECT_DIR)
                        / "HostFixtureSingleObject.vst3")
-                          .string();
+                          .str();
     auto scan = formats.scanTarget(path).scan;
     check(scan.classes.size() == 1);
 

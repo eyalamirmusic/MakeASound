@@ -9,10 +9,11 @@
 #include "HostFixtureCopies.h"
 
 #include <eacp/Core/Process/Process.h>
+#include <eacp/Core/Utils/FilePath.h>
+#include <eacp/Core/Utils/Files.h>
 
 #include <NanoTest/NanoTest.h>
 
-#include <filesystem>
 #include <string>
 
 #ifndef MAKEASOUND_PLUGIN_SCANNER
@@ -28,7 +29,7 @@ using namespace MakeASound::ScanProtocol;
 
 namespace
 {
-namespace fs = std::filesystem;
+using eacp::FilePath;
 
 eacp::Processes::ProcessResult scanner(const Vector<std::string>& arguments)
 {
@@ -42,9 +43,9 @@ eacp::Processes::ProcessResult scanner(const Vector<std::string>& arguments)
 
 std::string fixture(const char* name)
 {
-    const auto folder = fs::path(MAKEASOUND_HOST_FIXTURE_VST3_DIR);
+    const auto folder = FilePath(MAKEASOUND_HOST_FIXTURE_VST3_DIR);
 
-    return (folder / (std::string(name) + ".vst3")).string();
+    return (folder / (std::string(name) + ".vst3")).str();
 }
 
 auto tHelp = test("HostingScannerApp/helpDescribesBothModes") = []
@@ -92,10 +93,10 @@ auto tWorkerRequests = test("HostingScannerApp/workerModeRefusesBadRequests") = 
 auto tSweep = test("HostingScannerApp/aSweepWritesTheDatabaseAndStaysQuiet") = []
 {
     const auto folder =
-        fs::temp_directory_path() / "MakeASoundHostingScannerAppTests" / "sweep";
-    fs::remove_all(folder);
+        FilePath::tempDirectory() / "MakeASoundHostingScannerAppTests" / "sweep";
+    eacp::Files::removeAll(folder);
 
-    const auto database = (folder / "Plugins.json").string();
+    const auto database = (folder / "Plugins.json").str();
     const auto arguments = Vector<std::string> {"--output",
                                                 database,
                                                 "--folder",
@@ -127,7 +128,7 @@ auto tSweep = test("HostingScannerApp/aSweepWritesTheDatabaseAndStaysQuiet") = [
     check(scanner(forced).errorOutput.find("0 cached, 4 to scan")
           != std::string::npos);
 
-    fs::remove_all(folder);
+    eacp::Files::removeAll(folder);
 };
 
 // The worker's target, and the sweep's folder, reach the scanner as program
@@ -138,7 +139,7 @@ auto tWorkerNonAscii = test("HostingScannerApp/workerModeScansANonAsciiPath") = 
     const auto bundle = HostFixtureCopies::copyIntoNonAsciiFolder(
         MAKEASOUND_HOST_FIXTURE_VST3_DIR,
         "HostFixtureEffect",
-        fs::temp_directory_path() / "MakeASoundHostingScannerAppTests" / "worker");
+        FilePath::tempDirectory() / "MakeASoundHostingScannerAppTests" / "worker");
 
     const auto result = scanner({"--makeasound-scan", bundle});
     check(result.exitCode == 0);
@@ -159,12 +160,11 @@ auto tSweepNonAscii =
     test("HostingScannerApp/aSweepOfANonAsciiFolderScansAndLoads") = []
 {
     const auto root =
-        fs::temp_directory_path() / "MakeASoundHostingScannerAppTests" / "sweepUtf8";
+        FilePath::tempDirectory() / "MakeASoundHostingScannerAppTests" / "sweepUtf8";
     const auto bundle = HostFixtureCopies::copyIntoNonAsciiFolder(
         MAKEASOUND_HOST_FIXTURE_VST3_DIR, "HostFixtureEffect", root);
-    const auto folder =
-        HostFixtureCopies::utf8Text(root / HostFixtureCopies::nonAsciiFolderName());
-    const auto database = HostFixtureCopies::utf8Text(root / "Plugins.json");
+    const auto folder = (root / HostFixtureCopies::nonAsciiFolderName()).str();
+    const auto database = (root / "Plugins.json").str();
 
     const auto result = scanner({"--output",
                                  database,

@@ -6,10 +6,10 @@
 #include "TestFiles.h"
 
 #include <eacp/Core/Utils/FilePath.h>
+#include <eacp/Core/Utils/Files.h>
 
 #include <NanoTest/NanoTest.h>
 
-#include <filesystem>
 #include <string>
 
 namespace HostingSearchFoldersTests
@@ -20,44 +20,43 @@ using namespace MakeASound::Hosting;
 
 namespace
 {
-namespace fs = std::filesystem;
-
+using eacp::FilePath;
 using TestEnvironment::ScopedVariable;
 
 constexpr auto variable = "MAKEASOUND_TEST_SEARCH_PATH";
 
-fs::path freshFolder(const char* name)
+FilePath freshFolder(const char* name)
 {
     return TestFiles::freshFolder("MakeASoundHostingSearchFolders", name);
 }
 
-std::string text(const fs::path& path)
+std::string text(const FilePath& path)
 {
-    return eacp::FilePath(path).str();
+    return path.str();
 }
 
 auto tNormal = test("HostingSearchFolders/addIfPresentNormalises") = []
 {
     const auto root = freshFolder("normal");
-    fs::create_directories(root / "Plugins");
+    eacp::Files::createDirectories(root / "Plugins");
 
     auto folders = Vector<std::string>();
     SearchFolders::addIfPresent(folders, root / "Plugins" / "");
     SearchFolders::addIfPresent(folders, root / "." / "x" / ".." / "Plugins");
     SearchFolders::addIfPresent(folders, root / "Missing");
-    SearchFolders::addIfPresent(folders, fs::path());
+    SearchFolders::addIfPresent(folders, FilePath());
 
     check(folders.size() == 1);
     check(folders.size() == 1 && folders[0] == text(root / "Plugins"));
 
-    fs::remove_all(root);
+    eacp::Files::removeAll(root);
 };
 
 auto tPath = test("HostingSearchFolders/searchPathKeepsOrder") = []
 {
     const auto root = freshFolder("path");
-    fs::create_directories(root / "A");
-    fs::create_directories(root / "B");
+    eacp::Files::createDirectories(root / "A");
+    eacp::Files::createDirectories(root / "B");
 
     const auto a = text(root / "A");
     const auto b = text(root / "B");
@@ -72,13 +71,13 @@ auto tPath = test("HostingSearchFolders/searchPathKeepsOrder") = []
         check(folders.size() == 2 && folders[0] == b && folders[1] == a);
     }
 
-    fs::remove_all(root);
+    eacp::Files::removeAll(root);
 };
 
 auto tTilde = test("HostingSearchFolders/tildeIsHomeOnlyWhenAsked") = []
 {
     const auto root = freshFolder("tilde");
-    fs::create_directories(root / "A");
+    eacp::Files::createDirectories(root / "A");
 
     const auto home = ScopedVariable("HOME", text(root));
     const auto path = ScopedVariable(variable, "~/A;~;~nobody");
@@ -94,13 +93,13 @@ auto tTilde = test("HostingSearchFolders/tildeIsHomeOnlyWhenAsked") = []
     check(expanded.size() == 2 && expanded[0] == text(root / "A")
           && expanded[1] == text(root));
 
-    fs::remove_all(root);
+    eacp::Files::removeAll(root);
 };
 
 auto tBelow = test("HostingSearchFolders/belowAVariableUsesForwardSlashes") = []
 {
     const auto root = freshFolder("below");
-    fs::create_directories(root / "Programs" / "Common" / "VST3");
+    eacp::Files::createDirectories(root / "Programs" / "Common" / "VST3");
 
     auto folders = Vector<std::string>();
 
@@ -113,7 +112,7 @@ auto tBelow = test("HostingSearchFolders/belowAVariableUsesForwardSlashes") = []
     {
         // Native separators, as Windows spells its own variables.
         const auto set =
-            ScopedVariable(variable, eacp::FilePath(root).nativeString());
+            ScopedVariable(variable, root.nativeString());
         SearchFolders::addBelow(folders, variable, "Programs/Common/VST3");
     }
 
@@ -127,7 +126,7 @@ auto tBelow = test("HostingSearchFolders/belowAVariableUsesForwardSlashes") = []
     check(folders.size() == 1
           && folders[0] == text(root / "Programs" / "Common" / "VST3"));
 
-    fs::remove_all(root);
+    eacp::Files::removeAll(root);
 };
 } // namespace
 } // namespace HostingSearchFoldersTests

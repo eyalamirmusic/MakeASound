@@ -1,11 +1,12 @@
 #include "MainWindow.h"
 #include "PluginPicker.h"
 
+#include <MakeASound/Common/FilePath.h>
+
 #include <eacp/Core/App/App.h>
 #include <eacp/Core/App/Clipboard.h>
 
 #include <algorithm>
-#include <filesystem>
 #include <optional>
 #include <utility>
 
@@ -398,9 +399,7 @@ void PluginPanel::refresh()
     chosen.setText(plugin == nullptr
                        ? std::string("No plugin chosen")
                        : MainWindowHelpers::pluginText(*plugin) + "  \xC2\xB7  "
-                             + std::filesystem::path(plugin->path)
-                                   .filename()
-                                   .string());
+                             + FilePath::fromNative(plugin->path).fileName());
 
     const auto selectedRow = model.selectedPluginRow();
 

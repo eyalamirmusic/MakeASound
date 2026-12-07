@@ -7,7 +7,8 @@
 
 #include <NanoTest/NanoTest.h>
 
-#include <filesystem>
+#include <eacp/Core/Utils/FilePath.h>
+
 #include <string>
 
 #ifndef MAKEASOUND_HOST_FIXTURE_VST3_DIR
@@ -29,7 +30,7 @@ namespace
 {
 std::string bundleIn(const char* folder, const char* name)
 {
-    return (std::filesystem::path(folder) / (std::string(name) + ".vst3")).string();
+    return (eacp::FilePath(folder) / (std::string(name) + ".vst3")).str();
 }
 
 TestResult allocationResultFor(const std::string& target)

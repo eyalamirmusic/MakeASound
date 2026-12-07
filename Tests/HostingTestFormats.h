@@ -14,7 +14,8 @@
 
 #include <ScanProtocol/ScanWorker.h>
 
-#include <filesystem>
+#include <eacp/Core/Utils/FilePath.h>
+
 #include <map>
 #include <string>
 #include <string_view>
@@ -56,8 +57,7 @@ public:
 
         auto description = PluginDescription();
         description.path = scan.path;
-        description.name =
-            std::filesystem::path(std::string(target)).stem().string();
+        description.name = eacp::FilePath::fromNative(target).stem();
         description.classId = "STUBCLASS";
         description.vendor = "MakeASound";
         description.subCategories = "Fx";

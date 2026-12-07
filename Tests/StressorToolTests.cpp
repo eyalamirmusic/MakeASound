@@ -56,7 +56,7 @@ std::string instrument()
 // at 10 "Editor Automation" alone takes 10 s, and the editor tests have their
 // own case) over one rate and two block sizes, with a fixed seed and no
 // external validator.
-Vector<std::string> quickArguments(const std::string& mode, const fs::path& json)
+Vector<std::string> quickArguments(const std::string& mode, const FilePath& json)
 {
     return {"validate",
             "--skip-gui-tests",
@@ -74,11 +74,11 @@ Vector<std::string> quickArguments(const std::string& mode, const fs::path& json
             "--run-mode",
             mode,
             "--json-results",
-            json.string()};
+            json.str()};
 }
 
 ToolRun quickRun(const std::string& mode,
-                 const fs::path& json,
+                 const FilePath& json,
                  const std::string& plugin,
                  const Vector<std::string>& more = {})
 {
@@ -223,7 +223,7 @@ auto tVST3Validator =
                               "--external",
                               "vst3validator",
                               "--json-results",
-                              json.string(),
+                              json.str(),
                               effect()});
     const auto report = readJson(json);
 
@@ -289,7 +289,7 @@ auto tVST3ValidatorExcluded =
                                               "--tests",
                                               "Plugin info,vst3 validator",
                                               "--json-results",
-                                              json.string()};
+                                              json.str()};
 
         for (const auto& argument: more)
             arguments.add(argument);
@@ -349,7 +349,7 @@ auto tEditorTests =
                                               "0x2026",
                                               "--no-external",
                                               "--json-results",
-                                              json.string()};
+                                              json.str()};
 
         for (const auto& argument: more)
             arguments.add(argument);
@@ -630,7 +630,7 @@ auto tExitCrashPerPlugin = test("StressorTool/aCrashAtExitIsAWarningPerPlugin") 
     const auto run = quickRun("per-plugin",
                               json,
                               broken("HostFixtureBrokenExitCrash"),
-                              {"--junit-xml", junit.string()});
+                              {"--junit-xml", junit.str()});
     const auto report = readJson(json);
 
     if (run.exitCode() != 0)
@@ -654,7 +654,7 @@ auto tExitCrashPerPlugin = test("StressorTool/aCrashAtExitIsAWarningPerPlugin") 
     check(contains(run.output(), "WARN  HostFixtureBrokenExitCrash"), run.output());
     check(contains(run.output(), "1 warning(s)"), run.output());
 
-    const auto xml = eacp::Files::readFile(eacp::FilePath(junit));
+    const auto xml = eacp::Files::readFile(junit);
     check(contains(xml, "<system-err>the worker crashed"), xml);
     check(!contains(xml, "<failure") && !contains(xml, "<error"), xml);
 };
@@ -707,7 +707,7 @@ auto tHang = test("StressorTool/aHangIsKilledAtItsTimeout") = []
                               "Ensuring that the locale does not change during "
                               "execution",
                               "--json-results",
-                              json.string(),
+                              json.str(),
                               broken("HostFixtureBrokenHang")});
     const auto report = readJson(json);
 
@@ -730,7 +730,7 @@ auto tReports = test("StressorTool/theReportsAreWrittenAndParse") = []
         quickRun("per-test",
                  json,
                  effect(),
-                 {"--junit-xml", junit.string(), "--output-dir", logs.string()});
+                 {"--junit-xml", junit.str(), "--output-dir", logs.str()});
     check(run.exitCode() == 0);
 
     const auto report = readJson(json);
@@ -739,7 +739,7 @@ auto tReports = test("StressorTool/theReportsAreWrittenAndParse") = []
     check(report["properties"]["seed"].asInteger() == 0x2026);
     check(report["properties"]["strictness_level"].asInteger() == 10);
 
-    const auto xml = eacp::Files::readFile(eacp::FilePath(junit));
+    const auto xml = eacp::Files::readFile(junit);
     check(xml.starts_with("<?xml"));
     check(contains(xml, "<testsuites"));
     check(contains(xml, "classname=\"stressor.validate\""));
@@ -755,10 +755,13 @@ auto tReports = test("StressorTool/theReportsAreWrittenAndParse") = []
     auto texts = 0;
     auto jsons = 0;
 
-    for (const auto& entry: fs::directory_iterator(logs))
+    auto everyEntry = eacp::Files::DirectoryOptions();
+    everyEntry.includeHidden = true;
+
+    for (const auto& entry: eacp::Files::listDirectory(logs, everyEntry))
     {
-        texts += entry.path().extension() == ".txt" ? 1 : 0;
-        jsons += entry.path().extension() == ".json" ? 1 : 0;
+        texts += entry.path.extension() == ".txt" ? 1 : 0;
+        jsons += entry.path.extension() == ".json" ? 1 : 0;
     }
 
     check(texts == 1);

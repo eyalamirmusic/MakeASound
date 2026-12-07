@@ -18,13 +18,13 @@
 #include <eacp/Graphics/Window/NativeChildSurface.h>
 
 #include <eacp/Core/Threads/EventLoop.h>
+#include <eacp/Core/Utils/FilePath.h>
 
 #include <NanoTest/NanoTest.h>
 
 #import <Cocoa/Cocoa.h>
 
 #include <dlfcn.h>
-#include <filesystem>
 
 using namespace nano;
 using namespace MakeASound;
@@ -39,9 +39,9 @@ struct DefaultFormats : FormatManager
 
 std::string effectFixture()
 {
-    return (std::filesystem::path(MAKEASOUND_HOST_FIXTURE_VST3_DIR)
+    return (eacp::FilePath(MAKEASOUND_HOST_FIXTURE_VST3_DIR)
             / "HostFixtureEffect.vst3")
-        .string();
+        .str();
 }
 
 // The host side of an editor: grants every resize and remembers it.
@@ -249,9 +249,9 @@ bool receivedOwnResize(RecordingHost& host)
 
 std::string instrumentFixture()
 {
-    return (std::filesystem::path(MAKEASOUND_HOST_FIXTURE_VST3_DIR)
+    return (eacp::FilePath(MAKEASOUND_HOST_FIXTURE_VST3_DIR)
             / "HostFixtureInstrument.vst3")
-        .string();
+        .str();
 }
 
 // The fixture's own component, registered in this process out of its bundle.
@@ -263,7 +263,7 @@ AudioComponent registerInstrumentUnit()
     if (registered != nullptr)
         return registered;
 
-    auto binary = std::filesystem::path(MAKEASOUND_HOST_FIXTURE_AU_DIR)
+    auto binary = eacp::FilePath(MAKEASOUND_HOST_FIXTURE_AU_DIR)
                   / "HostFixtureInstrument.component" / "Contents" / "MacOS"
                   / "HostFixtureInstrument";
     auto* module = dlopen(binary.c_str(), RTLD_NOW | RTLD_LOCAL);

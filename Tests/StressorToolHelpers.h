@@ -18,7 +18,6 @@
 
 #include <chrono>
 #include <cstdio>
-#include <filesystem>
 #include <string>
 #include <string_view>
 
@@ -28,7 +27,7 @@
 
 namespace StressorToolHelpers
 {
-namespace fs = std::filesystem;
+using eacp::FilePath;
 using MakeASound::Vector;
 
 struct ToolRun
@@ -71,14 +70,14 @@ inline Vector<eacp::Processes::EnvironmentVariable> headlessEnvironment()
 }
 
 // A fresh, empty folder of the case's own.
-inline fs::path caseFolder(const std::string& name)
+inline FilePath caseFolder(const std::string& name)
 {
     return TestFiles::freshFolder("StressorToolTests", name);
 }
 
 inline std::string bundleIn(const char* folder, const char* name)
 {
-    return (fs::path(folder) / (std::string(name) + ".vst3")).string();
+    return (FilePath(folder) / (std::string(name) + ".vst3")).str();
 }
 
 inline bool contains(std::string_view text, std::string_view part)
@@ -87,11 +86,11 @@ inline bool contains(std::string_view text, std::string_view part)
 }
 
 // The JSON report a run wrote, or null when it wrote none that parses.
-inline Miro::Json::Value readJson(const fs::path& path)
+inline Miro::Json::Value readJson(const FilePath& path)
 {
     try
     {
-        return Miro::Json::parse(eacp::Files::readFile(eacp::FilePath(path)));
+        return Miro::Json::parse(eacp::Files::readFile(path));
     }
     catch (...)
     {

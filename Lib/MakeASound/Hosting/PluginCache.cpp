@@ -8,7 +8,6 @@
 
 #include <algorithm>
 #include <cstdint>
-#include <filesystem>
 #include <map>
 #include <set>
 
@@ -17,8 +16,6 @@ namespace MakeASound::Hosting
 
 namespace
 {
-namespace fs = std::filesystem;
-
 constexpr auto cacheFileName = "Plugins.json";
 
 std::string cachePathIn(eacp::FilePath folder)
@@ -146,8 +143,8 @@ bool PluginCache::save() const
 
     try
     {
-        auto ec = std::error_code();
-        fs::create_directories(stdPath(filePath).parent_path(), ec);
+        eacp::Files::createDirectories(
+            eacp::FilePath::fromNative(filePath).parentDirectory());
 
         // Atomic: a reader, or a crash, sees the whole old file or the whole new
         // one, never a half-written file that would read as corrupt.
@@ -165,11 +162,10 @@ bool PluginCache::save() const
 
 bool PluginCache::clear()
 {
-    auto ec = std::error_code();
-
-    // remove() answers false for a file that was not there, which is fine; only
-    // a file that survives the call is a failure.
-    fs::remove(stdPath(filePath), ec);
+    // removeFile() answers false for a file that was not there, which is fine;
+    // only a file that survives the call is a failure.
+    const auto path = eacp::FilePath::fromNative(filePath);
+    const auto removed = eacp::Files::removeFile(path) || !eacp::Files::exists(path);
 
     const auto hadContent = !doc.modules.empty() || !doc.searchPaths.empty();
 
@@ -180,7 +176,7 @@ bool PluginCache::clear()
     if (hadContent)
         changed();
 
-    return !ec;
+    return removed;
 }
 
 void PluginCache::setSearchPaths(Vector<std::string> pathsToUse)

@@ -4,6 +4,7 @@
 #include "Scheduler.h"
 
 #include <MakeASound/Common/Clock.h>
+#include <MakeASound/Common/FilePath.h>
 #include <MakeASound/Hosting/Scan/ExecutablePath.h>
 #include <MakeASound/Validator/MakeASoundValidator.h>
 
@@ -13,7 +14,6 @@
 #include <eacp/Core/Utils/Strings.h>
 
 #include <algorithm>
-#include <filesystem>
 #include <map>
 #include <optional>
 #include <utility>
@@ -23,7 +23,6 @@ namespace MakeASound::Stressor
 
 namespace
 {
-namespace fs = std::filesystem;
 namespace Strings = eacp::Strings;
 
 using Validator::Status;
@@ -69,7 +68,7 @@ Hosting::PluginDescription describeTarget(const std::string& target,
     description.format = format;
     description.path = target;
     description.classId = target;
-    description.name = fs::path(target).filename().string();
+    description.name = FilePath::fromNative(target).fileName();
 
     if (description.name.empty())
         description.name = target;
@@ -109,18 +108,18 @@ std::string fileStem(const Hosting::PluginDescription& plugin)
     return stem;
 }
 
-bool writeText(const std::string& path, const std::string& text)
+bool writeText(const FilePath& path, const std::string& text)
 {
     try
     {
         // Creates the parent folders too.
-        eacp::Files::writeFile(eacp::FilePath(path), text);
+        eacp::Files::writeFile(path, text);
         return true;
     }
     catch (const std::exception& exception)
     {
-        eacp::Console::printError("Stressor: could not write " + path + ": "
-                                  + exception.what());
+        eacp::Console::printError("Stressor: could not write " + path.nativeString()
+                                  + ": " + exception.what());
         return false;
     }
 }
@@ -155,7 +154,8 @@ std::string_view toString(SessionState state) noexcept
 void writeReports(const Validator::RunReport& report, const ToolOptions& tool)
 {
     if (!tool.junitXml.empty())
-        writeText(tool.junitXml, Validator::toJUnitXml(report));
+        writeText(FilePath::fromNative(tool.junitXml),
+                  Validator::toJUnitXml(report));
 
     if (!tool.jsonResults.empty())
     {
@@ -173,22 +173,25 @@ void writeReports(const Validator::RunReport& report, const ToolOptions& tool)
             json += "\n]\n";
         }
 
-        writeText(tool.jsonResults, json);
+        writeText(FilePath::fromNative(tool.jsonResults), json);
     }
 
     if (tool.outputDir.empty())
         return;
+
+    const auto folder = FilePath::fromNative(tool.outputDir);
 
     for (auto i = 0; i < report.plugins.size(); ++i)
     {
         auto single = report;
         single.plugins = {report.plugins[i]};
 
-        const auto stem =
-            fs::path(tool.outputDir) / fileStem(report.plugins[i].plugin);
+        // A suffix rather than an extension: the stem is the plugin's name,
+        // which may hold a dot of its own.
+        const auto stem = folder / fileStem(report.plugins[i].plugin);
 
-        writeText(stem.string() + ".txt", Validator::toTextLog(single));
-        writeText(stem.string() + ".json", Validator::toJsonReport(report, i));
+        writeText(stem.withSuffix(".txt"), Validator::toTextLog(single));
+        writeText(stem.withSuffix(".json"), Validator::toJsonReport(report, i));
     }
 }
 

@@ -16,7 +16,6 @@
 
 #include <chrono>
 #include <csignal>
-#include <filesystem>
 #include <map>
 #include <string>
 
@@ -362,7 +361,7 @@ auto tEnvironment = test("HostingWorkerPool/aJobGetsItsEnvironmentAndFolder") = 
     auto job = fakeJob("env");
     job.environment.add(
         WorkerEnvironmentVariable {"MAKEASOUND_WORKER_TEST", "from the pool"});
-    job.workingDirectory = folder.string();
+    job.workingDirectory = folder.str();
 
     const auto result = runOne(std::move(job));
 
