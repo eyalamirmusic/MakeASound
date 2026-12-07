@@ -22,7 +22,7 @@ auto tAuval = test("StressorTool/auvalRunsBesideTheTestsForAnAudioUnit") = []
                               "--external",
                               "auval",
                               "--json-results",
-                              json.string(),
+                              json.str(),
                               "aufx:dely:appl"});
     const auto report = readJson(json);
 
@@ -49,7 +49,7 @@ auto tAudioUnitEditor = test("StressorTool/theEditorTestsOpenAnAudioUnitsView") 
                               "--no-external",
                               "--verbose",
                               "--json-results",
-                              json.string(),
+                              json.str(),
                               "aufx:dely:appl"});
     const auto report = readJson(json);
 
@@ -76,7 +76,7 @@ auto tNoExternal = test("StressorTool/noExternalLeavesAuvalOut") = []
                               "1",
                               "--no-external",
                               "--json-results",
-                              json.string(),
+                              json.str(),
                               "aufx:dely:appl"});
 
     check(run.exitCode() == 0);

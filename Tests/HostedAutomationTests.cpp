@@ -9,7 +9,8 @@
 
 #include <NanoTest/NanoTest.h>
 
-#include <filesystem>
+#include <eacp/Core/Utils/FilePath.h>
+
 #include <string>
 
 #ifndef MAKEASOUND_HOST_FIXTURE_AUTOMATION_DIR
@@ -32,9 +33,9 @@ struct DefaultFormats : FormatManager
 
 OwningPointer<HostedPlugin> loadFixture(const FormatManager& formats)
 {
-    const auto path = (std::filesystem::path(MAKEASOUND_HOST_FIXTURE_AUTOMATION_DIR)
+    const auto path = (eacp::FilePath(MAKEASOUND_HOST_FIXTURE_AUTOMATION_DIR)
                        / "VST3" / "HostFixtureAutomation.vst3")
-                          .string();
+                          .str();
 
     auto scan = formats.scanTarget(path).scan;
     check(scan.classes.size() == 1);

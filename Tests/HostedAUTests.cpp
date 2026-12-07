@@ -21,6 +21,7 @@
 #include <eacp/Core/Threads/EventLoop.h>
 #include <eacp/Core/Threads/Mutex.h>
 #include <eacp/Core/Threads/Thread.h>
+#include <eacp/Core/Utils/FilePath.h>
 
 #include <algorithm>
 #include <array>
@@ -28,7 +29,6 @@
 #include <cmath>
 #include <cstdio>
 #include <dlfcn.h>
-#include <filesystem>
 #include <functional>
 #include <map>
 #include <string>
@@ -86,7 +86,7 @@ OwningPointer<HostedPlugin>
 
     if (registered.count(name) == 0)
     {
-        auto binary = std::filesystem::path(MAKEASOUND_HOST_FIXTURE_AU_DIR)
+        auto binary = eacp::FilePath(MAKEASOUND_HOST_FIXTURE_AU_DIR)
                       / (std::string(name) + ".component") / "Contents" / "MacOS"
                       / name;
         auto* module = dlopen(binary.c_str(), RTLD_NOW | RTLD_LOCAL);

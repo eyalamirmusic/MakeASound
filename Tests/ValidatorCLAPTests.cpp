@@ -7,7 +7,8 @@
 
 #include <NanoTest/NanoTest.h>
 
-#include <filesystem>
+#include <eacp/Core/Utils/FilePath.h>
+
 #include <string>
 #include <string_view>
 
@@ -28,16 +29,16 @@ namespace
 {
 std::string clapFixture(const char* name)
 {
-    return (std::filesystem::path(MAKEASOUND_HOST_FIXTURE_CLAP_DIR)
+    return (eacp::FilePath(MAKEASOUND_HOST_FIXTURE_CLAP_DIR)
             / (std::string(name) + ".clap"))
-        .string();
+        .str();
 }
 
 std::string programsFixture()
 {
-    return (std::filesystem::path(MAKEASOUND_HOST_FIXTURE_PROGRAMS_DIR) / "CLAP"
+    return (eacp::FilePath(MAKEASOUND_HOST_FIXTURE_PROGRAMS_DIR) / "CLAP"
             / "HostFixturePrograms.clap")
-        .string();
+        .str();
 }
 
 bool mentions(const MakeASound::Validator::TestResult& result, std::string_view text)

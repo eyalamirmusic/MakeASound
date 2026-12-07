@@ -41,7 +41,7 @@ std::string instrument()
 
 std::string missing()
 {
-    return (caseFolder("session-missing") / "Nothing.vst3").string();
+    return (caseFolder("session-missing") / "Nothing.vst3").str();
 }
 
 // Quick options over `paths`: no editor tests, no externals, a fixed seed.
@@ -202,7 +202,7 @@ auto tEndToEnd = test("StressorSession/runsAFixtureFromIdleToFinished") = []
     const auto folder = caseFolder("session-end-to-end");
     auto options = quickOptions({effect(), missing()}, RunMode::perTest);
     options.tests = {"Open plugin (cold)", "Plugin info"};
-    options.jsonResults = (folder / "report.json").string();
+    options.jsonResults = (folder / "report.json").str();
 
     auto session = Session(options);
     useBuiltWorkers(session);
@@ -339,7 +339,7 @@ auto tToolTests = test("StressorSession/theToolRunsOnlyTheTestsNamed") = []
                               "--tests",
                               "plugin info,Open plugin (cold)",
                               "--json-results",
-                              json.string(),
+                              json.str(),
                               effect()});
 
     if (run.exitCode() != 0)
@@ -426,13 +426,13 @@ auto tAAXBundle = test("StressorSession/anAAXBundleIsAnUnknownTarget") = []
 
     const auto folder = caseFolder("session-aaxplugin");
     const auto bundle = folder / "Effect.aaxplugin";
-    fs::create_directories(bundle / "Contents");
+    eacp::Files::createDirectories(bundle / "Contents");
 
-    const auto named = expandTargets(formats, {bundle.string()});
+    const auto named = expandTargets(formats, {bundle.str()});
     check(named.hostable.empty());
-    check(named.unknown.size() == 1 && named.unknown[0] == bundle.string());
+    check(named.unknown.size() == 1 && named.unknown[0] == bundle.str());
 
-    const auto inFolder = expandTargets(formats, {folder.string()});
+    const auto inFolder = expandTargets(formats, {folder.str()});
     check(inFolder.hostable.empty() && inFolder.unknown.empty());
 };
 

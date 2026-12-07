@@ -10,13 +10,14 @@
 #include <Miro/Reflection/Serialize.h>
 
 #include <eacp/Core/Utils/FilePath.h>
+#include <eacp/Core/Utils/Files.h>
 #include <eacp/Core/Utils/StdPath.h>
 
 #include <NanoTest/NanoTest.h>
 
 #include <filesystem>
-#include <fstream>
 #include <string>
+#include <system_error>
 
 namespace HostingCacheTests
 {
@@ -30,34 +31,30 @@ using MakeASound::Hosting::PluginDescription;
 
 namespace
 {
-namespace fs = std::filesystem;
+using eacp::FilePath;
 
-fs::path freshFolder(const char* name)
+FilePath freshFolder(const char* name)
 {
     return TestFiles::freshFolder("MakeASoundHostingCacheTests", name);
 }
 
 // How the module walk spells what it finds: UTF-8 with '/' on every platform.
-std::string walkText(const fs::path& path)
+std::string walkText(const FilePath& path)
 {
-    return eacp::FilePath(path).str();
+    return path.str();
 }
 
 // A bundle-shaped module with a binary of `bytes` bytes. The size is what a
 // rewrite changes: mtimes have one-second granularity on some filesystems.
-void makeBundle(const fs::path& path, std::size_t bytes = 64)
+void makeBundle(const FilePath& path, std::size_t bytes = 64)
 {
-    fs::create_directories(path / "Contents" / "MacOS");
-    auto out = std::ofstream(path / "Contents" / "MacOS" / "binary",
-                             std::ios::binary | std::ios::trunc);
-    out << std::string(bytes, 'x');
+    eacp::Files::writeFile(path / "Contents" / "MacOS" / "binary",
+                           std::string(bytes, 'x'));
 }
 
-void makeFile(const fs::path& path, std::size_t bytes = 8)
+void makeFile(const FilePath& path, std::size_t bytes = 8)
 {
-    fs::create_directories(path.parent_path());
-    auto out = std::ofstream(path, std::ios::binary | std::ios::trunc);
-    out << std::string(bytes, 'x');
+    eacp::Files::writeFile(path, std::string(bytes, 'x'));
 }
 
 PluginDescription
@@ -156,12 +153,9 @@ auto tPlugFile = test("HostingCache/aPlugDatabaseLoadsAndSavesThroughACache") = 
     const auto folder = freshFolder("plugFile");
     const auto path = folder / "Plugins.json";
 
-    {
-        auto out = std::ofstream(path, std::ios::binary);
-        out << HostingFixtures::pluginCacheDocument;
-    }
+    eacp::Files::writeFile(path, HostingFixtures::pluginCacheDocument);
 
-    auto cache = PluginCache(path.string());
+    auto cache = PluginCache(path.str());
     check(cache.load());
 
     const auto plugins = cache.plugins();
@@ -173,12 +167,7 @@ auto tPlugFile = test("HostingCache/aPlugDatabaseLoadsAndSavesThroughACache") = 
 
     check(cache.save());
 
-    // Scoped: Windows can't delete a file that is still open.
-    const auto written = [&]
-    {
-        auto in = std::ifstream(path, std::ios::binary);
-        return std::string(std::istreambuf_iterator<char>(in), {});
-    }();
+    const auto written = eacp::Files::readFile(path);
     check(written == HostingFixtures::pluginCacheDocument);
 
     eacp::Files::removeAll(folder);
@@ -213,24 +202,24 @@ auto tNoFormat = test("HostingCache/anEntryWithoutAFormatReadsAsVST3") = []
 auto tRoundTrip = test("HostingCache/aCacheRoundTripsThroughItsFile") = []
 {
     const auto folder = freshFolder("roundTrip");
-    const auto module = (folder / "Fake.vst3").string();
+    const auto module = (folder / "Fake.vst3").str();
     makeBundle(module, 128);
 
-    const auto cachePath = (folder / "nested" / "Plugins.json").string();
+    const auto cachePath = (folder / "nested" / "Plugins.json").str();
 
     {
         auto cache = PluginCache(cachePath);
-        cache.setSearchPaths({folder.string()});
+        cache.setSearchPaths({folder.str()});
         cache.apply(makeScan(module, makeDescription("Fake", module, "ABCD")));
         check(cache.save());
     }
 
-    check(fs::exists(cachePath));
+    check(eacp::Files::exists(cachePath));
 
     auto reloaded = PluginCache(cachePath);
     check(reloaded.load());
     check(reloaded.searchPaths().size() == 1);
-    check(reloaded.searchPaths()[0] == folder.string());
+    check(reloaded.searchPaths()[0] == folder.str());
 
     const auto plugins = reloaded.plugins();
     check(plugins.size() == 1);
@@ -248,7 +237,7 @@ auto tRoundTrip = test("HostingCache/aCacheRoundTripsThroughItsFile") = []
 auto tDuplicates = test("HostingCache/aModuleListedTwiceInTheFileLoadsOnce") = []
 {
     const auto folder = freshFolder("duplicates");
-    const auto cachePath = (folder / "Plugins.json").string();
+    const auto cachePath = (folder / "Plugins.json").str();
     const auto twice = walkText(folder / "Twice.vst3");
     const auto once = walkText(folder / "Once.vst3");
 
@@ -259,8 +248,7 @@ auto tDuplicates = test("HostingCache/aModuleListedTwiceInTheFileLoadsOnce") = [
         old.modules.add(makeFailure(twice, false));
         old.modules.add(makeScan(twice, makeDescription("Twice", twice, "T2")));
 
-        auto out = std::ofstream(cachePath, std::ios::binary);
-        out << Miro::toJSONString(old, 2);
+        eacp::Files::writeFile(cachePath, Miro::toJSONString(old, 2));
     }
 
     auto cache = PluginCache(cachePath);
@@ -292,7 +280,7 @@ auto tDuplicateFailureFirst =
     test("HostingCache/aModuleListedTwiceKeepsTheEntryThatScanned") = []
 {
     const auto folder = freshFolder("duplicateFailureFirst");
-    const auto cachePath = (folder / "Plugins.json").string();
+    const auto cachePath = (folder / "Plugins.json").str();
     const auto twice = walkText(folder / "Twice.vst3");
     const auto once = walkText(folder / "Once.vst3");
 
@@ -303,8 +291,7 @@ auto tDuplicateFailureFirst =
         old.modules.add(makeScan(twice, makeDescription("Twice", twice, "T1")));
         old.modules.add(makeScan(twice, makeDescription("Twice", twice, "T2")));
 
-        auto out = std::ofstream(cachePath, std::ios::binary);
-        out << Miro::toJSONString(old, 2);
+        eacp::Files::writeFile(cachePath, Miro::toJSONString(old, 2));
     }
 
     auto cache = PluginCache(cachePath);
@@ -327,12 +314,12 @@ auto tDuplicateFailureFirst =
 auto tSorted = test("HostingCache/pluginsAreFlattenedAndSorted") = []
 {
     const auto folder = freshFolder("sorted");
-    const auto first = (folder / "A.vst3").string();
-    const auto second = (folder / "B.vst3").string();
+    const auto first = (folder / "A.vst3").str();
+    const auto second = (folder / "B.vst3").str();
     makeBundle(first);
     makeBundle(second);
 
-    auto cache = PluginCache((folder / "Plugins.json").string());
+    auto cache = PluginCache((folder / "Plugins.json").str());
 
     auto twoClasses = makeScan(first, makeDescription("Zebra", first, "Z1"));
     twoClasses.classes.add(makeDescription("Alpha", first, "A1"));
@@ -351,14 +338,14 @@ auto tSorted = test("HostingCache/pluginsAreFlattenedAndSorted") = []
 auto tStale = test("HostingCache/onlyNewOrChangedModulesNeedScanning") = []
 {
     const auto folder = freshFolder("stale");
-    const auto known = (folder / "Known.vst3").string();
-    const auto changed = (folder / "Changed.vst3").string();
-    const auto fresh = (folder / "Fresh.vst3").string();
+    const auto known = (folder / "Known.vst3").str();
+    const auto changed = (folder / "Changed.vst3").str();
+    const auto fresh = (folder / "Fresh.vst3").str();
     makeBundle(known, 100);
     makeBundle(changed, 100);
     makeBundle(fresh, 100);
 
-    auto cache = PluginCache((folder / "Plugins.json").string());
+    auto cache = PluginCache((folder / "Plugins.json").str());
     cache.apply(makeScan(known, makeDescription("Known", known, "K1")));
     cache.apply(makeScan(changed, makeDescription("Changed", changed, "C1")));
 
@@ -375,12 +362,12 @@ auto tStale = test("HostingCache/onlyNewOrChangedModulesNeedScanning") = []
 auto tBlacklist = test("HostingCache/aFailureIsBlacklistedUntilItsStampChanges") = []
 {
     const auto folder = freshFolder("blacklist");
-    const auto crashed = (folder / "Crash.vst3").string();
-    const auto failed = (folder / "Fail.vst3").string();
+    const auto crashed = (folder / "Crash.vst3").str();
+    const auto failed = (folder / "Fail.vst3").str();
     makeBundle(crashed, 64);
     makeBundle(failed, 64);
 
-    auto cache = PluginCache((folder / "Plugins.json").string());
+    auto cache = PluginCache((folder / "Plugins.json").str());
     cache.apply(makeFailure(crashed, true));
     cache.apply(makeFailure(failed, false));
 
@@ -400,8 +387,8 @@ auto tBlacklist = test("HostingCache/aFailureIsBlacklistedUntilItsStampChanges")
 auto tBlacklistReload = test("HostingCache/theBlacklistSurvivesASaveAndLoad") = []
 {
     const auto folder = freshFolder("blacklistReload");
-    const auto module = (folder / "Bad.vst3").string();
-    const auto cachePath = (folder / "Plugins.json").string();
+    const auto module = (folder / "Bad.vst3").str();
+    const auto cachePath = (folder / "Plugins.json").str();
     makeBundle(module, 64);
 
     {
@@ -424,12 +411,12 @@ auto tBlacklistReload = test("HostingCache/theBlacklistSurvivesASaveAndLoad") = 
 auto tRemoveMissing = test("HostingCache/removeMissingDropsUninstalledModules") = []
 {
     const auto folder = freshFolder("removeMissing");
-    const auto kept = (folder / "Kept.vst3").string();
-    const auto gone = (folder / "Gone.vst3").string();
+    const auto kept = (folder / "Kept.vst3").str();
+    const auto gone = (folder / "Gone.vst3").str();
     makeBundle(kept);
     makeBundle(gone);
 
-    auto cache = PluginCache((folder / "Plugins.json").string());
+    auto cache = PluginCache((folder / "Plugins.json").str());
     cache.apply(makeScan(kept, makeDescription("Kept", kept, "K1")));
     cache.apply(makeScan(gone, makeDescription("Gone", gone, "G1")));
 
@@ -443,7 +430,7 @@ auto tRemoveMissing = test("HostingCache/removeMissingDropsUninstalledModules") 
 
 auto tRemoveByFormat = test("HostingCache/removeMissingByFormatSparesOthers") = []
 {
-    auto cache = PluginCache((freshFolder("removeByFormat") / "x.json").string());
+    auto cache = PluginCache((freshFolder("removeByFormat") / "x.json").str());
 
     auto vst3 = ModuleScan();
     vst3.path = "/gone/Gone.vst3";
@@ -467,17 +454,17 @@ auto tRemoveByFormat = test("HostingCache/removeMissingByFormatSparesOthers") = 
 auto tOnChanged = test("HostingCache/onChangedFiresOnlyForRealChanges") = []
 {
     const auto folder = freshFolder("onChanged");
-    const auto module = (folder / "Fake.vst3").string();
+    const auto module = (folder / "Fake.vst3").str();
     makeBundle(module, 8);
 
-    auto cache = PluginCache((folder / "Plugins.json").string());
+    auto cache = PluginCache((folder / "Plugins.json").str());
     auto changes = 0;
     cache.onChanged = [&changes] { ++changes; };
 
-    cache.setSearchPaths({folder.string()});
+    cache.setSearchPaths({folder.str()});
     check(changes == 1);
 
-    cache.setSearchPaths({folder.string()});
+    cache.setSearchPaths({folder.str()});
     check(changes == 1);
 
     cache.apply(makeScan(module, makeDescription("Fake", module, "F1")));
@@ -495,19 +482,16 @@ auto tOnChanged = test("HostingCache/onChangedFiresOnlyForRealChanges") = []
 auto tCorrupt = test("HostingCache/aCorruptFileReadsAsEmpty") = []
 {
     const auto folder = freshFolder("corrupt");
-    const auto cachePath = (folder / "Plugins.json").string();
+    const auto cachePath = (folder / "Plugins.json").str();
 
-    {
-        auto out = std::ofstream(cachePath);
-        out << R"({"version": 1, "modules": [ truncated)";
-    }
+    eacp::Files::writeFile(cachePath, R"({"version": 1, "modules": [ truncated)");
 
     auto cache = PluginCache(cachePath);
     check(!cache.load());
     check(cache.document().modules.empty());
     check(cache.document().searchPaths.empty());
 
-    auto missing = PluginCache((folder / "Missing.json").string());
+    auto missing = PluginCache((folder / "Missing.json").str());
     check(!missing.load());
     check(missing.plugins().empty());
 
@@ -517,18 +501,18 @@ auto tCorrupt = test("HostingCache/aCorruptFileReadsAsEmpty") = []
 auto tClear = test("HostingCache/clearRemovesTheFileAndTheDocument") = []
 {
     const auto folder = freshFolder("clear");
-    const auto cachePath = (folder / "Plugins.json").string();
+    const auto cachePath = (folder / "Plugins.json").str();
 
     auto cache = PluginCache(cachePath);
-    cache.setSearchPaths({folder.string()});
-    cache.apply(makeFailure((folder / "A.vst3").string(), true));
+    cache.setSearchPaths({folder.str()});
+    cache.apply(makeFailure((folder / "A.vst3").str(), true));
     check(cache.save());
 
     auto changes = 0;
     cache.onChanged = [&changes] { ++changes; };
 
     check(cache.clear());
-    check(!fs::exists(cachePath));
+    check(!eacp::Files::exists(cachePath));
     check(cache.document().modules.empty());
     check(cache.searchPaths().empty());
     check(changes == 1);
@@ -542,7 +526,7 @@ auto tClear = test("HostingCache/clearRemovesTheFileAndTheDocument") = []
 
 auto tStampFunction = test("HostingCache/theStampFunctionDecidesStaleness") = []
 {
-    auto cache = PluginCache((freshFolder("stampFunction") / "x.json").string());
+    auto cache = PluginCache((freshFolder("stampFunction") / "x.json").str());
 
     auto audioUnit = ModuleScan();
     audioUnit.format = PluginFormat::AU;
@@ -572,17 +556,19 @@ auto tStampFunction = test("HostingCache/theStampFunctionDecidesStaleness") = []
 
 auto tDefaultPath = test("HostingCache/theDefaultDatabaseIsPerApp") = []
 {
-    const auto path = fs::path(defaultPluginCachePath("My Host"));
+    const auto path = FilePath::fromNative(defaultPluginCachePath("My Host"));
 
-    check(path.filename() == "Plugins.json");
-    check(path.parent_path().filename() == "My Host");
-    check(path.string().find("Tamber") == std::string::npos);
+    check(path.fileName() == "Plugins.json");
+    check(path.parentDirectory().fileName() == "My Host");
+    check(path.str().find("Tamber") == std::string::npos);
 
-    const auto withCompany = fs::path(defaultPluginCachePath("My Host", "Acme"));
-    check(withCompany.parent_path().filename() == "My Host");
-    check(withCompany.parent_path().parent_path().filename() == "Acme");
+    const auto withCompany =
+        FilePath::fromNative(defaultPluginCachePath("My Host", "Acme"));
+    check(withCompany.parentDirectory().fileName() == "My Host");
+    check(withCompany.parentDirectory().parentDirectory().fileName() == "Acme");
 
-    check(fs::path(defaultPluginCachePath()).filename() == "Plugins.json");
+    check(FilePath::fromNative(defaultPluginCachePath()).fileName()
+          == "Plugins.json");
 };
 
 PluginDescription filterable(std::string name,
@@ -649,7 +635,7 @@ auto tWalkDepth = test("HostingCache/theWalkFindsModulesAtAnyDepthButNotInside")
     makeFile(root / "Bare.VST3");
     makeFile(root / "Readme.txt");
 
-    const auto modules = findModulesWithExtension({root.string()}, ".vst3");
+    const auto modules = findModulesWithExtension({root.str()}, ".vst3");
 
     check(modules.size() == 3);
     check(modules.contains(walkText(root / "Top.vst3")));
@@ -666,7 +652,7 @@ auto tWalkPaths = test("HostingCache/theWalkTakesModulesAndSkipsMissingPaths") =
     makeBundle(module);
 
     const auto modules = findModulesWithExtension(
-        {module.string(), root.string(), (root / "Missing").string(), ""}, ".vst3");
+        {module.str(), root.str(), (root / "Missing").str(), ""}, ".vst3");
 
     // Found twice (named, and under its folder): reported once, sorted.
     check(modules.size() == 1);
@@ -680,16 +666,19 @@ auto tWalkSymlinks = test("HostingCache/theWalkFollowsSymlinksWithoutLooping") =
     const auto root = freshFolder("walkSymlinks");
     makeBundle(root / "Real" / "Linked.vst3");
 
+    // eacp makes no symlinks, so these stay on std::filesystem.
     auto ec = std::error_code();
-    fs::create_directory_symlink(root / "Real", root / "Link", ec);
-    fs::create_directory_symlink(root, root / "Real" / "Loop", ec);
+    std::filesystem::create_directory_symlink(
+        eacp::toStdPath(root / "Real"), eacp::toStdPath(root / "Link"), ec);
+    std::filesystem::create_directory_symlink(
+        eacp::toStdPath(root), eacp::toStdPath(root / "Real" / "Loop"), ec);
 
     if (ec)
         return;
 
     auto linked = 0;
 
-    for (const auto& module: findModulesWithExtension({root.string()}, ".vst3"))
+    for (const auto& module: findModulesWithExtension({root.str()}, ".vst3"))
         if (module.ends_with("Linked.vst3"))
             ++linked;
 
@@ -705,17 +694,17 @@ auto tStamp = test("HostingCache/aBundleStampsFromItsBinary") = []
     makeBundle(bundle, 100);
     makeFile(bundle / "Contents" / "Resources" / "Samples.bin", 5000);
 
-    const auto stamp = moduleStamp(bundle.string());
+    const auto stamp = moduleStamp(bundle.str());
     check(stamp.fileSize == 100);
     check(stamp.lastModified != 0);
 
     makeBundle(bundle, 300);
-    check(moduleStamp(bundle.string()).fileSize == 300);
+    check(moduleStamp(bundle.str()).fileSize == 300);
 
     makeFile(root / "Plain.vst3", 42);
-    check(moduleStamp((root / "Plain.vst3").string()).fileSize == 42);
+    check(moduleStamp((root / "Plain.vst3").str()).fileSize == 42);
 
-    check(moduleStamp((root / "Missing.vst3").string()) == ModuleStamp());
+    check(moduleStamp((root / "Missing.vst3").str()) == ModuleStamp());
     check(moduleStamp("") == ModuleStamp());
 
     eacp::Files::removeAll(root);
@@ -731,10 +720,10 @@ auto tNonAscii = test("HostingCache/aNonAsciiPathIsWalkedStampedAndCached") = []
     constexpr auto moduleName = "Synth\xc3\xa9.vst3";
 
     const auto base = freshFolder("nonAscii");
-    const auto root = base / eacp::toStdPath(eacp::FilePath(folderName));
-    makeBundle(root / eacp::toStdPath(eacp::FilePath(moduleName)), 100);
+    const auto root = base / folderName;
+    makeBundle(root / moduleName, 100);
 
-    const auto rootText = eacp::FilePath(root).str();
+    const auto rootText = root.str();
     const auto moduleText = rootText + "/" + moduleName;
 
     const auto modules = findModulesWithExtension({rootText}, ".vst3");
@@ -760,7 +749,7 @@ auto tNonAscii = test("HostingCache/aNonAsciiPathIsWalkedStampedAndCached") = []
     check(reloaded.plugins().size() == 1);
 
     check(reloaded.clear());
-    check(!fs::exists(root / "Plugins.json"));
+    check(!eacp::Files::exists(root / "Plugins.json"));
 
     eacp::Files::removeAll(base);
 };

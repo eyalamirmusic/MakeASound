@@ -6,7 +6,9 @@
 
 #include <NanoTest/NanoTest.h>
 
-#include <filesystem>
+#include <eacp/Core/Utils/FilePath.h>
+#include <eacp/Core/Utils/Files.h>
+
 #include <string>
 
 namespace HostingVST3FoldersTests
@@ -16,20 +18,19 @@ using namespace MakeASound::Hosting;
 
 namespace
 {
-namespace fs = std::filesystem;
-
+using eacp::FilePath;
 using TestEnvironment::ScopedVariable;
 
 auto tPath = test("HostingVST3Scan/vst3PathComesFirstOnLinux") = []
 {
-    const auto root = fs::temp_directory_path() / "MakeASoundHostingVST3Folders";
-    fs::remove_all(root);
-    fs::create_directories(root / "First");
-    fs::create_directories(root / "Second");
+    const auto root = FilePath::tempDirectory() / "MakeASoundHostingVST3Folders";
+    eacp::Files::removeAll(root);
+    eacp::Files::createDirectories(root / "First");
+    eacp::Files::createDirectories(root / "Second");
 
-    const auto first = (root / "First").generic_string();
-    const auto second = (root / "Second").generic_string();
-    const auto missing = (root / "Missing").generic_string();
+    const auto first = (root / "First").str();
+    const auto second = (root / "Second").str();
+    const auto missing = (root / "Missing").str();
 
     {
         const auto variable = ScopedVariable(
@@ -49,21 +50,21 @@ auto tPath = test("HostingVST3Scan/vst3PathComesFirstOnLinux") = []
         check(count == 1);
     }
 
-    fs::remove_all(root);
+    eacp::Files::removeAll(root);
 };
 
 auto tHome = test("HostingVST3Scan/vst3PathReadsALeadingTildeAsHome") = []
 {
-    const auto root = fs::temp_directory_path() / "MakeASoundHostingVST3FoldersHome";
-    fs::remove_all(root);
-    fs::create_directories(root / "Plugins");
-    fs::create_directories(root / ".vst3");
+    const auto root = FilePath::tempDirectory() / "MakeASoundHostingVST3FoldersHome";
+    eacp::Files::removeAll(root);
+    eacp::Files::createDirectories(root / "Plugins");
+    eacp::Files::createDirectories(root / ".vst3");
 
-    const auto plugins = (root / "Plugins").generic_string();
-    const auto user = (root / ".vst3").generic_string();
+    const auto plugins = (root / "Plugins").str();
+    const auto user = (root / ".vst3").str();
 
     {
-        const auto home = ScopedVariable("HOME", root.generic_string());
+        const auto home = ScopedVariable("HOME", root.str());
         const auto variable =
             ScopedVariable("VST3_PATH", "~/Plugins:~/.vst3/:~nobody:~");
         const auto folders = VST3Format().defaultSearchFolders();
@@ -71,7 +72,7 @@ auto tHome = test("HostingVST3Scan/vst3PathReadsALeadingTildeAsHome") = []
         check(folders.size() >= 3);
         check(folders[0] == plugins);
         check(folders[1] == user);
-        check(folders[2] == root.generic_string());
+        check(folders[2] == root.str());
 
         auto count = 0;
 
@@ -84,7 +85,7 @@ auto tHome = test("HostingVST3Scan/vst3PathReadsALeadingTildeAsHome") = []
         check(count == 1);
     }
 
-    fs::remove_all(root);
+    eacp::Files::removeAll(root);
 };
 } // namespace
 } // namespace HostingVST3FoldersTests

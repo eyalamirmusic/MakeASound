@@ -6,10 +6,9 @@
 #include <ScanProtocol/ScanWorker.h>
 
 #include <eacp/Core/Process/Process.h>
+#include <eacp/Core/Utils/FilePath.h>
 
 #include <NanoTest/NanoTest.h>
-
-#include <filesystem>
 
 namespace HostingPluginHostAppTests
 {
@@ -20,12 +19,12 @@ namespace
 {
 auto tWorker = test("HostingPluginHost/theAppIsItsOwnScanWorker") = []
 {
-    auto fixture = std::filesystem::path(MAKEASOUND_HOST_FIXTURE_VST3_DIR)
-                   / "HostFixtureEffect.vst3";
+    auto fixture =
+        eacp::FilePath(MAKEASOUND_HOST_FIXTURE_VST3_DIR) / "HostFixtureEffect.vst3";
 
     auto options = eacp::Processes::ProcessOptions();
     options.executable = MAKEASOUND_PLUGIN_HOST;
-    options.arguments = {"--makeasound-scan", fixture.string()};
+    options.arguments = {"--makeasound-scan", fixture.str()};
     options.noWindow = true;
 
     auto result = eacp::Processes::run(std::move(options));

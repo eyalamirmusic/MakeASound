@@ -28,8 +28,8 @@ namespace
 {
 std::string pair()
 {
-    return (fs::path(MAKEASOUND_HOST_FIXTURE_CLAP_DIR) / "HostFixturePair.clap")
-        .string();
+    return (FilePath(MAKEASOUND_HOST_FIXTURE_CLAP_DIR) / "HostFixturePair.clap")
+        .str();
 }
 
 template <typename Done>

@@ -12,14 +12,13 @@
 #include "TestFiles.h"
 
 #include <eacp/Core/Utils/FilePath.h>
+#include <eacp/Core/Utils/Files.h>
 #include <eacp/Core/Utils/Time.h>
 
 #include <NanoTest/NanoTest.h>
 
 #include <chrono>
 #include <filesystem>
-#include <fstream>
-#include <iterator>
 #include <string>
 
 #ifndef MAKEASOUND_HOST_FIXTURE_CLAP_DIR
@@ -39,7 +38,7 @@ using namespace MakeASound::ScanProtocol;
 
 namespace
 {
-namespace fs = std::filesystem;
+using eacp::FilePath;
 
 // Whether the fixtures' modules offer clap.gui: they do wherever the CLAP
 // adapter is built with the plugin UI, unless a plugin says it has no editor.
@@ -48,12 +47,12 @@ constexpr auto fixturesHaveEditors = MAKEASOUND_HOST_FIXTURE_CLAP_HAS_EDITOR != 
 // Spelled as the module walk spells what it finds: UTF-8 with '/'.
 std::string fixture(const char* name)
 {
-    const auto folder = fs::path(MAKEASOUND_HOST_FIXTURE_CLAP_DIR);
+    const auto folder = FilePath(MAKEASOUND_HOST_FIXTURE_CLAP_DIR);
 
-    return eacp::FilePath(folder / (std::string(name) + ".clap")).str();
+    return (folder / (std::string(name) + ".clap")).str();
 }
 
-fs::path freshFolder(const char* name)
+FilePath freshFolder(const char* name)
 {
     return TestFiles::freshFolder("MakeASoundHostingCLAPTests", name);
 }
@@ -136,7 +135,7 @@ auto tFormat = test("HostingCLAPScan/theFormatClaimsCLAPModules") = []
     check(formats.formatOfTarget("/a/Plugin.Clap") == PluginFormat::CLAP);
 
     for (const auto& folder: clap->defaultSearchFolders())
-        check(fs::is_directory(folder));
+        check(eacp::Files::isDirectory(FilePath::fromNative(folder)));
 
     const auto targets = clap->findTargets({MAKEASOUND_HOST_FIXTURE_CLAP_DIR});
     check(targets.size() == 5);
@@ -148,15 +147,17 @@ auto tFormat = test("HostingCLAPScan/theFormatClaimsCLAPModules") = []
 auto tClapPath = test("HostingCLAPScan/clapPathComesFirst") = []
 {
     const auto root = freshFolder("clapPath");
-    fs::create_directories(root / "First");
-    fs::create_directories(root / "Second");
+    eacp::Files::createDirectories(root / "First");
+    eacp::Files::createDirectories(root / "Second");
 
-    const auto first = eacp::FilePath(root / "First").str();
-    const auto second = eacp::FilePath(root / "Second").str();
-    const auto missing = eacp::FilePath(root / "Missing").str();
+    const auto first = (root / "First").str();
+    const auto second = (root / "Second").str();
+    const auto missing = (root / "Missing").str();
 
-    // ';' on Windows, ':' elsewhere, as the spec has it.
-    const auto separator = fs::path::preferred_separator == '\\' ? ";" : ":";
+    // ';' on Windows, ':' elsewhere, as the spec has it. eacp has no
+    // preferred_separator, so this stays on std::filesystem.
+    const auto separator =
+        std::filesystem::path::preferred_separator == '\\' ? ";" : ":";
 
     {
         const auto variable =
@@ -190,7 +191,7 @@ auto tClapPath = test("HostingCLAPScan/clapPathComesFirst") = []
         check(!folders.contains(first));
     }
 
-    fs::remove_all(root);
+    eacp::Files::removeAll(root);
 };
 
 auto tEffect = test("HostingCLAPScan/anEffectIsDescribed") = []
@@ -282,25 +283,16 @@ auto tBroken = test("HostingCLAPScan/aModuleThatCannotLoadIsACleanError") = []
     const auto broken = folder / "Broken.clap";
 
     // A bundle on macOS, a file elsewhere: junk either way.
-    fs::create_directories(broken / "Contents" / "MacOS");
-
-    {
-        auto out = std::ofstream(broken / "Contents" / "MacOS" / "Broken");
-        out << "junk";
-    }
+    eacp::Files::writeFile(broken / "Contents" / "MacOS" / "Broken", "junk");
 
     const auto junkFile = folder / "Junk.clap";
-
-    {
-        auto out = std::ofstream(junkFile);
-        out << "junk";
-    }
+    eacp::Files::writeFile(junkFile, "junk");
 
     const auto formats = DefaultFormats();
 
     for (const auto& target: {broken, junkFile})
     {
-        const auto outcome = formats.scanTarget(eacp::FilePath(target).str());
+        const auto outcome = formats.scanTarget(target.str());
 
         check(outcome.request == TargetRequest::ok);
         check(outcome.scan.format == PluginFormat::CLAP);
@@ -309,7 +301,7 @@ auto tBroken = test("HostingCLAPScan/aModuleThatCannotLoadIsACleanError") = []
         check(outcome.scan.classes.empty());
     }
 
-    fs::remove_all(folder);
+    eacp::Files::removeAll(folder);
 };
 
 auto tMissing = test("HostingCLAPScan/aMissingModuleIsNoSuchTarget") = []
@@ -362,7 +354,7 @@ auto tSweep =
     const auto formats = DefaultFormats();
 
     auto options = ScanSessionOptions();
-    options.cachePath = (folder / "Plugins.json").string();
+    options.cachePath = (folder / "Plugins.json").str();
     options.searchFolders = {MAKEASOUND_HOST_FIXTURE_CLAP_DIR};
     options.useDefaultFolders = false;
     options.formats = {PluginFormat::CLAP};
@@ -394,8 +386,8 @@ auto tSweep =
 
     // The format is written by name, as the cache writes every enum.
     {
-        auto in = std::ifstream(options.cachePath);
-        const auto text = std::string(std::istreambuf_iterator<char>(in), {});
+        const auto text =
+            eacp::Files::readFile(FilePath::fromNative(options.cachePath));
         check(text.find("\"CLAP\"") != std::string::npos);
     }
 
@@ -432,7 +424,7 @@ auto tSweep =
     check(again.toScan == 0);
     check(againSummary.scanned == 0);
 
-    fs::remove_all(folder);
+    eacp::Files::removeAll(folder);
 };
 } // namespace
 } // namespace HostingCLAPScanTests

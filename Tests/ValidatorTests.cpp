@@ -11,10 +11,10 @@
 #include <MakeASound/Validator/TimedRounds.h>
 #include <NanoTest/NanoTest.h>
 #include <eacp/Core/Threads/EventLoop.h>
+#include <eacp/Core/Utils/FilePath.h>
 
 #include <chrono>
 #include <clocale>
-#include <filesystem>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -42,23 +42,23 @@ namespace
 {
 std::string vst3Fixture(const char* name)
 {
-    return (std::filesystem::path(MAKEASOUND_HOST_FIXTURE_VST3_DIR)
+    return (eacp::FilePath(MAKEASOUND_HOST_FIXTURE_VST3_DIR)
             / (std::string(name) + ".vst3"))
-        .string();
+        .str();
 }
 
 std::string programsFixture()
 {
-    return (std::filesystem::path(MAKEASOUND_HOST_FIXTURE_PROGRAMS_DIR) / "VST3"
+    return (eacp::FilePath(MAKEASOUND_HOST_FIXTURE_PROGRAMS_DIR) / "VST3"
             / "HostFixturePrograms.vst3")
-        .string();
+        .str();
 }
 
 std::string brokenFixture(const char* name)
 {
-    return (std::filesystem::path(MAKEASOUND_HOST_FIXTURE_BROKEN_DIR)
+    return (eacp::FilePath(MAKEASOUND_HOST_FIXTURE_BROKEN_DIR)
             / (std::string(name) + ".vst3"))
-        .string();
+        .str();
 }
 
 // Whether any of `result`'s messages holds `text`.

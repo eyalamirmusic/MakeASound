@@ -17,7 +17,6 @@
 
 #include <chrono>
 #include <cstdint>
-#include <filesystem>
 #include <functional>
 #include <string>
 #include <string_view>
@@ -32,10 +31,9 @@ namespace SchedulerTests
 using namespace nano;
 using namespace MakeASound;
 using namespace MakeASound::Stressor;
+using eacp::FilePath;
 
-namespace fs = std::filesystem;
-
-fs::path caseFolder(const std::string& name)
+FilePath caseFolder(const std::string& name)
 {
     return TestFiles::freshFolder("SchedulerTests", name);
 }
@@ -47,12 +45,12 @@ bool contains(std::string_view text, std::string_view part)
 
 // A plugin of the fake's: its path is the case's folder, where a "hang" job
 // writes its marker, and its classId may carry how the worker ends.
-Hosting::PluginDescription fakePlugin(const fs::path& folder,
+Hosting::PluginDescription fakePlugin(const FilePath& folder,
                                       const std::string& classId = "A")
 {
     auto plugin = Hosting::PluginDescription();
     plugin.format = PluginFormat::VST3;
-    plugin.path = folder.string();
+    plugin.path = folder.str();
     plugin.classId = classId;
     plugin.name = "Fake " + classId;
     return plugin;
@@ -220,9 +218,9 @@ bool stopRequestsReachWorkers(const std::string& caseName)
     return sent;
 }
 
-bool markerWritten(const fs::path& folder)
+bool markerWritten(const FilePath& folder)
 {
-    return fs::exists(folder / "terminated");
+    return eacp::Files::exists(folder / "terminated");
 }
 
 std::int64_t msSince(std::chrono::steady_clock::time_point start)
@@ -464,7 +462,7 @@ auto tNotLaunched = test("Scheduler/aWorkerThatCannotLaunchStillSettlesEveryJob"
 {
     const auto folder = caseFolder("not-launched");
     auto settings = settingsFor(RunMode::perPlugin);
-    settings.executable = (folder / "no-such-worker").string();
+    settings.executable = (folder / "no-such-worker").str();
 
     const auto outcome =
         runJobs(settings, jobsFor(fakePlugin(folder), {"pass 1", "pass 2", "pass 3"}));

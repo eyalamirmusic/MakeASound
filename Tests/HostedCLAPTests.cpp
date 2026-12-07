@@ -15,6 +15,7 @@
 
 #include <eacp/Core/Threads/EventLoop.h>
 #include <eacp/Core/Threads/Thread.h>
+#include <eacp/Core/Utils/FilePath.h>
 
 #include <NanoTest/NanoTest.h>
 
@@ -24,7 +25,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <filesystem>
 #include <functional>
 #include <memory>
 #include <set>
@@ -44,8 +44,6 @@ using namespace MakeASound::Hosting;
 
 namespace
 {
-namespace fs = std::filesystem;
-
 constexpr auto blockSize = 64;
 
 struct DefaultFormats : FormatManager
@@ -55,9 +53,9 @@ struct DefaultFormats : FormatManager
 
 std::string fixture(const char* name)
 {
-    const auto folder = fs::path(MAKEASOUND_HOST_FIXTURE_CLAP_DIR);
+    const auto folder = eacp::FilePath(MAKEASOUND_HOST_FIXTURE_CLAP_DIR);
 
-    return (folder / (std::string(name) + ".clap")).string();
+    return (folder / (std::string(name) + ".clap")).str();
 }
 
 Hosting::PluginDescription describe(const FormatManager& formats, const char* name)

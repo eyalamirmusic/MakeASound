@@ -8,11 +8,11 @@
 #include <EditorWindows.h>
 
 #include <eacp/Core/Utils/Environment.h>
+#include <eacp/Core/Utils/FilePath.h>
 
 #include <NanoTest/NanoTest.h>
 
 #include <cstdio>
-#include <filesystem>
 #include <string>
 
 #ifndef MAKEASOUND_HOST_FIXTURE_CLAP_DIR
@@ -42,9 +42,9 @@ auto tInstrument =
     const auto formats = DefaultFormats();
     const auto plugin =
         describe(formats,
-                 (std::filesystem::path(MAKEASOUND_HOST_FIXTURE_CLAP_DIR)
+                 (eacp::FilePath(MAKEASOUND_HOST_FIXTURE_CLAP_DIR)
                   / "HostFixtureInstrument.clap")
-                     .string());
+                     .str());
     check(plugin.hasEditor);
 
     const auto results = runEditorTests(formats, plugin, editors);

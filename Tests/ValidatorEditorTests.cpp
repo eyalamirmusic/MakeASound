@@ -11,11 +11,11 @@
 #include <EditorWindows.h>
 
 #include <eacp/Core/Utils/Environment.h>
+#include <eacp/Core/Utils/FilePath.h>
 
 #include <NanoTest/NanoTest.h>
 
 #include <cstdio>
-#include <filesystem>
 #include <string>
 
 #ifndef MAKEASOUND_HOST_FIXTURE_VST3_DIR
@@ -33,9 +33,9 @@ namespace
 {
 std::string vst3Fixture(const char* name)
 {
-    return (std::filesystem::path(MAKEASOUND_HOST_FIXTURE_VST3_DIR)
+    return (eacp::FilePath(MAKEASOUND_HOST_FIXTURE_VST3_DIR)
             / (std::string(name) + ".vst3"))
-        .string();
+        .str();
 }
 
 // False, and the case skips, where this process cannot show an editor.

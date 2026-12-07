@@ -12,8 +12,9 @@
 
 #include <NanoTest/NanoTest.h>
 
+#include <eacp/Core/Utils/FilePath.h>
+
 #include <array>
-#include <filesystem>
 #include <string>
 
 namespace HostingCLAPAllocationTests
@@ -35,9 +36,9 @@ struct DefaultFormats : FormatManager
 OwningPointer<HostedPlugin> loadFixture(const FormatManager& formats,
                                         const char* name)
 {
-    const auto path = (std::filesystem::path(MAKEASOUND_HOST_FIXTURE_CLAP_DIR)
+    const auto path = (eacp::FilePath(MAKEASOUND_HOST_FIXTURE_CLAP_DIR)
                        / (std::string(name) + ".clap"))
-                          .string();
+                          .str();
 
     auto scan = formats.scanTarget(path).scan;
     check(scan.classes.size() == 1);

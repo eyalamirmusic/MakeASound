@@ -12,7 +12,6 @@
 #include <MakeASound/Plugin/Standalone/StandaloneHost.h>
 
 #include <eacp/Core/Utils/Files.h>
-#include <eacp/Core/Utils/StdPath.h>
 #include <eacp/Core/Utils/TemporaryFile.h>
 #include <eacp/Core/Utils/Time.h>
 #include <eacp/Core/Threads/Thread.h>
@@ -23,8 +22,6 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdint>
-#include <filesystem>
-#include <fstream>
 #include <map>
 #include <optional>
 #include <string>
@@ -469,8 +466,8 @@ auto tSenderNoOutput = test("Standalone/theSenderDropsWithNoOutputOpen") = []
 struct TempFile
 {
     eacp::TemporaryFile folder {"-MakeASoundStandaloneTests"};
-    std::filesystem::path directory = eacp::toStdPath(folder.path());
-    std::string path = (directory / "nested" / "settings.json").string();
+    eacp::FilePath directory = folder.path();
+    std::string path = (directory / "nested" / "settings.json").str();
 };
 
 DeviceInfo deviceNamed(const std::string& name, int id, int outputs, int inputs)
@@ -522,9 +519,7 @@ auto tSettingsNoVirtual =
     test("Standalone/settingsFromBeforeVirtualOutputsLoad") = []
 {
     auto file = TempFile {};
-    std::filesystem::create_directories(
-        std::filesystem::path(file.path).parent_path());
-    std::ofstream(file.path) << R"({"version":1,"midiOutputPort":"Synth"})";
+    eacp::Files::writeFile(file.path, R"({"version":1,"midiOutputPort":"Synth"})");
 
     auto loaded = loadSettings(file.path);
 
@@ -566,11 +561,10 @@ auto tSettingsNoShellFields =
     test("Standalone/settingsFromBeforeTheShellFieldsLoadAsDefaults") = []
 {
     auto file = TempFile {};
-    std::filesystem::create_directories(
-        std::filesystem::path(file.path).parent_path());
-    std::ofstream(file.path)
-        << R"({"version":1,"midiInputPorts":["Keys"],"midiOutputPort":"Synth",)"
-        << R"("midiVirtualOutput":"","pluginState":"state"})";
+    eacp::Files::writeFile(
+        file.path,
+        R"({"version":1,"midiInputPorts":["Keys"],"midiOutputPort":"Synth",)"
+        R"("midiVirtualOutput":"","pluginState":"state"})");
 
     auto loaded = loadSettings(file.path);
 
@@ -590,10 +584,10 @@ auto tSettingsMissing = test("Standalone/settingsMissingOrGarbageAreNullopt") = 
 
     check(!loadSettings(file.path).has_value());
 
-    std::filesystem::create_directories(file.directory / "nested");
+    eacp::Files::createDirectories(file.directory / "nested");
 
     auto write = [&](const std::string& text)
-    { std::ofstream(file.path, std::ios::trunc) << text; };
+    { eacp::Files::writeFile(file.path, text); };
 
     write("");
     check(!loadSettings(file.path).has_value());
@@ -969,7 +963,7 @@ auto tHostNoFile = test("Standalone/hostWithNoPathWritesNoFile") = []
         host.resetPlugin();
     }
 
-    check(!std::filesystem::exists(file.directory));
+    check(!eacp::Files::exists(file.directory));
 };
 
 auto tHostLayout = test("Standalone/hostReportsThePluginsLayout") = []
@@ -1164,9 +1158,8 @@ FixturePlugin& fixtureOf(StandaloneHost& host)
 std::string writeJuceSettings(const TempFile& file, const std::string& contents)
 {
     auto path = file.directory / "Fixture.settings";
-    std::filesystem::create_directories(file.directory);
-    std::ofstream(path, std::ios::binary) << contents;
-    return path.string();
+    eacp::Files::writeFile(path, contents);
+    return path.str();
 }
 
 auto tJucePath = test("Standalone/juceSettingsPathIsNamedAfterTheJuceBuild") = []
@@ -1270,7 +1263,7 @@ auto tJuceRefused =
     // No such file, a file with no state, and a state the plugin refuses.
     {
         auto host = StandaloneHost {
-            EA::makeOwned<FixturePlugin>(), {}, (file.directory / "Gone").string()};
+            EA::makeOwned<FixturePlugin>(), {}, (file.directory / "Gone").str()};
         check(fixtureOf(host).legacyLoads == 0);
     }
 

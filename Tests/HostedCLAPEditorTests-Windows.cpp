@@ -16,6 +16,7 @@
 
 #include <eacp/Core/App/AppEnvironment.h>
 #include <eacp/Core/Threads/EventLoop.h>
+#include <eacp/Core/Utils/FilePath.h>
 #include <eacp/Graphics/Window/NativeChildSurface.h>
 #include <eacp/Graphics/Window/Window.h>
 
@@ -25,7 +26,6 @@
 
 #include <cmath>
 #include <cstdio>
-#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -44,9 +44,9 @@ struct DefaultFormats : FormatManager
 
 std::string fixture(const char* name)
 {
-    return (std::filesystem::path(MAKEASOUND_HOST_FIXTURE_CLAP_DIR)
+    return (eacp::FilePath(MAKEASOUND_HOST_FIXTURE_CLAP_DIR)
             / (std::string(name) + ".clap"))
-        .string();
+        .str();
 }
 
 template <typename Predicate>

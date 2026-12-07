@@ -17,7 +17,6 @@
 
 #include <algorithm>
 #include <chrono>
-#include <fstream>
 #include <functional>
 #include <string>
 #include <thread>
@@ -131,9 +130,9 @@ private:
     std::string folder;
 };
 
-std::function<void(Hosting::FormatManager&)> addStubFormat(const fs::path& folder)
+std::function<void(Hosting::FormatManager&)> addStubFormat(const FilePath& folder)
 {
-    return [path = eacp::FilePath(folder).str()](Hosting::FormatManager& formats)
+    return [path = folder.str()](Hosting::FormatManager& formats)
     { formats.add(EA::makeOwned<FolderStubFormat>(path)); };
 }
 
@@ -147,12 +146,10 @@ void useStubWorker(GuiModel& model)
 }
 
 // A module the stub describes; its stamp changes with `bytes`.
-void makeBundle(const fs::path& path, int bytes = 64)
+void makeBundle(const FilePath& path, int bytes = 64)
 {
-    fs::create_directories(path / "Contents" / "MacOS");
-    auto out = std::ofstream(path / "Contents" / "MacOS" / "binary",
-                             std::ios::binary | std::ios::trunc);
-    out << std::string(static_cast<std::size_t>(bytes), 'x');
+    eacp::Files::writeFile(path / "Contents" / "MacOS" / "binary",
+                           std::string(static_cast<std::size_t>(bytes), 'x'));
 }
 
 // Every listed plugin's name, in the list's order.
@@ -335,7 +332,7 @@ auto tNoPlugin = test("StressorGuiModel/nothingRunsWithoutAPlugin") = []
 auto tMissing = test("StressorGuiModel/aPathNothingClaimsIsLogged") = []
 {
     auto model = GuiModel();
-    const auto missing = (caseFolder("gui-model-missing") / "Nothing.vst3").string();
+    const auto missing = (caseFolder("gui-model-missing") / "Nothing.vst3").str();
 
     model.openPlugin(missing);
 
@@ -413,9 +410,9 @@ auto tRun = test("StressorGuiModel/opensAFixtureAndRunsIt") = []
 
     // Reports, JSON and JUnit beside it.
     const auto folder = caseFolder("gui-model-reports");
-    check(model.saveReports((folder / "run.json").string()));
+    check(model.saveReports((folder / "run.json").str()));
     check(readJson(folder / "run.json").isObject());
-    check(fs::exists(folder / "run.xml"));
+    check(eacp::Files::exists(folder / "run.xml"));
 
     // Another run of the same plugin is listed beside the first, and selected.
     check(model.run());
@@ -576,7 +573,7 @@ auto tIncremental = test("StressorGuiModel/scanSkipsWhatHasNotChanged") = []
 {
     const auto folder = caseFolder("gui-model-incremental");
     const auto plugins = folder / "Plugins";
-    const auto database = (folder / "db" / "Plugins.json").string();
+    const auto database = (folder / "db" / "Plugins.json").str();
     makeBundle(plugins / "Alpha.vst3");
     makeBundle(plugins / "Beta.vst3");
     makeBundle(plugins / "Refuses.vst3");
@@ -601,7 +598,7 @@ auto tIncremental = test("StressorGuiModel/scanSkipsWhatHasNotChanged") = []
         check(logHas(model.appLog(), "Scan failed: "), "Refuses is logged");
         check(logHas(model.appLog(),
                      "Scan finished: 3 scanned (1 failed, 0 crashed)"));
-        check(fs::exists(database), "saved");
+        check(eacp::Files::exists(database), "saved");
     }
 
     // Another launch lists the database before scanning anything.
@@ -614,7 +611,7 @@ auto tIncremental = test("StressorGuiModel/scanSkipsWhatHasNotChanged") = []
     // asked again.
     makeBundle(plugins / "Beta.vst3", 200);
     makeBundle(plugins / "Gamma.vst3");
-    fs::remove_all(plugins / "Alpha.vst3");
+    eacp::Files::removeAll(plugins / "Alpha.vst3");
 
     model.scanDefaultFolders(ScanKind::incremental);
     check(logHas(model.appLog(), "Scan: 3 targets found, 1 unchanged, 2 to scan"),
@@ -630,14 +627,14 @@ auto tIncremental = test("StressorGuiModel/scanSkipsWhatHasNotChanged") = []
     check(logHas(model.appLog(), "Scan: 3 targets found, 3 unchanged, 0 to scan"));
     check(sortedNames(model) == Vector<std::string> {"Beta", "Gamma"});
 
-    fs::remove_all(folder);
+    eacp::Files::removeAll(folder);
 };
 
 auto tForce = test("StressorGuiModel/forceScanClearsTheDatabaseFirst") = []
 {
     const auto folder = caseFolder("gui-model-force");
     const auto plugins = folder / "Plugins";
-    const auto database = (folder / "db" / "Plugins.json").string();
+    const auto database = (folder / "db" / "Plugins.json").str();
     makeBundle(plugins / "Alpha.vst3");
     makeBundle(plugins / "Refuses.vst3");
 
@@ -651,7 +648,7 @@ auto tForce = test("StressorGuiModel/forceScanClearsTheDatabaseFirst") = []
     // A plugin opened from elsewhere is not the database's, and stays.
     const auto other = folder / "Elsewhere" / "Opened.vst3";
     makeBundle(other);
-    model.openPlugin(other.string());
+    model.openPlugin(other.str());
     check(driveUntil(model, [&] { return !model.isScanning(); }));
     check(listedNames(model) == Vector<std::string> {"Alpha", "Opened"},
           joined(listedNames(model)));
@@ -684,7 +681,7 @@ auto tForce = test("StressorGuiModel/forceScanClearsTheDatabaseFirst") = []
     stopped.load();
     check(stopped.document().modules.empty());
 
-    fs::remove_all(folder);
+    eacp::Files::removeAll(folder);
 };
 
 } // namespace StressorGuiModelTests

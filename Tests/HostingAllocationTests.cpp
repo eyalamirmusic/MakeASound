@@ -11,8 +11,9 @@
 
 #include <NanoTest/NanoTest.h>
 
+#include <eacp/Core/Utils/FilePath.h>
+
 #include <array>
-#include <filesystem>
 #include <string>
 
 namespace HostingAllocationTests
@@ -34,9 +35,9 @@ struct DefaultFormats : FormatManager
 OwningPointer<HostedPlugin> loadFixture(const FormatManager& formats,
                                         const char* name)
 {
-    const auto path = (std::filesystem::path(MAKEASOUND_HOST_FIXTURE_VST3_DIR)
+    const auto path = (eacp::FilePath(MAKEASOUND_HOST_FIXTURE_VST3_DIR)
                        / (std::string(name) + ".vst3"))
-                          .string();
+                          .str();
 
     auto scan = formats.scanTarget(path).scan;
     check(scan.classes.size() == 1);

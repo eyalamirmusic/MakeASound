@@ -9,7 +9,8 @@
 
 #include <NanoTest/NanoTest.h>
 
-#include <filesystem>
+#include <eacp/Core/Utils/FilePath.h>
+
 #include <string>
 
 #ifndef MAKEASOUND_HOST_FIXTURE_PROGRAMS_DIR
@@ -38,8 +39,7 @@ OwningPointer<HostedPlugin>
     load(const FormatManager& formats, const char* folder, const char* name)
 {
     const auto path =
-        (std::filesystem::path(folder) / "VST3" / (std::string(name) + ".vst3"))
-            .string();
+        (eacp::FilePath(folder) / "VST3" / (std::string(name) + ".vst3")).str();
 
     auto scan = formats.scanTarget(path).scan;
     check(scan.classes.size() == 1);
