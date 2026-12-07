@@ -3,6 +3,7 @@ set(CMAKE_FOLDER Lib)
 # MakeASoundCore: the audio and MIDI vocabulary and the processing types. No
 # device backend: it includes no Devices/ header and links only Miro.
 add_library(MakeASoundCore STATIC
+        MakeASound/Common/Clock.cpp
         MakeASound/Audio/Buffer.cpp
         MakeASound/Audio/ParameterChanges.cpp
         MakeASound/Audio/ProcessContext.cpp
