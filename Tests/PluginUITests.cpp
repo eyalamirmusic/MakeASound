@@ -110,9 +110,6 @@ auto tGeometry = test("PluginUI/editorGeometryRoundsToWholePoints") = []
 
     auto point = toPoint({300, 200});
     check(point.x == 300.f && point.y == 200.f);
-
-    auto rect = toRect({300, 200});
-    check(rect.x == 0.f && rect.y == 0.f && rect.w == 300.f && rect.h == 200.f);
 };
 
 auto tPolicy = test("PluginUI/genericEditorIsResizableWithinItsBounds") = []

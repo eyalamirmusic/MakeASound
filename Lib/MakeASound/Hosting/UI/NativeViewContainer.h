@@ -5,7 +5,6 @@
 
 #include "../../Common/Common.h"
 #include "../../Plugin/Core/Editor.h"
-#include "../../Plugin/UI/EditorGeometry.h"
 
 #include <eacp/Graphics/Window/NativeChildSurface.h>
 
@@ -19,13 +18,15 @@ class NativeViewContainer : public eacp::Graphics::NativeChildSurface
 public:
     explicit NativeViewContainer(EditorSize initialSize)
     {
-        setBounds(toRect(initialSize));
+        setBounds({0.f,
+                   0.f,
+                   static_cast<float>(initialSize.width),
+                   static_cast<float>(initialSize.height)});
     }
 
     // After the native child was placed over the new bounds.
     std::function<void(int width, int height)> onResized;
 
-    // Truncated, unlike toEditorSize().
     EditorSize size() const
     {
         auto bounds = getLocalBounds();

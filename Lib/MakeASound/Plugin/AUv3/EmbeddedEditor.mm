@@ -53,6 +53,11 @@ NSIndexSet* fittingConfigurations(Plugin& plugin,
 }
 } // namespace
 
+EditorSize editorSizeOf(CGSize size) noexcept
+{
+    return roundedEditorSize(size.width, size.height);
+}
+
 EmbeddedEditor::EmbeddedEditor(Adapter& adapter)
     : owner(&adapter)
     , editor(editorFor(adapter.plugin()))
