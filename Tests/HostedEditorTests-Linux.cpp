@@ -181,11 +181,6 @@ xcb_window_t surfaceOf(Editor& editor)
         reinterpret_cast<std::uintptr_t>(surface.getNativeParentHandle()));
 }
 
-bool sameSize(EditorSize a, EditorSize b)
-{
-    return a.width == b.width && a.height == b.height;
-}
-
 struct RecordingHost : EditorHost
 {
     bool resizeEditor(EditorSize size) override
@@ -318,8 +313,8 @@ auto tVST3 = test("HostedEditor/aVST3ViewAttachesResizesAndDetaches") = []
                                       static_cast<float>(target.width),
                                       static_cast<float>(target.height)});
 
-            check(pumpUntil(
-                [&] { return sameSize(connection.sizeOf(pluginWindow), target); }));
+            check(pumpUntil([&]
+                            { return connection.sizeOf(pluginWindow) == target; }));
         }
     }
 
@@ -388,18 +383,16 @@ auto tScale = test("HostedEditor/aVST3ViewFollowsTheWindowsScale") = []
 
         const auto pluginWindow = connection.firstChild(handle);
         check(pumpUntil(
-            [&]
-            { return sameSize(connection.sizeOf(pluginWindow), times(size, 2)); }));
+            [&] { return connection.sizeOf(pluginWindow) == times(size, 2); }));
 
         auto bounds = surface.getLocalBounds();
         check(static_cast<int>(bounds.w) == size.width
               && static_cast<int>(bounds.h) == size.height);
-        check(sameSize(hosted->initialSize(), size));
+        check(hosted->initialSize() == size);
 
         connection.setResources(dpi.original);
-        check(pumpUntil(
-            [&] { return sameSize(connection.sizeOf(pluginWindow), size); }));
-        check(sameSize(hosted->initialSize(), size));
+        check(pumpUntil([&] { return connection.sizeOf(pluginWindow) == size; }));
+        check(hosted->initialSize() == size);
         check(surface.backingScale() == 1.f);
     }
 };
@@ -422,7 +415,7 @@ auto tOwnResize = test("HostedEditor/aFixedSizeVST3ViewResizesItself") = []
         return;
 
     check(!hosted->constraints().resizable);
-    check(sameSize(hosted->initialSize(), HostFixtures::initialSize));
+    check(hosted->initialSize() == HostFixtures::initialSize);
 
     auto embedding = Embedding(*hosted);
     check(embedding.visible);
@@ -430,13 +423,13 @@ auto tOwnResize = test("HostedEditor/aFixedSizeVST3ViewResizesItself") = []
         [&]
         {
             for (auto& size: embedding.host.requests)
-                if (sameSize(size, HostFixtures::resizedSize))
+                if (size == HostFixtures::resizedSize)
                     return true;
 
             return false;
         }));
 
-    check(sameSize(hosted->initialSize(), HostFixtures::resizedSize));
+    check(hosted->initialSize() == HostFixtures::resizedSize);
 };
 } // namespace
 } // namespace HostedEditorTests

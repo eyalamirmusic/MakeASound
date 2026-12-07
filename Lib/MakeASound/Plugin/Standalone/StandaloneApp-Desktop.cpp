@@ -2,12 +2,12 @@
 #include "AppCommands.h"
 #include "EditorWindow.h"
 #include "TypingKeyboard.h"
+#include "../UI/EditorGeometry.h"
 
 #include <eacp/Graphics/Window/Window.h>
 #include <eacp/Core/Threads/EventLoop.h>
 #include <eacp/Core/Threads/Timer.h>
 
-#include <cmath>
 #include <memory>
 
 namespace MakeASound::Standalone
@@ -104,12 +104,8 @@ void StandaloneApp::Shell::KeyRouter::windowActivationChanged(bool isKey)
 bool StandaloneApp::Shell::EditorWindowHost::resizeEditor(EditorSize size)
 {
     auto& window = *shell.editorWindow;
-    window.setSize(
-        {static_cast<float>(size.width), static_cast<float>(size.height)});
-
-    auto actual = window.getSize();
-    return std::lround(actual.x) == size.width
-           && std::lround(actual.y) == size.height;
+    window.setSize(toPoint(size));
+    return toEditorSize(window.getSize()) == size;
 }
 
 bool StandaloneApp::Shell::EditorWindowHost::unhandledKey(

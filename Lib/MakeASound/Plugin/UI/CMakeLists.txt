@@ -7,6 +7,7 @@ if (NOT TARGET eacp-ui)
 endif ()
 
 add_library(MakeASoundPluginUI STATIC
+        EditorGeometry.cpp
         GenericEditor.cpp
         ResizeGrip.cpp)
 

@@ -5,7 +5,6 @@
 
 #include <base/source/fobject.h>
 
-#include <cmath>
 #include <optional>
 
 namespace MakeASound::Hosting
@@ -18,19 +17,15 @@ namespace
 // What a plugin that reports no size opens at.
 constexpr auto fallbackSize = EditorSize {800, 600};
 
-int toPixels(int points, float scale)
-{
-    return static_cast<int>(std::lround(static_cast<float>(points) * scale));
-}
-
-int toPoints(int pixels, float scale)
-{
-    return static_cast<int>(std::lround(static_cast<float>(pixels) / scale));
-}
-
 ViewRect rectFor(EditorSize size, float scale)
 {
-    return {0, 0, toPixels(size.width, scale), toPixels(size.height, scale)};
+    auto pixels = scaled(size, scale);
+    return {0, 0, pixels.width, pixels.height};
+}
+
+EditorSize sizeInPoints(const ViewRect& rect, float scale)
+{
+    return unscaled({rect.getWidth(), rect.getHeight()}, scale);
 }
 
 std::optional<EditorSize> reportedSize(IPlugView& view, float scale)
@@ -41,8 +36,7 @@ std::optional<EditorSize> reportedSize(IPlugView& view, float scale)
         || rect.getHeight() <= 0)
         return std::nullopt;
 
-    return EditorSize {toPoints(rect.getWidth(), scale),
-                       toPoints(rect.getHeight(), scale)};
+    return sizeInPoints(rect, scale);
 }
 } // namespace
 
@@ -73,8 +67,7 @@ struct HostedVST3Editor::Impl
             if (newSize == nullptr || owner == nullptr)
                 return kResultFalse;
 
-            auto size = EditorSize {toPoints(newSize->getWidth(), owner->scale),
-                                    toPoints(newSize->getHeight(), owner->scale)};
+            auto size = sizeInPoints(*newSize, owner->scale);
 
             // The plugin's own resize, honoured whether or not canResize() lets
             // the user drag: a fixed-size view still changes its own size.
@@ -185,7 +178,7 @@ EditorSize HostedVST3Editor::constrainSize(EditorSize proposed) const
         || rect.getWidth() <= 0 || rect.getHeight() <= 0)
         return proposed;
 
-    return {toPoints(rect.getWidth(), scale), toPoints(rect.getHeight(), scale)};
+    return sizeInPoints(rect, scale);
 }
 
 eacp::Graphics::View& HostedVST3Editor::view()
@@ -232,9 +225,7 @@ void HostedVST3Editor::onAttached()
     // A plugin that learned its scale only now may report another size.
     if (auto reported = reportedSize(*impl->plugView, impl->scale))
     {
-        auto current = container.size();
-
-        if (reported->width != current.width || reported->height != current.height)
+        if (*reported != container.size())
             requestOwnResize(*reported);
     }
 

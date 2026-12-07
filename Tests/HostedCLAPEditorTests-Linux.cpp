@@ -80,11 +80,6 @@ bool pumpUntil(Predicate ready)
     return eacp::Threads::runEventLoopUntil(ready, eacp::Time::MS {3000});
 }
 
-bool sameSize(EditorSize a, EditorSize b)
-{
-    return a.width == b.width && a.height == b.height;
-}
-
 void setSize(eacp::Graphics::View& view, EditorSize size)
 {
     view.setBounds(
@@ -184,7 +179,7 @@ struct FollowingHost : EditorHost
     bool received(EditorSize size) const
     {
         for (auto& request: requests)
-            if (sameSize(request, size))
+            if (request == size)
                 return true;
 
         return false;
@@ -300,8 +295,8 @@ auto tEffect =
             auto target = hosted->constrainSize({size.width + 40, size.height + 30});
             setSize(hosted->view(), target);
 
-            check(pumpUntil(
-                [&] { return sameSize(connection.sizeOf(pluginWindow), target); }));
+            check(pumpUntil([&]
+                            { return connection.sizeOf(pluginWindow) == target; }));
         }
     }
 
@@ -328,15 +323,15 @@ auto tOwnResize = test("HostedCLAPEditor/aFixedSizeCLAPGuiResizesItself") = []
         return;
 
     check(!hosted->constraints().resizable);
-    check(sameSize(hosted->initialSize(), HostFixtures::initialSize));
+    check(hosted->initialSize() == HostFixtures::initialSize);
 
     auto embedding = Embedding(*hosted);
     check(embedding.visible);
     check(pumpUntil([&]
                     { return embedding.host.received(HostFixtures::resizedSize); }));
 
-    check(sameSize(sizeOfView(hosted->view()), HostFixtures::resizedSize));
-    check(sameSize(hosted->initialSize(), HostFixtures::resizedSize));
+    check(sizeOfView(hosted->view()) == HostFixtures::resizedSize);
+    check(hosted->initialSize() == HostFixtures::resizedSize);
 };
 
 auto tStubAttach =
@@ -374,7 +369,7 @@ auto tStubAttach =
         // Taken, with no set_size echoing it however late the surface hears.
         auto setBefore = stub.sizesSet.size();
         check(stub.requestResize(420, 280));
-        check(sameSize(sizeOfView(hosted->view()), {420, 280}));
+        check(sizeOfView(hosted->view()) == EditorSize {420, 280});
         eacp::Threads::runEventLoopUntil([] { return false; }, eacp::Time::MS {100});
         check(stub.sizesSet.size() == setBefore);
 

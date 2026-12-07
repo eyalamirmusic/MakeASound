@@ -45,11 +45,6 @@ std::string fixture(const char* name)
         .string();
 }
 
-bool sameSize(EditorSize a, EditorSize b)
-{
-    return a.width == b.width && a.height == b.height;
-}
-
 EditorSize sizeOfView(eacp::Graphics::View& view)
 {
     auto bounds = view.getLocalBounds();
@@ -104,7 +99,7 @@ struct FollowingHost : EditorHost
     bool received(EditorSize size) const
     {
         for (auto& request: requests)
-            if (sameSize(request, size))
+            if (request == size)
                 return true;
 
         return false;
@@ -203,21 +198,21 @@ auto tInstrument =
             return;
 
         check(!hosted->constraints().resizable);
-        check(sameSize(hosted->initialSize(), HostFixtures::initialSize));
+        check(hosted->initialSize() == HostFixtures::initialSize);
 
         {
             auto embedding = Embedding(*hosted);
             check(hosted->isGuiAttached());
             check(embedding.pluginViews().count == 1);
-            check(sameSize(embedding.pluginViewSize(), HostFixtures::initialSize));
+            check(embedding.pluginViewSize() == HostFixtures::initialSize);
 
             check(eacp::Threads::runEventLoopUntil(
                 [&] { return embedding.host.received(HostFixtures::resizedSize); },
                 eacp::Time::MS {3000}));
 
-            check(sameSize(sizeOfView(hosted->view()), HostFixtures::resizedSize));
-            check(sameSize(embedding.pluginViewSize(), HostFixtures::resizedSize));
-            check(sameSize(hosted->initialSize(), HostFixtures::resizedSize));
+            check(sizeOfView(hosted->view()) == HostFixtures::resizedSize);
+            check(embedding.pluginViewSize() == HostFixtures::resizedSize);
+            check(hosted->initialSize() == HostFixtures::resizedSize);
         }
 
         // Removed with the embedding: hidden, destroyed, and gone from the surface.
@@ -248,13 +243,13 @@ auto tEffect = test("HostedCLAPEditor/aCLAPGuiFollowsTheHostsResize") = []
         auto size = hosted->initialSize();
         auto embedding = Embedding(*hosted);
         check(embedding.pluginViews().count == 1);
-        check(sameSize(embedding.pluginViewSize(), size));
+        check(embedding.pluginViewSize() == size);
         check(hosted->constraints().resizable);
 
         auto target = hosted->constrainSize({size.width + 40, size.height + 30});
         setSize(hosted->view(), target);
-        check(pumpUntil([&] { return sameSize(hosted->initialSize(), target); }));
-        check(sameSize(embedding.pluginViewSize(), target));
+        check(pumpUntil([&] { return hosted->initialSize() == target; }));
+        check(embedding.pluginViewSize() == target);
     }
 };
 
@@ -307,7 +302,7 @@ auto tStubAttach =
                 // Taken, with no set_size echoing it once AppKit lays it out.
                 auto setBefore = stub.sizesSet.size();
                 check(stub.requestResize(420, 280));
-                check(sameSize(sizeOfView(hosted->view()), {420, 280}));
+                check(sizeOfView(hosted->view()) == EditorSize {420, 280});
                 pumpBriefly(hosted->view());
                 check(stub.sizesSet.size() == setBefore);
 
@@ -460,7 +455,7 @@ auto tFractionalScale =
         if (hosted == nullptr)
             return;
 
-        check(sameSize(hosted->initialSize(), {401, 267}));
+        check(hosted->initialSize() == EditorSize {401, 267});
 
         {
             auto embedding = Embedding(*hosted);
@@ -470,14 +465,14 @@ auto tFractionalScale =
 
             // Fixed-size, resizing itself: the host follows, and sends nothing.
             check(stub.requestResize(751, 501));
-            check(sameSize(sizeOfView(hosted->view()), {501, 334}));
+            check(sizeOfView(hosted->view()) == EditorSize {501, 334});
             pumpBriefly(hosted->view());
             check(stub.sizesSet.empty());
 
             // Resizable: its own size is not echoed, the host's is sent.
             stub.resizable = true;
             check(stub.requestResize(601, 401));
-            check(sameSize(sizeOfView(hosted->view()), {401, 267}));
+            check(sizeOfView(hosted->view()) == EditorSize {401, 267});
             pumpBriefly(hosted->view());
             check(stub.sizesSet.empty());
 

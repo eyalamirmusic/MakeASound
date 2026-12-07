@@ -8,22 +8,12 @@
 
 #import <Cocoa/Cocoa.h>
 
-#include <cmath>
-
 #define MAKEASOUND_AUV3_VIEW_CONTROLLER                                            \
     MAKEASOUND_AUV3_CLASS(MakeASoundAUv3ViewController)
 
 using MakeASound::EditorSize;
+using MakeASound::AUv3::editorSizeOf;
 using MakeASound::AUv3::EmbeddedEditor;
-
-namespace
-{
-EditorSize sizeOf(NSSize size)
-{
-    return {static_cast<int>(std::lround(size.width)),
-            static_cast<int>(std::lround(size.height))};
-}
-} // namespace
 
 @interface MAKEASOUND_AUV3_VIEW_CONTROLLER : AUViewController <AUAudioUnitFactory>
 @end
@@ -94,7 +84,7 @@ EditorSize sizeOf(NSSize size)
 
     __weak auto weakSelf = self;
     editor->attach((__bridge void*) self.view,
-                   sizeOf(self.view.bounds.size),
+                   editorSizeOf(self.view.bounds.size),
                    [weakSelf](EditorSize size)
                    {
                        auto* controller = weakSelf;
@@ -119,7 +109,7 @@ EditorSize sizeOf(NSSize size)
     [super viewDidLayout];
 
     if (editor != nullptr)
-        editor->hostResized(sizeOf(self.view.bounds.size));
+        editor->hostResized(editorSizeOf(self.view.bounds.size));
 }
 
 @end

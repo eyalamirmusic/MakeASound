@@ -5,8 +5,6 @@
 #include <eacp/Graphics/View/View.h>
 #include <eacp/Graphics/Window/EmbeddedView.h>
 
-#include <cmath>
-
 namespace MakeASound::AUv3
 {
 
@@ -20,11 +18,6 @@ OwningPointer<Editor> editorFor(Plugin& plugin)
         editor = EA::makeOwned<GenericEditor>(plugin);
 
     return editor;
-}
-
-int points(CGFloat value)
-{
-    return static_cast<int>(std::lround(value));
 }
 
 bool fitsSide(int editor, int configuration) noexcept
@@ -52,13 +45,18 @@ NSIndexSet* fittingConfigurations(Plugin& plugin,
         if (EmbeddedEditor::fits(
                 limits,
                 initial,
-                {points(configuration.width), points(configuration.height)}))
+                roundedEditorSize(configuration.width, configuration.height)))
             [indices addIndex:index];
     }
 
     return indices;
 }
 } // namespace
+
+EditorSize editorSizeOf(CGSize size) noexcept
+{
+    return roundedEditorSize(size.width, size.height);
+}
 
 EmbeddedEditor::EmbeddedEditor(Adapter& adapter)
     : owner(&adapter)

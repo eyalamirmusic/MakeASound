@@ -61,11 +61,6 @@ HostedCLAPEditor* asCLAP(const OwningPointer<Editor>& editor)
     return dynamic_cast<HostedCLAPEditor*>(editor.get());
 }
 
-bool sameSize(EditorSize a, EditorSize b)
-{
-    return a.width == b.width && a.height == b.height;
-}
-
 // The host side of an editor: grants (or refuses) every resize and remembers it.
 struct RecordingHost : EditorHost
 {
@@ -128,12 +123,11 @@ auto tFixtures = test("HostedCLAPEditor/theFixturesGuisAreHostedCLAPEditors") = 
             return;
 
         check(hosted->isGuiCreated() && !hosted->isGuiAttached());
-        check(sameSize(hosted->initialSize(), HostFixtures::initialSize));
+        check(hosted->initialSize() == HostFixtures::initialSize);
 
         // Fixed-size: the user may not drag it, and it accepts only its own size.
         check(!hosted->constraints().resizable);
-        check(
-            sameSize(hosted->constrainSize({600, 500}), HostFixtures::initialSize));
+        check(hosted->constrainSize({600, 500}) == HostFixtures::initialSize);
     }
 
     {
@@ -240,7 +234,7 @@ auto tOrder =
     check(stub.scale > 0.0 || !CLAPEditorPlatform::usesScale());
 
     auto units = Units(stub);
-    check(sameSize(editor->initialSize(), units.size(300, 200)));
+    check(editor->initialSize() == units.size(300, 200));
 
     auto mark = stub.calls.size();
     editor.reset();
@@ -282,8 +276,8 @@ auto tHints = test("HostedCLAPEditor/theConstraintsComeFromTheResizeHints") = []
     auto adjusted = hosted->constrainSize({initial.width + 57, initial.height + 83});
     auto adjust = [&](int points)
     { return units.points(stub.adjust(units.units(points))); };
-    check(sameSize(adjusted,
-                   {adjust(initial.width + 57), adjust(initial.height + 83)}));
+    check(adjusted
+          == EditorSize {adjust(initial.width + 57), adjust(initial.height + 83)});
 
     // Only horizontally: the height stays where it is.
     stub.hints = {true, false, false, 0, 0};
@@ -300,7 +294,7 @@ auto tHints = test("HostedCLAPEditor/theConstraintsComeFromTheResizeHints") = []
     stub.hints = {true, true, false, 0, 0};
     stub.resizable = false;
     check(!hosted->constraints().resizable);
-    check(sameSize(hosted->constrainSize({900, 900}), initial));
+    check(hosted->constrainSize({900, 900}) == initial);
 
     // No hints at all: can_resize alone decides.
     stub.resizable = true;
@@ -379,16 +373,14 @@ auto tOwnResize = test("HostedCLAPEditor/aRequestResizeReachesTheEditorsHost") =
     hosted->setHost(&host);
 
     check(stub.requestResize(400, 300));
-    check(host.requests.size() == 1
-          && sameSize(host.requests.back(), units.size(400, 300)));
+    check(host.requests.size() == 1 && host.requests.back() == units.size(400, 300));
 
     auto sent = stub.fromAnotherThread([&] { return stub.requestResize(500, 350); });
     check(sent);
     check(host.requests.size() == 1);
 
     plugin->syncEditorWithProcessor();
-    check(host.requests.size() == 2
-          && sameSize(host.requests.back(), units.size(500, 350)));
+    check(host.requests.size() == 2 && host.requests.back() == units.size(500, 350));
 
     // Delivered once.
     plugin->syncEditorWithProcessor();
@@ -402,8 +394,7 @@ auto tOwnResize = test("HostedCLAPEditor/aRequestResizeReachesTheEditorsHost") =
             return stub.requestResize(520, 370);
         });
     plugin->syncEditorWithProcessor();
-    check(host.requests.size() == 3
-          && sameSize(host.requests.back(), units.size(520, 370)));
+    check(host.requests.size() == 3 && host.requests.back() == units.size(520, 370));
 
     // Refused on the main thread: the plugin hears no.
     host.grant = false;
@@ -543,7 +534,7 @@ auto tPluginFirst =
           && stub.calls[count - 1] == "plugin destroy");
     check(!hosted->isGuiCreated());
 
-    check(sameSize(hosted->initialSize(), size));
+    check(hosted->initialSize() == size);
     check(!hosted->constraints().resizable);
     hosted->onAttached();
     hosted->onRemoved();
