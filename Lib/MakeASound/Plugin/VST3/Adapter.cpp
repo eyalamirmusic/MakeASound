@@ -473,13 +473,8 @@ tresult PLUGIN_API Adapter::process(Vst::ProcessData& data) noexcept
         for (auto bus = 0; bus < data.numOutputs; ++bus)
         {
             auto& output = data.outputs[bus];
-
-            if (output.channelBuffers32 == nullptr)
-                continue;
-
-            for (auto ch = 0; ch < output.numChannels; ++ch)
-                if (auto* channel = output.channelBuffers32[ch])
-                    std::fill_n(channel, std::max(0, data.numSamples), 0.f);
+            clearChannels(
+                output.channelBuffers32, output.numChannels, data.numSamples);
         }
 
         return Steinberg::kResultOk;

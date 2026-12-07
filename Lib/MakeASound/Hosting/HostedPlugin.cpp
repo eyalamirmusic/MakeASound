@@ -239,18 +239,15 @@ Playhead HostedPlugin::playheadFor(const Playhead& supplied,
     auto playhead = fallback.withSafeDefaults();
     playhead.isValid = true;
 
-    auto samplesPerQuarter = sampleRate > 0.0 && playhead.bpm > 0.0
-                                 ? sampleRate * 60.0 / playhead.bpm
-                                 : 0.0;
+    auto quarterSamples = samplesPerQuarter(sampleRate, playhead.bpm);
 
     // A looping transport plays its loop: once past the loop's end, the
     // position goes back into it, as a host's would (at block granularity).
-    if (playhead.isLooping && playhead.hasLoopPoints && samplesPerQuarter > 0.0
+    if (playhead.isLooping && playhead.hasLoopPoints && quarterSamples > 0.0
         && playhead.loopEndPpq > playhead.loopStartPpq)
     {
-        auto start = playhead.loopStartPpq * samplesPerQuarter;
-        auto length =
-            (playhead.loopEndPpq - playhead.loopStartPpq) * samplesPerQuarter;
+        auto start = playhead.loopStartPpq * quarterSamples;
+        auto length = (playhead.loopEndPpq - playhead.loopStartPpq) * quarterSamples;
         auto position = static_cast<double>(fallbackSampleTime);
 
         if (length >= 1.0 && position >= start + length)
@@ -264,16 +261,14 @@ Playhead HostedPlugin::playheadFor(const Playhead& supplied,
     // transport: the samples so far at the fallback's tempo, and the bar they
     // fall in at its time signature.
     playhead.ppqPosition =
-        samplesPerQuarter > 0.0
-            ? static_cast<double>(fallbackSampleTime) / samplesPerQuarter
+        quarterSamples > 0.0
+            ? static_cast<double>(fallbackSampleTime) / quarterSamples
             : 0.0;
     playhead.hasPpqPosition = true;
 
-    auto numerator = std::max(1, playhead.timeSignature.numerator);
-    auto denominator = std::max(1, playhead.timeSignature.denominator);
-    auto barLength = 4.0 * numerator / denominator;
-    playhead.barStartPpq =
-        std::floor(playhead.ppqPosition / barLength + 1e-9) * barLength;
+    auto barLength = quartersPerBar(playhead.timeSignature.numerator,
+                                    playhead.timeSignature.denominator);
+    playhead.barStartPpq = barStartFor(playhead.ppqPosition, barLength);
     playhead.hasBarStart = true;
 
     if (playhead.isPlaying)

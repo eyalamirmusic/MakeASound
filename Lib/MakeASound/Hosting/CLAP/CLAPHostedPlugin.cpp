@@ -1920,17 +1920,14 @@ void CLAPHostedPlugin::fillTransport(const Playhead& playhead) noexcept
     if (playhead.hasPpqPosition)
         transport.flags |= CLAP_TRANSPORT_HAS_BEATS_TIMELINE;
 
-    // Quarters per bar, so the bar the bar start falls in.
-    auto barLength = 4.0 * numerator / denominator;
-    auto barStart =
-        playhead.hasPpqPosition && !playhead.hasBarStart
-            ? std::floor(playhead.ppqPosition / barLength + 1e-9) * barLength
-            : playhead.barStartPpq;
+    auto barLength = quartersPerBar(numerator, denominator);
+    auto barStart = playhead.hasPpqPosition && !playhead.hasBarStart
+                        ? barStartFor(playhead.ppqPosition, barLength)
+                        : playhead.barStartPpq;
 
     transport.song_pos_beats = beats(playhead.ppqPosition);
     transport.bar_start = beats(barStart);
-    transport.bar_number =
-        static_cast<int32_t>(std::floor(barStart / barLength + 1e-9));
+    transport.bar_number = static_cast<int32_t>(barIndexFor(barStart, barLength));
 
     // 0..0 without loop points; the tempo is never 0 (playheadFor()).
     transport.loop_start_beats = beats(playhead.loopStartPpq);
@@ -1939,7 +1936,7 @@ void CLAPHostedPlugin::fillTransport(const Playhead& playhead) noexcept
     auto toSeconds = [&](double quarters) noexcept
     {
         return static_cast<clap_sectime>(
-            std::llround(quarters * 60.0 / playhead.bpm * secondFactor));
+            std::llround(quartersToSeconds(quarters, playhead.bpm) * secondFactor));
     };
 
     transport.loop_start_seconds = toSeconds(playhead.loopStartPpq);

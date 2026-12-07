@@ -685,10 +685,7 @@ void Adapter::render(AlgorithmContext& context) noexcept
 
     if (!isReady())
     {
-        for (auto channel = 0; channel < outputChannels; ++channel)
-            if (auto* output = context.outputs[channel])
-                std::fill_n(output, frames, 0.f);
-
+        clearChannels(context.outputs, outputChannels, frames);
         return;
     }
 
