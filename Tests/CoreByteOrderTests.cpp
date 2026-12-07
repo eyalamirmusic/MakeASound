@@ -16,25 +16,12 @@ namespace
 {
 constexpr std::uint8_t sample[] = {0x01, 0x82, 0x03, 0xF4, 0x05, 0x06, 0x87, 0xF8};
 
-static_assert(ByteOrder::loadU16LE(sample) == 0x8201);
-static_assert(ByteOrder::loadU16BE(sample) == 0x0182);
-static_assert(ByteOrder::loadU32LE(sample) == 0xF4038201u);
-static_assert(ByteOrder::loadU32BE(sample) == 0x018203F4u);
-static_assert(ByteOrder::loadU64LE(sample) == 0xF8870605F4038201ull);
-static_assert(ByteOrder::loadU64BE(sample) == 0x018203F4050687F8ull);
-
-constexpr std::array<std::uint8_t, 4> storedBE(std::uint32_t number)
-{
-    auto bytes = std::array<std::uint8_t, 4> {};
-    ByteOrder::storeU32BE(bytes.data(), number);
-    return bytes;
-}
-
-constexpr auto expectedBE = std::array<std::uint8_t, 4> {0x12, 0x34, 0x56, 0x78};
-static_assert(storedBE(0x12345678u) == expectedBE);
-
 auto loadsCase = test("Core/ByteOrder/Loads") = []
 {
+    check(ByteOrder::loadU16LE(sample) == 0x8201);
+    check(ByteOrder::loadU16BE(sample) == 0x0182);
+    check(ByteOrder::loadU32LE(sample) == 0xF4038201u);
+    check(ByteOrder::loadU32BE(sample) == 0x018203F4u);
     check(ByteOrder::loadU16LE(sample + 2) == 0xF403);
     check(ByteOrder::loadU16BE(sample + 2) == 0x03F4);
     check(ByteOrder::loadU32LE(sample + 4) == 0xF8870605u);

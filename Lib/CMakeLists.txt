@@ -6,6 +6,7 @@ add_library(MakeASoundCore STATIC
         MakeASound/Audio/Buffer.cpp
         MakeASound/Audio/ParameterChanges.cpp
         MakeASound/Audio/ProcessContext.cpp
+        MakeASound/Common/ByteOrder.cpp
         MakeASound/MIDI/MidiFile.cpp
         MakeASound/MIDI/MidiInfo.cpp
         MakeASound/MIDI/MidiParser.cpp
