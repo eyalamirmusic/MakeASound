@@ -284,4 +284,16 @@ private:
     Buffer buffer;
 };
 
+// Zeroes a host's channel table, skipping a null table or channel.
+inline void
+    clearChannels(float* const* channels, int numChannels, int numSamples) noexcept
+{
+    if (channels == nullptr)
+        return;
+
+    for (auto ch = 0; ch < numChannels; ++ch)
+        if (auto* channel = channels[ch])
+            std::fill_n(channel, std::max(0, numSamples), 0.f);
+}
+
 } // namespace MakeASound
