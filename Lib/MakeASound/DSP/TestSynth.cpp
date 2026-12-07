@@ -1,8 +1,8 @@
 #include "TestSynth.h"
+#include "../Common/Math.h"
 
 #include <algorithm>
 #include <cmath>
-#include <numbers>
 
 namespace MakeASound::DSP
 {
@@ -98,7 +98,7 @@ float TestSynth::oscillator() noexcept
             value = phase < 0.5f ? 1.f : -1.f;
             break;
         case Waveform::Sine:
-            value = std::sin(2.f * std::numbers::pi_v<float> * phase);
+            value = std::sin(Math::twoPi<float> * phase);
             break;
     }
 

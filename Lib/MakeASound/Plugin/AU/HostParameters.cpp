@@ -1,6 +1,7 @@
 #include "HostParameters.h"
 #include "../Compat/JuceIdentity.h"
 #include "../Core/IdentityPolicy.h"
+#include "../../Common/Math.h"
 
 #include <eacp/Core/Apple/CFStrings.h>
 
@@ -380,7 +381,7 @@ float ParameterSpace::fromHost(const ParameterList::Entry& entry,
         return hostValue;
 
     auto juce = juceInfo(entry);
-    return param.toPlain(std::clamp(juce.toNormalized(hostValue), 0.f, 1.f));
+    return param.toPlain(Math::clampUnit(juce.toNormalized(hostValue)));
 }
 
 bool ParameterSpace::hasValueStrings(const ParameterList::Entry& entry,

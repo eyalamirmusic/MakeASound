@@ -1,5 +1,6 @@
 #include "Params.h"
 #include "Adapter.h"
+#include "../../Common/Math.h"
 
 #include <algorithm>
 #include <cmath>
@@ -109,7 +110,7 @@ double toPublished(const Parameter& param,
                    const ValueMapping& mapping,
                    float normalized) noexcept
 {
-    auto clamped = std::clamp(normalized, 0.f, 1.f);
+    auto clamped = Math::clampUnit(normalized);
 
     if (!mapping.plain)
         return static_cast<double>(clamped);
@@ -131,7 +132,7 @@ float toNormalized(const Parameter& param,
     if (!mapping.plain)
         return static_cast<float>(clamped);
 
-    return std::clamp(param.toNormalized(static_cast<float>(clamped)), 0.f, 1.f);
+    return Math::clampUnit(param.toNormalized(static_cast<float>(clamped)));
 }
 
 void fillParamInfo(const ParameterList& list,

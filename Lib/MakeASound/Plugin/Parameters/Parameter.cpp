@@ -1,4 +1,5 @@
 #include "Parameter.h"
+#include "../../Common/Math.h"
 
 #include <eacp/Core/Utils/Format.h>
 
@@ -11,10 +12,7 @@ namespace MakeASound
 {
 namespace
 {
-float clampUnit(float value) noexcept
-{
-    return value < 0.f ? 0.f : (value > 1.f ? 1.f : value);
-}
+using Math::clampUnit;
 
 char lower(char c) noexcept
 {

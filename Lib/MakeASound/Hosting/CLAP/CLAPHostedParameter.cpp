@@ -1,4 +1,5 @@
 #include "CLAPHostedParameter.h"
+#include "../../Common/Math.h"
 
 #include <algorithm>
 #include <array>
@@ -25,10 +26,7 @@ bool has(const clap_param_info& info, uint32_t flag) noexcept
     return (info.flags & flag) != 0;
 }
 
-double finiteOr(double value, double fallback) noexcept
-{
-    return std::isfinite(value) ? value : fallback;
-}
+using Math::finiteOr;
 
 ParameterOptions clapOptionsFor(const clap_param_info& info, const std::string& id)
 {
@@ -95,7 +93,7 @@ double CLAPHostedParameter::plainFromNormalized(double normalized) const noexcep
     if (!std::isfinite(normalized))
         return plainValue();
 
-    return clampPlain(low + std::clamp(normalized, 0.0, 1.0) * (high - low));
+    return clampPlain(low + Math::clampUnit(normalized) * (high - low));
 }
 
 void CLAPHostedParameter::setValue(float plain) noexcept

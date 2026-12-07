@@ -4,6 +4,7 @@
 #include "../../Plugin/Realtime/MessageThread.h"
 #include "../../Plugin/VST3/LegacyMIDI.h"
 #include "VST3Strings.h"
+#include "../../Common/Math.h"
 
 #include <base/source/fobject.h>
 #include <public.sdk/source/common/memorystream.h>
@@ -69,10 +70,7 @@ SpeakerArrangement arrangementFor(int numChannels) noexcept
 // The SDK's, not MakeASound's of the same name.
 using VstContext = Steinberg::Vst::ProcessContext;
 
-float unitValue(float value) noexcept
-{
-    return std::clamp(value, 0.f, 1.f);
-}
+using Math::clampUnit;
 
 } // namespace
 
@@ -805,7 +803,7 @@ bool VST3HostedPlugin::setParameterFromAudioThread(int index,
         return false;
 
     auto& param = paramIndex[index];
-    auto value = std::clamp(normalized, 0.f, 1.f);
+    auto value = clampUnit(normalized);
 
     // At offset 0 a repeat overwrites the point rather than adding one, so the
     // queue's reserved points are enough; a refusal is counted at the block.
@@ -866,15 +864,15 @@ void VST3HostedPlugin::pushParameterChanges(const MakeASound::ParameterChanges& 
         {
             if (first > 0)
                 inputChanges.addPointIfFree(
-                    id, first - 1, unitValue(change.previousValue));
+                    id, first - 1, clampUnit(change.previousValue));
 
-            inputChanges.addPoint(id, first, unitValue(change.value));
+            inputChanges.addPoint(id, first, clampUnit(change.value));
         }
         else
         {
             auto at = [&change](int sample) noexcept
             {
-                return unitValue(
+                return clampUnit(
                     change.valueAt(std::max(sample, change.sampleOffset)));
             };
 
@@ -885,7 +883,7 @@ void VST3HostedPlugin::pushParameterChanges(const MakeASound::ParameterChanges& 
                 inputChanges.addPoint(id, last, end);
         }
 
-        param.store(unitValue(end));
+        param.store(clampUnit(end));
         param.markChangedByProcessor();
         outputDirty.raise();
     }
@@ -969,7 +967,7 @@ void VST3HostedPlugin::pushMidi(ProcessContext& context) noexcept
                 else if (const auto* bend = event.asPitchBend())
                 {
                     found = mapped(bus, channel, kPitchBend, id);
-                    value = std::clamp((bend->value + 1.f) * 0.5f, 0.f, 1.f);
+                    value = clampUnit((bend->value + 1.f) * 0.5f);
                 }
                 else if (const auto* touch = event.asChannelAftertouch())
                 {

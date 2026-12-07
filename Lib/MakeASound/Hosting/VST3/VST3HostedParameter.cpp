@@ -1,6 +1,7 @@
 #include "../../Plugin/VST3/VST3Common.h"
 #include "VST3HostedParameter.h"
 #include "VST3Strings.h"
+#include "../../Common/Math.h"
 
 #include <algorithm>
 #include <cmath>
@@ -30,10 +31,8 @@ ParameterOptions optionsFor(const ParameterInfo& info, const std::string& id)
     return options;
 }
 
-float clampUnit(float value) noexcept
-{
-    return std::isfinite(value) ? std::clamp(value, 0.f, 1.f) : 0.f;
-}
+using Math::clampUnit;
+using Math::finiteOr;
 } // namespace
 
 // The id outlives the options only through Parameter's own copy, so it is made
@@ -45,10 +44,11 @@ VST3HostedParameter::VST3HostedParameter(IEditController& controllerToUse,
     , controller(controllerToUse)
     , sink(sinkToUse)
     , vstId(info.id)
-    , initial(clampUnit(static_cast<float>(info.defaultNormalizedValue)))
+    , initial(
+          clampUnit(finiteOr(static_cast<float>(info.defaultNormalizedValue), 0.f)))
     , steps(std::max(0, static_cast<int>(info.stepCount)))
-    , value(
-          clampUnit(static_cast<float>(controllerToUse.getParamNormalized(info.id))))
+    , value(clampUnit(finiteOr(
+          static_cast<float>(controllerToUse.getParamNormalized(info.id)), 0.f)))
 {
     setDisplayInfo(name(), text(info.shortTitle), text(info.units));
 }
@@ -58,7 +58,7 @@ void VST3HostedParameter::setValue(float normalized) noexcept
     if (!std::isfinite(normalized))
         return;
 
-    auto clamped = std::clamp(normalized, 0.f, 1.f);
+    auto clamped = clampUnit(normalized);
     value.store(clamped, std::memory_order_relaxed);
     sink.parameterEdited(vstId, clamped);
 }
@@ -74,7 +74,8 @@ std::string VST3HostedParameter::valueToText(float normalized) const
     // into a temporary.
     String128 result = {};
 
-    if (controller.getParamStringByValue(vstId, clampUnit(normalized), result)
+    if (controller.getParamStringByValue(
+            vstId, clampUnit(finiteOr(normalized, 0.f)), result)
         == kResultOk)
         return text(result);
 
@@ -90,14 +91,14 @@ float VST3HostedParameter::textToValue(std::string_view input) const
 
     if (controller.getParamValueByString(vstId, wide.data(), normalized)
         == kResultOk)
-        return clampUnit(static_cast<float>(normalized));
+        return clampUnit(finiteOr(static_cast<float>(normalized), 0.f));
 
     return Parameter::textToValue(input);
 }
 
 void VST3HostedParameter::store(float normalized) noexcept
 {
-    value.store(clampUnit(normalized), std::memory_order_relaxed);
+    value.store(clampUnit(finiteOr(normalized, 0.f)), std::memory_order_relaxed);
 }
 
 bool VST3HostedParameter::updateInfo(const ParameterInfo& info)

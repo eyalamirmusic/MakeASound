@@ -1,5 +1,7 @@
 #include "TestSignal.h"
 
+#include <MakeASound/Common/Math.h>
+
 #include <algorithm>
 #include <cmath>
 #include <numbers>
@@ -9,7 +11,7 @@ namespace VoiceProbe
 namespace
 {
 constexpr auto pi = std::numbers::pi_v<float>;
-constexpr auto twoPi = 2.f * pi;
+constexpr auto twoPi = MakeASound::Math::twoPi<float>;
 
 constexpr auto toneHz = 440.f;
 

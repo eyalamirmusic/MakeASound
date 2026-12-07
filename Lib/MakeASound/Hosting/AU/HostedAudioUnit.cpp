@@ -4,6 +4,7 @@
 #include "../ScopedFlag.h"
 #include "../../Common/TestPoints.h"
 #include "../../Common/AudioUnitProperties-Apple.h"
+#include "../../Common/Math.h"
 
 #include <eacp/Core/Apple/CFStrings.h>
 #include <eacp/Core/Threads/Mutex.h>
@@ -1185,7 +1186,7 @@ bool HostedAudioUnit::setParameterFromAudioThread(int index,
         return false;
 
     auto& param = paramIndex[index];
-    auto plain = param.toPlain(std::clamp(normalized, 0.f, 1.f));
+    auto plain = param.toPlain(Math::clampUnit(normalized));
 
     // A second value this block replaces the first, so one event per parameter
     // is all the audio thread's values take.
@@ -1249,7 +1250,7 @@ void HostedAudioUnit::scheduleParameterChanges(const ParameterChanges& changes,
 
         auto& param = paramIndex[change.index];
         auto plainOf = [&param](float normalized) noexcept
-        { return param.toPlain(std::clamp(normalized, 0.f, 1.f)); };
+        { return param.toPlain(Math::clampUnit(normalized)); };
 
         auto end = change.value;
         auto& event = scheduledEvents[static_cast<size_t>(scheduledCount++)];

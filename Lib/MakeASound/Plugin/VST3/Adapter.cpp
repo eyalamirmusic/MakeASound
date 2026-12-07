@@ -8,6 +8,7 @@
 #include "../Compat/JuceState.h"
 #include "../Host/BindHostBuses.h"
 #include "../Realtime/MessageThread.h"
+#include "../../Common/Math.h"
 
 #include "pluginterfaces/gui/iplugview.h"
 #include "pluginterfaces/vst/ivsthostapplication.h"
@@ -245,8 +246,8 @@ Vst::ParamValue Adapter::programValue()
 bool Adapter::selectProgram(Vst::ParamValue normalized)
 {
     auto count = std::max(1, plugin().numPrograms());
-    auto index = static_cast<int>(
-        std::lround(std::clamp(normalized, 0.0, 1.0) * (count - 1)));
+    auto index =
+        static_cast<int>(std::lround(Math::clampUnit(normalized) * (count - 1)));
 
     if (!pluginWrapper.selectProgram(index))
         return false;
