@@ -3,6 +3,7 @@
 #include "../Realtime/MessageThread.h"
 #include "../../Realtime/ScopedNoDenormals.h"
 #include "../../Common/Algorithms.h"
+#include "../../Common/Math.h"
 
 #include <Miro/Miro.h>
 
@@ -553,7 +554,7 @@ bool PluginWrapper::pushParameterChange(int index,
     if (param == nullptr || appliedThisBlock || !std::isfinite(normalized))
         return false;
 
-    auto value = std::clamp(normalized, 0.f, 1.f);
+    auto value = Math::clampUnit(normalized);
 
     if (param->isDiscrete() || param->numSteps() > 0)
         value = param->toNormalized(param->toPlain(value));

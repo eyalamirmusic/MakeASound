@@ -1,13 +1,16 @@
 #include "Analyser.h"
 
+#include <MakeASound/Common/Math.h>
+
 #include <algorithm>
 #include <cmath>
-#include <numbers>
 
 namespace AudioProbe
 {
 namespace
 {
+namespace Math = MakeASound::Math;
+
 constexpr auto bottomHz = 30.0;
 constexpr auto topHz = 18000.0;
 
@@ -20,8 +23,8 @@ constexpr auto magnitudeScale = 4.f / static_cast<float>(Analyser::fftSize);
 
 float normalizedDb(float magnitude)
 {
-    auto db = 20.f * std::log10(std::max(magnitude, 1.0e-9f));
-    return std::clamp((db - floorDb) / (ceilingDb - floorDb), 0.f, 1.f);
+    auto db = Math::gainToDecibels(magnitude, floorDb);
+    return Math::clampUnit((db - floorDb) / (ceilingDb - floorDb));
 }
 } // namespace
 
@@ -72,7 +75,7 @@ void Analyser::transform()
     {
         for (auto i = 0; i < fftSize; ++i)
         {
-            auto phase = 2.0 * std::numbers::pi * i / (fftSize - 1);
+            auto phase = Math::twoPi<double> * i / (fftSize - 1);
             hann[static_cast<std::size_t>(i)] =
                 static_cast<float>(0.5 - 0.5 * std::cos(phase));
         }
@@ -108,7 +111,7 @@ void Analyser::transform()
 
     for (auto span = 2; span <= fftSize; span <<= 1)
     {
-        auto angle = -2.0 * std::numbers::pi / span;
+        auto angle = -Math::twoPi<double> / span;
         auto stepReal = static_cast<float>(std::cos(angle));
         auto stepImag = static_cast<float>(std::sin(angle));
 

@@ -47,6 +47,7 @@ endfunction()
 
 nano_add_executable(MakeASoundCoreTests
         SOURCES CoreTests.cpp CoreHashTests.cpp
+        CoreMathTests.cpp
         TARGETS MakeASoundCore)
 _makeasound_test_target(MakeASoundCoreTests)
 

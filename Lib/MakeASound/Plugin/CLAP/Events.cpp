@@ -1,5 +1,6 @@
 #include "Events.h"
 #include "Adapter.h"
+#include "../../Common/Math.h"
 
 #include <clap/fixedpoint.h>
 
@@ -29,7 +30,7 @@ bool fromNote(const clap_event_note& note,
         return false;
 
     auto channel = channelOf(note.channel);
-    auto velocity = static_cast<float>(std::clamp(note.velocity, 0.0, 1.0));
+    auto velocity = static_cast<float>(Math::clampUnit(note.velocity));
 
     if (type == CLAP_EVENT_NOTE_ON)
         out = MIDI::Event::noteOn(channel, note.key, velocity, time);

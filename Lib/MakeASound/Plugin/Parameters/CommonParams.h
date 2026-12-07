@@ -1,6 +1,7 @@
 #pragma once
 
 #include "FloatParam.h"
+#include "../../Common/Math.h"
 #include "ChoiceParam.h"
 
 #include <cmath>
@@ -30,7 +31,7 @@ struct DecibelParam : FloatParam
     }
 
     float decibels() const noexcept { return get(); }
-    float gain() const noexcept { return std::pow(10.f, get() / 20.f); }
+    float gain() const noexcept { return Math::decibelsToGain(get()); }
 
     std::string valueToText(float db) const override
     {

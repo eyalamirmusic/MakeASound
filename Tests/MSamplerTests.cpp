@@ -7,6 +7,7 @@
 #include "FilesTestHelpers.h"
 
 #include <MakeASound/MSampler/MSampler.h>
+#include <MakeASound/Common/Math.h>
 
 #include <eacp/Core/Threads/EventLoop.h>
 #include <eacp/Core/Threads/ThreadUtils.h>
@@ -17,7 +18,6 @@
 #include <cstddef>
 #include <functional>
 #include <limits>
-#include <numbers>
 #include <thread>
 
 namespace MSamplerTests
@@ -585,7 +585,7 @@ auto tResampleLength = test("MSampler/Mixer/resampledOneShotLastsAsLong") = []
 auto tResampleSine = test("MSampler/Mixer/resampledSineKeepsItsPitch") = []
 {
     constexpr auto frequency = 441.0;
-    constexpr auto twoPi = 2.0 * std::numbers::pi;
+    constexpr auto twoPi = MS::Math::twoPi<double>;
 
     auto mixer = Mixer();
     prepare(mixer);

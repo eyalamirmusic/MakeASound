@@ -1,15 +1,16 @@
 #include "AudioEngine.h"
 
+#include <MakeASound/Common/Math.h>
+
 #include <chrono>
 #include <cmath>
-#include <numbers>
 #include <thread>
 
 namespace AudioProbe
 {
 namespace
 {
-constexpr auto twoPi = 2.f * std::numbers::pi_v<float>;
+constexpr auto twoPi = MakeASound::Math::twoPi<float>;
 
 // Harmonics rather than a bare sine: one partial draws a single thin line, and
 // a picture with nothing in it says nothing about the picture.

@@ -1,4 +1,5 @@
 #include "StandaloneProcessor.h"
+#include "../../Common/Math.h"
 
 #include <algorithm>
 #include <cmath>
@@ -91,7 +92,7 @@ void StandaloneProcessor::addTestTone(ProcessContext& context) noexcept
 
     constexpr auto frequency = 440.0;
     constexpr auto amplitude = 0.5;
-    constexpr auto twoPi = 6.283185307179586;
+    constexpr auto twoPi = Math::twoPi<double>;
 
     auto fadeIn = std::max(1, toneLength / 10);
     auto fadeOut = std::max(1, toneLength / 4);

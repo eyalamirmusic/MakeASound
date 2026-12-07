@@ -1,5 +1,7 @@
 #include "VoicePanel.h"
 
+#include <MakeASound/Common/Math.h>
+
 #include <algorithm>
 #include <cmath>
 
@@ -23,7 +25,7 @@ float rowHeight()
 
 float toFraction(float db)
 {
-    return std::clamp((db - meterFloorDb) / -meterFloorDb, 0.f, 1.f);
+    return MakeASound::Math::clampUnit((db - meterFloorDb) / -meterFloorDb);
 }
 
 std::string formatDb(float db)

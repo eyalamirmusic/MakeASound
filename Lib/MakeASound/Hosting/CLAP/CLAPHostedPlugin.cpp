@@ -2,6 +2,7 @@
 #include "CLAPModule.h"
 #include "CLAPStreams.h"
 #include "../ScopedFlag.h"
+#include "../../Common/Math.h"
 
 #include <clap/factory/preset-discovery.h>
 #include <clap/fixedpoint.h>
@@ -1746,7 +1747,7 @@ void CLAPHostedPlugin::pushParameterChanges(const ParameterChanges& changes,
 
             auto& param = paramIndex[change.index];
             auto plain = param.plainFromNormalized(
-                static_cast<double>(std::clamp(value, 0.f, 1.f)));
+                static_cast<double>(Math::clampUnit(value)));
 
             if (inputEvents.size() >= limit
                 || !inputEvents.add(paramEventOf(param.paramId(),
@@ -2071,8 +2072,7 @@ void CLAPHostedPlugin::readOutputEvents(ProcessContext& context,
                     break;
 
                 auto channel = channelOf(note.channel);
-                auto velocity =
-                    static_cast<float>(std::clamp(note.velocity, 0.0, 1.0));
+                auto velocity = static_cast<float>(Math::clampUnit(note.velocity));
 
                 if (header->type == CLAP_EVENT_NOTE_ON)
                     target->add(
