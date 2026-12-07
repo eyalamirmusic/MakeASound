@@ -15,6 +15,7 @@ float clampUnit(float value) noexcept
 {
     return value < 0.f ? 0.f : (value > 1.f ? 1.f : value);
 }
+
 } // namespace
 
 Parameter::Parameter(std::string_view nameToUse, ParameterOptions options)
