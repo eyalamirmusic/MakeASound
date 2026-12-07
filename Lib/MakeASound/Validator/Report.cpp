@@ -1,4 +1,5 @@
 #include "Report.h"
+#include "../Common/Text.h"
 
 #include <Miro/JSON/Json.h>
 
@@ -18,46 +19,9 @@ std::string secondsText(std::int64_t milliseconds)
     return text;
 }
 
-std::string escapeXml(std::string_view text)
-{
-    auto escaped = std::string();
-    escaped.reserve(text.size());
-
-    for (auto character: text)
-    {
-        switch (character)
-        {
-            case '&':
-                escaped += "&amp;";
-                break;
-            case '<':
-                escaped += "&lt;";
-                break;
-            case '>':
-                escaped += "&gt;";
-                break;
-            case '"':
-                escaped += "&quot;";
-                break;
-            case '\'':
-                escaped += "&apos;";
-                break;
-            default:
-                // XML 1.0 has no form for the other control characters at all.
-                if (static_cast<unsigned char>(character) < 0x20 && character != '\n'
-                    && character != '\t' && character != '\r')
-                    escaped += '?';
-                else
-                    escaped += character;
-        }
-    }
-
-    return escaped;
-}
-
 std::string attribute(std::string_view name, std::string_view value)
 {
-    return " " + std::string(name) + "=\"" + escapeXml(value) + "\"";
+    return " " + std::string(name) + "=\"" + Text::escapeXml(value) + "\"";
 }
 
 std::string attribute(std::string_view name, int value)
@@ -241,7 +205,7 @@ std::string toJUnitXml(const RunReport& report)
                    + attribute("classname", "stressor.validate")
                    + attribute("time", secondsText(result.durationMs)) + ">\n";
 
-            const auto log = escapeXml(joined(result.messages));
+            const auto log = Text::escapeXml(joined(result.messages));
 
             switch (result.status)
             {
@@ -271,7 +235,7 @@ std::string toJUnitXml(const RunReport& report)
 
         // Ant's schema puts a suite's own output after its testcases.
         if (!plugin.warnings.empty())
-            xml += "    <system-err>" + escapeXml(joined(plugin.warnings))
+            xml += "    <system-err>" + Text::escapeXml(joined(plugin.warnings))
                    + "</system-err>\n";
 
         xml += "  </testsuite>\n";

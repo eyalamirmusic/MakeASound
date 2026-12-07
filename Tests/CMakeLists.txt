@@ -46,7 +46,7 @@ function(_makeasound_test_target target)
 endfunction()
 
 nano_add_executable(MakeASoundCoreTests
-        SOURCES CoreTests.cpp
+        SOURCES CoreTests.cpp TextTests.cpp
         TARGETS MakeASoundCore)
 _makeasound_test_target(MakeASoundCoreTests)
 

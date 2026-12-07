@@ -1,4 +1,5 @@
 #include "ChoiceParam.h"
+#include "../../Common/Text.h"
 
 #include <cmath>
 
@@ -84,7 +85,7 @@ int ChoiceParam::indexOfChoice(std::string_view text) const noexcept
             return i;
 
     for (auto i = 0; i < numChoices(); ++i)
-        if (equalsIgnoringCase(choices[i], trim(text)))
+        if (Text::equalsIgnoringCase(choices[i], Text::trimmed(text)))
             return i;
 
     return -1;

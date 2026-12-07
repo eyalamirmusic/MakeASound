@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Parameter.h"
+#include "../../Common/Text.h"
 
 #include <atomic>
 #include <cmath>
@@ -82,12 +83,14 @@ public:
 private:
     std::optional<bool> parseState(std::string_view text) const
     {
-        auto word = trim(text);
+        auto word = Text::trimmed(text);
 
-        if (equalsIgnoringCase(word, onText) || equalsIgnoringCase(word, "true"))
+        if (Text::equalsIgnoringCase(word, onText)
+            || Text::equalsIgnoringCase(word, "true"))
             return true;
 
-        if (equalsIgnoringCase(word, offText) || equalsIgnoringCase(word, "false"))
+        if (Text::equalsIgnoringCase(word, offText)
+            || Text::equalsIgnoringCase(word, "false"))
             return false;
 
         if (auto number = parseNumber(text); number && std::isfinite(*number))

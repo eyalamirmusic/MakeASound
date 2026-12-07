@@ -208,10 +208,6 @@ protected:
     // run time: a bad pattern comes back as error text, never a throw.
     static std::string formatNumber(std::string_view pattern, float value);
     static std::string shortestText(float value);
-    static std::string_view trim(std::string_view text) noexcept;
-    static bool equalsIgnoringCase(std::string_view a, std::string_view b) noexcept;
-    static bool containsIgnoringCase(std::string_view text,
-                                     std::string_view part) noexcept;
 
 private:
     friend class Plugin;

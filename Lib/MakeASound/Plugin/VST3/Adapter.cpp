@@ -8,6 +8,7 @@
 #include "../Compat/JuceState.h"
 #include "../Host/BindHostBuses.h"
 #include "../Realtime/MessageThread.h"
+#include "../../Common/Text.h"
 
 #include "pluginterfaces/gui/iplugview.h"
 #include "pluginterfaces/vst/ivsthostapplication.h"
@@ -39,9 +40,9 @@ bool isJuceState(std::string_view bytes)
         || Compat::readVst2Bank(bytes).has_value())
         return true;
 
-    auto first = bytes.find_first_not_of(" \t\r\n");
+    auto content = Text::trimmed(bytes, " \t\r\n");
 
-    if (first == std::string_view::npos || bytes[first] == '{')
+    if (content.empty() || content.front() == '{')
         return false;
 
     return Compat::isJuceXmlBlob(bytes);

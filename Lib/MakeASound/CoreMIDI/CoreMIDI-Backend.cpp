@@ -1,4 +1,5 @@
 #include "CoreMIDI-Backend.h"
+#include "../Common/Text.h"
 
 #include <eacp/Core/Apple/CFStrings.h>
 
@@ -58,14 +59,9 @@ std::string getStringProperty(MIDIObjectRef object, CFStringRef property)
     return eacp::Strings::toStdString(owned);
 }
 
-std::string trim(std::string text)
+std::string trim(const std::string& text)
 {
-    auto first = text.find_first_not_of(' ');
-
-    if (first == std::string::npos)
-        return {};
-
-    return text.substr(first, text.find_last_not_of(' ') - first + 1);
+    return std::string {Text::trimmed(text, " ")};
 }
 
 // How a port has always been named here: the endpoint's own name with the
