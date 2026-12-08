@@ -10,6 +10,7 @@
 
 #include <dispatch/dispatch.h>
 
+#include <eacp/Core/Apple/CFStrings.h>
 #include <eacp/Core/Threads/Mutex.h>
 
 #include <algorithm>
@@ -128,9 +129,8 @@ void nameElement(au::AUElement& element, const Bus& bus)
     if (bus.numChannels <= 0)
         return;
 
-    auto name = makeCFString(bus.name);
-    element.SetName(name);
-    CFRelease(name);
+    auto name = eacp::Strings::toCFString(bus.name);
+    element.SetName(name.get());
 }
 
 constexpr auto valueTimerInterval = static_cast<int64_t>(NSEC_PER_SEC / 30);
@@ -361,7 +361,7 @@ void Adapter::PostConstructor()
     for (auto i = 0; i < plugin().numPrograms(); ++i)
     {
         factoryPresets.push_back({static_cast<SInt32>(i), nullptr});
-        factoryPresets.back().presetName = makeCFString(plugin().programName(i));
+        factoryPresets.back().presetName = copyCFString(plugin().programName(i));
     }
 
     if (auto current = plugin().currentProgram();
@@ -956,9 +956,8 @@ OSStatus Adapter::GetProperty(AudioUnitPropertyID id,
 
                 for (const auto& bus: buses)
                 {
-                    auto* name = makeCFString(bus.name);
-                    CFArrayAppendValue(names, name);
-                    CFRelease(name);
+                    auto name = eacp::Strings::toCFString(bus.name);
+                    CFArrayAppendValue(names, name.get());
                 }
 
                 *static_cast<CFArrayRef*>(outData) = names;

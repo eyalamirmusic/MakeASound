@@ -3337,7 +3337,7 @@ auto tPortValues =
     check(hostValueForText(host.unit, modeId, CFSTR("Hot")) == 2.f);
 
     auto text = CFOwned<CFStringRef>(
-        AU::makeCFString(p.cutoff.valueToText(p.cutoff.toPlain(0.25f))));
+        AU::copyCFString(p.cutoff.valueToText(p.cutoff.toPlain(0.25f))));
     check(near(hostValueForText(host.unit, cutoffId, text.value), 0.25f, 1e-2));
 };
 

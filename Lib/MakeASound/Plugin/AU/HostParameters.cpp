@@ -45,13 +45,11 @@ AudioUnitParameterOptions displayFlag(Parameter::Curve curve) noexcept
 }
 } // namespace
 
-CFStringRef makeCFString(std::string_view text)
+CFStringRef copyCFString(std::string_view text)
 {
-    return CFStringCreateWithBytes(kCFAllocatorDefault,
-                                   reinterpret_cast<const UInt8*>(text.data()),
-                                   static_cast<CFIndex>(text.size()),
-                                   kCFStringEncodingUTF8,
-                                   false);
+    auto string = eacp::Strings::toCFString(text);
+    CFRetain(string.get());
+    return string.get();
 }
 
 std::string toUtf8(CFStringRef text)
@@ -65,7 +63,7 @@ void fillParameterInfo(const ParameterList::Entry& entry,
     const auto& param = *entry.param;
 
     info = AudioUnitParameterInfo {};
-    info.cfNameString = makeCFString(entry.displayName);
+    info.cfNameString = copyCFString(entry.displayName);
     CFStringGetCString(
         info.cfNameString, info.name, sizeof(info.name), kCFStringEncodingUTF8);
 
@@ -138,9 +136,8 @@ CFArrayRef copyValueStrings(const Parameter& param)
     {
         auto plain =
             param.toPlain(static_cast<float>(step) / static_cast<float>(steps));
-        auto* text = copyTextForValue(param, plain);
-        CFArrayAppendValue(array, text);
-        CFRelease(text);
+        auto text = eacp::Strings::toCFString(param.valueToText(plain));
+        CFArrayAppendValue(array, text.get());
     }
 
     return array;
@@ -148,7 +145,7 @@ CFArrayRef copyValueStrings(const Parameter& param)
 
 CFStringRef copyTextForValue(const Parameter& param, float plain)
 {
-    return makeCFString(param.valueToText(plain));
+    return copyCFString(param.valueToText(plain));
 }
 
 float valueForText(const Parameter& param, CFStringRef text)
@@ -261,7 +258,7 @@ void ParameterSpace::fillInfo(const ParameterList::Entry& entry,
     const auto& param = *entry.param;
 
     info = AudioUnitParameterInfo {};
-    info.cfNameString = makeCFString(entry.displayName);
+    info.cfNameString = copyCFString(entry.displayName);
     CFStringGetCString(
         info.cfNameString, info.name, sizeof(info.name), kCFStringEncodingUTF8);
 
@@ -419,9 +416,9 @@ CFArrayRef ParameterSpace::copyValueStrings(const ParameterList::Entry& entry,
     for (auto step = 0; step < count; ++step)
     {
         auto normalized = std::min(static_cast<float>(step) / juce.maxValue, 1.f);
-        auto* text = copyTextForValue(param, param.toPlain(normalized));
-        CFArrayAppendValue(array, text);
-        CFRelease(text);
+        auto text =
+            eacp::Strings::toCFString(param.valueToText(param.toPlain(normalized)));
+        CFArrayAppendValue(array, text.get());
     }
 
     return array;
@@ -454,7 +451,7 @@ CFStringRef ParameterSpace::copyClumpName(const ParameterList& list,
         || clumpId > static_cast<UInt32>(groups.size()))
         return nullptr;
 
-    return makeCFString(groups[static_cast<int>(clumpId) - 1].clumpName);
+    return copyCFString(groups[static_cast<int>(clumpId) - 1].clumpName);
 }
 
 } // namespace MakeASound::AU
