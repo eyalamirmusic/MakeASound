@@ -19,7 +19,9 @@
 #
 # The libraries link MakeASoundValidator INTERFACE only: it carries
 # ScopedMemoryAllocations' interposers as INTERFACE sources, which belong in the
-# executable alone.
+# executable alone. They are unity builds under MAKEASOUND_UNITY_BUILD
+# (makeasound_library_settings), so a file's helpers stay in its anonymous
+# namespace only while no other file of the target has one of the same name.
 
 # Apps/ is not always configured.
 if (NOT TARGET MakeASoundScanProtocol)
@@ -79,7 +81,7 @@ target_include_directories(StressorCore PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/Sourc
 target_link_libraries(StressorCore
         PUBLIC MakeASoundHosting MakeASoundScanProtocol
         INTERFACE MakeASoundValidator)
-set_makeasound_target_settings(StressorCore)
+makeasound_library_settings(StressorCore)
 
 # The --help text, embedded. The ResEmbed runtime key is the file's basename, so
 # the files must keep their names.
@@ -120,7 +122,7 @@ target_include_directories(StressorEditors PUBLIC
 target_link_libraries(StressorEditors
         PUBLIC MakeASoundHosting
         INTERFACE MakeASoundValidator)
-set_makeasound_target_settings(StressorEditors)
+makeasound_library_settings(StressorEditors)
 
 # `Stressor gui [<plugin>]` (Source/GuiCommand.h): recognised in the core,
 # graphics-free, so the tests read it without a display.
@@ -167,7 +169,7 @@ target_link_libraries(StressorUI
         PUBLIC MakeASound::Core
         PRIVATE MakeASoundHosting
         INTERFACE StressorCore)
-set_makeasound_target_settings(StressorUI)
+makeasound_library_settings(StressorUI)
 
 add_executable(Stressor Main.cpp)
 target_link_libraries(Stressor PRIVATE

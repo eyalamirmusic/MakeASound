@@ -19,17 +19,6 @@ bool isWorkerArgument(const std::string& argument)
 {
     return argument == ScanProtocol::scanArgument || argument == validateArgument;
 }
-
-Vector<std::string> storedArguments()
-{
-    const auto& stored = eacp::Apps::getAppEnvironment().commandLineArgs;
-    auto arguments = Vector<std::string>();
-
-    for (auto i = 1; i < static_cast<int>(stored.size()); ++i)
-        arguments.add(stored[i]);
-
-    return arguments;
-}
 } // namespace
 
 bool isGuiCommandLine(const Vector<std::string>& arguments)

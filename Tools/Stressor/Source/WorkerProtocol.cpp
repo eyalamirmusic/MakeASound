@@ -128,6 +128,17 @@ std::optional<std::string> storedArgumentAfter(std::string_view argument)
     return std::nullopt;
 }
 
+Vector<std::string> storedArguments()
+{
+    const auto& stored = eacp::Apps::getAppEnvironment().commandLineArgs;
+    auto arguments = Vector<std::string>();
+
+    for (auto i = 1; i < static_cast<int>(stored.size()); ++i)
+        arguments.add(stored[i]);
+
+    return arguments;
+}
+
 std::optional<int>
     runValidateWorkerIfRequested(const Hosting::FormatManager& formats,
                                  const Validator::Catalogue& catalogue,

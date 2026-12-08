@@ -89,4 +89,7 @@ std::optional<int>
 // absent, empty when nothing follows it.
 std::optional<std::string> storedArgumentAfter(std::string_view argument);
 
+// The stored command line as given, without the program.
+Vector<std::string> storedArguments();
+
 } // namespace MakeASound::Stressor

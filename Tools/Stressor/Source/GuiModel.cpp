@@ -68,8 +68,9 @@ std::string summaryText(const Validator::Summary& summary)
     return text;
 }
 
-// A class's identity in the list: its module and class id.
-std::string pluginKey(const Hosting::PluginDescription& plugin)
+// A class's identity in the list: its module and class id (unlike Scheduler's
+// pluginKey, without the format).
+std::string classKey(const Hosting::PluginDescription& plugin)
 {
     return plugin.path + '\n' + plugin.classId;
 }
@@ -104,29 +105,6 @@ ToolOptions toolOptionsFor(const RunSettings& settings,
     return options;
 }
 
-std::string_view formatLabel(PluginFormat format) noexcept
-{
-    switch (format)
-    {
-        case PluginFormat::VST3:
-            return "VST3";
-        case PluginFormat::AU:
-            return "AU";
-        case PluginFormat::AUv3:
-            return "AUv3";
-        case PluginFormat::AAX:
-            return "AAX";
-        case PluginFormat::CLAP:
-            return "CLAP";
-        case PluginFormat::Standalone:
-            return "Standalone";
-        case PluginFormat::Unknown:
-            break;
-    }
-
-    return "?";
-}
-
 std::string durationText(std::int64_t ms)
 {
     ms = std::max<std::int64_t>(0, ms);
@@ -139,11 +117,6 @@ std::string durationText(std::int64_t ms)
 
     const auto seconds = ms / 1000;
     return eacp::Strings::format("{} min {:02} s", seconds / 60, seconds % 60);
-}
-
-std::string seedText(std::int64_t seed)
-{
-    return eacp::Strings::format("0x{:x}", static_cast<std::uint64_t>(seed));
 }
 
 bool matchesFilter(const Hosting::PluginDescription& plugin, std::string_view filter)
@@ -555,12 +528,12 @@ struct GuiModel::Impl
         auto keys = std::unordered_set<std::string>();
 
         for (const auto& plugin: held)
-            keys.insert(GuiModelHelpers::pluginKey(plugin));
+            keys.insert(GuiModelHelpers::classKey(plugin));
 
         list.removeIf(
             [&](const Hosting::PluginDescription& plugin)
             {
-                const auto key = GuiModelHelpers::pluginKey(plugin);
+                const auto key = GuiModelHelpers::classKey(plugin);
                 return fromDatabase.count(key) != 0 && keys.count(key) == 0;
             });
 
@@ -625,7 +598,7 @@ struct GuiModel::Impl
             for (const auto& plugin: scan.classes)
             {
                 list.add(plugin);
-                fromDatabase.insert(GuiModelHelpers::pluginKey(plugin));
+                fromDatabase.insert(GuiModelHelpers::classKey(plugin));
                 say("Found " + GuiModelHelpers::label(plugin));
             }
         };
@@ -783,7 +756,7 @@ struct GuiModel::Impl
     int sweepDone = 0;
     int sweepTotal = 0;
 
-    // The list's classes that came from the database (pluginKey), so the next
+    // The list's classes that came from the database (classKey), so the next
     // time it is listed, those it dropped go.
     std::unordered_set<std::string> fromDatabase;
 

@@ -116,4 +116,10 @@ std::string resolveTestNames(Vector<std::string>& names);
 // nothing.
 bool isSelected(const ToolOptions& options, std::string_view name);
 
+// "VST3", "AU", "CLAP" and the like.
+std::string_view formatLabel(PluginFormat format) noexcept;
+
+// A seed as hex: "0x2026".
+std::string seedText(std::int64_t seed);
+
 } // namespace MakeASound::Stressor

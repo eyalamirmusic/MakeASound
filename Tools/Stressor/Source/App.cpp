@@ -35,37 +35,10 @@ using Validator::TestResult;
 constexpr auto exitAllPassed = 0;
 constexpr auto exitSomethingFailed = 1;
 
-std::string seedText(std::int64_t seed)
-{
-    return Strings::format("0x{:x}", static_cast<std::uint64_t>(seed));
-}
-
-std::string_view formatName(PluginFormat format)
-{
-    switch (format)
-    {
-        case PluginFormat::VST3:
-            return "VST3";
-        case PluginFormat::AU:
-            return "AU";
-        case PluginFormat::AUv3:
-            return "AUv3";
-        case PluginFormat::AAX:
-            return "AAX";
-        case PluginFormat::CLAP:
-            return "CLAP";
-        case PluginFormat::Standalone:
-        case PluginFormat::Unknown:
-            break;
-    }
-
-    return "?";
-}
-
 std::string pluginLabel(const Hosting::PluginDescription& plugin)
 {
     const auto& name = plugin.name.empty() ? plugin.path : plugin.name;
-    return name + " (" + std::string(formatName(plugin.format)) + ")";
+    return name + " (" + std::string(formatLabel(plugin.format)) + ")";
 }
 
 std::string_view statusWord(Status status)
@@ -83,18 +56,6 @@ std::string_view statusWord(Status status)
     }
 
     return "ERROR";
-}
-
-// The command line as given, without the program, for the reports' "command".
-Vector<std::string> storedArguments()
-{
-    const auto& stored = eacp::Apps::getAppEnvironment().commandLineArgs;
-    auto arguments = Vector<std::string>();
-
-    for (auto i = 1; i < static_cast<int>(stored.size()); ++i)
-        arguments.add(stored[i]);
-
-    return arguments;
 }
 
 // A test's name as the results list it: "#2" after it when a run repeats.
