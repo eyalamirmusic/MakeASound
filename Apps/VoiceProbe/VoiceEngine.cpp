@@ -152,8 +152,8 @@ std::string describe(VoiceEngine& engine)
         text += ", error: " + MS::getErrorMessage(manager.getLastError());
 
     if (auto session = MS::getSessionState(); session.available)
-        text += ", session " + MS::getSessionCategoryName(session.category) + " / "
-                + MS::getSessionModeName(session.mode);
+        text += ", session " + std::string(Miro::enumToString(session.category))
+                + " / " + std::string(Miro::enumToString(session.mode));
 
     return text;
 }

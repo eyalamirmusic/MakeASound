@@ -165,11 +165,16 @@ auto tSessionConfig = test("VoiceProcessing/asksForAVoiceChatSession") = []
 
 auto tModeNames = test("AudioSession/everyModeHasAName") = []
 {
-    check(MakeASound::getSessionModeName(SessionMode::Default) == "Default");
-    check(MakeASound::getSessionModeName(SessionMode::VoiceChat) == "VoiceChat");
-    check(MakeASound::getSessionModeName(SessionMode::VideoChat) == "VideoChat");
-    check(MakeASound::getSessionModeName(SessionMode::SpokenAudio) == "SpokenAudio");
-    check(MakeASound::getSessionModeName(SessionMode::Measurement) == "Measurement");
+    check(Miro::enumToString(SessionMode::Default) == "Default");
+    check(Miro::enumToString(SessionMode::VoiceChat) == "VoiceChat");
+    check(Miro::enumToString(SessionMode::VideoChat) == "VideoChat");
+    check(Miro::enumToString(SessionMode::SpokenAudio) == "SpokenAudio");
+    check(Miro::enumToString(SessionMode::Measurement) == "Measurement");
+
+    check(Miro::enumToString(SessionCategory::Playback) == "Playback");
+    check(Miro::enumToString(SessionCategory::Record) == "Record");
+    check(Miro::enumToString(SessionCategory::PlayAndRecord) == "PlayAndRecord");
+    check(Miro::enumToString(SessionCategory::Ambient) == "Ambient");
 
     // Unset leaves the session's mode alone, which is what every app got before.
     check(!SessionConfig {}.mode.has_value());
