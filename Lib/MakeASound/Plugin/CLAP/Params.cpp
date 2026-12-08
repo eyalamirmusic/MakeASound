@@ -2,6 +2,8 @@
 #include "Adapter.h"
 #include "../../Common/Math.h"
 
+#include <eacp/Core/Utils/Strings.h>
+
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -181,18 +183,11 @@ void copyText(std::string_view text, char* buffer, int capacity) noexcept
     if (buffer == nullptr || capacity <= 0)
         return;
 
-    auto length = std::min(static_cast<int>(text.size()), capacity - 1);
+    auto fitted =
+        eacp::Strings::truncateUtf8(text, static_cast<size_t>(capacity - 1));
 
-    // Back off a continuation byte the cut would leave dangling.
-    if (length < static_cast<int>(text.size()))
-        while (
-            length > 0
-            && (static_cast<unsigned char>(text[static_cast<size_t>(length)]) & 0xc0)
-                   == 0x80)
-            --length;
-
-    std::memcpy(buffer, text.data(), static_cast<size_t>(length));
-    buffer[length] = 0;
+    std::memcpy(buffer, fitted.data(), fitted.size());
+    buffer[fitted.size()] = 0;
 }
 
 const clap_plugin_params* paramsExtension() noexcept
