@@ -151,13 +151,6 @@ void pumpFor(int milliseconds)
     eacp::Threads::runEventLoopFor(eacp::Time::MS {milliseconds});
 }
 
-NSString* toNSString(std::string_view text)
-{
-    return [[NSString alloc] initWithBytes:text.data()
-                                    length:text.size()
-                                  encoding:NSUTF8StringEncoding];
-}
-
 std::string toUtf8(NSString* text)
 {
     return text != nil ? std::string(text.UTF8String) : std::string {};
