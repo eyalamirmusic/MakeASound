@@ -137,6 +137,12 @@ function(makeasound_add_allocation_tests plugin)
 
         list(APPEND sources "${dir}/PluginAllocations/AUv3.mm" "${auv3_host}"
                 ${auv3_sources})
+
+        # The module's own sources stay out of the unity batch: included rather
+        # than compiled as the main file, AudioUnit.mm trips clang's
+        # -Wnullability-completeness. MakeASoundTests compiles them alone too.
+        set_source_files_properties(${auv3_sources} PROPERTIES
+                SKIP_UNITY_BUILD_INCLUSION ON)
         list(APPEND links MakeASoundAUv3 MakeASoundAUDescribe ${auv3_view_libraries})
         list(APPEND definitions MAKEASOUND_AUV3_CLASS_SUFFIX=${id}_AllocationTests)
         set(has_objc_sources ON)
