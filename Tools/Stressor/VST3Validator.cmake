@@ -113,8 +113,13 @@ if (WIN32)
             _SILENCE_CXX17_CODECVT_HEADER_DEPRECATION_WARNING)
 endif ()
 
-# Never a unity build: the test suite's files repeat names in anonymous
-# namespaces.
+# A unity build under MAKEASOUND_UNITY_BUILD, as CI builds it. One file stays an
+# object of its own: testing.cpp declares a TestBase in an anonymous namespace
+# inside Steinberg::Vst, so in a batch with testbase.cpp the suite's own
+# Steinberg::Vst::TestBase becomes ambiguous. The rest compile as one TU, in
+# either order.
+set_source_files_properties(${vst3val_sdk}/source/vst/utility/testing.cpp
+        PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
 set_target_properties(StressorVST3Validator PROPERTIES
-        UNITY_BUILD OFF
+        UNITY_BUILD ${MAKEASOUND_UNITY_BUILD}
         FOLDER External/VST3_SDK)
