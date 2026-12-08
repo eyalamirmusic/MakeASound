@@ -23,15 +23,15 @@ void writeState(CFPropertyListRef classInfo, std::string_view document)
     if (!isDictionary(classInfo))
         return;
 
-    auto* data = CFDataCreate(kCFAllocatorDefault,
-                              reinterpret_cast<const UInt8*>(document.data()),
-                              static_cast<CFIndex>(document.size()));
+    auto data = eacp::CFRef<CFDataRef>(
+        CFDataCreate(kCFAllocatorDefault,
+                     reinterpret_cast<const UInt8*>(document.data()),
+                     static_cast<CFIndex>(document.size())));
 
     // The SDK builds ClassInfo as a mutable dictionary and hands it over as const.
     auto* dictionary =
         const_cast<CFMutableDictionaryRef>(static_cast<CFDictionaryRef>(classInfo));
-    CFDictionarySetValue(dictionary, classInfoStateKey(), data);
-    CFRelease(data);
+    CFDictionarySetValue(dictionary, classInfoStateKey(), data.get());
 }
 
 CFOwnedPropertyList copyWithStateVersionZero(CFPropertyListRef classInfo)
@@ -51,10 +51,9 @@ CFOwnedPropertyList copyWithStateVersionZero(CFPropertyListRef classInfo)
 
     auto* copy = CFDictionaryCreateMutableCopy(kCFAllocatorDefault, 0, dictionary);
     auto zero = SInt32 {0};
-    auto* zeroNumber =
-        CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt32Type, &zero);
-    CFDictionarySetValue(copy, versionKey, zeroNumber);
-    CFRelease(zeroNumber);
+    auto zeroNumber = eacp::CFRef<CFNumberRef>(
+        CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt32Type, &zero));
+    CFDictionarySetValue(copy, versionKey, zeroNumber.get());
 
     return CFOwnedPropertyList {copy};
 }

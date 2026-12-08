@@ -12,8 +12,9 @@
 namespace MakeASound::AU
 {
 
-// Every Copy/make below returns a +1 reference the caller releases.
-CFStringRef makeCFString(std::string_view text);
+// Every copy below returns a +1 reference the caller releases. copyCFString is
+// eacp::Strings::toCFString's string, never null, retained for a host to own.
+CFStringRef copyCFString(std::string_view text);
 std::string toUtf8(CFStringRef text);
 
 // The host's view of one entry: its name, range and unit, IsHighResolution,
