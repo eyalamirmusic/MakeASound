@@ -1,5 +1,7 @@
 #include "WinMidiManager.h"
 
+#include <eacp/Core/Utils/Time.h>
+
 #include <chrono>
 #include <cstring>
 #include <utility>
@@ -150,7 +152,7 @@ void InputPort::close()
         if (unprepareBuffers())
             break;
 
-        Sleep(1);
+        eacp::Time::sleep(eacp::Time::MS {1});
     }
 
     midiInClose(handle);
@@ -410,7 +412,7 @@ Error MidiManager::sendSysEx(const std::uint8_t* bytes, int size)
     // to send it, so it is not something to do from an audio callback.
     while (midiOutUnprepareHeader(output, &midiHeader, headerSize)
            == MIDIERR_STILLPLAYING)
-        Sleep(1);
+        eacp::Time::sleep(eacp::Time::MS {1});
 
     return record(result);
 }

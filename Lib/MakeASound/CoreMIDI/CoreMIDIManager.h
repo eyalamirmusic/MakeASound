@@ -3,7 +3,9 @@
 #include "CoreMIDI-Backend.h"
 #include "../MIDI/MidiBackendWithInputs.h"
 
+#include <eacp/Core/Apple/CFRef.h>
 #include <eacp/Core/Threads/Mutex.h>
+#include <eacp/Core/Utils/Singleton.h>
 
 #include <atomic>
 #include <functional>
@@ -58,6 +60,8 @@ public:
     void call(const std::function<void()>& work);
 
 private:
+    friend NotifyLoop& eacp::Singleton::getImmortal<NotifyLoop>();
+
     NotifyLoop();
 
     std::atomic<CFRunLoopRef> loop {nullptr};
@@ -127,7 +131,7 @@ private:
 
     // Sweeps `inputFlags` on the loop thread, and keeps that loop from returning
     // for want of anything to do.
-    CFRunLoopTimerRef sweepTimer {};
+    eacp::CFRef<CFRunLoopTimerRef> sweepTimer;
 
     std::shared_ptr<NotifyGate> gate;
 

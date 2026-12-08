@@ -1,6 +1,5 @@
 #include "CoreMIDIManager.h"
 
-#include <eacp/Core/Apple/CFRef.h>
 #include <eacp/Core/Threads/TaskSemaphore.h>
 #include <eacp/Core/Threads/Thread.h>
 #include <eacp/Core/Utils/Time.h>
@@ -77,8 +76,7 @@ NotifyLoop& NotifyLoop::get()
 {
     // Deliberately never destroyed: the loop has to outlive every client in the
     // process, static destruction order included.
-    static auto* instance = new NotifyLoop {};
-    return *instance;
+    return eacp::Singleton::getImmortal<NotifyLoop>();
 }
 
 NotifyLoop::NotifyLoop()
@@ -208,7 +206,7 @@ void MidiManager::start()
 
     auto context = CFRunLoopTimerContext {0, this, nullptr, nullptr, nullptr};
 
-    sweepTimer = CFRunLoopTimerCreate(
+    sweepTimer.reset(CFRunLoopTimerCreate(
         nullptr,
         CFAbsoluteTimeGetCurrent() + flagSweepSeconds,
         flagSweepSeconds,
@@ -216,19 +214,18 @@ void MidiManager::start()
         0,
         [](CFRunLoopTimerRef, void* info)
         { static_cast<MidiManager*>(info)->publishInputFlags(); },
-        &context);
+        &context));
 
     CFRunLoopAddTimer(CFRunLoopGetCurrent(), sweepTimer, kCFRunLoopDefaultMode);
 }
 
 void MidiManager::stop()
 {
-    if (sweepTimer != nullptr)
+    if (sweepTimer)
     {
         CFRunLoopRemoveTimer(
             CFRunLoopGetCurrent(), sweepTimer, kCFRunLoopDefaultMode);
-        CFRelease(sweepTimer);
-        sweepTimer = nullptr;
+        sweepTimer.release();
     }
 
     // Ports before the client: nothing may still be pointing at this manager by

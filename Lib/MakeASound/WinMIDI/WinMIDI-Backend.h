@@ -1,18 +1,8 @@
 #pragma once
 
-// Both are set on the target too (see Lib/CMakeLists.txt), because a unity build
-// concatenates this with every other TU and windows.h getting in first without
-// them is what leaves min/max as macros. Kept here as well so the file still
-// compiles on its own.
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-
-#include <windows.h>
+// WinInclude.h sets WIN32_LEAN_AND_MEAN and NOMINMAX, and Lib/Devices.cmake sets
+// them on the target too: in a unity build windows.h may get in before this.
+#include <eacp/Core/Utils/WinInclude.h>
 #include <mmsystem.h>
 
 #include "../Common/Common.h"
