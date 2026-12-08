@@ -269,6 +269,41 @@ auto tJsonReport = test("ValidatorReport/theJsonReportHasItsShape") = []
     check(toJsonReport(report, 1).empty());
 };
 
+// The report's arrays go through Miro: ints must stay ints, doubles doubles,
+// and an empty list `[]`, exactly as an array built by hand prints.
+auto tJsonArrays = test("ValidatorReport/theJsonArraysPrintAsBuiltByHand") = []
+{
+    auto byHand = [](const auto& values)
+    {
+        auto array = Miro::Json::Array();
+
+        for (const auto& value: values)
+            array.add(Miro::Json::Value(value));
+
+        return Miro::Json::print(Miro::Json::Value(std::move(array)), 2);
+    };
+
+    auto viaMiro = [](const auto& values)
+    { return Miro::Json::print(Miro::toJSON(values), 2); };
+
+    const auto options = Options();
+    const auto fractions = Vector<double> {44100.5, 0.25};
+    const auto texts = Vector<std::string> {"a", "<b>"};
+    const auto none = Vector<std::string>();
+
+    check(viaMiro(options.sampleRates) == byHand(options.sampleRates));
+    check(viaMiro(options.blockSizes) == byHand(options.blockSizes));
+    check(viaMiro(fractions) == byHand(fractions));
+    check(viaMiro(texts) == byHand(texts));
+    check(viaMiro(none) == byHand(none));
+    check(viaMiro(none) == "[]");
+
+    const auto json = Miro::Json::parse(toJsonReport(sampleReport(), 0));
+    check(json["properties"]["block_sizes"][0].isInteger());
+    check(json["properties"]["disabled_tests"].isArray());
+    check(json["properties"]["disabled_tests"].asArray().empty());
+};
+
 auto tJUnit = test("ValidatorReport/theJUnitReportHasItsShape") = []
 {
     const auto xml = toJUnitXml(sampleReport());
