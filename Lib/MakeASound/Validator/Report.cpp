@@ -2,6 +2,7 @@
 #include "../Common/Text.h"
 
 #include <Miro/JSON/Json.h>
+#include <Miro/Reflection/Serialize.h>
 
 #include <chrono>
 #include <cstdio>
@@ -71,36 +72,6 @@ Summary addUp(const RunReport& report)
     }
 
     return total;
-}
-
-Miro::Json::Value numbersOf(const Vector<double>& values)
-{
-    auto array = Miro::Json::Array();
-
-    for (auto value: values)
-        array.add(Miro::Json::Value(value));
-
-    return array;
-}
-
-Miro::Json::Value numbersOf(const Vector<int>& values)
-{
-    auto array = Miro::Json::Array();
-
-    for (auto value: values)
-        array.add(Miro::Json::Value(value));
-
-    return array;
-}
-
-Miro::Json::Value textsOf(const Vector<std::string>& values)
-{
-    auto array = Miro::Json::Array();
-
-    for (const auto& value: values)
-        array.add(Miro::Json::Value(value));
-
-    return array;
 }
 } // namespace
 
@@ -262,9 +233,9 @@ std::string toJsonReport(const RunReport& report, int pluginIndex)
     properties["repeat"] = Value(options.repeats);
     properties["randomise"] = Value(options.randomise);
     properties["timeout_ms"] = Value(options.timeoutMs);
-    properties["sample_rates"] = numbersOf(options.sampleRates);
-    properties["block_sizes"] = numbersOf(options.blockSizes);
-    properties["disabled_tests"] = textsOf(options.disabledTests);
+    properties["sample_rates"] = Miro::toJSON(options.sampleRates);
+    properties["block_sizes"] = Miro::toJSON(options.blockSizes);
+    properties["disabled_tests"] = Miro::toJSON(options.disabledTests);
     properties["skip_gui_tests"] = Value(options.skipGuiTests);
     properties["format"] =
         Value(std::string(Miro::enumToString(plugin.plugin.format)));
@@ -286,7 +257,7 @@ std::string toJsonReport(const RunReport& report, int pluginIndex)
         test["name"] = Value(result.test);
         test["status"] = Value(std::string(toString(result.status)));
         test["duration_ms"] = Value(result.durationMs);
-        test["messages"] = textsOf(result.messages);
+        test["messages"] = Miro::toJSON(result.messages);
         test["seed"] = Value(result.seed);
         test["repeat"] = Value(result.repeat);
         tests.add(Value(std::move(test)));
@@ -301,7 +272,7 @@ std::string toJsonReport(const RunReport& report, int pluginIndex)
     root["properties"] = Value(std::move(properties));
     root["summary"] = Value(std::move(counts));
     root["tests"] = Value(std::move(tests));
-    root["warnings"] = textsOf(plugin.warnings);
+    root["warnings"] = Miro::toJSON(plugin.warnings);
 
     return Miro::Json::print(Value(std::move(root)), 2);
 }
