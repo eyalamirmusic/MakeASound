@@ -203,8 +203,6 @@ if (MAKEASOUND_BUILD_PLUGIN)
         if (TARGET MakeASoundPluginUI AND TARGET eacp-graphics)
             if (APPLE)
                 set(clap_gui_platform CLAPGuiTests-macOS.mm)
-                set_source_files_properties(CLAPGuiTests-macOS.mm PROPERTIES
-                        COMPILE_OPTIONS -fobjc-arc)
             elseif (WIN32)
                 set(clap_gui_platform CLAPGuiTests-Windows.cpp)
                 makeasound_isolate_windows_sources(NO_DEFINES CLAPGuiTests-Windows.cpp)
@@ -238,8 +236,6 @@ if (MAKEASOUND_BUILD_PLUGIN)
         if (au_view_source MATCHES "CocoaUI\\.mm$")
             set(MAKEASOUND_TEST_AU_VIEW ON)
             list(APPEND MAKEASOUND_TEST_SOURCES AUViewTests.mm)
-            set_source_files_properties(AUViewTests.mm PROPERTIES
-                    COMPILE_OPTIONS -fobjc-arc)
         endif ()
     endif ()
 
@@ -379,8 +375,6 @@ if (MAKEASOUND_BUILD_PLUGIN)
                     if (APPLE)
                         list(APPEND MAKEASOUND_TEST_SOURCES
                                 HostedCLAPEditorTests-macOS.mm)
-                        set_source_files_properties(HostedCLAPEditorTests-macOS.mm
-                                PROPERTIES COMPILE_OPTIONS -fobjc-arc)
                     elseif (WIN32)
                         list(APPEND MAKEASOUND_TEST_SOURCES
                                 HostedCLAPEditorTests-Windows.cpp)
@@ -450,8 +444,6 @@ if (MAKEASOUND_BUILD_PLUGIN)
                     AND MAKEASOUND_TEST_HOST_FIXTURES)
                 list(APPEND MAKEASOUND_TEST_SOURCES HostedEditorTests.mm)
                 list(APPEND MAKEASOUND_TEST_TARGETS MakeASoundHostedEditor)
-                set_source_files_properties(HostedEditorTests.mm PROPERTIES
-                        COMPILE_OPTIONS -fobjc-arc)
             endif ()
         endif ()
     endif ()
@@ -695,10 +687,20 @@ if (MAKEASOUND_UNITY_BUILD_TESTS AND TARGET vst3sdk)
             "#include <MakeASound/Plugin/VST3/VST3Common.h>")
 endif ()
 
+# Every Objective-C++ source is ARC, and the AUv3 sources' class suffix is the
+# tests' own (only ClassNames.h reads it). Both are target-wide rather than per
+# source: a source with its own options or definitions falls out of its unity
+# batch.
+if (APPLE)
+    target_compile_options(MakeASoundTests PRIVATE
+            $<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>)
+    set_target_properties(MakeASoundTests PROPERTIES
+            XCODE_ATTRIBUTE_CLANG_ENABLE_OBJC_ARC YES)
+endif ()
+
 if (MAKEASOUND_TEST_AUV3_SOURCES)
-    set_source_files_properties(${MAKEASOUND_TEST_AUV3_SOURCES} PROPERTIES
-            COMPILE_OPTIONS -fobjc-arc
-            COMPILE_DEFINITIONS MAKEASOUND_AUV3_CLASS_SUFFIX=MakeASoundTests)
+    target_compile_definitions(MakeASoundTests PRIVATE
+            MAKEASOUND_AUV3_CLASS_SUFFIX=MakeASoundTests)
 endif ()
 
 if (MAKEASOUND_TEST_FAKE_SCAN_WORKER)

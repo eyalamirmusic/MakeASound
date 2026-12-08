@@ -15,6 +15,8 @@
 #include <initializer_list>
 #include <memory>
 
+namespace AUv3ViewTests
+{
 using namespace nano;
 using namespace TestPlugins;
 using namespace AUv3Host;
@@ -401,3 +403,4 @@ auto tHasEditor = test("AUv3/aPluginWithAnEditorProvidesAUserInterface") = []
     }
 };
 } // namespace
+} // namespace AUv3ViewTests

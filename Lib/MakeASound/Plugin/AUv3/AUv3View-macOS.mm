@@ -124,3 +124,6 @@ NSIndexSet* MakeASound::AUv3::supportedViewConfigurations(
 {
     return EmbeddedEditor::supportedConfigurations(plugin, available);
 }
+
+// Kept out of whatever follows in a unity batch.
+#undef MAKEASOUND_AUV3_VIEW_CONTROLLER

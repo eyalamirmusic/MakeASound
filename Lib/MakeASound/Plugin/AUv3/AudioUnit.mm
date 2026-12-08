@@ -244,3 +244,6 @@ Adapter* MakeASound::AUv3::adapterOf(AUAudioUnit* unit) noexcept
 
     return [static_cast<MAKEASOUND_AUV3_UNIT*>(unit) adapter];
 }
+
+// Kept out of whatever follows in a unity batch.
+#undef MAKEASOUND_AUV3_UNIT
