@@ -22,10 +22,6 @@
 #include <cmath>
 #include <string>
 
-using namespace nano;
-using namespace TestPlugins;
-using namespace AUv3Host;
-
 // Counts the KVO notifications it receives, per key.
 @interface MakeASoundAUv3TestKeyObserver : NSObject
 @property(nonatomic, strong) NSCountedSet<NSString*>* counts;
@@ -47,6 +43,12 @@ using namespace AUv3Host;
     [_counts addObject:keyPath];
 }
 @end
+
+namespace AUv3Tests
+{
+using namespace nano;
+using namespace TestPlugins;
+using namespace AUv3Host;
 
 namespace
 {
@@ -2128,3 +2130,4 @@ auto tCarriedRampEnds = test("AUv3/aCarriedRampEndsWithTheStreamOrAWrite") = []
     check(near(unit.params.amount.getValue(), 0.3f));
 };
 } // namespace
+} // namespace AUv3Tests

@@ -16,6 +16,8 @@
 
 #include <memory>
 
+namespace AUViewTests
+{
 using namespace nano;
 using namespace TestPlugins;
 using namespace AUHost;
@@ -318,3 +320,4 @@ auto tHasEditor = test("AU/aPluginWithAnEditorNamesACocoaView") = []
     check(size == sizeof(AudioUnitCocoaViewInfo));
 };
 } // namespace
+} // namespace AUViewTests

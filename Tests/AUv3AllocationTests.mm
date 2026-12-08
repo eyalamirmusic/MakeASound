@@ -14,6 +14,8 @@
 #include <algorithm>
 #include <cmath>
 
+namespace AUv3AllocationTests
+{
 using namespace nano;
 using namespace TestPlugins;
 using namespace AUv3Host;
@@ -117,3 +119,4 @@ auto tJucePort = test("Allocations/auv3JucePortEventsAreOffTheHeap") = []
     }
 };
 } // namespace
+} // namespace AUv3AllocationTests

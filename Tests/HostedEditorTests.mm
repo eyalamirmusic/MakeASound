@@ -26,6 +26,8 @@
 
 #include <dlfcn.h>
 
+namespace HostedEditorTests
+{
 using namespace nano;
 using namespace MakeASound;
 using namespace MakeASound::Hosting;
@@ -350,3 +352,4 @@ auto tAudioUnitOwnResize =
     }
 };
 } // namespace
+} // namespace HostedEditorTests
