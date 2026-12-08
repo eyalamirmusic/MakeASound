@@ -9,7 +9,6 @@
 #include "../Host/BindHostBuses.h"
 #include "../../Common/Math.h"
 #include "../Realtime/MessageThread.h"
-#include "../../Common/Text.h"
 
 #include "pluginterfaces/gui/iplugview.h"
 #include "pluginterfaces/vst/ivsthostapplication.h"
@@ -41,7 +40,7 @@ bool isJuceState(std::string_view bytes)
         || Compat::readVst2Bank(bytes).has_value())
         return true;
 
-    auto content = Text::trimmed(bytes, " \t\r\n");
+    auto content = eacp::Strings::trimmedView(bytes, " \t\r\n");
 
     if (content.empty() || content.front() == '{')
         return false;

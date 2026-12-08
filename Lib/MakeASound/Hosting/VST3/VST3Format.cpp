@@ -15,6 +15,7 @@
 #include <pluginterfaces/vst/ivstmessage.h>
 
 #include <eacp/Core/Utils/StdPath.h>
+#include <eacp/Core/Utils/Strings.h>
 
 #include <cstring>
 #include <filesystem>
@@ -204,7 +205,7 @@ Vector<std::string> VST3Format::findTargets(const Vector<std::string>& folders) 
 
 bool VST3Format::ownsTarget(std::string_view target) const
 {
-    return Text::endsWithIgnoringCase(target, ".vst3");
+    return eacp::Strings::endsWithCaseInsensitive(target, ".vst3");
 }
 
 ModuleScan VST3Format::scan(std::string_view target) const

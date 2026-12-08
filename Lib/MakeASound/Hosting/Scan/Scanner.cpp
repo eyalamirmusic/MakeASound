@@ -4,6 +4,7 @@
 
 #include <eacp/Core/Utils/Files.h>
 #include <eacp/Core/Utils/StdPath.h>
+#include <eacp/Core/Utils/Strings.h>
 
 #include <algorithm>
 #include <chrono>
@@ -167,7 +168,7 @@ Vector<std::string> findModulesWithExtension(const Vector<std::string>& searchPa
     };
 
     const auto isModule = [&](const FilePath& path)
-    { return Text::endsWithIgnoringCase(path.fileName(), extension); };
+    { return eacp::Strings::endsWithCaseInsensitive(path.fileName(), extension); };
 
     // Canonical form, only to break loops. A path the filesystem cannot
     // canonicalise is taken as given: a duplicate visit is cheaper than a hang.

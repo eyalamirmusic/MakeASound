@@ -5,10 +5,10 @@
 #include "../../Common/TestPoints.h"
 #include "../../Common/Math.h"
 #include "../../Common/AudioUnitProperties-Apple.h"
-#include "../../Common/Text.h"
 
 #include <eacp/Core/Apple/CFStrings.h>
 #include <eacp/Core/Threads/Mutex.h>
+#include <eacp/Core/Utils/Strings.h>
 
 #include <mach/mach_time.h>
 
@@ -422,8 +422,10 @@ std::string HostedAudioUnitParameter::valueToText(float plain) const
 
 float HostedAudioUnitParameter::textToValue(std::string_view text) const
 {
+    auto trimmed = eacp::Strings::trimmedView(text);
+
     for (auto i = size_t {0}; i < valueStrings.size(); ++i)
-        if (Text::equalsIgnoringCase(valueStrings[i], Text::trimmed(text)))
+        if (eacp::Strings::equalsCaseInsensitive(valueStrings[i], trimmed))
             return low + static_cast<float>(i);
 
     return Parameter::textToValue(text);

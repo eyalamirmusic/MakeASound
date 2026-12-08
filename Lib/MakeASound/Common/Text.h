@@ -10,16 +10,7 @@
 namespace MakeASound::Text
 {
 
-constexpr auto whitespace = std::string_view {" \t\n\v\f\r"};
-
-char toLower(char c) noexcept;
-
-bool equalsIgnoringCase(std::string_view a, std::string_view b) noexcept;
 bool containsIgnoringCase(std::string_view text, std::string_view part) noexcept;
-bool endsWithIgnoringCase(std::string_view text, std::string_view suffix) noexcept;
-
-std::string_view trimmed(std::string_view text,
-                         std::string_view chars = whitespace) noexcept;
 
 // Escaped for XML text and attribute values. XML 1.0 has no form for the
 // control characters other than tab, newline and return, so those become '?'.

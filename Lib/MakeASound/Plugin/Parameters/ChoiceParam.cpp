@@ -1,5 +1,6 @@
 #include "ChoiceParam.h"
-#include "../../Common/Text.h"
+
+#include <eacp/Core/Utils/Strings.h>
 
 #include <cmath>
 
@@ -84,8 +85,10 @@ int ChoiceParam::indexOfChoice(std::string_view text) const noexcept
         if (choices[i] == text)
             return i;
 
+    auto trimmed = eacp::Strings::trimmedView(text);
+
     for (auto i = 0; i < numChoices(); ++i)
-        if (Text::equalsIgnoringCase(choices[i], Text::trimmed(text)))
+        if (eacp::Strings::equalsCaseInsensitive(choices[i], trimmed))
             return i;
 
     return -1;

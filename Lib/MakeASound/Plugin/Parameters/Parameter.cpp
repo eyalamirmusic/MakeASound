@@ -1,8 +1,8 @@
 #include "Parameter.h"
-#include "../../Common/Text.h"
 
 #include "../../Common/Math.h"
 #include <eacp/Core/Utils/Format.h>
+#include <eacp/Core/Utils/Strings.h>
 
 #include <cerrno>
 #include <cmath>
@@ -151,7 +151,7 @@ bool Parameter::fromStateText(std::string_view text)
 
 std::optional<float> Parameter::parseNumber(std::string_view text)
 {
-    auto terminated = std::string {Text::trimmed(text)};
+    auto terminated = std::string {eacp::Strings::trimmedView(text)};
     auto* end = static_cast<char*>(nullptr);
 
     errno = 0;

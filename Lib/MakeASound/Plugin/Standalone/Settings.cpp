@@ -1,8 +1,8 @@
 #include "Settings.h"
-#include "../../Common/Text.h"
 
 #include <eacp/Core/Utils/FilePath.h>
 #include <eacp/Core/Utils/Files.h>
+#include <eacp/Core/Utils/Strings.h>
 
 #include <algorithm>
 
@@ -62,7 +62,7 @@ std::optional<Settings> loadSettings(const std::string& path)
     {
         auto text = eacp::Files::readFile(path);
 
-        if (Text::trimmed(text).empty())
+        if (eacp::Strings::trimmedView(text).empty())
             return std::nullopt;
 
         auto json = Miro::Json::getParsedValue(text);
