@@ -113,8 +113,7 @@ if (WIN32)
             _SILENCE_CXX17_CODECVT_HEADER_DEPRECATION_WARNING)
 endif ()
 
-# Never a unity build: the test suite's files repeat names in anonymous
-# namespaces.
+# A unity build under MAKEASOUND_UNITY_BUILD, as CI builds it.
 set_target_properties(StressorVST3Validator PROPERTIES
-        UNITY_BUILD OFF
+        UNITY_BUILD ${MAKEASOUND_UNITY_BUILD}
         FOLDER External/VST3_SDK)
