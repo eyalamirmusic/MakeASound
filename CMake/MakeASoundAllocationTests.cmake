@@ -41,6 +41,11 @@
 # both test-only, never in a shipped binary). Defined whenever MakeASoundPlugin
 # is, so it works with MakeASound as a CPM subdirectory, not only top level: the
 # sources are read from this tree's Tests/ by path, which needs no Tests/ build.
+#
+# The executable, and the AU module archive beside it, are unity builds when
+# MAKEASOUND_UNITY_BUILD_TESTS is ON (MAKEASOUND_CI_BUILD forces it), as
+# MakeASound's own test executables are; OFF by default, so a consumer compiles
+# them a TU per source unless it turns the option on.
 
 function(makeasound_add_allocation_tests plugin)
     cmake_parse_arguments(PARSE_ARGV 1 ARG "" "TEST_PREFIX" "")
@@ -107,6 +112,7 @@ function(makeasound_add_allocation_tests plugin)
         set(au_module ${target}-AU)
         _makeasound_add_au_test_module(${au_module}
                 MakeASoundAUView_${id}_AllocationTests
+                UNITY ${MAKEASOUND_UNITY_BUILD_TESTS}
                 SOURCES "${dir}/AUTestPluginAccess.cpp"
                 LIBRARIES ${plugin})
 
@@ -131,6 +137,12 @@ function(makeasound_add_allocation_tests plugin)
 
         list(APPEND sources "${dir}/PluginAllocations/AUv3.mm" "${auv3_host}"
                 ${auv3_sources})
+
+        # The module's own sources stay out of the unity batch: included rather
+        # than compiled as the main file, AudioUnit.mm trips clang's
+        # -Wnullability-completeness. MakeASoundTests compiles them alone too.
+        set_source_files_properties(${auv3_sources} PROPERTIES
+                SKIP_UNITY_BUILD_INCLUSION ON)
         list(APPEND links MakeASoundAUv3 MakeASoundAUDescribe ${auv3_view_libraries})
         list(APPEND definitions MAKEASOUND_AUV3_CLASS_SUFFIX=${id}_AllocationTests)
         set(has_objc_sources ON)
@@ -181,10 +193,15 @@ function(makeasound_add_allocation_tests plugin)
     endif ()
 
     # Release LTO as every target of ours has: eacp's Release archives are LTO
-    # bitcode under Clang. Never a unity build: VST3Common.h must open the VST3 TU.
+    # bitcode under Clang. A unity build under MAKEASOUND_UNITY_BUILD_TESTS, as
+    # MakeASound's own test executables are (OFF unless the consumer turns it on).
     set_target_properties(${target} PROPERTIES
-            UNITY_BUILD OFF
+            UNITY_BUILD "${MAKEASOUND_UNITY_BUILD_TESTS}"
             INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE)
+
+    if ("VST3" IN_LIST formats AND TARGET MakeASoundVST3)
+        _makeasound_vst3_unity_prelude(${target})
+    endif ()
 
     if (definitions)
         target_compile_definitions(${target} PRIVATE ${definitions})
@@ -197,6 +214,19 @@ function(makeasound_add_allocation_tests plugin)
 
     if (hosted_vst3)
         add_dependencies(${target} ${plugin}-VST3)
+    endif ()
+endfunction()
+
+# <target>, a test target compiling VST3 suites: if it is a unity build, each
+# batch opens with VST3Common.h. That header renames IEditController's setState/
+# getState while it includes the SDK, so it has to come before any other SDK
+# header, and a unity batch is one TU: it cannot rely on which source comes first.
+function(_makeasound_vst3_unity_prelude target)
+    get_target_property(unity ${target} UNITY_BUILD)
+
+    if (unity)
+        set_target_properties(${target} PROPERTIES UNITY_BUILD_CODE_BEFORE_INCLUDE
+                "#include <MakeASound/Plugin/VST3/VST3Common.h>")
     endif ()
 endfunction()
 

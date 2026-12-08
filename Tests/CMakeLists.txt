@@ -687,12 +687,9 @@ function(_makeasound_test_tool target define)
             ${define}="$<TARGET_FILE:${target}>")
 endfunction()
 
-# VST3Common.h renames IEditController's setState/getState while it includes the
-# SDK, and has to come before any other SDK header: a unity batch is one TU, so
-# it opens each batch rather than relying on which suite comes first.
-if (MAKEASOUND_UNITY_BUILD_TESTS AND TARGET vst3sdk)
-    set_target_properties(MakeASoundTests PROPERTIES UNITY_BUILD_CODE_BEFORE_INCLUDE
-            "#include <MakeASound/Plugin/VST3/VST3Common.h>")
+# VST3Common.h opens each unity batch (CMake/MakeASoundAllocationTests.cmake).
+if (TARGET vst3sdk)
+    _makeasound_vst3_unity_prelude(MakeASoundTests)
 endif ()
 
 if (MAKEASOUND_TEST_AUV3_SOURCES)
