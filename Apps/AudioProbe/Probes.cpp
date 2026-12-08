@@ -187,7 +187,7 @@ void ProbeSet::refreshSession()
     }
 
     auto name = [](const MS::SessionState& state)
-    { return MS::getSessionCategoryName(state.category); };
+    { return std::string(Miro::enumToString(state.category)); };
 
     auto touched = before.category != after.category;
 

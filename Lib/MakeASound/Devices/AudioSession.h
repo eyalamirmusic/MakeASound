@@ -29,8 +29,6 @@ enum class SessionCategory
     Ambient
 };
 
-std::string getSessionCategoryName(SessionCategory category);
-
 // What the session tunes the route for, on top of the category. VoiceChat is what
 // voice processing wants (PlayAndRecord only); the others are listed for apps that
 // set one themselves.
@@ -42,8 +40,6 @@ enum class SessionMode
     SpokenAudio,
     Measurement
 };
-
-std::string getSessionModeName(SessionMode mode);
 
 struct SessionOptions
 {

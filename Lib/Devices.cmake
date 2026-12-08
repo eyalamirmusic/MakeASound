@@ -4,7 +4,6 @@
 add_library(MakeASound STATIC
         MakeASound/Devices/DeviceInfo.cpp
         MakeASound/Devices/DeviceManager.cpp
-        MakeASound/Devices/AudioSession.cpp
         MakeASound/Devices/VoiceProcessing.cpp
         MakeASound/Devices/Engine.cpp
         MakeASound/MiniAudio/MiniAudio-Backend.cpp
