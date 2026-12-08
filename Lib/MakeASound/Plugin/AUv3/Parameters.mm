@@ -1,12 +1,15 @@
 #include "Parameters.h"
-#include "Text.h"
 #include "../AU/HostParameters.h"
+
+#include <eacp/Core/ObjC/Strings.h>
 
 namespace MakeASound::AUv3
 {
 
 namespace
 {
+using eacp::Strings::toNSString;
+
 AUParameter* makeParameter(const ParameterList::Entry& entry,
                            const AU::ParameterSpace& space)
 {

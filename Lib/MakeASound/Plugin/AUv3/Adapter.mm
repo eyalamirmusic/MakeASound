@@ -2,12 +2,13 @@
 #include "Conversion.h"
 #include "Parameters.h"
 #include "State.h"
-#include "Text.h"
 #include "../AU/BufferTables.h"
 #include "../AU/ComponentType.h"
 #include "../AU/HostParameters.h"
 #include "../Core/Identity.h"
 #include "../Realtime/MessageThread.h"
+
+#include <eacp/Core/ObjC/Strings.h>
 
 #include <algorithm>
 #include <cstddef>
@@ -21,6 +22,7 @@ namespace MakeASound::AUv3
 namespace
 {
 using AU::maxPublishedChannels;
+using eacp::Strings::toNSString;
 
 constexpr auto defaultSampleRate = 44100.0;
 constexpr auto treeSyncInterval = NSEC_PER_SEC / 30;
