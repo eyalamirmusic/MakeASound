@@ -3,6 +3,7 @@
 #include <MakeASound/Validator/CoreTests.h>
 
 #include <eacp/Core/Utils/Files.h>
+#include <eacp/Core/Utils/Format.h>
 #include <eacp/Core/Utils/Strings.h>
 
 namespace MakeASound::Stressor
@@ -200,6 +201,34 @@ bool isSelected(const ToolOptions& options, std::string_view name)
             return true;
 
     return false;
+}
+
+std::string_view formatLabel(PluginFormat format) noexcept
+{
+    switch (format)
+    {
+        case PluginFormat::VST3:
+            return "VST3";
+        case PluginFormat::AU:
+            return "AU";
+        case PluginFormat::AUv3:
+            return "AUv3";
+        case PluginFormat::AAX:
+            return "AAX";
+        case PluginFormat::CLAP:
+            return "CLAP";
+        case PluginFormat::Standalone:
+            return "Standalone";
+        case PluginFormat::Unknown:
+            break;
+    }
+
+    return "?";
+}
+
+std::string seedText(std::int64_t seed)
+{
+    return Strings::format("0x{:x}", static_cast<std::uint64_t>(seed));
 }
 
 } // namespace MakeASound::Stressor

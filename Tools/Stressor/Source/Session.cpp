@@ -76,32 +76,10 @@ Hosting::PluginDescription describeTarget(const std::string& target,
     return description;
 }
 
-std::string_view formatName(PluginFormat format)
-{
-    switch (format)
-    {
-        case PluginFormat::VST3:
-            return "VST3";
-        case PluginFormat::AU:
-            return "AU";
-        case PluginFormat::AUv3:
-            return "AUv3";
-        case PluginFormat::AAX:
-            return "AAX";
-        case PluginFormat::CLAP:
-            return "CLAP";
-        case PluginFormat::Standalone:
-        case PluginFormat::Unknown:
-            break;
-    }
-
-    return "?";
-}
-
 std::string fileStem(const Hosting::PluginDescription& plugin)
 {
     const auto& name = plugin.name.empty() ? plugin.path : plugin.name;
-    const auto label = name + " (" + std::string(formatName(plugin.format)) + ")";
+    const auto label = name + " (" + std::string(formatLabel(plugin.format)) + ")";
 
     auto stem = eacp::Files::legalFileName(label);
     std::replace(stem.begin(), stem.end(), ' ', '-');

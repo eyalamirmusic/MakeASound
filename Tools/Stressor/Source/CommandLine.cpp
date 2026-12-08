@@ -16,11 +16,6 @@ namespace
 {
 namespace Strings = eacp::Strings;
 
-std::string seedText(std::int64_t seed)
-{
-    return Strings::format("0x{:x}", static_cast<std::uint64_t>(seed));
-}
-
 // A number as parseNumberList reads it back: the shortest of 15 significant
 // digits (snprintf, since std::format's floating point needs macOS 13.3).
 std::string numberText(double number)
