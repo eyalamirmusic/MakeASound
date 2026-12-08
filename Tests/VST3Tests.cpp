@@ -2432,6 +2432,26 @@ auto tRetitleUnhandled =
     check(MakeASound::VST3::toUtf8(infoAt(*host.adapter, 0).title) == "Volume");
 };
 
+auto tMalformedText = test("VST3/malformedUtf8ReachesTheHostAsReplacements") = []
+{
+    Vst::String128 text {};
+    MakeASound::VST3::copyTo(text, "a\xffz");
+
+    check(text[0] == u'a');
+    check(text[1] == u'\xfffd');
+    check(text[2] == u'z');
+    check(text[3] == 0);
+    check(MakeASound::VST3::toUtf8(text) == "a\xef\xbf\xbdz");
+
+    auto emoji = std::string {};
+
+    for (auto i = 0; i < 64; ++i)
+        emoji += "\xf0\x9f\x8e\xb5";
+
+    MakeASound::VST3::copyTo(text, emoji);
+    check(std::u16string_view {text}.size() == 126);
+};
+
 // The channel context a host hands IInfoListener: strings and integers by key.
 // Stack-owned, so its reference count is a no-op.
 struct TestChannelContext final : Vst::IAttributeList
