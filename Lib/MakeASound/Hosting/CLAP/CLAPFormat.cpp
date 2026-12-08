@@ -12,6 +12,8 @@
 #include <clap/plugin.h>
 #include <clap/version.h>
 
+#include <eacp/Core/Utils/Strings.h>
+
 #include <cstring>
 
 namespace MakeASound::Hosting
@@ -151,7 +153,7 @@ Vector<std::string> CLAPFormat::findTargets(const Vector<std::string>& folders) 
 
 bool CLAPFormat::ownsTarget(std::string_view target) const
 {
-    return Text::endsWithIgnoringCase(target, ".clap");
+    return eacp::Strings::endsWithCaseInsensitive(target, ".clap");
 }
 
 ModuleScan CLAPFormat::scan(std::string_view target) const

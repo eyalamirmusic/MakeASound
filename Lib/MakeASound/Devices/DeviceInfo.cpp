@@ -1,5 +1,6 @@
 #include "DeviceInfo.h"
-#include "../Common/Text.h"
+
+#include <eacp/Core/Utils/Strings.h>
 
 #include <algorithm>
 #include <array>
@@ -38,7 +39,7 @@ std::string squash(std::string_view text)
 
     for (auto c: text)
         if (std::isalnum(static_cast<unsigned char>(c)) != 0)
-            result += Text::toLower(c);
+            result += eacp::Strings::toLowerAscii(c);
 
     return result;
 }

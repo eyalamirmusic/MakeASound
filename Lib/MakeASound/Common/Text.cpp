@@ -1,20 +1,9 @@
 #include "Text.h"
 
-#include <algorithm>
+#include <eacp/Core/Utils/Strings.h>
 
 namespace MakeASound::Text
 {
-
-char toLower(char c) noexcept
-{
-    return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c;
-}
-
-bool equalsIgnoringCase(std::string_view a, std::string_view b) noexcept
-{
-    return std::ranges::equal(
-        a, b, [](char x, char y) { return toLower(x) == toLower(y); });
-}
 
 bool containsIgnoringCase(std::string_view text, std::string_view part) noexcept
 {
@@ -22,26 +11,10 @@ bool containsIgnoringCase(std::string_view text, std::string_view part) noexcept
         return false;
 
     for (auto i = std::size_t {0}; i + part.size() <= text.size(); ++i)
-        if (equalsIgnoringCase(text.substr(i, part.size()), part))
+        if (eacp::Strings::equalsCaseInsensitive(text.substr(i, part.size()), part))
             return true;
 
     return false;
-}
-
-bool endsWithIgnoringCase(std::string_view text, std::string_view suffix) noexcept
-{
-    return suffix.size() <= text.size()
-           && equalsIgnoringCase(text.substr(text.size() - suffix.size()), suffix);
-}
-
-std::string_view trimmed(std::string_view text, std::string_view chars) noexcept
-{
-    const auto first = text.find_first_not_of(chars);
-
-    if (first == std::string_view::npos)
-        return {};
-
-    return text.substr(first, text.find_last_not_of(chars) - first + 1);
 }
 
 std::string escapeXml(std::string_view text)

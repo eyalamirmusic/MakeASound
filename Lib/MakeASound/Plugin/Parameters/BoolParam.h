@@ -1,7 +1,8 @@
 #pragma once
 
 #include "Parameter.h"
-#include "../../Common/Text.h"
+
+#include <eacp/Core/Utils/Strings.h>
 
 #include <atomic>
 #include <cmath>
@@ -83,14 +84,16 @@ public:
 private:
     std::optional<bool> parseState(std::string_view text) const
     {
-        auto word = Text::trimmed(text);
+        using eacp::Strings::equalsCaseInsensitive;
 
-        if (Text::equalsIgnoringCase(word, onText)
-            || Text::equalsIgnoringCase(word, "true"))
+        auto word = eacp::Strings::trimmedView(text);
+
+        if (equalsCaseInsensitive(word, onText)
+            || equalsCaseInsensitive(word, "true"))
             return true;
 
-        if (Text::equalsIgnoringCase(word, offText)
-            || Text::equalsIgnoringCase(word, "false"))
+        if (equalsCaseInsensitive(word, offText)
+            || equalsCaseInsensitive(word, "false"))
             return false;
 
         if (auto number = parseNumber(text); number && std::isfinite(*number))

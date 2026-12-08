@@ -1,7 +1,7 @@
 #include "CoreMIDI-Backend.h"
-#include "../Common/Text.h"
 
 #include <eacp/Core/Apple/CFStrings.h>
+#include <eacp/Core/Utils/Strings.h>
 
 #include <mach/mach_time.h>
 
@@ -61,7 +61,7 @@ std::string getStringProperty(MIDIObjectRef object, CFStringRef property)
 
 std::string trim(const std::string& text)
 {
-    return std::string {Text::trimmed(text, " ")};
+    return std::string {eacp::Strings::trimmedView(text, " ")};
 }
 
 // How a port has always been named here: the endpoint's own name with the

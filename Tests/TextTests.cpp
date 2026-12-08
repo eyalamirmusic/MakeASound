@@ -14,25 +14,6 @@ namespace TextTests
 using namespace nano;
 namespace Text = MakeASound::Text;
 
-auto lowerCase = test("Core/Text/toLowerFoldsOnlyAsciiLetters") = []
-{
-    check(Text::toLower('A') == 'a');
-    check(Text::toLower('Z') == 'z');
-    check(Text::toLower('a') == 'a');
-    check(Text::toLower('@') == '@');
-    check(Text::toLower('[') == '[');
-    check(Text::toLower('5') == '5');
-    check(Text::toLower('\xC4') == '\xC4');
-};
-
-auto equalsCase = test("Core/Text/equalsIgnoringCase") = []
-{
-    check(Text::equalsIgnoringCase("High", "hIGH"));
-    check(Text::equalsIgnoringCase("", ""));
-    check(!Text::equalsIgnoringCase("High", "Highs"));
-    check(!Text::equalsIgnoringCase("Band", "High"));
-};
-
 auto containsCase = test("Core/Text/containsIgnoringCase") = []
 {
     check(Text::containsIgnoringCase("1.5 KHz", "khz"));
@@ -41,24 +22,6 @@ auto containsCase = test("Core/Text/containsIgnoringCase") = []
     check(Text::containsIgnoringCase("", ""));
     check(!Text::containsIgnoringCase("1500 Hz", "k"));
     check(!Text::containsIgnoringCase("ms", "msec"));
-};
-
-auto endsWithCase = test("Core/Text/endsWithIgnoringCase") = []
-{
-    check(Text::endsWithIgnoringCase("Gain.VST3", ".vst3"));
-    check(Text::endsWithIgnoringCase("x.clap", ""));
-    check(!Text::endsWithIgnoringCase("Gain.vst3.bak", ".vst3"));
-    check(!Text::endsWithIgnoringCase("st3", ".vst3"));
-};
-
-auto trimmedCase = test("Core/Text/trimmedStripsTheGivenCharacters") = []
-{
-    check(Text::trimmed(" \t\n\v\f\r on \r\n") == "on");
-    check(Text::trimmed("   ").empty());
-    check(Text::trimmed("").empty());
-    check(Text::trimmed("a b") == "a b");
-    check(Text::trimmed("\t name \t", " ") == "\t name \t");
-    check(Text::trimmed("  name  ", " ") == "name");
 };
 
 auto escapeCase = test("Core/Text/escapeXml") = []

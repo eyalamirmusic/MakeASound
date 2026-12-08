@@ -15,6 +15,7 @@
 #include <ScanProtocol/ScanWorker.h>
 
 #include <eacp/Core/Utils/FilePath.h>
+#include <eacp/Core/Utils/Strings.h>
 
 #include <map>
 #include <string>
@@ -46,7 +47,7 @@ public:
 
     bool ownsTarget(std::string_view target) const override
     {
-        return Text::endsWithIgnoringCase(target, ".vst3");
+        return eacp::Strings::endsWithCaseInsensitive(target, ".vst3");
     }
 
     ModuleScan scan(std::string_view target) const override
