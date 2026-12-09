@@ -203,6 +203,8 @@ protected:
     float indexToPlain(float normalized) const noexcept;
     static float roundToIndex(float plain) noexcept;
 
+    // The number text starts with, in any locale: surrounding spaces, a sign and
+    // trailing text ("440 Hz") are allowed.
     static std::optional<float> parseNumber(std::string_view text);
     // value through a std::format-style brace pattern ("{:+.1f} dB"), checked at
     // run time: a bad pattern comes back as error text, never a throw.

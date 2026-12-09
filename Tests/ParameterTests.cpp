@@ -7,8 +7,10 @@
 #include <NanoTest/NanoTest.h>
 
 #include <array>
+#include <clocale>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <string>
 #include <vector>
 
@@ -739,6 +741,91 @@ auto tFloat = test("Parameters/floatRoundTripsAndClamps") = []
     auto withLabel = FloatParam {"Width", 0.f, 2.f, 1.f, {.label = "x"}};
     check(withLabel.valueToText(0.5f) == "0.5 x");
     check(near(withLabel.textToValue("1.25 x"), 1.25f));
+};
+
+// Sets LC_NUMERIC to a locale whose decimal point is a comma, if the machine
+// has one, and puts the previous one back.
+struct CommaDecimalLocale
+{
+    CommaDecimalLocale()
+    {
+        for (const auto* name: {"de_DE.UTF-8",
+                                "de_DE.utf8",
+                                "de_DE",
+                                "fr_FR.UTF-8",
+                                "fr_FR.utf8",
+                                "German_Germany.1252",
+                                "de-DE"})
+        {
+            if (std::setlocale(LC_NUMERIC, name) != nullptr
+                && std::string(std::localeconv()->decimal_point) == ",")
+            {
+                active = true;
+                return;
+            }
+        }
+
+        std::setlocale(LC_NUMERIC, previous.c_str());
+    }
+
+    ~CommaDecimalLocale() { std::setlocale(LC_NUMERIC, previous.c_str()); }
+
+    std::string previous = std::setlocale(LC_NUMERIC, nullptr);
+    bool active = false;
+};
+
+void checkNumberParsing()
+{
+    auto param = FloatParam {"Amount", -1000.f, 1000.f, 7.f};
+
+    check(near(param.textToValue("2.5"), 2.5f));
+    check(near(param.textToValue("  -0.25  "), -0.25f));
+    check(near(param.textToValue("+3.5"), 3.5f));
+    check(near(param.textToValue(".5"), 0.5f));
+    check(near(param.textToValue("440 Hz"), 440.f));
+    check(near(param.textToValue("440Hz"), 440.f));
+    check(near(param.textToValue("-6.5dB"), -6.5f));
+    check(near(param.textToValue("1e2"), 100.f));
+    check(near(param.textToValue("1e"), 1.f));
+    check(near(param.textToValue("2.5e-1x"), 0.25f));
+    check(near(param.textToValue("12,5"), 12.f));
+    check(near(param.textToValue(""), 7.f));
+    check(near(param.textToValue("Hz 440"), 7.f));
+    check(near(param.textToValue("- 5"), 7.f));
+    check(near(param.textToValue("+-5"), 7.f));
+
+    check(param.fromStateText("0.125"));
+    check(near(param.getValue(), 0.125f));
+    check(!param.fromStateText("inf"));
+    check(!param.fromStateText("nan"));
+    check(!param.fromStateText("x1"));
+    check(near(param.getValue(), 0.125f));
+}
+
+auto tParse =
+    test("Parameters/textReadsTheLeadingNumber") = [] { checkNumberParsing(); };
+
+auto tParseLocale = test("Parameters/textParsingIgnoresTheLocale") = []
+{
+    auto locale = CommaDecimalLocale {};
+
+    if (!locale.active)
+        std::puts("No comma-decimal locale here: parsing in the C locale only");
+
+    checkNumberParsing();
+
+    auto state = MakeASound::State<SynthParams> {};
+    state.params.gain.setValue(-6.25f);
+    state.params.osc1.attack.setValue(0.75f);
+
+    auto json = state.serialize();
+    check(json.find(R"("Gain":-6.25)") != std::string::npos);
+    check(json.find(R"("Attack":0.75)") != std::string::npos);
+
+    auto loaded = MakeASound::State<SynthParams> {};
+    loaded.deserialize(json);
+    check(near(loaded.params.gain.getValue(), -6.25f));
+    check(near(loaded.params.osc1.attack.getValue(), 0.75f));
 };
 
 auto tChoice = test("Parameters/choiceRoundTripsByIndexAndName") = []
