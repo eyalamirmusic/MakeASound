@@ -17,9 +17,6 @@
 #include <eacp/Core/Utils/Format.h>
 #include <eacp/Core/Utils/Strings.h>
 
-#include <cinttypes>
-#include <cstdio>
-
 namespace MakeASound::Stressor
 {
 
@@ -85,15 +82,11 @@ void printResult(LiveConsole& out,
 {
     const auto test = testLabel(result.test, result.repeat, repeats);
 
-    char line[512];
-    std::snprintf(line,
-                  sizeof line,
-                  "%-5s %-34s %-28s %6" PRId64 " ms",
-                  std::string(statusWord(result.status)).c_str(),
-                  pluginLabel(plugin).c_str(),
-                  test.c_str(),
-                  result.durationMs);
-    out.print(line);
+    out.print(Strings::format("{:<5} {:<34} {:<28} {:>6} ms",
+                              statusWord(result.status),
+                              pluginLabel(plugin),
+                              test,
+                              result.durationMs));
 
     // A failure's or an error's own lines, and a skip's reason, at once: the
     // full log is in --output-dir and the reports.
@@ -123,14 +116,7 @@ void printStarted(LiveConsole& out,
         return;
     }
 
-    char line[512];
-    std::snprintf(line,
-                  sizeof line,
-                  "%-5s %-34s %s",
-                  "RUN",
-                  pluginLabel(plugin).c_str(),
-                  test.c_str());
-    out.print(line);
+    out.print(Strings::format("{:<5} {:<34} {}", "RUN", pluginLabel(plugin), test));
 }
 
 int listTests(const Vector<std::string>& arguments)
@@ -149,15 +135,11 @@ int listTests(const Vector<std::string>& arguments)
     for (const auto& test: Validator::coreTests())
     {
         const auto runs = test.level <= strictness;
-        char line[256];
-        std::snprintf(line,
-                      sizeof line,
-                      "%-28s level %2d%s%s",
-                      test.name.c_str(),
-                      test.level,
-                      test.needsGui ? ", GUI" : "",
-                      runs ? "" : "  (not at this strictness)");
-        Console::print(line);
+        Console::print(Strings::format("{:<28} level {:>2}{}{}",
+                                       test.name,
+                                       test.level,
+                                       test.needsGui ? ", GUI" : "",
+                                       runs ? "" : "  (not at this strictness)"));
 
         if (runs)
             Console::print("    " + test.describe(strictness));
@@ -223,20 +205,17 @@ int printSummary(const Session& session)
 {
     const auto summary = session.summary();
 
-    char text[256];
-    std::snprintf(text,
-                  sizeof text,
-                  "Stressor: %d test(s): %d passed, %d failed, %d error(s), %d "
-                  "skipped, in %.1f s (%d worker process(es), at most %d at once)",
-                  summary.tests,
-                  summary.passed,
-                  summary.failed,
-                  summary.errors,
-                  summary.skipped,
-                  static_cast<double>(session.report().durationMs) / 1000.0,
-                  session.workersLaunched(),
-                  session.peakWorkers());
-    Console::print(text);
+    Console::print(Strings::format(
+        "Stressor: {} test(s): {} passed, {} failed, {} error(s), {} skipped, in "
+        "{:.1f} s ({} worker process(es), at most {} at once)",
+        summary.tests,
+        summary.passed,
+        summary.failed,
+        summary.errors,
+        summary.skipped,
+        static_cast<double>(session.report().durationMs) / 1000.0,
+        session.workersLaunched(),
+        session.peakWorkers()));
 
     if (session.warnings() > 0)
         Console::print(Strings::concat("Stressor: ",

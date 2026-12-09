@@ -7,8 +7,6 @@
 
 #include <ResEmbed/ResEmbed.h>
 
-#include <cstdio>
-
 namespace MakeASound::Stressor
 {
 
@@ -17,12 +15,10 @@ namespace
 namespace Strings = eacp::Strings;
 
 // A number as parseNumberList reads it back: the shortest of 15 significant
-// digits (snprintf, since std::format's floating point needs macOS 13.3).
+// digits.
 std::string numberText(double number)
 {
-    char text[64];
-    std::snprintf(text, sizeof text, "%.15g", number);
-    return text;
+    return Strings::format("{:.15g}", number);
 }
 
 std::string numberText(int number)

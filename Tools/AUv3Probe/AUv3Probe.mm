@@ -11,6 +11,10 @@
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
 
+#include <eacp/Core/Utils/Console.h>
+#include <eacp/Core/Utils/Format.h>
+#include <eacp/Core/Utils/Strings.h>
+
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -20,6 +24,8 @@
 
 namespace
 {
+namespace Strings = eacp::Strings;
+
 constexpr auto blockSize = AUAudioFrameCount {512};
 constexpr auto blocks = 16;
 constexpr auto timeoutSeconds = 30.0;
@@ -141,10 +147,9 @@ bool isRegistered(const Component& component)
     auto actual = AudioComponentDescription {};
     AudioComponentGetDescription(found, &actual);
     auto isV3 = (actual.componentFlags & kAudioComponentFlag_IsV3AudioUnit) != 0;
-    char flags[16];
-    std::snprintf(flags, sizeof(flags), "%x", actual.componentFlags);
-    say(std::string("  registered, flags 0x") + flags
-        + (isV3 ? " (v3)" : " (not v3)"));
+    say(Strings::format("  registered, flags 0x{:x}{}",
+                        actual.componentFlags,
+                        isV3 ? " (v3)" : " (not v3)"));
 
     return isV3;
 }
@@ -276,18 +281,15 @@ bool renders(AUAudioUnit* unit, bool isInstrument)
 
     [unit deallocateRenderResources];
 
-    char line[96];
-    std::snprintf(
-        line,
-        sizeof(line),
-        "  rendered %d x %u frames at %.0f Hz, %d channels: status %d, peak %.3f",
+    say(Strings::format(
+        "  rendered {} x {} frames at {:.0f} Hz, {} channels: status {}, peak "
+        "{:.3f}",
         blocks,
         blockSize,
         rate,
         channels,
         static_cast<int>(status),
-        peak);
-    say(line);
+        peak));
 
     return status == noErr && peak > 0.01f;
 }
@@ -368,7 +370,8 @@ int main(int argc, char* argv[])
 
         if (components.empty())
         {
-            std::fprintf(stderr, "usage: %s <app or appex>...\n", argv[0]);
+            eacp::Console::printError(
+                Strings::concat("usage: ", argv[0], " <app or appex>..."));
             return 1;
         }
 
