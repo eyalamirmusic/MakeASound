@@ -1,9 +1,9 @@
 #include "ParameterGroup.h"
 #include "IdPath.h"
 #include "../State/StateContext.h"
+#include <eacp/Core/Utils/Strings.h>
 
 #include <cmath>
-#include <cstdlib>
 
 namespace MakeASound
 {
@@ -58,7 +58,8 @@ void saveParameter(Miro::Reflector& ref, const Parameter& param)
             break;
     }
 
-    auto number = std::strtod(param.toStateText().c_str(), nullptr);
+    auto number = eacp::Strings::tryParse<double>(param.toStateText())
+                      .value_or(param.getValue());
     ref.visit(number);
 }
 

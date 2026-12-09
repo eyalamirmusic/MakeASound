@@ -4,15 +4,29 @@
 #include <eacp/Core/Utils/Format.h>
 #include <eacp/Core/Utils/Strings.h>
 
-#include <cerrno>
 #include <cmath>
-#include <cstdlib>
 
 namespace MakeASound
 {
 namespace
 {
 using Math::clampUnit;
+
+bool canBePartOfANumber(char c) noexcept
+{
+    return eacp::Strings::isAsciiAlphanumeric(c) || c == '.' || c == '+' || c == '-'
+           || c == '(' || c == ')' || c == '_';
+}
+
+int numberCandidateLength(std::string_view text) noexcept
+{
+    auto length = 0;
+
+    while (length < (int) text.size() && canBePartOfANumber(text[length]))
+        ++length;
+
+    return length;
+}
 
 } // namespace
 
@@ -151,16 +165,16 @@ bool Parameter::fromStateText(std::string_view text)
 
 std::optional<float> Parameter::parseNumber(std::string_view text)
 {
-    auto terminated = std::string {eacp::Strings::trimmedView(text)};
-    auto* end = static_cast<char*>(nullptr);
+    auto number = eacp::Strings::trimmedView(text);
 
-    errno = 0;
-    auto value = std::strtof(terminated.c_str(), &end);
+    if (number.starts_with('+') && !number.starts_with("+-"))
+        number.remove_prefix(1);
 
-    if (end == terminated.c_str() || errno != 0)
-        return std::nullopt;
+    for (auto length = numberCandidateLength(number); length > 0; --length)
+        if (auto value = eacp::Strings::tryParse<float>(number.substr(0, length)))
+            return value;
 
-    return value;
+    return std::nullopt;
 }
 
 std::string Parameter::formatNumber(std::string_view pattern, float value)
