@@ -264,8 +264,14 @@ function(makeasound_add_plugin name)
             set(target ${name}-Standalone)
 
             # On Android the shared library NativeActivity loads, with its module
-            # in eacp's Android Studio project.
-            if (ANDROID)
+            # in eacp's Android Studio project. On the web eacp's app has the web
+            # link options and a page of its own.
+            if (EMSCRIPTEN)
+                eacp_add_app(${target} ${standalone_sources}
+                        BUNDLE_ID "${ARG_BUNDLE_ID}"
+                        DISPLAY_NAME "${ARG_OUTPUT_NAME}"
+                        VERSION "${ARG_VERSION}")
+            elseif (ANDROID)
                 if (ARG_NO_AUDIO_INPUT)
                     set(permissions)
                 else ()

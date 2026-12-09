@@ -178,7 +178,8 @@ endif ()
 # which uses the C API directly (no clap-helpers). Header only, so an INTERFACE
 # target, SYSTEM so a consumer's warnings stay off them. Desktop only, and a
 # consumer's own `clap` target (CLAP's CMake defines one) is used as it is.
-if (MAKEASOUND_BUILD_CLAP AND NOT IOS AND NOT ANDROID AND NOT TARGET clap)
+if (MAKEASOUND_BUILD_CLAP AND NOT IOS AND NOT MAKEASOUND_STANDALONE_ONLY
+        AND NOT TARGET clap)
     include(CPM)
 
     CPMAddPackage(

@@ -2,11 +2,12 @@
 
 #include "../Common/Common.h"
 
+#include <eacp/Core/Threads/EventLoop.h>
 #include <eacp/Core/Threads/Mutex.h>
-#include <eacp/Core/Threads/Timer.h>
 #include <eacp/Core/Utils/Singleton.h>
 
 #include <algorithm>
+#include <utility>
 
 namespace MakeASound::MSampler
 {
@@ -14,8 +15,8 @@ namespace MakeASound::MSampler
 namespace
 {
 // The garbage collector behind makeMessageThreadPtr(): it holds a copy of every
-// tracked shared_ptr and, on a message-thread timer, releases the ones it alone
-// still owns (use_count() == 1). Dropping that last reference runs the
+// tracked shared_ptr and, in passes on the message thread, releases the ones it
+// alone still owns (use_count() == 1). Dropping that last reference runs the
 // destructor right here, on the message thread, never on the audio thread, which
 // only ever holds references that are not the last.
 //
@@ -23,20 +24,22 @@ namespace
 // voice, in a queued command or in the game's hands reads 2 or more and stays.
 // Once it reads 1 no other thread can copy it any more, so the release is safe.
 //
+// A pass is a one-shot callAfter, scheduled only while something is tracked, so
+// an idle reaper leaves nothing pending: no repeating timer to keep a web
+// runtime alive past main().
+//
 // One per process, immortal (eacp::Singleton::getImmortal), so it outlives every
 // pointer it tracks and nothing of it runs at exit.
 class Reaper
 {
 public:
-    Reaper()
-        : timer([this] { reap(); }, eacp::Time::MS {pollIntervalMs})
-    {
-    }
-
     void track(std::shared_ptr<const void> ptr)
     {
         auto lock = eacp::Threads::ScopedLock(mutex);
         tracked.add(std::move(ptr));
+        lock.unlock();
+
+        schedulePass();
     }
 
     int reap()
@@ -48,6 +51,49 @@ public:
     }
 
 private:
+    // Shared by every copy of a pass's callback, so it ends once that pass has
+    // run, or was dropped unrun by a scheduler that stopped; either way the next
+    // track() can schedule another, and only a pass that ran schedules its own
+    // successor.
+    struct Pass
+    {
+        ~Pass() { reaper.endPass(ran); }
+
+        Reaper& reaper;
+        bool ran = false;
+    };
+
+    // callAfter is called outside the lock, since a dropped pass takes it from
+    // inside the scheduler.
+    void schedulePass()
+    {
+        auto lock = eacp::Threads::ScopedLock(mutex);
+
+        if (std::exchange(passPending, true))
+            return;
+
+        lock.unlock();
+
+        auto pass = std::make_shared<Pass>(*this);
+        eacp::Threads::callAfter(eacp::Time::MS {pollIntervalMs},
+                                 [pass]
+                                 {
+                                     pass->reaper.reap();
+                                     pass->ran = true;
+                                 });
+    }
+
+    void endPass(bool ran)
+    {
+        auto lock = eacp::Threads::ScopedLock(mutex);
+        passPending = false;
+        auto again = ran && !tracked.empty();
+        lock.unlock();
+
+        if (again)
+            schedulePass();
+    }
+
     Vector<std::shared_ptr<const void>> takeUnowned()
     {
         auto lock = eacp::Threads::ScopedLock(mutex);
@@ -71,9 +117,7 @@ private:
 
     eacp::Threads::Mutex mutex;
     Vector<std::shared_ptr<const void>> tracked;
-
-    // Last, so the mutex and the list exist before the timer can first fire.
-    eacp::Threads::Timer timer;
+    bool passPending = false;
 };
 
 Reaper& getReaper()

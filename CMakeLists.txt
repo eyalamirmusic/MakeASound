@@ -196,6 +196,22 @@ function(makeasound_isolate_windows_sources)
     endif ()
 endfunction()
 
+# The web (Emscripten) throws wasm's own exceptions, so every object in a link is
+# compiled with them, the dependencies' included. eacp sets the same for its own
+# subtree only.
+if (EMSCRIPTEN)
+    add_compile_options(-fwasm-exceptions)
+    add_link_options(-fwasm-exceptions)
+endif ()
+
+# Android and the web load no plug-in module, so the standalone is their only
+# format: no VST3, CLAP or AAX, and no SDKs fetched for them.
+if (ANDROID OR EMSCRIPTEN)
+    set(MAKEASOUND_STANDALONE_ONLY ON)
+else ()
+    set(MAKEASOUND_STANDALONE_ONLY OFF)
+endif ()
+
 # Every dependency of ours, in one place. Miro first, so its revision is the
 # one eacp gets. eacp always, since MakeASoundCore links eacp-core.
 find_package(Miro REQUIRED)
@@ -215,9 +231,10 @@ if (PROJECT_IS_TOP_LEVEL)
 endif ()
 
 # The vendored VST3 SDK, the fetched CLAP headers and, on macOS, the fetched
-# AudioUnitSDK; see ThirdParty/README.md. None on Android, where the standalone
-# is the only format.
-if (MAKEASOUND_BUILD_PLUGIN AND NOT MAKEASOUND_DESCRIBE_BUILD AND NOT ANDROID)
+# AudioUnitSDK; see ThirdParty/README.md. None where the standalone is the only
+# format.
+if (MAKEASOUND_BUILD_PLUGIN AND NOT MAKEASOUND_DESCRIBE_BUILD
+        AND NOT MAKEASOUND_STANDALONE_ONLY)
     add_subdirectory(ThirdParty)
 endif ()
 

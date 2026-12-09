@@ -9,6 +9,7 @@
 #include <MakeASound/MSampler/MSampler.h>
 #include <MakeASound/Common/Math.h>
 
+#include <eacp/Core/Platform/Platform.h>
 #include <eacp/Core/Threads/EventLoop.h>
 #include <eacp/Core/Threads/ThreadUtils.h>
 #include <eacp/Core/Utils/Time.h>
@@ -617,6 +618,21 @@ bool pumpUntil(const std::function<bool()>& ready)
     return eacp::Threads::runEventLoopUntil(ready, eacp::Time::MS {5000});
 }
 
+// Runs fn on a thread of its own and waits for it, or right here on the web,
+// which has no threads: the reaper's reference keeps the drop from freeing
+// anything either way.
+void runElsewhere(const std::function<void()>& fn)
+{
+    if (!eacp::Platform::hasThreads())
+    {
+        fn();
+        return;
+    }
+
+    auto thread = std::thread(fn);
+    thread.join();
+}
+
 void drainReaper()
 {
     while (MSampler::reapMessageThreadPtrsNow() > 0)
@@ -656,16 +672,12 @@ auto tPtrFreedOnMessageThread =
     auto audioCopy = ptr;
 
     // The caller's thread and an audio thread both let go; neither frees it.
-    auto caller = std::thread([owned = std::move(ptr)]() mutable { owned.reset(); });
-    caller.join();
-
-    auto audio =
-        std::thread([owned = std::move(audioCopy)]() mutable { owned.reset(); });
-    audio.join();
+    runElsewhere([&ptr] { ptr.reset(); });
+    runElsewhere([&audioCopy] { audioCopy.reset(); });
 
     check(!teardown.destroyed);
 
-    // The reaper's timer frees it on the message thread.
+    // A reaper pass frees it on the message thread.
     check(pumpUntil([&] { return teardown.destroyed.load(); }));
     check(teardown.onMessageThread);
 };
@@ -697,15 +709,13 @@ auto tLifetime = test("MSampler/Mixer/samplesAreFreedOnTheMessageThread") = []
 
     // A game thread plays it and drops its own reference at once.
     auto played = false;
-    auto game = std::thread([&mixer, &played, owned = std::move(sample)]() mutable
-                            { played = mixer.play(std::move(owned)); });
-    game.join();
+    runElsewhere([&] { played = mixer.play(std::move(sample)); });
     check(played);
+    check(sample == nullptr);
     check(!watch.expired());
 
     // An audio thread plays it to its end, and the voice drops it there.
-    auto audio = std::thread([&mixer] { render(mixer, 512); });
-    audio.join();
+    runElsewhere([&mixer] { render(mixer, 512); });
     check(mixer.getNumActiveSounds() == 0);
 
     // Only the reaper holds it now; it goes once the message thread runs.

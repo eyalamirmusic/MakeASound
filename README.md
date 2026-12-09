@@ -36,7 +36,7 @@ A C++20 library for platform-agnostic audio, MIDI and audio plugins.
 
 | Format | Platforms |
 | --- | --- |
-| Standalone app | macOS, Windows, Linux, iOS, Android |
+| Standalone app | macOS, Windows, Linux, iOS, Android, web (Emscripten) |
 | VST3 | macOS, Windows, Linux |
 | AU v2 | macOS |
 | AUv3 | iOS |
@@ -64,7 +64,7 @@ A C++20 library for platform-agnostic audio, MIDI and audio plugins.
 ## Requirements
 
 - CMake 3.31+ and a C++20 compiler.
-- macOS 11+, iOS 15+, Android 13+ (API 33, arm64-v8a), Windows (x64 and ARM64) or Linux.
+- macOS 11+, iOS 15+, Android 13+ (API 33, arm64-v8a), Windows (x64 and ARM64), Linux, or the web (Emscripten).
 - Linux needs `libasound2-dev`, plus the graphics and libcurl dev packages listed in `.github/workflows/ci.yml`.
 
 Dependencies are fetched by [CPM.cmake](CMake/CPM.cmake) at configure time.
@@ -125,6 +125,24 @@ The standalone app is the only format there: each `-Standalone` is a module in
 from the terminal (`installDebug` puts it on a device). Its manifest asks for
 `RECORD_AUDIO` unless the plugin passes `NO_AUDIO_INPUT`, and the app asks for
 the permission when it first opens an input. MIDI is the null backend.
+
+For the web (WebAssembly through Emscripten), with emsdk active:
+
+```bash
+emcmake cmake -S . -B build-wasm -G Ninja -DMAKEASOUND_INSTALL_PLUGINS=OFF
+cmake --build build-wasm
+ctest --test-dir build-wasm --output-on-failure
+```
+
+The standalone app is the only format, each `-Standalone` a `.js` with an
+`.html` page beside it (`<target>-run` opens it). It is single-threaded, as eacp
+is on the web: audio is miniaudio's Web Audio backend (a ScriptProcessor, on the
+page's thread) and MIDI is the null backend. Hosting, the validator, the
+console demo apps and the allocation suites are left out. The tests run under
+node; the ones that wait in eacp's loop need JSPI, which is node 25 or later
+(eacp's `EACP_WEB_TEST_NODE`; `"<node>;--experimental-wasm-jspi"` for node 24).
+`MakeASoundTests` is built but not run as a whole, since node has no audio
+device: run its other groups with `--test-group`.
 
 Main options: `MAKEASOUND_BUILD_DEVICES`, `MAKEASOUND_MIDI_BACKEND` (`Auto` or `Null`), `MAKEASOUND_BUILD_PLUGIN`, `MAKEASOUND_BUILD_HOSTING`, `MAKEASOUND_BUILD_VALIDATOR`, `MAKEASOUND_BUILD_VST3_VALIDATOR`, `MAKEASOUND_BUILD_AAX`, `MAKEASOUND_BUILD_CLAP`, `MAKEASOUND_INSTALL_PLUGINS`, `MAKEASOUND_IOS_TEAM`.
 
@@ -321,7 +339,7 @@ mixer.setMusicVolume(0.5f);      // glides there, no zipper noise
 ```
 
 - **Threads.** Every control call comes from one thread (the queue has a single producer). None of them allocates, and each returns `false` when the command queue is full. The audio thread applies the queued commands at the start of each block. It never allocates, locks or frees.
-- **Sample lifetime.** `SamplePtr` is a `std::shared_ptr<const Sample>`, and every sample is made through `makeSample()` (which `loadWav` and the other loaders call). That registers it with a process-wide reaper, as `makeMessageThreadPtr<T>()` does for any type. The reaper keeps one reference of its own, so the queued command and the voice playing the sample hold ordinary copies, and dropping one on the audio thread is only an atomic decrement. An eacp timer on the message thread checks a few times a second and frees each sample that only the reaper still holds. The game can drop its own `SamplePtr` as soon as it has played the sample, and a sample is only ever freed on the message thread. Make samples on the message thread: the first one creates the reaper's timer, and registering locks and allocates. `reapMessageThreadPtrsNow()` runs a pass at once.
+- **Sample lifetime.** `SamplePtr` is a `std::shared_ptr<const Sample>`, and every sample is made through `makeSample()` (which `loadWav` and the other loaders call). That registers it with a process-wide reaper, as `makeMessageThreadPtr<T>()` does for any type. The reaper keeps one reference of its own, so the queued command and the voice playing the sample hold ordinary copies, and dropping one on the audio thread is only an atomic decrement. While anything is registered, a pass on the message thread (an eacp `callAfter`) runs a few times a second and frees each sample that only the reaper still holds; an idle reaper schedules nothing. The game can drop its own `SamplePtr` as soon as it has played the sample, and a sample is only ever freed on the message thread. Never make a sample on the audio thread: registering locks and allocates. `reapMessageThreadPtrsNow()` runs a pass at once.
 - **Voices.** One music voice, and `MixerOptions::numSoundVoices` one-shot voices (default 8, up to 64). When every sound voice is busy, `VoiceStealing::Oldest` (the default) fades out the sound that started first and plays the new one. `VoiceStealing::None` drops the new sound instead. Stops, steals, pauses and resumes fade over `fadeSeconds` (5 ms by default). A new `playMusic` fades the old music out.
 - **Channels and rates.** A mono sample plays on both channels of a stereo output. A stereo sample passes through. A mono output gets the average of the sample's channels. Any output channel beyond the first two stays silent for a mono sample. Samples at a rate other than the device's are resampled with linear interpolation, and a loop interpolates across its seam.
 

@@ -1,6 +1,6 @@
 # MakeASoundVST3: the VST3 format, a single-component Adapter over PluginWrapper
 # and the vendored SDK.
-if (NOT TARGET vst3sdk OR IOS OR ANDROID)
+if (NOT TARGET vst3sdk OR IOS OR MAKEASOUND_STANDALONE_ONLY)
     return()
 endif ()
 
