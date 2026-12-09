@@ -19,12 +19,13 @@
 
 #include <eacp/Core/App/App.h>
 #include <eacp/Core/App/Args.h>
+#include <eacp/Core/Utils/Console.h>
+#include <eacp/Core/Utils/Format.h>
 #include <eacp/Core/Utils/Strings.h>
 #include <eacp/Core/Utils/Time.h>
 
 #include <ResEmbed/ResEmbed.h>
 
-#include <cstdio>
 #include <string>
 
 using namespace MakeASound;
@@ -33,6 +34,7 @@ using namespace MakeASound::ScanProtocol;
 
 namespace
 {
+namespace Console = eacp::Console;
 namespace Strings = eacp::Strings;
 
 // What a sweep returns besides Args::badArguments. Worker mode returns
@@ -74,53 +76,47 @@ int sweep(const FormatManager& formats, ScanSessionOptions options)
     session.onStarted = [](const ScanSessionPlan& plan)
     {
         if (plan.couldNotRemoveDatabase)
-            std::fprintf(stderr,
-                         "PluginScanner: could not remove %s\n",
-                         plan.cachePath.c_str());
+            Console::printError("PluginScanner: could not remove " + plan.cachePath);
 
-        std::fprintf(stderr,
-                     "PluginScanner: %d VST3 and %d CLAP module(s) in %d "
-                     "folder(s), %d Audio Unit(s); %d cached, %d to scan; %d "
-                     "worker(s), %d ms timeout\n",
-                     plan.targetsOf(PluginFormat::VST3),
-                     plan.targetsOf(PluginFormat::CLAP),
-                     plan.folders,
-                     plan.targetsOf(PluginFormat::AU),
-                     plan.cached,
-                     plan.toScan,
-                     plan.jobs,
-                     plan.timeoutMs);
+        Console::printError(Strings::format(
+            "PluginScanner: {} VST3 and {} CLAP module(s) in {} folder(s), {} Audio "
+            "Unit(s); {} cached, {} to scan; {} worker(s), {} ms timeout",
+            plan.targetsOf(PluginFormat::VST3),
+            plan.targetsOf(PluginFormat::CLAP),
+            plan.folders,
+            plan.targetsOf(PluginFormat::AU),
+            plan.cached,
+            plan.toScan,
+            plan.jobs,
+            plan.timeoutMs));
     };
 
     session.onTargetFinished = [](int index, int total, const ModuleScan& scan)
     {
-        std::fprintf(stderr,
-                     "[%*d/%d] %-7s %s - %s\n",
-                     static_cast<int>(Strings::concat(total).size()),
-                     index,
-                     total,
-                     statusWord(scan),
-                     scan.path.c_str(),
-                     detailText(scan).c_str());
+        Console::printError(Strings::format("[{:>{}}/{}] {:<7} {} - {}",
+                                            index,
+                                            Strings::concat(total).size(),
+                                            total,
+                                            statusWord(scan),
+                                            scan.path,
+                                            detailText(scan)));
     };
 
     session.onFinished = [&saved](const ScanSessionSummary& summary)
     {
         saved = summary.saved;
 
-        std::fprintf(stderr,
-                     "PluginScanner: %d scanned in %.1f s - %d ok, %d failed, %d "
-                     "crashed\n",
-                     summary.scanned,
-                     static_cast<double>(summary.elapsedMs) / 1000.0,
-                     summary.ok,
-                     summary.failed,
-                     summary.crashed);
+        Console::printError(Strings::format(
+            "PluginScanner: {} scanned in {:.1f} s - {} ok, {} failed, {} crashed",
+            summary.scanned,
+            static_cast<double>(summary.elapsedMs) / 1000.0,
+            summary.ok,
+            summary.failed,
+            summary.crashed));
 
-        std::fprintf(stderr,
-                     summary.saved ? "PluginScanner: wrote %s\n"
-                                   : "PluginScanner: could not write %s\n",
-                     summary.cachePath.c_str());
+        Console::printError((summary.saved ? "PluginScanner: wrote "
+                                           : "PluginScanner: could not write ")
+                            + summary.cachePath);
     };
 
     session.start();

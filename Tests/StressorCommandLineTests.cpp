@@ -124,6 +124,26 @@ auto tRoundTrip = test("StressorCommandLine/everyOptionRoundTrips") = []
     checkSame(options, parsed(withoutIt));
 };
 
+// The sample rates as written: 15 significant digits, trailing zeros dropped.
+auto tNumbers = test("StressorCommandLine/sampleRatesKeepTheirText") = []
+{
+    auto options = ToolOptions();
+    options.jobs = Hosting::defaultWorkerJobCount();
+    options.paths = {"a.vst3"};
+    options.validation.sampleRates = {
+        44100.0, 44100.5, 0.1, 1.0 / 3.0, 1e20, 2.5e-7};
+    options.validation.blockSizes = {64, 4096};
+
+    const auto expected = std::string(
+        "Stressor --sample-rates "
+        "44100,44100.5,0.1,0.333333333333333,1e+20,2.5e-07 --block-sizes 64,4096 "
+        "a.vst3");
+    check(commandLineFor(options) == expected, commandLineFor(options));
+
+    const auto reparsed = commandLineFor(parsed(argumentsFor(options)));
+    check(reparsed == expected, reparsed);
+};
+
 auto tDefaults = test("StressorCommandLine/theDefaultsWriteOnlyThePlugins") = []
 {
     auto options = ToolOptions();

@@ -4,6 +4,8 @@
 #include <Miro/JSON/Json.h>
 #include <Miro/Reflection/Serialize.h>
 
+#include <eacp/Core/Utils/Format.h>
+
 #include <chrono>
 #include <cstdio>
 
@@ -14,10 +16,8 @@ namespace
 {
 std::string secondsText(std::int64_t milliseconds)
 {
-    char text[32];
-    std::snprintf(
-        text, sizeof text, "%.3f", static_cast<double>(milliseconds) / 1000.0);
-    return text;
+    return eacp::Strings::format("{:.3f}",
+                                 static_cast<double>(milliseconds) / 1000.0);
 }
 
 std::string attribute(std::string_view name, std::string_view value)
