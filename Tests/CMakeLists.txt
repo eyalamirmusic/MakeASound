@@ -145,6 +145,7 @@ set(MAKEASOUND_TEST_SOURCES
         DeviceManagerTests.cpp
         VoiceProcessingTests.cpp
         MiniAudioNotificationTests.cpp
+        MiniAudioDeviceInfoTests.cpp
         MidiParserTests.cpp
         MidiFileTests.cpp
         MidiManagerTests.cpp
