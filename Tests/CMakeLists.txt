@@ -84,11 +84,34 @@ nano_add_executable(MakeASoundFilesTests
 _makeasound_test_target(MakeASoundFilesTests)
 _makeasound_web_suite(MakeASoundFilesTests)
 
+# Ogg Vorbis, only with MAKEASOUND_BUILD_OGG_VORBIS. Its fixture, Fixtures/Tone.ogg,
+# reaches the cases as ToneOgg.inc, its bytes written out at configure time (see
+# OggVorbisFixture.h); file(CONFIGURE) rewrites it only when they change.
+if (MAKEASOUND_BUILD_OGG_VORBIS)
+    set(ogg_fixture "${CMAKE_CURRENT_SOURCE_DIR}/Fixtures/Tone.ogg")
+    set(ogg_generated "${CMAKE_CURRENT_BINARY_DIR}/OggVorbisFixture")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${ogg_fixture}")
+
+    file(READ "${ogg_fixture}" ogg_hex HEX)
+    string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," ogg_bytes "${ogg_hex}")
+    file(CONFIGURE OUTPUT "${ogg_generated}/ToneOgg.inc" CONTENT "${ogg_bytes}\n")
+
+    target_sources(MakeASoundFilesTests PRIVATE FilesOggVorbisReaderTests.cpp)
+    target_include_directories(MakeASoundFilesTests PRIVATE "${ogg_generated}")
+endif ()
+
 # MSampler rendered offline, pumping eacp's message loop to see samples freed on
 # the message thread; MSamplerPlayer too where the device library is built.
 if (TARGET MSampler)
     set(MSAMPLER_TEST_SOURCES MSamplerTests.cpp FilesAllocationHook.cpp)
     set(MSAMPLER_TEST_TARGETS MSampler)
+
+    # The Ogg Vorbis loader's cases, or without it the one that it loads nothing.
+    if (MAKEASOUND_BUILD_OGG_VORBIS)
+        list(APPEND MSAMPLER_TEST_SOURCES MSamplerOggVorbisTests.cpp)
+    else ()
+        list(APPEND MSAMPLER_TEST_SOURCES MSamplerOggVorbisOffTests.cpp)
+    endif ()
 
     # Not on the web, whose suites run under node, which has no audio device.
     if (TARGET MSamplerPlayer AND NOT EMSCRIPTEN)
@@ -101,6 +124,10 @@ if (TARGET MSampler)
             TARGETS ${MSAMPLER_TEST_TARGETS})
     _makeasound_test_target(MSamplerTests)
     _makeasound_web_suite(MSamplerTests NESTED_PUMP)
+
+    if (MAKEASOUND_BUILD_OGG_VORBIS)
+        target_include_directories(MSamplerTests PRIVATE "${ogg_generated}")
+    endif ()
 endif ()
 
 # The main suite covers the device library, so a core-only build stops here.

@@ -1,7 +1,8 @@
 #pragma once
 
 // MSampler, the optional sample-playback library: decoded samples, freed on the
-// message thread (MessageThreadPtr.h), loading them from WAV or AIFF bytes, and a
+// message thread (MessageThreadPtr.h), loading them from WAV, AIFF or (with
+// MAKEASOUND_BUILD_OGG_VORBIS) Ogg Vorbis bytes, and a
 // Mixer that plays music and one-shot sounds. Built on the core and
 // MakeASoundFiles, with eacp-core linked privately for the message thread.
 //

@@ -10,6 +10,15 @@ add_library(MSampler STATIC
         SampleVoice.cpp
         Mixer.cpp)
 
+# loadOggVorbis() decodes through Files::OggVorbisReader in
+# SampleLoadingOggVorbis-On.cpp, or loads nothing in -Off.cpp where
+# MAKEASOUND_BUILD_OGG_VORBIS is off.
+if (MAKEASOUND_BUILD_OGG_VORBIS)
+    target_sources(MSampler PRIVATE SampleLoadingOggVorbis-On.cpp)
+else ()
+    target_sources(MSampler PRIVATE SampleLoadingOggVorbis-Off.cpp)
+endif ()
+
 add_library(MakeASound::MSampler ALIAS MSampler)
 
 target_link_libraries(MSampler PUBLIC MakeASoundCore MakeASoundFiles)

@@ -28,7 +28,18 @@ SamplePtr loadAiff(Files::ByteSource& source);
 SamplePtr loadAiff(Span<const std::uint8_t> bytes);
 SamplePtr loadAiff(const void* data, std::size_t size);
 
-// Tries WAV, then AIFF.
+// Ogg Vorbis, through Files::OggVorbisReader, built only with
+// MAKEASOUND_BUILD_OGG_VORBIS. Without it these are declared all the same and
+// always load nothing (null); canLoadOggVorbis() tells which build this is.
+SamplePtr loadOggVorbis(Files::ByteSource& source);
+SamplePtr loadOggVorbis(Span<const std::uint8_t> bytes);
+SamplePtr loadOggVorbis(const void* data, std::size_t size);
+
+// True when this build decodes Ogg Vorbis (MAKEASOUND_BUILD_OGG_VORBIS).
+bool canLoadOggVorbis() noexcept;
+
+// Ogg Vorbis when the bytes start with an Ogg page ("OggS"), whatever the file's
+// name says; otherwise WAV, then AIFF.
 SamplePtr loadAudioFile(Span<const std::uint8_t> bytes);
 SamplePtr loadAudioFile(const void* data, std::size_t size);
 

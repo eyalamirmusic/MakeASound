@@ -44,6 +44,10 @@ option(MAKEASOUND_BUILD_DEVICES
        "Build MakeASound, the device library (audio and MIDI I/O; fetches miniaudio)" ON)
 option(MAKEASOUND_BUILD_MSAMPLER
        "Build MSampler, sample playback for games" ON)
+# Off, nothing is fetched for it, Files::OggVorbisReader is not built and
+# MSampler's loadOggVorbis() loads nothing.
+option(MAKEASOUND_BUILD_OGG_VORBIS
+       "Fetch stb_vorbis (public domain) and build Ogg Vorbis reading in MakeASoundFiles and MSampler" OFF)
 # Auto is Core MIDI, WinMM or the ALSA sequencer, and the null backend where the
 # platform has none (Android, Emscripten).
 set(MAKEASOUND_MIDI_BACKEND "Auto" CACHE STRING
@@ -223,6 +227,10 @@ endif ()
 
 if (MAKEASOUND_BUILD_DEVICES)
     find_package(Miniaudio REQUIRED)
+endif ()
+
+if (MAKEASOUND_BUILD_OGG_VORBIS)
+    find_package(StbVorbis REQUIRED)
 endif ()
 
 if (PROJECT_IS_TOP_LEVEL)

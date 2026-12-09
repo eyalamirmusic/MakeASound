@@ -28,7 +28,7 @@ A C++20 library for platform-agnostic audio, MIDI and audio plugins.
 
 **Sample playback** (`MSampler`)
 
-- Decoded, shareable `Sample`s, loaded from WAV or AIFF bytes in memory or any `ByteSource`, and always freed on the message thread (`makeMessageThreadPtr`).
+- Decoded, shareable `Sample`s, loaded from WAV, AIFF or (opt-in, `MAKEASOUND_BUILD_OGG_VORBIS`) Ogg Vorbis bytes in memory or any `ByteSource`, and always freed on the message thread (`makeMessageThreadPtr`).
 - A game-style `Mixer` processor: a looping, pausable music voice and a pool of one-shot sound voices, with master, music and sound volumes.
 - Controlled from the game thread through a lock-free queue. Volume changes are smoothed and stops are faded. Samples at other rates are resampled.
 
@@ -319,6 +319,8 @@ engine.start(devices.getDefaultDuplexConfig(), gain);
 ## Sample playback
 
 `MSampler` (alias `MakeASound::MSampler`, namespace `MS::MSampler`, umbrella `<MakeASound/MSampler/MSampler.h>`) plays decoded samples for a game. It links the core and `MakeASoundFiles`, and uses the core's eacp-core for the message thread (`-DMAKEASOUND_BUILD_MSAMPLER=OFF` leaves it out). The `Mixer` is a `Processor`, so `Engine` runs it, or a device callback can call `render(buffer)` itself.
+
+`loadWav` and `loadAiff` are always there. `-DMAKEASOUND_BUILD_OGG_VORBIS=ON` (default OFF) fetches stb_vorbis (public domain) and adds `Files::OggVorbisReader` and a working `loadOggVorbis`; without it `loadOggVorbis` is still declared and loads nothing, and `canLoadOggVorbis()` says which build this is. `loadAudioFile` takes bytes starting with an Ogg page (`OggS`) as Ogg Vorbis, and anything else as WAV, then AIFF.
 
 ```cpp
 #include <MakeASound/MakeASound.h>

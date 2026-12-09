@@ -19,6 +19,13 @@ else ()
     target_compile_definitions(MakeASoundFiles PRIVATE _FILE_OFFSET_BITS=64)
 endif ()
 
+# Ogg Vorbis reading over stb_vorbis, only with MAKEASOUND_BUILD_OGG_VORBIS (see
+# CMake/FindStbVorbis.cmake). Off, OggVorbisReader is not built.
+if (MAKEASOUND_BUILD_OGG_VORBIS)
+    target_sources(MakeASoundFiles PRIVATE OggVorbisReader.cpp)
+    target_link_libraries(MakeASoundFiles PRIVATE stb_vorbis)
+endif ()
+
 add_library(MakeASound::Files ALIAS MakeASoundFiles)
 
 target_link_libraries(MakeASoundFiles PUBLIC MakeASoundCore)
