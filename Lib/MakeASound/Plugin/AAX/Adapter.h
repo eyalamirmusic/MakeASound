@@ -10,12 +10,13 @@
 #include "../../Realtime/SPSCQueue.h"
 #include "../../Realtime/SpinLock.h"
 
+#include <eacp/Core/Threads/Mutex.h>
+
 #include <array>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <memory>
-#include <mutex>
 #include <string>
 #include <string_view>
 
@@ -221,7 +222,7 @@ private:
 
     // Update, GenerateCoefficients, the settle and a load's drop take it; the
     // lists are reserved for every parameter.
-    std::mutex dataModelMutex;
+    eacp::Threads::Mutex dataModelMutex;
     Vector<int> dirtyList;
     Vector<int> writeList;
     int64_t nextState = 1;
@@ -248,7 +249,7 @@ private:
     int64_t renderedSamples = 0;
 
     // GetChunkSize saves, GetChunk copies: the SDK pairs the two calls.
-    mutable std::mutex chunkMutex;
+    mutable eacp::Threads::Mutex chunkMutex;
     mutable std::string savedChunk;
 
     // What the host was last told.

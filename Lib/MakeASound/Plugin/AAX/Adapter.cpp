@@ -239,7 +239,7 @@ AAX_Result Adapter::UpdateParameterNormalizedValue(AAX_CParamID id,
     // takes the plugin's older one for a move of its own.
     if (auto index = isReady() ? indexOf(id) : -1; index >= 0)
     {
-        auto lock = std::lock_guard {dataModelMutex};
+        auto lock = eacp::Threads::ScopedLock {dataModelMutex};
         auto& host = hostValue(index);
 
         if (!host.dirty.load(std::memory_order_relaxed))
@@ -267,7 +267,7 @@ AAX_Result Adapter::GenerateCoefficients()
                      && stamp != 0;
 
     {
-        auto lock = std::lock_guard {dataModelMutex};
+        auto lock = eacp::Threads::ScopedLock {dataModelMutex};
 
         if (dirtyList.empty())
             return result;
@@ -363,7 +363,7 @@ void Adapter::supersede(const Vector<int>& indices) noexcept
 void Adapter::flushDirty() noexcept
 {
     {
-        auto lock = std::lock_guard {dataModelMutex};
+        auto lock = eacp::Threads::ScopedLock {dataModelMutex};
         writeNow(dirtyList);
         clearDirty();
     }
@@ -374,7 +374,7 @@ void Adapter::flushDirty() noexcept
 
 void Adapter::settlePending() noexcept
 {
-    auto lock = std::lock_guard {dataModelMutex};
+    auto lock = eacp::Threads::ScopedLock {dataModelMutex};
     writeList.clear();
 
     for (auto index: registered)
@@ -459,7 +459,7 @@ AAX_Result Adapter::GetChunkSize(AAX_CTypeID id, uint32_t* size) const
         [&]
         {
             auto document = pluginWrapper->saveState(StateContext::Session);
-            auto lock = std::lock_guard {chunkMutex};
+            auto lock = eacp::Threads::ScopedLock {chunkMutex};
             savedChunk = std::move(document);
             *size = static_cast<uint32_t>(savedChunk.size());
             return AAX_SUCCESS;
@@ -474,7 +474,7 @@ AAX_Result Adapter::GetChunk(AAX_CTypeID id, AAX_SPlugInChunk* chunk) const
     if (id != chunkId)
         return AAX_ERROR_INVALID_CHUNK_ID;
 
-    auto lock = std::lock_guard {chunkMutex};
+    auto lock = eacp::Threads::ScopedLock {chunkMutex};
 
     if (savedChunk.empty())
         return AAX_ERROR_INCORRECT_CHUNK_SIZE;
