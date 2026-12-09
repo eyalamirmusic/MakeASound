@@ -5,9 +5,9 @@
 
 #include <Miro/Miro.h>
 #include <ea_data_structures/Pointers/Broadcaster.h>
+#include <eacp/Core/Threads/Mutex.h>
 
 #include <concepts>
-#include <mutex>
 #include <string>
 #include <string_view>
 
@@ -109,14 +109,14 @@ public:
     {
         auto preset = serialize(StateContext::Preset);
         auto session = serialize(StateContext::Session);
-        auto lock = std::lock_guard {publishedMutex};
+        auto lock = eacp::Threads::ScopedLock {publishedMutex};
         publishedPreset = std::move(preset);
         publishedSession = std::move(session);
     }
 
     std::string publishedDocument(StateContext context = StateContext::Session) const
     {
-        auto lock = std::lock_guard {publishedMutex};
+        auto lock = eacp::Threads::ScopedLock {publishedMutex};
         return context == StateContext::Session ? publishedSession : publishedPreset;
     }
 
@@ -168,7 +168,7 @@ private:
     bool skippingParams = false;
 
     // Held across a string copy, never across a serialize.
-    mutable std::mutex publishedMutex;
+    mutable eacp::Threads::Mutex publishedMutex;
     std::string publishedPreset;
     std::string publishedSession;
 };
