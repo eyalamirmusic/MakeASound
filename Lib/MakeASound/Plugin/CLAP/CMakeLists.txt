@@ -2,7 +2,8 @@
 # headers (no clap-helpers). Each <Name>-CLAP module compiles the module id file
 # recorded on this target under its own MAKEASOUND_CLAP_BUNDLE_ID. Only with
 # MAKEASOUND_BUILD_CLAP: a consumer's own `clap` target alone builds no format.
-if (NOT MAKEASOUND_BUILD_CLAP OR NOT TARGET clap OR IOS OR ANDROID)
+if (NOT MAKEASOUND_BUILD_CLAP OR NOT TARGET clap OR IOS
+        OR MAKEASOUND_STANDALONE_ONLY)
     return()
 endif ()
 

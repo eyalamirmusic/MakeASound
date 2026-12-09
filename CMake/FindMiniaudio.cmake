@@ -38,6 +38,9 @@ if (APPLE)
     endif ()
 elseif (WIN32)
     target_link_libraries(miniaudio PRIVATE ole32)
+elseif (EMSCRIPTEN)
+    # Web Audio through miniaudio's default ScriptProcessor backend: single
+    # threaded, so no pthreads, and nothing to dlopen.
 elseif (UNIX)
     find_package(Threads REQUIRED)
     target_link_libraries(miniaudio PRIVATE Threads::Threads ${CMAKE_DL_LIBS} m)

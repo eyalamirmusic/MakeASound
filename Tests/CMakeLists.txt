@@ -45,11 +45,32 @@ function(_makeasound_test_target target)
             UNITY_BUILD ${MAKEASOUND_UNITY_BUILD_TESTS})
 endfunction()
 
+# On the web a suite runs under node (NanoTest registers it as one entry, run
+# through CMAKE_CROSSCOMPILING_EMULATOR) on node's own file system. NESTED_PUMP,
+# for a suite that waits in eacp's loop, links JSPI, so its node is eacp's test
+# node, the one that has it.
+function(_makeasound_web_suite target)
+    cmake_parse_arguments(PARSE_ARGV 1 WEB "NESTED_PUMP" "" "")
+
+    if (NOT EMSCRIPTEN)
+        return()
+    endif ()
+
+    if (WEB_NESTED_PUMP)
+        eacp_web_executable(${target} NODE_FILESYSTEM NESTED_PUMP NO_GALLERY)
+        set_target_properties(${target} PROPERTIES
+                CROSSCOMPILING_EMULATOR "${EACP_WEB_TEST_NODE}")
+    else ()
+        eacp_web_executable(${target} NODE_FILESYSTEM NO_GALLERY)
+    endif ()
+endfunction()
+
 nano_add_executable(MakeASoundCoreTests
         SOURCES CoreTests.cpp CoreHashTests.cpp
         CoreMathTests.cpp
         TARGETS MakeASoundCore)
 _makeasound_test_target(MakeASoundCoreTests)
+_makeasound_web_suite(MakeASoundCoreTests)
 target_sources(MakeASoundCoreTests PRIVATE TextTests.cpp)
 
 # The audio-file library over the core alone, so it runs in a core-only build too.
@@ -61,6 +82,7 @@ nano_add_executable(MakeASoundFilesTests
         FilesAllocationHook.cpp
         TARGETS MakeASoundFiles)
 _makeasound_test_target(MakeASoundFilesTests)
+_makeasound_web_suite(MakeASoundFilesTests)
 
 # MSampler rendered offline, pumping eacp's message loop to see samples freed on
 # the message thread; MSamplerPlayer too where the device library is built.
@@ -68,7 +90,8 @@ if (TARGET MSampler)
     set(MSAMPLER_TEST_SOURCES MSamplerTests.cpp FilesAllocationHook.cpp)
     set(MSAMPLER_TEST_TARGETS MSampler)
 
-    if (TARGET MSamplerPlayer)
+    # Not on the web, whose suites run under node, which has no audio device.
+    if (TARGET MSamplerPlayer AND NOT EMSCRIPTEN)
         list(APPEND MSAMPLER_TEST_SOURCES MSamplerPlayerTests.cpp)
         list(APPEND MSAMPLER_TEST_TARGETS MSamplerPlayer)
     endif ()
@@ -77,6 +100,7 @@ if (TARGET MSampler)
             SOURCES ${MSAMPLER_TEST_SOURCES}
             TARGETS ${MSAMPLER_TEST_TARGETS})
     _makeasound_test_target(MSamplerTests)
+    _makeasound_web_suite(MSamplerTests NESTED_PUMP)
 endif ()
 
 # The main suite covers the device library, so a core-only build stops here.
@@ -662,6 +686,13 @@ nano_add_executable(MakeASoundTests
         SOURCES ${MAKEASOUND_TEST_SOURCES}
         TARGETS ${MAKEASOUND_TEST_TARGETS})
 _makeasound_test_target(MakeASoundTests)
+_makeasound_web_suite(MakeASoundTests NESTED_PUMP)
+
+# On the web it is built but not run as a whole: its device cases need an audio
+# device, which node has none of. Run its other groups with --test-group.
+if (EMSCRIPTEN)
+    set_tests_properties(MakeASoundTests PROPERTIES DISABLED TRUE)
+endif ()
 
 # Cases that must not run beside each other under `ctest -j`: those opening a
 # named virtual MIDI port, the hosted editor cases sharing an X server whose DPI

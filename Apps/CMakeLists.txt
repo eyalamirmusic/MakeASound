@@ -27,13 +27,15 @@ function(_makeasound_demo_app target)
     set_makeasound_target_settings(${target})
 endfunction()
 
-# Not yet on Android, where an app has to be an eacp_add_app shared library.
-if (MAKEASOUND_BUILD_UI_APPS AND NOT ANDROID)
+# Not yet on Android, where an app has to be an eacp_add_app shared library, nor
+# on the web, where it has to be an eacp_web_executable.
+if (MAKEASOUND_BUILD_UI_APPS AND NOT ANDROID AND NOT EMSCRIPTEN)
     add_subdirectory(AudioProbe)
     add_subdirectory(VoiceProbe)
 endif ()
 
-if (NOT IOS AND NOT ANDROID)
+# Console apps that block in main(), which a page cannot.
+if (NOT IOS AND NOT ANDROID AND NOT EMSCRIPTEN)
     add_subdirectory(Example)
     add_subdirectory(MidiDemo)
 endif ()
