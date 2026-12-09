@@ -27,6 +27,9 @@ Vector<Backend> probeAvailableBackends();
 // case the full set of standard rates is returned.
 Vector<int> collectSampleRates(const ma_device_info& info);
 
+// The widest channel count among the native-format entries.
+int collectChannelCount(const ma_device_info& info);
+
 // nativeDataFormats has no "preferred" entry, so one is picked by convention.
 int pickPreferredSampleRate(const Vector<int>& rates);
 

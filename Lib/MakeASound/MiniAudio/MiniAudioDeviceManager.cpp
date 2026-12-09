@@ -266,10 +266,7 @@ DeviceInfo DeviceManager::buildDeviceInfo(const ma_device_info& enumInfo,
 
     info.name = source.name;
 
-    auto channels = 0;
-    for (auto i = 0u; i < source.nativeDataFormatCount; ++i)
-        channels = std::max(channels,
-                            static_cast<int>(source.nativeDataFormats[i].channels));
+    auto channels = collectChannelCount(source);
 
     if (isPlayback)
         info.outputChannels = channels;

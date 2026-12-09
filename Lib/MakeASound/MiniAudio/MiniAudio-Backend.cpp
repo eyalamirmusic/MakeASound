@@ -1,5 +1,7 @@
 #include "MiniAudio-Backend.h"
 
+#include <algorithm>
+
 namespace MakeASound::MiniAudio
 {
 
@@ -194,6 +196,17 @@ Vector<int> collectSampleRates(const ma_device_info& info)
 
     rates.sort();
     return rates;
+}
+
+int collectChannelCount(const ma_device_info& info)
+{
+    auto channels = 0;
+
+    for (auto i = 0u; i < info.nativeDataFormatCount; ++i)
+        channels =
+            std::max(channels, static_cast<int>(info.nativeDataFormats[i].channels));
+
+    return channels;
 }
 
 int pickPreferredSampleRate(const Vector<int>& rates)
