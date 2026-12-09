@@ -2,9 +2,10 @@
 #include "ComponentType.h"
 #include "../../Common/Text.h"
 
-#include <eacp/Core/Utils/StdPath.h>
+#include <eacp/Core/Utils/Files.h>
 
-#include <fstream>
+#include <exception>
+#include <sstream>
 #include <string>
 
 namespace MakeASound::AU
@@ -23,7 +24,7 @@ std::string indent(int depth)
     return std::string(static_cast<size_t>(depth) * 4, ' ');
 }
 
-void writeKey(std::ofstream& out,
+void writeKey(std::ostream& out,
               std::string_view key,
               std::string_view value,
               int depth = 1)
@@ -32,7 +33,7 @@ void writeKey(std::ofstream& out,
         << Text::escapeXml(value) << "</string>\n";
 }
 
-void writeHeader(std::ofstream& out)
+void writeHeader(std::ostream& out)
 {
     out << "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
         << "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" "
@@ -41,14 +42,14 @@ void writeHeader(std::ofstream& out)
         << "<dict>\n";
 }
 
-void writeFooter(std::ofstream& out)
+void writeFooter(std::ostream& out)
 {
     out << "</dict>\n"
         << "</plist>\n";
 }
 
 // sandboxSafe, or for a module that hosts plugins the resources they need.
-void writeSandboxKeys(std::ofstream& out, bool hostsPlugins, int depth)
+void writeSandboxKeys(std::ostream& out, bool hostsPlugins, int depth)
 {
     if (!hostsPlugins)
     {
@@ -66,7 +67,7 @@ void writeSandboxKeys(std::ofstream& out, bool hostsPlugins, int depth)
         << indent(depth) << "</dict>\n";
 }
 
-void writeComponent(std::ofstream& out,
+void writeComponent(std::ostream& out,
                     const ModuleDescription& module,
                     const PluginDescription& plugin,
                     Form form,
@@ -103,7 +104,7 @@ void writeComponent(std::ofstream& out,
     out << indent(depth) << "</dict>\n";
 }
 
-void writeComponents(std::ofstream& out,
+void writeComponents(std::ostream& out,
                      const ModuleDescription& module,
                      Form form,
                      bool hostsPlugins,
@@ -117,6 +118,19 @@ void writeComponents(std::ofstream& out,
 
     out << indent(depth) << "</array>\n";
 }
+
+bool save(const std::ostringstream& out, const FilePath& output)
+{
+    try
+    {
+        eacp::Files::writeFileAtomically(output, out.view());
+        return true;
+    }
+    catch (const std::exception&)
+    {
+        return false;
+    }
+}
 } // namespace
 
 bool writeAudioComponentsPlist(const ModuleDescription& module,
@@ -126,10 +140,7 @@ bool writeAudioComponentsPlist(const ModuleDescription& module,
                                const FilePath& output,
                                bool hostsPlugins)
 {
-    auto out = std::ofstream(eacp::toStdPath(output));
-
-    if (!out)
-        return false;
+    auto out = std::ostringstream();
 
     writeHeader(out);
     writeKey(out, "CFBundleDevelopmentRegion", "English");
@@ -147,17 +158,14 @@ bool writeAudioComponentsPlist(const ModuleDescription& module,
     writeComponents(out, module, Form::Component, hostsPlugins, 1);
     writeFooter(out);
 
-    return out.good();
+    return save(out, output);
 }
 
 bool writeAppExtensionPlist(const ModuleDescription& module,
                             const AppExtensionPlist& bundle,
                             const FilePath& output)
 {
-    auto out = std::ofstream(eacp::toStdPath(output));
-
-    if (!out)
-        return false;
+    auto out = std::ostringstream();
 
     writeHeader(out);
     writeKey(out, "CFBundleDevelopmentRegion", "English");
@@ -189,7 +197,7 @@ bool writeAppExtensionPlist(const ModuleDescription& module,
     out << "    </dict>\n";
     writeFooter(out);
 
-    return out.good();
+    return save(out, output);
 }
 
 } // namespace MakeASound::AU
