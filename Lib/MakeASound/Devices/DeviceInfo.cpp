@@ -4,7 +4,6 @@
 
 #include <algorithm>
 #include <array>
-#include <cctype>
 
 namespace MakeASound
 {
@@ -38,7 +37,7 @@ std::string squash(std::string_view text)
     auto result = std::string {};
 
     for (auto c: text)
-        if (std::isalnum(static_cast<unsigned char>(c)) != 0)
+        if (eacp::Strings::isAsciiAlphanumeric(c))
             result += eacp::Strings::toLowerAscii(c);
 
     return result;
