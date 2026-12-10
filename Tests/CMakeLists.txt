@@ -77,7 +77,8 @@ target_sources(MakeASoundCoreTests PRIVATE TextTests.cpp)
 # The core's byte-order helpers are tested here, beside the readers built on them.
 nano_add_executable(MakeASoundFilesTests
         SOURCES FilesWavReaderTests.cpp FilesWavWriterTests.cpp
-        FilesAiffReaderTests.cpp FilesStreamTests.cpp FilesHardeningTests.cpp
+        FilesAiffReaderTests.cpp FilesAiffWriterTests.cpp FilesStreamTests.cpp
+        FilesHardeningTests.cpp
         CoreByteOrderTests.cpp
         FilesAllocationHook.cpp
         TARGETS MakeASoundFiles)

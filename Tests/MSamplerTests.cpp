@@ -200,6 +200,80 @@ auto tLoadWavStereo = test("MSampler/Loading/wavStereoKeepsChannelsApart") = []
     check(sample->getChannel(1)[0] == -0.25f);
 };
 
+Bytes writeAiff(int channels,
+                double rate,
+                Files::BitDepth depth,
+                bool littleEndian,
+                const Channels& data)
+{
+    auto options = Files::AiffWriterOptions {};
+    options.numChannels = channels;
+    options.sampleRate = rate;
+    options.bitDepth = depth;
+    options.littleEndian = littleEndian;
+    return writeToMemory(options, data);
+}
+
+auto tLoadAiff = test("MSampler/Loading/aiffRoundTrips") = []
+{
+    auto left = std::vector<float>(700);
+    auto right = std::vector<float>(700);
+
+    for (auto i = 0; i < 700; ++i)
+    {
+        left[static_cast<std::size_t>(i)] = 0.7f * std::sin(0.03f * (float) i);
+        right[static_cast<std::size_t>(i)] = -0.4f * std::cos(0.07f * (float) i);
+    }
+
+    // Float AIFF-C: bit for bit, through loadAiff and loadAudioFile.
+    auto floats = writeAiff(
+        2, 44100.5, Files::BitDepth::float32, false, Channels {left, right});
+    check(MSampler::loadWav(viewOf(floats)) == nullptr);
+
+    for (auto& sample: {MSampler::loadAiff(viewOf(floats)),
+                        MSampler::loadAudioFile(viewOf(floats))})
+    {
+        check(sample != nullptr);
+
+        if (sample == nullptr)
+            continue;
+
+        check(sample->getNumChannels() == 2);
+        check(sample->getNumFrames() == 700);
+        check(sample->getSampleRate() == 44100.5);
+
+        for (auto i = 0; i < 700; ++i)
+        {
+            check(sample->getChannel(0)[i] == left[static_cast<std::size_t>(i)]);
+            check(sample->getChannel(1)[i] == right[static_cast<std::size_t>(i)]);
+        }
+    }
+
+    // 16-bit, big-endian AIFF and little-endian AIFF-C: within one step.
+    for (auto littleEndian: {false, true})
+    {
+        auto pcm = writeAiff(
+            1, 48000.0, Files::BitDepth::pcm16, littleEndian, Channels {left});
+        auto sample = MSampler::loadAiff(pcm.data(), pcm.size());
+        check(sample != nullptr);
+
+        if (sample == nullptr)
+            continue;
+
+        check(sample->getNumChannels() == 1 && sample->getNumFrames() == 700);
+        check(sample->getSampleRate() == 48000.0);
+
+        auto worst = 0.f;
+
+        for (auto i = 0; i < 700; ++i)
+            worst = std::max(worst,
+                             std::abs(sample->getChannel(0)[i]
+                                      - left[static_cast<std::size_t>(i)]));
+
+        check(worst <= 1.f / 32768.f);
+    }
+};
+
 auto tLoadRejectsGarbage = test("MSampler/Loading/garbageAndEmptyFilesLoadNothing") = []
 {
     auto garbage = Bytes(64, 0x42);

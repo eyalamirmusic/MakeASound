@@ -1,5 +1,6 @@
 #pragma once
 
+#include "BitDepth.h"
 #include "ByteStreams.h"
 #include "Metadata.h"
 
@@ -9,15 +10,6 @@
 
 namespace MakeASound::Files
 {
-enum class BitDepth
-{
-    pcm8, // unsigned
-    pcm16,
-    pcm24,
-    pcm32,
-    float32
-};
-
 struct WavWriterOptions
 {
     double sampleRate = 44100.0; // stored as its integer part
@@ -72,11 +64,12 @@ public:
 
     // Appends numFramesToWrite frames, channel c from channels[c] (a null channel
     // writes silence). Float to integer through floatToInt32 then an arithmetic
-    // shift to the depth; float32 files store the floats' bits unchanged.
+    // shift to the depth; float32 files store the floats' bits unchanged, float64
+    // ones the floats widened.
     bool write(const float* const* channels, int numFramesToWrite);
 
     // The same from full-scale int32 samples: shifted to the depth, or for a
-    // float32 file int32ToFloat.
+    // float32 file int32ToFloat (for float64, divided by 2^31 exactly).
     bool writeInt32(const std::int32_t* const* channels, int numFramesToWrite);
 
     // Pads the data to an even length, writes the metadata if it goes after the

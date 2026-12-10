@@ -1,15 +1,17 @@
 set(CMAKE_FOLDER Lib/Files)
 
-# MakeASoundFiles: WAV reading and writing and AIFF reading over byte sources and
-# sinks, on the core vocabulary alone, linked only by what asks.
+# MakeASoundFiles: WAV and AIFF reading and writing over byte sources and sinks,
+# on the core vocabulary alone, linked only by what asks.
 add_library(MakeASoundFiles STATIC
         MemoryStreams.cpp
         FileStreams.cpp
         SampleConversion.cpp
         FrameReading.cpp
+        FrameWriting.cpp
         WavReader.cpp
         WavWriter.cpp
-        AiffReader.cpp)
+        AiffReader.cpp
+        AiffWriter.cpp)
 
 # 64-bit file offsets: _fseeki64/_ftelli64 on Windows, fseeko/ftello elsewhere.
 if (WIN32)
