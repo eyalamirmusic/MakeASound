@@ -43,7 +43,7 @@ if (NOT makeasound_editor_views)
 endif ()
 
 if (IOS OR ANDROID)
-    set(shell StandaloneApp-Mobile.cpp)
+    set(shell StandaloneApp-Mobile.cpp ScreenPages.cpp)
 elseif (WIN32)
     set(shell StandaloneApp-Desktop.cpp AppCommands.cpp AppMenu-Windows.cpp)
 else ()
