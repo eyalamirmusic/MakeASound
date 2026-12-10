@@ -1,5 +1,7 @@
 #include "MiniAudio-Backend.h"
 
+#include <algorithm>
+
 namespace MakeASound::MiniAudio
 {
 
@@ -194,6 +196,23 @@ Vector<int> collectSampleRates(const ma_device_info& info)
 
     rates.sort();
     return rates;
+}
+
+int collectChannelCount(const ma_device_info& info)
+{
+    // What miniaudio itself opens when asked for 0 channels (MA_DEFAULT_CHANNELS),
+    // and what Web Audio up- or down-mixes a microphone to: stereo, either way.
+    constexpr auto anyChannelCount = 2;
+
+    auto channels = 0;
+
+    for (auto i = 0u; i < info.nativeDataFormatCount; ++i)
+    {
+        auto entry = static_cast<int>(info.nativeDataFormats[i].channels);
+        channels = std::max(channels, entry == 0 ? anyChannelCount : entry);
+    }
+
+    return channels;
 }
 
 int pickPreferredSampleRate(const Vector<int>& rates)
