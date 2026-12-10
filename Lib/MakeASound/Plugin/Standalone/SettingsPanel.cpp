@@ -3,6 +3,7 @@
 #include "../../UI/Dropdown.h"
 
 #include <eacp/Core/Core.h>
+#include <eacp/Graphics/Window/Window.h>
 #include <eacp/UI/UI.h>
 
 #include <algorithm>
@@ -626,8 +627,14 @@ struct SettingsPanel::Content final : Widgets::Component
         rebuild();
     }
 
+    // A panel nobody sees (an app's settings window kept hidden) asks nothing.
     void poll()
     {
+        auto* window = owner.getWindow();
+
+        if (window == nullptr || !window->isVisible())
+            return;
+
         auto latest = takeSnapshot();
 
         if (latest.sameAs(snapshot))

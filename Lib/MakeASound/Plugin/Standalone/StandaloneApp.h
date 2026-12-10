@@ -14,6 +14,8 @@ namespace MakeASound::Standalone
 // (StandaloneApp-Mobile.cpp) one screen, the editor under a bar whose button
 // swaps it for the settings panel and its resets. One page shows at a time, the
 // bar drawn inside its tree, since an Android window has one presenting surface.
+// The web (StandaloneApp-Web.cpp) has the mobile screen in its one canvas, with
+// the typing keyboard toggled from the bar.
 // The settings are made when opened, from the host's current state, and
 // destroyed when closed. The host is the first member, so it goes last: the
 // shell, its windows and the editor first, then the host's stream, then its
