@@ -36,10 +36,19 @@ elseif(ANDROID)
     # asks the activity for.
     target_sources(MakeASound PRIVATE
             MakeASound/Devices/DeviceQueries.cpp
+            MakeASound/Devices/NativeFormat-Default.cpp
             MakeASound/Devices/AudioSession-Android.cpp)
+elseif(EMSCRIPTEN)
+    # The format from one AudioContext asked once, and a session that lets the
+    # page's next gesture start a stream the browser opened suspended.
+    target_sources(MakeASound PRIVATE
+            MakeASound/Devices/DeviceQueries.cpp
+            MakeASound/Devices/NativeFormat-Web.cpp
+            MakeASound/Devices/AudioSession-Web.cpp)
 else()
     target_sources(MakeASound PRIVATE
             MakeASound/Devices/DeviceQueries.cpp
+            MakeASound/Devices/NativeFormat-Default.cpp
             MakeASound/Devices/AudioSession-Default.cpp)
 endif()
 

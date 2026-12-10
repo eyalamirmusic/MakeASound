@@ -23,7 +23,9 @@ struct NativeFormat
 
 // iOS answers from AVAudioSession — one route, one format — which keeps enumeration
 // away from CoreAudio's RemoteIO unit, whose RPC to the audio daemon aborts the
-// process when it times out. nullopt elsewhere: the backend's own query is safe.
+// process when it times out. The web answers from one AudioContext, asked once,
+// where miniaudio's query makes one per call. nullopt elsewhere: the backend's
+// own query is safe.
 std::optional<NativeFormat> getNativeFormat(bool input);
 
 // Powers of two the device can run. macOS asks CoreAudio, matched by device name

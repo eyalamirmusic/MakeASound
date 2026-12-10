@@ -2,17 +2,17 @@
 
 #include <Miro/Miro.h>
 
-#include "../Common/Common.h"
 #include "DeviceInfo.h"
 
 #include <optional>
-#include <string>
 
 namespace MakeASound
 {
 
 // What the platform's audio session lets an app be. Only iOS has one; everywhere
-// else hasAudioSession() is false and the calls below do nothing.
+// else hasAudioSession() is false and the calls below do nothing, but for the
+// web's applySessionConfig, which lets the page's gestures resume a stream the
+// browser opened suspended.
 enum class SessionCategory
 {
     // Output only, still audible with the ring switch silent. No microphone, so no
