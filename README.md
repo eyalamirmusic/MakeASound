@@ -26,6 +26,11 @@ A C++20 library for platform-agnostic audio, MIDI and audio plugins.
 - Real-time safe helpers: `SPSCQueue`, `Smoother`, `ScopedNoDenormals` and more.
 - The core links no device backend, so DSP and plugin code can use it alone.
 
+**Audio files** (`MakeASoundFiles`)
+
+- WAV reading and writing (with RF64 and metadata chunks) and AIFF/AIFF-C reading and writing, over any `ByteSource` or `ByteSink`, on the core alone.
+- PCM 8 to 32 bits and IEEE float 32 and 64 bits; AIFF writes big-endian PCM, or as AIFF-C little-endian 16-bit `sowt` and `fl32`/`fl64` floats.
+
 **Sample playback** (`MSampler`)
 
 - Decoded, shareable `Sample`s, loaded from WAV, AIFF or (opt-in, `MAKEASOUND_BUILD_OGG_VORBIS`) Ogg Vorbis bytes in memory or any `ByteSource`, and always freed on the message thread (`makeMessageThreadPtr`).
@@ -314,6 +319,23 @@ auto engine = MS::Engine {devices, midi};
 auto gain = Gain {};
 
 engine.start(devices.getDefaultDuplexConfig(), gain);
+```
+
+## Audio files
+
+`MakeASoundFiles` (alias `MakeASound::Files`, umbrella `<MakeASound/Files/MakeASoundFiles.h>`) reads and writes audio files through `ByteSource`/`ByteSink`: memory (`MemorySource`, `MemorySink`), files (`FileSource`, `FileSink`) or a stream of your own. `WavReader` and `AiffReader` decode to float or full-scale int32 without allocating. `WavWriter` and `AiffWriter` take the same shape: `open()` writes a valid empty file, `write()`/`writeInt32()` append frames, and `finish()` (or the destructor) patches the sizes into the header. Both take a `Files::BitDepth` (`pcm8` to `pcm32`, `float32`, `float64`). `AiffWriter` stores the sample rate exactly, as the 80-bit extended number AIFF uses, writes plain AIFF for PCM unless `littleEndian` asks for AIFF-C `sowt` (16-bit only, the one width Core Audio reads it at), and AIFF-C `fl32`/`fl64` for floats; it refuses a write that would take the file past AIFF's 32-bit sizes. It writes no metadata chunks yet.
+
+```cpp
+auto sink = MS::Files::MemorySink {};
+auto writer = MS::Files::AiffWriter {};
+auto options = MS::Files::AiffWriterOptions {};
+options.sampleRate = 48000.0;
+options.numChannels = 2;
+options.bitDepth = MS::Files::BitDepth::pcm24;
+
+writer.open(sink, options);
+writer.write(channelPointers, numFrames);   // const float* const*
+writer.finish();
 ```
 
 ## Sample playback

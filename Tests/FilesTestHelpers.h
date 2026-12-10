@@ -12,6 +12,7 @@
 
 #include <NanoTest/NanoTest.h>
 
+#include <array>
 #include <bit>
 #include <cmath>
 #include <cstdint>
@@ -152,6 +153,48 @@ inline Bytes
         out.u8(0);
 
     return out.bytes;
+}
+
+// A COMM chunk's 80-bit extended sample rate, as its ten bytes.
+using Rate = std::array<std::uint8_t, 10>;
+
+inline constexpr auto rate44100 = Rate {0x40, 0x0e, 0xac, 0x44, 0, 0, 0, 0, 0, 0};
+inline constexpr auto rate48000 = Rate {0x40, 0x0e, 0xbb, 0x80, 0, 0, 0, 0, 0, 0};
+
+// COMM: channels, frames, sample size, rate, and for AIFF-C the compression type
+// and its name as a Pascal string (padded to an even length).
+inline Bytes comm(int channels,
+                  std::uint32_t frames,
+                  int sampleSize,
+                  const Rate& rate,
+                  std::string_view compression = {},
+                  std::string_view name = {})
+{
+    auto out = ByteWriter {};
+    out.u16be((std::uint32_t) channels & 0xffff)
+        .u32be(frames)
+        .u16be((std::uint32_t) sampleSize & 0xffff);
+
+    for (auto b: rate)
+        out.u8(b);
+
+    if (!compression.empty())
+    {
+        out.text(compression).u8((std::uint32_t) name.size()).text(name);
+
+        if (name.size() % 2 == 0)
+            out.u8(0);
+    }
+
+    return aiffChunk("COMM", out.bytes);
+}
+
+// SSND: the offset, a block size of 0, 'offset' zeros, then the samples.
+inline Bytes ssnd(const Bytes& samples, std::uint32_t offset = 0)
+{
+    auto out = ByteWriter {};
+    out.u32be(offset).u32be(0).zeros((int) offset).append(samples);
+    return aiffChunk("SSND", out.bytes);
 }
 
 // A plain 16-byte format payload with consistent average and block-align fields.
@@ -356,14 +399,14 @@ inline std::vector<const float*> pointersTo(const Channels& channels)
 
 // Opens a writer on a fresh MemorySink, writes every frame, finishes, and returns
 // the file's bytes (empty if any step failed).
-inline Bytes writeToMemory(const Files::WavWriterOptions& options,
-                           const Channels& channels)
+template <typename Writer, typename Options>
+Bytes writeWithWriter(const Options& options, const Channels& channels)
 {
     auto sink = Files::MemorySink();
     auto ok = false;
 
     {
-        auto writer = Files::WavWriter();
+        auto writer = Writer();
 
         if (writer.open(sink, options))
         {
@@ -375,6 +418,18 @@ inline Bytes writeToMemory(const Files::WavWriterOptions& options,
     }
 
     return ok ? sink.takeData() : Bytes();
+}
+
+inline Bytes writeToMemory(const Files::WavWriterOptions& options,
+                           const Channels& channels)
+{
+    return writeWithWriter<Files::WavWriter>(options, channels);
+}
+
+inline Bytes writeToMemory(const Files::AiffWriterOptions& options,
+                           const Channels& channels)
+{
+    return writeWithWriter<Files::AiffWriter>(options, channels);
 }
 
 // Every frame of an open reader, as float, one vector per channel.

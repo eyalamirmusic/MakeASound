@@ -17,40 +17,6 @@ using Files::MemorySource;
 
 namespace
 {
-using Rate = std::array<std::uint8_t, 10>;
-
-constexpr auto rate44100 = Rate {0x40, 0x0e, 0xac, 0x44, 0, 0, 0, 0, 0, 0};
-constexpr auto rate48000 = Rate {0x40, 0x0e, 0xbb, 0x80, 0, 0, 0, 0, 0, 0};
-
-// COMM: channels, frames, sample size, rate, and for AIFF-C the compression type
-// and an empty name.
-Bytes comm(int channels,
-           std::uint32_t frames,
-           int sampleSize,
-           const Rate& rate,
-           std::string_view compression = {})
-{
-    auto out = ByteWriter {};
-    out.u16be((std::uint32_t) channels & 0xffff)
-        .u32be(frames)
-        .u16be((std::uint32_t) sampleSize & 0xffff);
-
-    for (auto b: rate)
-        out.u8(b);
-
-    if (!compression.empty())
-        out.text(compression).u8(0).u8(0); // a Pascal string of length 0, padded
-
-    return aiffChunk("COMM", out.bytes);
-}
-
-Bytes ssnd(const Bytes& samples, std::uint32_t offset = 0)
-{
-    auto out = ByteWriter {};
-    out.u32be(offset).u32be(0).zeros((int) offset).append(samples);
-    return aiffChunk("SSND", out.bytes);
-}
-
 struct Opened
 {
     explicit Opened(const Bytes& bytes)
