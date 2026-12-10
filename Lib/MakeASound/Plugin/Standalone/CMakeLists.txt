@@ -35,11 +35,14 @@ add_library(MakeASoundStandaloneCore STATIC
 target_link_libraries(MakeASoundStandaloneCore PUBLIC MakeASoundPlugin MakeASound)
 
 if (EMSCRIPTEN)
-    set(storageScript "${CMAKE_CURRENT_LIST_DIR}/PersistentStorage-Web.js")
+    # The pre-js mounts IDBFS whether or not the library's sync is linked.
+    set(storageScript "${CMAKE_CURRENT_LIST_DIR}/PersistentStorage-Web.pre.js")
+    set(storageLibrary "${CMAKE_CURRENT_LIST_DIR}/PersistentStorage-Web.js")
     target_link_options(MakeASoundStandaloneCore INTERFACE
-            -lidbfs.js "SHELL:--pre-js \"${storageScript}\"")
+            -lidbfs.js "SHELL:--pre-js \"${storageScript}\""
+            "SHELL:--js-library \"${storageLibrary}\"")
     set_property(TARGET MakeASoundStandaloneCore APPEND PROPERTY
-            INTERFACE_LINK_DEPENDS "${storageScript}")
+            INTERFACE_LINK_DEPENDS "${storageScript}" "${storageLibrary}")
 endif ()
 
 # Each in a TU of its own, out of the batch, so linking it pulls in no
