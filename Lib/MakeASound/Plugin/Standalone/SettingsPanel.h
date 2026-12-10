@@ -162,7 +162,8 @@ public:
     std::function<void()> onTestOutput;
 
     // Re-reads devices and ports and rebuilds every list, firing no callback.
-    // A 2 Hz timer of the panel's own calls it when either list changed.
+    // A 2 Hz timer of the panel's own calls it when either list changed, while
+    // the panel is in a visible window.
     void refresh();
 
     // A full-width button below the rows, in the order added: the iOS app's

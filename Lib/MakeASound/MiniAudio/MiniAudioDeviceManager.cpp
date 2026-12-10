@@ -2,6 +2,7 @@
 #include "../Devices/DeviceQueries.h"
 #include "../Common/Clock.h"
 
+#include <eacp/Core/Platform/Platform.h>
 #include <eacp/Core/Utils/Time.h>
 
 #include <algorithm>
@@ -922,7 +923,8 @@ bool DeviceManager::isStarved() const
 
 void DeviceManager::ensureRecoveryThread()
 {
-    if (recoveryThread.isJoinable())
+    // A single-threaded platform (the web) has no thread to recover on.
+    if (!eacp::Platform::hasThreads() || recoveryThread.isJoinable())
         return;
 
     recoveryThread.start([this] { runRecovery(); });

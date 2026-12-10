@@ -1,4 +1,5 @@
 #include "Settings.h"
+#include "PersistentStorage.h"
 
 #include <eacp/Core/Utils/FilePath.h>
 #include <eacp/Core/Utils/Files.h>
@@ -87,6 +88,7 @@ bool saveSettings(const std::string& path, const Settings& settings)
             reinterpret_cast<const std::uint8_t*>(text.data()), text.size());
 
         eacp::Files::writeFileAtomically(path, bytes);
+        flushPersistentStorage();
         return true;
     }
     catch (...)

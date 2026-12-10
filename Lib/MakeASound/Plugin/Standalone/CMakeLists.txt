@@ -15,22 +15,43 @@ else ()
     set(juceSettingsPath JuceSettingsPath-Default.cpp)
 endif ()
 
+# The web's file system is in memory: there the settings live in IndexedDB,
+# mounted under the app support root before main() and written after each save.
+if (EMSCRIPTEN)
+    set(persistentStorage PersistentStorage-Web.cpp)
+else ()
+    set(persistentStorage PersistentStorage-Default.cpp)
+endif ()
+
 add_library(MakeASoundStandaloneCore STATIC
         StandaloneProcessor.cpp
         MidiSender.cpp
         Settings.cpp
+        ${persistentStorage}
         ${juceSettingsPath}
         StandaloneHost.cpp
         StandaloneHostDefault.cpp)
 
 target_link_libraries(MakeASoundStandaloneCore PUBLIC MakeASoundPlugin MakeASound)
 
+if (EMSCRIPTEN)
+    # The pre-js mounts IDBFS whether or not the library's sync is linked.
+    set(storageScript "${CMAKE_CURRENT_LIST_DIR}/PersistentStorage-Web.pre.js")
+    set(storageLibrary "${CMAKE_CURRENT_LIST_DIR}/PersistentStorage-Web.js")
+    target_link_options(MakeASoundStandaloneCore INTERFACE
+            -lidbfs.js "SHELL:--pre-js \"${storageScript}\""
+            "SHELL:--js-library \"${storageLibrary}\"")
+    set_property(TARGET MakeASoundStandaloneCore APPEND PROPERTY
+            INTERFACE_LINK_DEPENDS "${storageScript}" "${storageLibrary}")
+endif ()
+
 # Each in a TU of its own, out of the batch, so linking it pulls in no
 # StandaloneHost default constructor, which needs a describeModule():
-# Apps/PluginHost links Settings.cpp alone, and an app that builds its plugin
-# itself needs no describeModule() (Tests/StandaloneLink).
-set_source_files_properties(Settings.cpp StandaloneHostDefault.cpp PROPERTIES
-        SKIP_UNITY_BUILD_INCLUSION ON)
+# Apps/PluginHost links Settings.cpp alone (with the storage it saves through),
+# and an app that builds its plugin itself needs no describeModule()
+# (Tests/StandaloneLink).
+set_source_files_properties(Settings.cpp ${persistentStorage}
+        StandaloneHostDefault.cpp PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
 
 makeasound_library_settings(MakeASoundStandaloneCore)
 
@@ -43,7 +64,9 @@ if (NOT makeasound_editor_views)
 endif ()
 
 if (IOS OR ANDROID)
-    set(shell StandaloneApp-Mobile.cpp)
+    set(shell StandaloneApp-Mobile.cpp ScreenPages.cpp)
+elseif (EMSCRIPTEN)
+    set(shell StandaloneApp-Web.cpp ScreenPages.cpp)
 elseif (WIN32)
     set(shell StandaloneApp-Desktop.cpp AppCommands.cpp AppMenu-Windows.cpp)
 else ()

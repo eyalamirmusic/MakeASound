@@ -132,19 +132,21 @@ public:
     {
         host.start();
 
-        createSettingsWindow();
-        showStream();
-
         view.toolbar.settings.onClick = [this]
         {
             settingsWindow->setVisible(true);
             settingsWindow->toFront();
         };
 
+        // The main window first: on the web the first window takes the page's
+        // canvas, and each one after it a canvas of its own below.
         window = EA::makeOwned<Graphics::Window>(windowOptions(*editor));
         window->setContentView(view);
         editor->setHost(&windowHost);
         editor->onAttached();
+
+        createSettingsWindow();
+        showStream();
 
         auto bar = Graphics::MenuBar {};
         bar.add(Graphics::standardApplicationMenu(appName));
