@@ -1190,10 +1190,7 @@ auto tParameterInfo = test("AU/parameterInfoMirrorsTheList") = []
         check((info.flags & kAudioUnitParameterFlag_IsWritable) != 0);
         check((info.flags & kAudioUnitParameterFlag_IsHighResolution) != 0);
         check((info.flags & kAudioUnitParameterFlag_DisplayMask) == 0);
-
-        auto hasStrings = &param == &params.mode || &param == &params.bypass;
-        check(((info.flags & kAudioUnitParameterFlag_ValuesHaveStrings) != 0)
-              == hasStrings);
+        check((info.flags & kAudioUnitParameterFlag_ValuesHaveStrings) != 0);
 
         auto expectedUnit = &param == &params.mode ? kAudioUnitParameterUnit_Indexed
                             : &param == &params.bypass
@@ -1214,6 +1211,51 @@ auto tParameterInfo = test("AU/parameterInfoMirrorsTheList") = []
                                &info,
                                &size)
           != noErr);
+};
+
+// Logic asks a parameter for its text only when it says it has strings.
+auto tNativeStrings = test("AU/everyNativeParameterHasStrings") = []
+{
+    auto host = UnitHost<GainPlugin>("Gain");
+    const auto& cutoff = host.plugin().params.filter.cutoff;
+    check(cutoff.curve() == Parameter::Curve::Other);
+
+    auto ids = parameterListOf(host.unit);
+    check(!ids.empty());
+
+    for (auto id: ids)
+    {
+        auto info = AudioUnitParameterInfo {};
+        auto size = UInt32 {sizeof(info)};
+        check(AudioUnitGetProperty(host.unit,
+                                   kAudioUnitProperty_ParameterInfo,
+                                   kAudioUnitScope_Global,
+                                   id,
+                                   &info,
+                                   &size)
+              == noErr);
+        check((info.flags & kAudioUnitParameterFlag_ValuesHaveStrings) != 0);
+
+        if ((info.flags & kAudioUnitParameterFlag_CFNameRelease) != 0)
+            CFRelease(info.cfNameString);
+    }
+
+    auto plain = cutoff.toPlain(0.4f);
+    auto value = 0.4f;
+    auto toText = AudioUnitParameterStringFromValue {};
+    toText.inParamID = host.hostIdOf(cutoff);
+    toText.inValue = &value;
+    auto size = UInt32 {sizeof(toText)};
+    check(AudioUnitGetProperty(host.unit,
+                               kAudioUnitProperty_ParameterStringFromValue,
+                               kAudioUnitScope_Global,
+                               0,
+                               &toText,
+                               &size)
+          == noErr);
+
+    auto text = CFOwned<CFStringRef>(toText.outString);
+    check(toUtf8(text.value) == cutoff.valueToText(plain));
 };
 
 struct HintParams : ParameterGroup

@@ -199,8 +199,8 @@ enum class AUValueSpace
 enum class AUUnits
 {
     // Boolean, Indexed for a whole-number grid, Generic otherwise;
-    // HighResolution, the curve's display flag and ValuesHaveStrings for a
-    // choice or a bool (AU::fillParameterInfo).
+    // HighResolution, the curve's display flag and ValuesHaveStrings, with
+    // value strings listed for a choice or a bool (AU::fillParameterInfo).
     Native,
 
     // JUCE's AU (Compat::juceAUParameterInfo).

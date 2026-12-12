@@ -600,8 +600,7 @@ auto tTree = test("AUv3/theParameterTreeMirrorsTheList") = []
         check((node.flags & kAudioUnitParameterFlag_IsHighResolution) != 0);
 
         auto hasStrings = &param == &params.mode || &param == &params.bypass;
-        check(((node.flags & kAudioUnitParameterFlag_ValuesHaveStrings) != 0)
-              == hasStrings);
+        check((node.flags & kAudioUnitParameterFlag_ValuesHaveStrings) != 0);
         check((node.valueStrings != nil) == hasStrings);
 
         auto expectedUnit = &param == &params.mode ? kAudioUnitParameterUnit_Indexed
