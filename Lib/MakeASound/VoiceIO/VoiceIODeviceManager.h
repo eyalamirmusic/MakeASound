@@ -51,8 +51,8 @@ private:
 //
 // Recovery mirrors the miniaudio backend: a worker thread re-opens after the unit
 // stops on its own, a device goes away, a new default appears on macOS, an
-// interruption ends or the media services reset, and a watchdog catches a unit that
-// goes quiet without saying so.
+// interruption ends asking to resume or the media services reset, and a watchdog
+// catches a unit that goes quiet without saying so.
 class DeviceManager final : public VoiceProcessingBackend
 {
 public:
@@ -84,6 +84,8 @@ public:
     void onPlatformEvent(PlatformEvent event);
 
 private:
+    friend struct DeviceManagerTestAccess;
+
     Error setError(Error error);
 
     Error openLocked();

@@ -663,9 +663,16 @@ void DeviceManager::onPlatformEvent(PlatformEvent event)
             report(DeviceNotification::InterruptionBegan);
             return;
 
+        // Without ShouldResume the system did not ask for playback back: the
+        // host's call.
         case PlatformEvent::InterruptionEnded:
             interrupted = false;
             report(DeviceNotification::InterruptionEnded);
+            return;
+
+        case PlatformEvent::InterruptionEndedShouldResume:
+            interrupted = false;
+            report(DeviceNotification::InterruptionEndedShouldResume);
             break;
     }
 
@@ -675,7 +682,8 @@ void DeviceManager::onPlatformEvent(PlatformEvent event)
 
 bool DeviceManager::isStarved() const
 {
-    if (!shouldRun || !autoRecover || interrupted)
+    // A stream already known to be down is recovery's or the host's to restart.
+    if (!shouldRun || !autoRecover || interrupted || !streamRunning)
         return false;
 
     auto last = lastCallbackUs.load();

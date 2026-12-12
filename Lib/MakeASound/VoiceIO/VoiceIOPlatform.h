@@ -25,6 +25,9 @@ enum class PlatformEvent
     InterruptionBegan,
     InterruptionEnded,
 
+    // The system asks for playback to resume; only this one re-opens.
+    InterruptionEndedShouldResume,
+
     // The audio daemon restarted; every unit is dead.
     ServicesReset
 };

@@ -211,16 +211,25 @@ enum class AudioCallbackStatus
 };
 
 // Something the device did on its own; stops made through this library are not
-// reported. Informational only — a Stopped device is re-opened automatically (see
-// setAutoRecover), and nothing else reveals one: it still reports itself started.
+// reported. A Stopped or interrupted stream reports itself not running; with
+// setAutoRecover on, a Stopped one is re-opened, and so is one whose interruption
+// ends with InterruptionEndedShouldResume.
 enum class DeviceNotification
 {
     Started,
     Stopped,
     Rerouted,
     InterruptionBegan,
+
+    // The interruption is over, but the system did not ask for playback to resume:
+    // restarting is the host's call.
     InterruptionEnded,
-    Unlocked
+
+    Unlocked,
+
+    // The interruption is over and the system asks for playback to resume (iOS's
+    // AVAudioSessionInterruptionOptionShouldResume).
+    InterruptionEndedShouldResume
 };
 
 int getNumChannels(const std::optional<StreamParameters>& params);

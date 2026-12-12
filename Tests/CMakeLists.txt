@@ -159,6 +159,11 @@ set(MAKEASOUND_TEST_SOURCES
 # through the core.
 set(MAKEASOUND_TEST_TARGETS MakeASound MakeASoundDSP miniaudio)
 
+# The voice-processing backend, Apple's only, driven through its event entry point.
+if (APPLE)
+    list(APPEND MAKEASOUND_TEST_SOURCES VoiceIONotificationTests.cpp)
+endif ()
+
 # A Debug assertion on Windows otherwise opens a dialog no CI runner dismisses;
 # this TU routes it to stderr and aborts, so a case fails instead.
 if (WIN32)

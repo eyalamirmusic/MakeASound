@@ -43,10 +43,19 @@ public:
                     {
                         auto type = [note.userInfo[AVAudioSessionInterruptionTypeKey]
                             unsignedIntegerValue];
+                        auto options =
+                            [note.userInfo[AVAudioSessionInterruptionOptionKey]
+                                unsignedIntegerValue];
+                        auto resume =
+                            (options & AVAudioSessionInterruptionOptionShouldResume)
+                            != 0;
 
-                        events(type == AVAudioSessionInterruptionTypeBegan
-                                   ? PlatformEvent::InterruptionBegan
-                                   : PlatformEvent::InterruptionEnded);
+                        if (type == AVAudioSessionInterruptionTypeBegan)
+                            events(PlatformEvent::InterruptionBegan);
+                        else if (resume)
+                            events(PlatformEvent::InterruptionEndedShouldResume);
+                        else
+                            events(PlatformEvent::InterruptionEnded);
                     });
 
             observe(AVAudioSessionMediaServicesWereResetNotification,

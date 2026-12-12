@@ -58,6 +58,19 @@ else()
             MakeASound/Devices/AudioSession-Default.cpp)
 endif()
 
+# Only iOS's session is interrupted. miniaudio watches it too, but never says
+# whether to resume, so the backend has its own observer.
+if(IOS)
+    target_sources(MakeASound PRIVATE MakeASound/Devices/SessionInterruptions-iOS.mm)
+
+    # Its observer token is an ObjC member, which needs ARC to keep it alive.
+    set_source_files_properties(MakeASound/Devices/SessionInterruptions-iOS.mm
+            PROPERTIES COMPILE_OPTIONS -fobjc-arc
+            SKIP_UNITY_BUILD_INCLUSION ON)
+else()
+    target_sources(MakeASound PRIVATE MakeASound/Devices/SessionInterruptions-Default.cpp)
+endif()
+
 # Voice processing (echo cancellation) is a stream backend beside miniaudio: a
 # VoiceProcessingIO unit on Apple; elsewhere such a config fails with
 # NOT_SUPPORTED.
