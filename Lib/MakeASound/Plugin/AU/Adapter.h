@@ -202,6 +202,7 @@ private:
     double outputSampleRate();
     BusLayout negotiatedLayout();
     bool isPublishedCount(bool input, int channels) const noexcept;
+    bool acceptsExtraBus(bool input, int bus, int channels);
     int indexOfExposed(AudioUnitParameterID id) const noexcept;
     OSStatus setBypass(bool on) noexcept;
 
