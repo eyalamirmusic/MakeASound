@@ -70,6 +70,8 @@ std::string toString(MS::DeviceNotification notification)
             return "InterruptionBegan";
         case MS::DeviceNotification::InterruptionEnded:
             return "InterruptionEnded";
+        case MS::DeviceNotification::InterruptionEndedShouldResume:
+            return "InterruptionEndedShouldResume";
         case MS::DeviceNotification::Unlocked:
             return "Unlocked";
         default:

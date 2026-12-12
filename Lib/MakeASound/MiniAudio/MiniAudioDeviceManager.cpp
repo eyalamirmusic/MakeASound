@@ -1,5 +1,6 @@
 #include "MiniAudioDeviceManager.h"
 #include "../Devices/DeviceQueries.h"
+#include "../Devices/SessionInterruptions.h"
 #include "../Common/Clock.h"
 
 #include <eacp/Core/Platform/Platform.h>
@@ -126,6 +127,10 @@ DeviceManager::DeviceManager()
     pendingNotifications.reserve(kMaxPendingNotifications);
 
     initContext(Backend::Unknown);
+
+    interruptionWatcher =
+        watchInterruptions([this](bool began, bool shouldResume)
+                           { onInterruption(began, shouldResume); });
 }
 
 Error DeviceManager::initContext(Backend backendToUse)
@@ -206,6 +211,9 @@ Error DeviceManager::setBackend(Backend backendToUse)
 
 DeviceManager::~DeviceManager()
 {
+    // Nothing may request recovery once the worker has gone.
+    interruptionWatcher = {};
+
     // Worker first: it re-opens the very device and context torn down below.
     {
         auto lock = eacp::Threads::ScopedLock(recoveryMutex);
@@ -505,6 +513,11 @@ Error DeviceManager::start(const StreamConfig& configToUse)
 
     if (error == Error::NoError)
         error = startLocked();
+
+    // A stream that started is proof the interruption is over, should its end never
+    // have been posted.
+    if (error == Error::NoError)
+        interrupted = false;
 
     // Retrying a config that names nothing would burn an enumeration every interval
     // to arrive at the same answer.
@@ -896,11 +909,20 @@ void DeviceManager::onNotification(ma_device_notification_type type)
     if (stopping)
         return;
 
+    // Ours come from onInterruption, which also knows whether to resume.
+    if (type == ma_device_notification_type_interruption_began
+        || type == ma_device_notification_type_interruption_ended)
+        return;
+
     // The stream is not running because the OS says it isn't, not because we got
     // around to tearing it down: with auto-recover off nothing else clears this, and
     // isRunning() would answer true forever for a device that is gone.
     if (type == ma_device_notification_type_stopped)
         streamRunning = false;
+
+    // An interruption stops the device too; its own notifications tell that story.
+    if (type == ma_device_notification_type_stopped && interrupted)
+        return;
 
     notifyHost(getNotification(type));
 
@@ -909,9 +931,41 @@ void DeviceManager::onNotification(ma_device_notification_type type)
         requestRecovery();
 }
 
+void DeviceManager::onInterruption(bool began, bool shouldResume)
+{
+    // Told only about a stream the host wants: a voice-processing one, running
+    // instead of ours, reports its own interruptions.
+    auto owned = shouldRun.load();
+
+    if (began)
+    {
+        // Before miniaudio stops the device under it, so that stop reads as part of
+        // the interruption rather than a death to recover from.
+        interrupted = true;
+        streamRunning = false;
+
+        if (owned)
+            notifyHost(DeviceNotification::InterruptionBegan);
+
+        return;
+    }
+
+    interrupted = false;
+
+    if (!owned)
+        return;
+
+    notifyHost(shouldResume ? DeviceNotification::InterruptionEndedShouldResume
+                            : DeviceNotification::InterruptionEnded);
+
+    if (shouldResume && autoRecover)
+        requestRecovery();
+}
+
 bool DeviceManager::isStarved() const
 {
-    if (!shouldRun || !autoRecover)
+    // A stream already known to be down is recovery's or the host's to restart.
+    if (!shouldRun || !autoRecover || interrupted || !streamRunning)
         return false;
 
     auto last = lastCallbackUs.load();
@@ -995,7 +1049,8 @@ bool DeviceManager::tryReopen()
     auto lock = eacp::Threads::ScopedLock(deviceMutex);
 
     // The host stopped the stream while we were getting here — that decision wins.
-    if (!shouldRun)
+    // An interruption holds the session; its end asks again if it should resume.
+    if (!shouldRun || interrupted)
         return true;
 
     stopLocked();

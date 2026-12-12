@@ -2,6 +2,7 @@
 
 #include "MiniAudio-Backend.h"
 #include "../Devices/StreamBackend.h"
+#include "../Devices/SessionInterruptions.h"
 
 #include <eacp/Core/Threads/Mutex.h>
 #include <eacp/Core/Threads/Thread.h>
@@ -55,6 +56,10 @@ struct DeviceManager final : StreamBackend
     void onCallback(void* output, const void* input, ma_uint32 frameCount);
     void onNotification(ma_device_notification_type type);
 
+    // The platform's session was interrupted, or the interruption ended (iOS, from
+    // our own observer: miniaudio's interruption notifications are dropped).
+    void onInterruption(bool began, bool shouldResume);
+
     // Delivered on whatever OS thread raised the notification, so it is installed
     // under the same lock that guards the queue: a host swapping it races a hotplug
     // otherwise. Callable from any thread, the callback itself included. A
@@ -74,6 +79,8 @@ struct DeviceManager final : StreamBackend
     StreamConfig config;
 
 private:
+    friend struct DeviceManagerTestAccess;
+
     DeviceInfo buildDeviceInfo(const ma_device_info& enumInfo,
                                ma_device_type type,
                                int assignedId);
@@ -189,6 +196,12 @@ private:
     // What the host asked for. Recovery re-opens only while true, so a stop() racing
     // a dying device wins and stays stopped.
     std::atomic<bool> shouldRun {false};
+
+    // The session is interrupted: no recovery, no watchdog, until it ends.
+    std::atomic<bool> interrupted {false};
+
+    // Null where the platform has no session to interrupt.
+    OwningPointer<InterruptionWatcher> interruptionWatcher;
 
     // Steady-clock microseconds at the last data callback: the watchdog's proof of
     // life, and the gap a dropout shows up in.
