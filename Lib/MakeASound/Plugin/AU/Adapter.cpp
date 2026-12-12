@@ -512,6 +512,35 @@ bool Adapter::isPublishedCount(bool input, int channels) const noexcept
         { return (input ? info.inChannels : info.outChannels) == channels; });
 }
 
+// The declared width, or one the plugin takes beside any published main pair, so
+// the order a host sets its buses in does not matter.
+bool Adapter::acceptsExtraBus(bool input, int bus, int channels)
+{
+    auto proposed = plugin().getBusLayout();
+    auto& buses = input ? proposed.inputs : proposed.outputs;
+
+    if (channels == buses[bus].numChannels)
+        return true;
+
+    if (channels <= 0)
+        return false;
+
+    buses[bus].numChannels = channels;
+
+    return std::any_of(channelInfos.begin(),
+                       channelInfos.end(),
+                       [&](const AUChannelInfo& pair)
+                       {
+                           if (pair.inChannels > 0)
+                               proposed.inputs[0].numChannels = pair.inChannels;
+
+                           if (pair.outChannels > 0)
+                               proposed.outputs[0].numChannels = pair.outChannels;
+
+                           return plugin().acceptsLayout(proposed);
+                       });
+}
+
 bool Adapter::ValidFormat(AudioUnitScope scope,
                           AudioUnitElement element,
                           const AudioStreamBasicDescription& format)
@@ -519,19 +548,19 @@ bool Adapter::ValidFormat(AudioUnitScope scope,
     if (!MusicDeviceBase::ValidFormat(scope, element, format))
         return false;
 
-    // Hosts set one element at a time, so each is judged alone against its side
-    // of the published pairs; Initialize() judges the combination.
+    // Hosts set one element at a time, so each is judged alone, leniently;
+    // Initialize() judges the combination.
     const auto declared = plugin().getBusLayout();
     auto channels = static_cast<int>(format.mChannelsPerFrame);
     auto bus = static_cast<int>(element);
 
     if (scope == kAudioUnitScope_Input && bus < declared.inputs.size())
         return bus == 0 ? isPublishedCount(true, channels)
-                        : channels == declared.inputs[bus].numChannels;
+                        : acceptsExtraBus(true, bus, channels);
 
     if (scope == kAudioUnitScope_Output && bus < declared.outputs.size())
         return bus == 0 ? isPublishedCount(false, channels)
-                        : channels == declared.outputs[bus].numChannels;
+                        : acceptsExtraBus(false, bus, channels);
 
     return true;
 }

@@ -84,10 +84,8 @@ void fillParameterInfo(const ParameterList::Entry& entry,
         kAudioUnitParameterFlag_IsReadable | kAudioUnitParameterFlag_IsWritable
         | kAudioUnitParameterFlag_HasCFNameString
         | kAudioUnitParameterFlag_CFNameRelease
-        | kAudioUnitParameterFlag_IsHighResolution | displayFlag(param.curve());
-
-    if (hasValueStrings(param))
-        info.flags |= kAudioUnitParameterFlag_ValuesHaveStrings;
+        | kAudioUnitParameterFlag_IsHighResolution
+        | kAudioUnitParameterFlag_ValuesHaveStrings | displayFlag(param.curve());
 }
 
 bool publishesNormalized(const Parameter& param) noexcept
@@ -306,12 +304,10 @@ void ParameterSpace::fillInfo(const ParameterList::Entry& entry,
             else
                 info.unit = kAudioUnitParameterUnit_Generic;
 
+            // Strings for every one: Logic asks for text only where flagged.
             info.flags = always | kAudioUnitParameterFlag_IsHighResolution
+                         | kAudioUnitParameterFlag_ValuesHaveStrings
                          | displayFlag(param.curve());
-
-            if (AU::hasValueStrings(param))
-                info.flags |= kAudioUnitParameterFlag_ValuesHaveStrings;
-
             break;
 
         case AUUnits::Juce:

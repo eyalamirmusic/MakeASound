@@ -20,15 +20,15 @@ vst3 unit 1 id 2022607796 parent 0 programs -1 name "Envelope"
 vst3 midimap 0/0/0 none 0/0/1 none 0/0/127 none 0/0/128 none 0/0/129 none 0/0/130 none 0/15/127 none 0/15/129 none 1/0/1 none
 au component aumf Jprt MaSo
 au list 1423004271 49525662 263379417 1801646368 1816020030 1819205650
-au param entry 0 id 1801646368 position 3 min 0 max 1 default 0.404752135 unit 0 flags 0xc8800010 mid 0.49999997 strings 0
+au param entry 0 id 1801646368 position 3 min 0 max 1 default 0.404752135 unit 0 flags 0xc8a00010 mid 0.49999997 strings 0
 auv3 param entry 0 address 1801646368 identifier "cutoff" strings 0
 au param entry 1 id 1819205650 position 5 min 0 max 2 default 1 unit 1 flags 0xc8a00010 mid 1 strings 1
 auv3 param entry 1 address 1819205650 identifier "mode" strings 1
 au param entry 2 id 49525662 position 1 min 0 max 1 default 1 unit 2 flags 0xc8a00010 mid 1 strings 1
 auv3 param entry 2 address 49525662 identifier "enabled" strings 1
-au param entry 3 id 1816020030 position 4 min 1 max 16 default 8 unit 1 flags 0xc8800010 mid 8 strings 0
+au param entry 3 id 1816020030 position 4 min 1 max 16 default 8 unit 1 flags 0xc8a00010 mid 8 strings 0
 auv3 param entry 3 address 1816020030 identifier "voices" strings 0
-au param entry 4 id 263379417 position 2 min 0 max 5 default 0.00999999978 unit 0 flags 0xc8900010 mid 2.5 strings 0
+au param entry 4 id 263379417 position 2 min 0 max 5 default 0.00999999978 unit 0 flags 0xc8b00010 mid 2.5 strings 0
 au clump entry 4 id 1 name "Envelope"
 auv3 param entry 4 address 263379417 identifier "env/attack" strings 0
 au param entry 5 unlisted

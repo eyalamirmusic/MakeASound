@@ -96,12 +96,12 @@ vst3 unit 2 id 1260751331 parent 987919176 programs -1 name "EQ"
 vst3 midimap 0/0/0 none 0/0/1 none 0/0/127 none 0/0/128 none 0/0/129 none 0/0/130 none 0/15/127 none 0/15/129 none 1/0/1 none
 au component aufx Grpn MaSo
 au list 101390374 461402910 664227721 877923789
-au param entry 0 id 461402910 position 1 min 0 max 1 default 0.5 unit 0 flags 0xc8800010 mid 0.5 strings 0
+au param entry 0 id 461402910 position 1 min 0 max 1 default 0.5 unit 0 flags 0xc8a00010 mid 0.5 strings 0
 auv3 param entry 0 address 461402910 identifier "Gain" strings 0
-au param entry 1 id 664227721 position 2 min 0 max 1 default 0.5 unit 0 flags 0xc8900010 mid 0.5 strings 0
+au param entry 1 id 664227721 position 2 min 0 max 1 default 0.5 unit 0 flags 0xc8b00010 mid 0.5 strings 0
 au clump entry 1 id 1 name "Drive-Filter"
 auv3 param entry 1 address 664227721 identifier "Drive-Filter/Amount" strings 0
-au param entry 2 id 101390374 position 0 min -12 max 12 default 0 unit 0 flags 0xc8900010 mid 0 strings 0
+au param entry 2 id 101390374 position 0 min -12 max 12 default 0 unit 0 flags 0xc8b00010 mid 0 strings 0
 au clump entry 2 id 2 name "Drive-Filter EQ"
 auv3 param entry 2 address 101390374 identifier "Drive-Filter/EQ/Low" strings 0
 au param entry 3 id 877923789 position 3 min 0 max 1 default 0 unit 2 flags 0xc8a00010 mid 1 strings 1
@@ -234,30 +234,30 @@ vst3 unit 4 id 1965297704 parent 183153341 programs -1 name "EQ"
 vst3 midimap 0/0/0 none 0/0/1 none 0/0/127 none 0/0/128 none 0/0/129 none 0/0/130 none 0/15/127 none 0/15/129 none 1/0/1 none
 au component aufx Twnn MaSo
 au list 312825867 338426461 374443457 557378441 877923789 1054430807 1088997566 1474384517 1486085965 1909657185
-au param entry 0 id 1088997566 position 6 min 0 max 1 default 0.5 unit 0 flags 0xc8800010 mid 0.5 strings 0
+au param entry 0 id 1088997566 position 6 min 0 max 1 default 0.5 unit 0 flags 0xc8a00010 mid 0.5 strings 0
 auv3 param entry 0 address 1088997566 identifier "In" strings 0
-au param entry 1 id 1054430807 position 5 min 0 max 1 default 0.5 unit 0 flags 0xc8900010 mid 0.5 strings 0
+au param entry 1 id 1054430807 position 5 min 0 max 1 default 0.5 unit 0 flags 0xc8b00010 mid 0.5 strings 0
 au clump entry 1 id 1 name "DriveFilter"
 auv3 param entry 1 address 1054430807 identifier "DriveFilter/Cutoff" strings 0
-au param entry 2 id 557378441 position 3 min 0 max 1 default 0.5 unit 0 flags 0xc8900010 mid 0.5 strings 0
+au param entry 2 id 557378441 position 3 min 0 max 1 default 0.5 unit 0 flags 0xc8b00010 mid 0.5 strings 0
 au clump entry 2 id 1 name "DriveFilter"
 auv3 param entry 2 address 557378441 identifier "DriveFilter/Reso" strings 0
-au param entry 3 id 1486085965 position 8 min -12 max 12 default 0 unit 0 flags 0xc8900010 mid 0 strings 0
+au param entry 3 id 1486085965 position 8 min -12 max 12 default 0 unit 0 flags 0xc8b00010 mid 0 strings 0
 au clump entry 3 id 2 name "DriveFilter EQ"
 auv3 param entry 3 address 1486085965 identifier "DriveFilter/EQ/Low" strings 0
-au param entry 4 id 374443457 position 2 min -12 max 12 default 0 unit 0 flags 0xc8900010 mid 0 strings 0
+au param entry 4 id 374443457 position 2 min -12 max 12 default 0 unit 0 flags 0xc8b00010 mid 0 strings 0
 au clump entry 4 id 2 name "DriveFilter EQ"
 auv3 param entry 4 address 374443457 identifier "DriveFilter/EQ/High" strings 0
-au param entry 5 id 312825867 position 0 min 0 max 1 default 0.5 unit 0 flags 0xc8900010 mid 0.5 strings 0
+au param entry 5 id 312825867 position 0 min 0 max 1 default 0.5 unit 0 flags 0xc8b00010 mid 0.5 strings 0
 au clump entry 5 id 3 name "MasterFilter"
 auv3 param entry 5 address 312825867 identifier "MasterFilter/Cutoff" strings 0
-au param entry 6 id 1474384517 position 7 min 0 max 1 default 0.5 unit 0 flags 0xc8900010 mid 0.5 strings 0
+au param entry 6 id 1474384517 position 7 min 0 max 1 default 0.5 unit 0 flags 0xc8b00010 mid 0.5 strings 0
 au clump entry 6 id 3 name "MasterFilter"
 auv3 param entry 6 address 1474384517 identifier "MasterFilter/Reso" strings 0
-au param entry 7 id 1909657185 position 9 min -12 max 12 default 0 unit 0 flags 0xc8900010 mid 0 strings 0
+au param entry 7 id 1909657185 position 9 min -12 max 12 default 0 unit 0 flags 0xc8b00010 mid 0 strings 0
 au clump entry 7 id 4 name "MasterFilter EQ"
 auv3 param entry 7 address 1909657185 identifier "MasterFilter/EQ/Low" strings 0
-au param entry 8 id 338426461 position 1 min -12 max 12 default 0 unit 0 flags 0xc8900010 mid 0 strings 0
+au param entry 8 id 338426461 position 1 min -12 max 12 default 0 unit 0 flags 0xc8b00010 mid 0 strings 0
 au clump entry 8 id 4 name "MasterFilter EQ"
 auv3 param entry 8 address 338426461 identifier "MasterFilter/EQ/High" strings 0
 au param entry 9 id 877923789 position 4 min 0 max 1 default 0 unit 2 flags 0xc8a00010 mid 1 strings 1

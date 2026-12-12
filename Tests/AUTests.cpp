@@ -166,6 +166,76 @@ struct NamedBusEffect : Plugin
     void process(ProcessContext&) noexcept override {}
 };
 
+// A stereo sidechain, off by default, beside a main pair of one or two channels;
+// it takes the sidechain at either width where takes() says so.
+struct SidechainEffect : Plugin
+{
+    std::string_view name() const override { return "Sidechain"; }
+
+    BusLayout getBusLayout() const override
+    {
+        auto layout = BusLayout {};
+        layout.inputs.add({"Input", 2});
+        layout.inputs.add({.name = "Sidechain",
+                           .numChannels = 2,
+                           .isMain = false,
+                           .activeByDefault = false});
+        layout.outputs.add({"Output", 2});
+        return layout;
+    }
+
+    bool acceptsLayout(const BusLayout& proposed) const override
+    {
+        if (proposed.inputs.size() != 2 || proposed.outputs.size() != 1
+            || !proposed.midiInputs.empty() || !proposed.midiOutputs.empty())
+            return false;
+
+        auto main = proposed.getMainInputChannels();
+        auto sidechain = proposed.inputs[1].numChannels;
+
+        return main == proposed.getMainOutputChannels() && main >= 1 && main <= 2
+               && sidechain >= 1 && sidechain <= 2 && takes(main, sidechain);
+    }
+
+    virtual bool takes(int, int) const noexcept { return true; }
+
+    void prepare(const ProcessSpec& specToUse) override
+    {
+        spec = specToUse;
+        ++prepares;
+    }
+
+    void process(ProcessContext& context) noexcept override
+    {
+        ++processed;
+        sidechainChannels =
+            context.inputs.size() > 1 ? context.inputs[1].getNumChannels() : -1;
+    }
+
+    ProcessSpec spec;
+    int prepares = 0;
+    int processed = 0;
+    int sidechainChannels = -1;
+};
+
+// A mono sidechain only beside a mono main pair.
+struct MonoPairedSidechainEffect : SidechainEffect
+{
+    bool takes(int main, int sidechain) const noexcept override
+    {
+        return sidechain == 2 || main == 1;
+    }
+};
+
+// The default acceptsLayout: the declared layout and nothing else.
+struct ExactSidechainEffect : SidechainEffect
+{
+    bool acceptsLayout(const BusLayout& proposed) const override
+    {
+        return Plugin::acceptsLayout(proposed);
+    }
+};
+
 // Records every controller value it is handed, in order.
 struct CountingSynth : Plugin
 {
@@ -493,6 +563,86 @@ auto tRefusedPair = test("AU/aRefusedPairFailsInitialize") = []
 
     auto echo = UnitHost<SynthPlugin>("Echo", Start::Open);
     check(echo.setChannels(kAudioUnitScope_Output, 0, 1) != noErr);
+};
+
+// Sets the main pair and the sidechain, in either order, then initializes.
+template <typename P>
+OSStatus negotiate(UnitHost<P>& host, int main, int sidechain, bool sidechainFirst)
+{
+    auto setSidechain = [&]
+    { return host.setChannels(kAudioUnitScope_Input, 1, sidechain); };
+
+    auto sidechainStatus = sidechainFirst ? setSidechain() : noErr;
+    check(host.setChannels(kAudioUnitScope_Input, 0, main) == noErr);
+    check(host.setChannels(kAudioUnitScope_Output, 0, main) == noErr);
+
+    if (!sidechainFirst)
+        sidechainStatus = setSidechain();
+
+    check(sidechainStatus == noErr);
+    return host.initialize();
+}
+
+auto tMonoSidechain = test("AU/aSidechainTakesAWidthThePluginAccepts") = []
+{
+    auto standIn = ScopedStandIn<SidechainEffect>(Module::gainStandIn);
+
+    for (auto main: {1, 2})
+    {
+        for (auto sidechainFirst: {false, true})
+        {
+            auto host = UnitHost<SidechainEffect>("Gain", Start::Open);
+            check(negotiate(host, main, 1, sidechainFirst) == noErr);
+
+            auto& plugin = host.plugin();
+            check(plugin.prepares == 1);
+            check(plugin.spec.layout.getMainInputChannels() == main);
+            check(plugin.spec.layout.getMainOutputChannels() == main);
+            check(plugin.spec.layout.inputs.size() == 2);
+
+            if (plugin.spec.layout.inputs.size() == 2)
+                check(plugin.spec.layout.inputs[1].numChannels == 1);
+
+            check(host.inputs.size() == 2 && host.inputs[1].numChannels() == 1);
+            check(host.render(maxBlock) == noErr);
+            check(plugin.processed == 1);
+            check(plugin.sidechainChannels == 1);
+        }
+    }
+};
+
+auto tPairedSidechain = test("AU/initializeJudgesTheSidechainWithTheMainPair") = []
+{
+    auto standIn = ScopedStandIn<MonoPairedSidechainEffect>(Module::gainStandIn);
+
+    {
+        auto host = UnitHost<MonoPairedSidechainEffect>("Gain", Start::Open);
+        std::ignore = host.setChannels(kAudioUnitScope_Input, 1, 1);
+        check(host.initialize() != noErr);
+        check(host.plugin().prepares == 0);
+    }
+
+    for (auto sidechainFirst: {false, true})
+    {
+        auto host = UnitHost<MonoPairedSidechainEffect>("Gain", Start::Open);
+        check(negotiate(host, 1, 1, sidechainFirst) == noErr);
+
+        const auto& layout = host.plugin().spec.layout;
+        check(layout.getMainInputChannels() == 1);
+        check(layout.inputs.size() == 2 && layout.inputs[1].numChannels == 1);
+    }
+};
+
+auto tExactSidechain = test("AU/aSidechainKeepsItsDeclaredWidthByDefault") = []
+{
+    auto standIn = ScopedStandIn<ExactSidechainEffect>(Module::gainStandIn);
+    auto host = UnitHost<ExactSidechainEffect>("Gain", Start::Open);
+
+    check(host.setChannels(kAudioUnitScope_Input, 1, 1) != noErr);
+    check(host.setChannels(kAudioUnitScope_Input, 1, 3) != noErr);
+    check(host.setChannels(kAudioUnitScope_Input, 1, 2) == noErr);
+    check(host.initialize() == noErr);
+    check(host.plugin().spec.layout == host.plugin().getBusLayout());
 };
 
 auto tPrepare = test("AU/initializePreparesThePlugin") = []
@@ -1040,10 +1190,7 @@ auto tParameterInfo = test("AU/parameterInfoMirrorsTheList") = []
         check((info.flags & kAudioUnitParameterFlag_IsWritable) != 0);
         check((info.flags & kAudioUnitParameterFlag_IsHighResolution) != 0);
         check((info.flags & kAudioUnitParameterFlag_DisplayMask) == 0);
-
-        auto hasStrings = &param == &params.mode || &param == &params.bypass;
-        check(((info.flags & kAudioUnitParameterFlag_ValuesHaveStrings) != 0)
-              == hasStrings);
+        check((info.flags & kAudioUnitParameterFlag_ValuesHaveStrings) != 0);
 
         auto expectedUnit = &param == &params.mode ? kAudioUnitParameterUnit_Indexed
                             : &param == &params.bypass
@@ -1064,6 +1211,51 @@ auto tParameterInfo = test("AU/parameterInfoMirrorsTheList") = []
                                &info,
                                &size)
           != noErr);
+};
+
+// Logic asks a parameter for its text only when it says it has strings.
+auto tNativeStrings = test("AU/everyNativeParameterHasStrings") = []
+{
+    auto host = UnitHost<GainPlugin>("Gain");
+    const auto& cutoff = host.plugin().params.filter.cutoff;
+    check(cutoff.curve() == Parameter::Curve::Other);
+
+    auto ids = parameterListOf(host.unit);
+    check(!ids.empty());
+
+    for (auto id: ids)
+    {
+        auto info = AudioUnitParameterInfo {};
+        auto size = UInt32 {sizeof(info)};
+        check(AudioUnitGetProperty(host.unit,
+                                   kAudioUnitProperty_ParameterInfo,
+                                   kAudioUnitScope_Global,
+                                   id,
+                                   &info,
+                                   &size)
+              == noErr);
+        check((info.flags & kAudioUnitParameterFlag_ValuesHaveStrings) != 0);
+
+        if ((info.flags & kAudioUnitParameterFlag_CFNameRelease) != 0)
+            CFRelease(info.cfNameString);
+    }
+
+    auto plain = cutoff.toPlain(0.4f);
+    auto value = 0.4f;
+    auto toText = AudioUnitParameterStringFromValue {};
+    toText.inParamID = host.hostIdOf(cutoff);
+    toText.inValue = &value;
+    auto size = UInt32 {sizeof(toText)};
+    check(AudioUnitGetProperty(host.unit,
+                               kAudioUnitProperty_ParameterStringFromValue,
+                               kAudioUnitScope_Global,
+                               0,
+                               &toText,
+                               &size)
+          == noErr);
+
+    auto text = CFOwned<CFStringRef>(toText.outString);
+    check(toUtf8(text.value) == cutoff.valueToText(plain));
 };
 
 struct HintParams : ParameterGroup

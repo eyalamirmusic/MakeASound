@@ -18,10 +18,11 @@ CFStringRef copyCFString(std::string_view text);
 std::string toUtf8(CFStringRef text);
 
 // The host's view of one entry: its name, range and unit, IsHighResolution,
-// ValuesHaveStrings only where hasValueStrings answers, and the display flag of
-// its curve. The range is the plain one where the curve is linear or one a
-// display flag draws exactly, and 0..1 otherwise (publishesNormalized), so a
-// host lane over a skewed range moves as the plugin's own controls do.
+// ValuesHaveStrings (every value has text; hasValueStrings decides the indexed
+// list) and the display flag of its curve. The range is the plain one where the
+// curve is linear or one a display flag draws exactly, and 0..1 otherwise
+// (publishesNormalized), so a host lane over a skewed range moves as the
+// plugin's own controls do.
 void fillParameterInfo(const ParameterList::Entry& entry,
                        AudioUnitParameterInfo& info);
 
