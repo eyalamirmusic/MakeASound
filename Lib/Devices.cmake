@@ -2,6 +2,7 @@
 # own API, on top of MakeASoundCore. Included only with MAKEASOUND_BUILD_DEVICES.
 
 add_library(MakeASound STATIC
+        MakeASound/Devices/AudioSession.cpp
         MakeASound/Devices/DeviceInfo.cpp
         MakeASound/Devices/DeviceManager.cpp
         MakeASound/Devices/VoiceProcessing.cpp
