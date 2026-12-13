@@ -191,7 +191,7 @@ using MakeASound::AUv3::Adapter;
 // Only an in-process unit is asked: out of process the host's proxy loads the
 // extension's view controller, which then embeds nothing.
 - (void)requestViewControllerWithCompletionHandler:
-    (void (^)(AUViewControllerBase* _Nullable))completionHandler
+    (void (^)(AUViewControllerBase*))completionHandler
 {
     if (!adapter->plugin().hasEditor())
     {

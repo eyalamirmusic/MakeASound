@@ -349,6 +349,20 @@ function(makeasound_add_plugin name)
                 set(key UISupportedInterfaceOrientations)
                 eacp_append_plist_xml(${target}
                         "\t<key>${key}</key>\n\t${orientations}\n")
+            elseif (IOS)
+                # Unlocked, named as Xcode's templates do: iPad multitasking
+                # needs every orientation, and Xcode warns on an app without.
+                eacp_plist_array(phone UIInterfaceOrientationPortrait
+                        UIInterfaceOrientationLandscapeLeft
+                        UIInterfaceOrientationLandscapeRight)
+                eacp_plist_array(pad UIInterfaceOrientationPortrait
+                        UIInterfaceOrientationPortraitUpsideDown
+                        UIInterfaceOrientationLandscapeLeft
+                        UIInterfaceOrientationLandscapeRight)
+                set(key UISupportedInterfaceOrientations)
+                eacp_append_plist_xml(${target} "\t<key>${key}</key>\n\t${phone}\n")
+                eacp_append_plist_xml(${target}
+                        "\t<key>${key}~ipad</key>\n\t${pad}\n")
             endif ()
 
             if (IOS)
@@ -1050,6 +1064,10 @@ function(_makeasound_add_describe_build)
     if (CPM_SOURCE_CACHE)
         list(APPEND args "-DCPM_SOURCE_CACHE=${CPM_SOURCE_CACHE}")
     endif ()
+
+    # Every package this tree has, the ones only its tests fetch included, so
+    # those go unused there.
+    list(APPEND args --no-warn-unused-cli)
 
     foreach (package IN LISTS CPM_PACKAGES)
         set(source "${CPM_PACKAGE_${package}_SOURCE_DIR}")

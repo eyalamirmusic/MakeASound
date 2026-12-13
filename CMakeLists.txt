@@ -161,6 +161,9 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 if (APPLE)
     enable_language(OBJCXX)
     set(CMAKE_OBJCXX_STANDARD 20)
+    # The link already names -lobjc, so Xcode's runtime flag would add it twice
+    # (ld: "ignoring duplicate libraries"). eacp's tree sets the same.
+    set(CMAKE_XCODE_ATTRIBUTE_CLANG_LINK_OBJC_RUNTIME NO)
 endif ()
 
 # Release LTO to match eacp, whose Release archives are LTO bitcode under Clang

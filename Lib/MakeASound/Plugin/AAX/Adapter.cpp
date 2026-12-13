@@ -521,9 +521,11 @@ AAX_Result Adapter::SetChunk(AAX_CTypeID id, const AAX_SPlugInChunk* chunk)
                         });
 
                 auto bytes = readChunk(*chunk);
-                pluginWrapper->loadForeignState({.origin = ForeignOrigin::JuceAAX,
-                                                 .bytes = bytes,
-                                                 .context = StateContext::Session});
+                auto state = ForeignState {};
+                state.origin = ForeignOrigin::JuceAAX;
+                state.bytes = bytes;
+                state.context = StateContext::Session;
+                pluginWrapper->loadForeignState(state);
             }
             else
             {
