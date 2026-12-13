@@ -18,7 +18,8 @@
 namespace MakeASound::Stressor
 {
 
-namespace
+// Named rather than anonymous, since Scheduler::Impl holds them.
+namespace SchedulerDetail
 {
 enum class UnitKind
 {
@@ -26,21 +27,6 @@ enum class UnitKind
     auval, // /usr/bin/auval itself
     vst3validator // Steinberg's validator itself
 };
-
-std::string_view externalName(UnitKind kind) noexcept
-{
-    switch (kind)
-    {
-        case UnitKind::auval:
-            return auvalTestName;
-        case UnitKind::vst3validator:
-            return vst3ValidatorTestName;
-        case UnitKind::validate:
-            break;
-    }
-
-    return {};
-}
 
 // One worker's worth of work: one job (per test), a plugin's jobs (per
 // plugin), or one external validator, as one job naming it.
@@ -72,6 +58,28 @@ struct Worker
     // The request file when the request was too long to pass inline.
     std::string requestFile;
 };
+} // namespace SchedulerDetail
+
+namespace
+{
+using SchedulerDetail::Unit;
+using SchedulerDetail::UnitKind;
+using SchedulerDetail::Worker;
+
+std::string_view externalName(UnitKind kind) noexcept
+{
+    switch (kind)
+    {
+        case UnitKind::auval:
+            return auvalTestName;
+        case UnitKind::vst3validator:
+            return vst3ValidatorTestName;
+        case UnitKind::validate:
+            break;
+    }
+
+    return {};
+}
 
 bool isFailure(Validator::Status status) noexcept
 {

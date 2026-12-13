@@ -101,14 +101,20 @@ bool writeText(const FilePath& path, const std::string& text)
         return false;
     }
 }
+} // namespace
 
+// Named rather than anonymous, since Session::Impl holds it.
+namespace SessionDetail
+{
 struct PlannedJob
 {
     Hosting::PluginDescription plugin;
     std::string test;
     int repeat = 0;
 };
-} // namespace
+} // namespace SessionDetail
+
+using SessionDetail::PlannedJob;
 
 std::string_view toString(SessionState state) noexcept
 {

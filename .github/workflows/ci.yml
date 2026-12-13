@@ -106,7 +106,7 @@ jobs:
             validate: true
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       # The ccache action's binary install unpacks ccache's zip with `unzip`
       # through Git's sh, and Git for Windows 2.56.1, on the newer Windows
@@ -458,7 +458,7 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Install Linux dev packages
         run: |
@@ -496,7 +496,7 @@ jobs:
     runs-on: macos-latest
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Install CMake & Ninja
         uses: lukka/get-cmake@latest
@@ -680,7 +680,7 @@ jobs:
     runs-on: macos-latest
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       # Ninja too: the AUv3 plists' macOS sub-build uses it when it finds it.
       - name: Install CMake & Ninja
@@ -772,7 +772,7 @@ jobs:
       NDK_VERSION: 30.0.16248370
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Install CMake & Ninja
         uses: lukka/get-cmake@latest
@@ -839,7 +839,7 @@ jobs:
       CCACHE_COMPILERCHECK: string:emscripten-7.0.0
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       # em++ is a script emsdk writes afresh on every run, so ccache's default
       # compiler check, its modification time, would miss every object;
