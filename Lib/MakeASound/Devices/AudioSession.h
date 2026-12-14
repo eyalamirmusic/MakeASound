@@ -131,12 +131,42 @@ bool hasAudioSession();
 SessionOptions getOptionsForCategory(const SessionOptions& options,
                                      SessionCategory category);
 
+// Whether a session in `category` can capture: Record and PlayAndRecord.
+bool canRecord(SessionCategory category) noexcept;
+
+// The config that puts the session back as `state` found it: its category,
+// options and mode, and its rate and block size as the preferences.
+SessionConfig makeSessionConfig(const SessionState& state);
+
+// The session a stream that records beside the app's own streams opens with
+// (Speech's microphone, say), from what the session is doing now: `current` as it
+// is where its category can already record; otherwise PlayAndRecord with its
+// options and defaultToSpeaker, so its playback stays on the speaker, and its mode
+// unless PlayAndRecord cannot take it (SpokenAudio, which falls back to Default).
+// Its rate and block size stay the preferences either way, so the route does not
+// move under a stream that is already running. An unavailable session (every
+// platform but iOS) gives an empty config, which follows the stream.
+SessionConfig makeRecordingSessionConfig(const SessionState& current);
+
 // Applies the config and activates. NoError where there is no session to apply it
 // to. PERMISSION_DENIED for an input the user has not allowed (Android).
 Error applySessionConfig(const SessionConfig& config,
                          const SessionRequest& request = {});
 
+// Deactivates whatever holds it. A stream closing calls releaseSession instead.
 Error deactivateSession();
+
+// Every open stream holds the session, from a successful open to its close, and
+// only the last one to let go deactivates it: an app may run more than one
+// DeviceManager on the one session (its own and Speech's microphone, say), and
+// closing one must not stop the others. The stream backends call these, one
+// release for each hold; an app has no need to. Releasing with nothing held
+// deactivates and leaves the count at zero.
+void holdSession() noexcept;
+Error releaseSession();
+
+// How many streams hold the session now.
+int getSessionHolders() noexcept;
 
 SessionState getSessionState();
 

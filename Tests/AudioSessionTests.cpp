@@ -108,4 +108,145 @@ auto tNothingAdded = test("AudioSession/filteringNeverAddsAnOption") = []
         check(!taken.allowAirPlay);
     }
 };
+
+auto tCanRecord = test("AudioSession/onlyCaptureCategoriesRecord") = []
+{
+    check(MakeASound::canRecord(SessionCategory::Record));
+    check(MakeASound::canRecord(SessionCategory::PlayAndRecord));
+    check(!MakeASound::canRecord(SessionCategory::Playback));
+    check(!MakeASound::canRecord(SessionCategory::Ambient));
+};
+
+// A Playback session as an app's own output stream leaves it.
+MakeASound::SessionState runningPlayback()
+{
+    auto state = MakeASound::SessionState {};
+    state.available = true;
+    state.category = SessionCategory::Playback;
+    state.options.mixWithOthers = true;
+    state.options.defaultToSpeaker = false;
+    state.options.allowBluetooth = false;
+    state.options.allowAirPlay = false;
+    state.mode = MakeASound::SessionMode::Measurement;
+    state.sampleRate = 44100;
+    state.blockSize = 256;
+
+    return state;
+}
+
+auto tSessionConfig = test("AudioSession/aStateGivesTheConfigThatPutsItBack") = []
+{
+    auto state = runningPlayback();
+    auto config = MakeASound::makeSessionConfig(state);
+
+    check(config.category == SessionCategory::Playback);
+    check(config.mode == MakeASound::SessionMode::Measurement);
+    check(config.options.mixWithOthers);
+    check(!config.options.defaultToSpeaker);
+    check(config.preferredSampleRate == 44100);
+    check(config.preferredBlockSize == 256);
+};
+
+auto tRecordingFromPlayback =
+    test("AudioSession/recordingBesidePlaybackBecomesPlayAndRecord") = []
+{
+    auto recording = MakeASound::makeRecordingSessionConfig(runningPlayback());
+
+    check(recording.category == SessionCategory::PlayAndRecord);
+    check(recording.options.defaultToSpeaker);
+    check(recording.options.mixWithOthers);
+    check(recording.mode == MakeASound::SessionMode::Measurement);
+
+    // The running stream's route is the one asked for, so it does not move.
+    check(recording.preferredSampleRate == 44100);
+    check(recording.preferredBlockSize == 256);
+};
+
+auto tRecordingKeepsACaptureSession =
+    test("AudioSession/recordingKeepsASessionThatAlreadyRecords") = []
+{
+    for (auto category: {SessionCategory::Record, SessionCategory::PlayAndRecord})
+    {
+        auto state = runningPlayback();
+        state.category = category;
+        state.mode = MakeASound::SessionMode::VoiceChat;
+
+        auto recording = MakeASound::makeRecordingSessionConfig(state);
+
+        check(recording.category == category);
+        check(recording.mode == MakeASound::SessionMode::VoiceChat);
+        check(!recording.options.defaultToSpeaker);
+    }
+};
+
+auto tRecordingSpokenAudio =
+    test("AudioSession/recordingDropsAModePlayAndRecordRefuses") = []
+{
+    auto state = runningPlayback();
+    state.mode = MakeASound::SessionMode::SpokenAudio;
+
+    auto recording = MakeASound::makeRecordingSessionConfig(state);
+
+    check(recording.category == SessionCategory::PlayAndRecord);
+    check(recording.mode == MakeASound::SessionMode::Default);
+};
+
+auto tRecordingWithoutSession =
+    test("AudioSession/recordingWithNoSessionFollowsTheStream") = []
+{
+    auto recording = MakeASound::makeRecordingSessionConfig({});
+
+    check(!recording.category.has_value());
+    check(!recording.mode.has_value());
+    check(recording.preferredSampleRate == 0);
+    check(recording.preferredBlockSize == 0);
+};
+
+auto tHolders = test("AudioSession/theLastStreamToLetGoReleasesTheSession") = []
+{
+    auto before = MakeASound::getSessionHolders();
+
+    MakeASound::holdSession();
+    MakeASound::holdSession();
+    check(MakeASound::getSessionHolders() == before + 2);
+
+    MakeASound::releaseSession();
+    check(MakeASound::getSessionHolders() == before + 1);
+
+    MakeASound::releaseSession();
+    check(MakeASound::getSessionHolders() == before);
+
+    // A release with nothing held leaves the count at zero.
+    if (before == 0)
+    {
+        MakeASound::releaseSession();
+        check(MakeASound::getSessionHolders() == 0);
+    }
+};
+
+auto tStreamHolds = test("AudioSession/anOpenStreamHoldsTheSession") = []
+{
+    auto devices = MakeASound::DeviceManager {};
+    auto config = devices.getDefaultOutputConfig();
+
+    // A machine with no output (a headless runner) has nothing to hold it.
+    if (!config.output.has_value())
+        return;
+
+    auto before = MakeASound::getSessionHolders();
+
+    auto silence = [](MakeASound::AudioCallbackInfo& info)
+    {
+        auto output = info.getOutput();
+        output.clear();
+    };
+
+    if (devices.start(config, silence) != MakeASound::Error::NoError)
+        return;
+
+    check(MakeASound::getSessionHolders() == before + 1);
+
+    devices.stop();
+    check(MakeASound::getSessionHolders() == before);
+};
 } // namespace AudioSessionTests

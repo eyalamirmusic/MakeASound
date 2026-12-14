@@ -403,6 +403,9 @@ Error DeviceManager::openLocked()
         return setError(toError(status));
     }
 
+    // Released by closeLocked, which every unit reaches.
+    holdSession();
+
     auto fail = [this](OSStatus status)
     {
         closeLocked();
@@ -500,7 +503,8 @@ void DeviceManager::closeLocked()
 
     stopping = false;
 
-    deactivateSession();
+    // Deactivates only if no other stream still holds the session.
+    releaseSession();
 }
 
 OSStatus DeviceManager::onInput(AudioUnitRenderActionFlags* flags,

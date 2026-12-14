@@ -37,6 +37,11 @@ A C++20 library for platform-agnostic audio, MIDI and audio plugins.
 - A game-style `Mixer` processor: a looping, pausable music voice and a pool of one-shot sound voices, with master, music and sound volumes.
 - Controlled from the game thread through a lock-free queue. Volume changes are smoothed and stops are faded. Samples at other rates are resampled.
 
+**Speech to text** (`MakeASoundSpeech`)
+
+- A `Speech::Recognizer` with partial and final transcripts, through Apple's Speech framework on iOS and macOS. Elsewhere the same calls answer "unsupported".
+- It listens through MakeASound's own input stream and audio session, or to blocks your stream passes in through a lock-free `AudioFeed`.
+
 **Plugins** (`MakeASoundPlugin`): write a plugin once and build it as:
 
 | Format | Platforms |
@@ -149,7 +154,7 @@ node; the ones that wait in eacp's loop need JSPI, which is node 25 or later
 `MakeASoundTests` is built but not run as a whole, since node has no audio
 device: run its other groups with `--test-group`.
 
-Main options: `MAKEASOUND_BUILD_DEVICES`, `MAKEASOUND_MIDI_BACKEND` (`Auto` or `Null`), `MAKEASOUND_BUILD_PLUGIN`, `MAKEASOUND_BUILD_HOSTING`, `MAKEASOUND_BUILD_VALIDATOR`, `MAKEASOUND_BUILD_VST3_VALIDATOR`, `MAKEASOUND_BUILD_AAX`, `MAKEASOUND_BUILD_CLAP`, `MAKEASOUND_INSTALL_PLUGINS`, `MAKEASOUND_IOS_TEAM`.
+Main options: `MAKEASOUND_BUILD_DEVICES`, `MAKEASOUND_MIDI_BACKEND` (`Auto` or `Null`), `MAKEASOUND_BUILD_SPEECH`, `MAKEASOUND_BUILD_PLUGIN`, `MAKEASOUND_BUILD_HOSTING`, `MAKEASOUND_BUILD_VALIDATOR`, `MAKEASOUND_BUILD_VST3_VALIDATOR`, `MAKEASOUND_BUILD_AAX`, `MAKEASOUND_BUILD_CLAP`, `MAKEASOUND_INSTALL_PLUGINS`, `MAKEASOUND_IOS_TEAM`.
 
 ## Using it in your project
 
@@ -254,6 +259,8 @@ session.category = MS::SessionCategory::Ambient;  // unset follows the stream
 manager.setSessionConfig(session);
 manager.start(manager.getDefaultOutputConfig(), callback);
 ```
+
+Every open stream holds the session, and only the last one to close deactivates it, so an app can run more than one `DeviceManager` at once. `makeRecordingSessionConfig(getSessionState())` is the session for a second stream that records beside a running one. It keeps the category if it can already record. Otherwise it switches to `PlayAndRecord`, keeping the running stream's options, mode, rate and block size.
 
 ## MIDI
 
@@ -366,6 +373,46 @@ mixer.setMusicVolume(0.5f);      // glides there, no zipper noise
 - **Sample lifetime.** `SamplePtr` is a `std::shared_ptr<const Sample>`, and every sample is made through `makeSample()` (which `loadWav` and the other loaders call). That registers it with a process-wide reaper, as `makeMessageThreadPtr<T>()` does for any type. The reaper keeps one reference of its own, so the queued command and the voice playing the sample hold ordinary copies, and dropping one on the audio thread is only an atomic decrement. While anything is registered, a pass on the message thread (an eacp `callAfter`) runs a few times a second and frees each sample that only the reaper still holds; an idle reaper schedules nothing. The game can drop its own `SamplePtr` as soon as it has played the sample, and a sample is only ever freed on the message thread. Never make a sample on the audio thread: registering locks and allocates. `reapMessageThreadPtrsNow()` runs a pass at once.
 - **Voices.** One music voice, and `MixerOptions::numSoundVoices` one-shot voices (default 8, up to 64). When every sound voice is busy, `VoiceStealing::Oldest` (the default) fades out the sound that started first and plays the new one. `VoiceStealing::None` drops the new sound instead. Stops, steals, pauses and resumes fade over `fadeSeconds` (5 ms by default). A new `playMusic` fades the old music out.
 - **Channels and rates.** A mono sample plays on both channels of a stereo output. A stereo sample passes through. A mono output gets the average of the sample's channels. Any output channel beyond the first two stays silent for a mono sample. Samples at a rate other than the device's are resampled with linear interpolation, and a loop interpolates across its seam.
+
+## Speech to text
+
+`MakeASoundSpeech` (alias `MakeASound::Speech`, namespace `MS::Speech`, umbrella `<MakeASound/Speech/MakeASoundSpeech.h>`) turns speech into text. It runs on `SFSpeechRecognizer` on iOS and macOS. It links the device library, and on Apple the Speech and AVFoundation frameworks (`-DMAKEASOUND_BUILD_SPEECH=OFF` leaves it out). On Windows, Linux, Android and the web every call exists: `isSupported()` is false, and every session ends with `ErrorCode::Unsupported`.
+
+```cpp
+#include <MakeASound/Speech/MakeASoundSpeech.h>
+
+auto recognizer = MS::Speech::Recognizer {};
+recognizer.onTranscript = [](const MS::Speech::Transcript& t) { show(t.text); };
+recognizer.onError = [](const MS::Speech::Error& e) { show(e.message); };
+recognizer.onEnded = [] { showSpeakButton(); };
+
+// The first time, from a button: asks for speech recognition, then the microphone.
+MS::Speech::requestAuthorization(MS::Speech::AudioInput::Microphone,
+                                 [&](MS::Speech::Authorization) { recognizer.start(); });
+
+recognizer.stop();     // the final transcript, then onEnded
+recognizer.cancel();   // nothing more, not even onEnded
+```
+
+- **Threads.** Callbacks run on the main thread, on a later turn of the event loop. A session gives zero or more `onTranscript` (the last `isFinal` when the platform got that far), then at most one `onError`, then exactly one `onEnded`. `cancel()` and destroying the `Recognizer` silence the session. `start()` never asks for authorization: a session started without it ends with `NotAuthorized`.
+- **Info.plist.** `NSSpeechRecognitionUsageDescription` always, and `NSMicrophoneUsageDescription` for `AudioInput::Microphone` (`eacp_add_plist_entries`). A sandboxed macOS app also needs `com.apple.security.device.audio-input`. The system ends an app that asks without them, so they are checked first. Without them `isSupported()` is false, nothing is asked, and a session ends with `MissingUsageDescription`.
+- **The microphone** (`AudioInput::Microphone`) is a `DeviceManager` input stream on the default input device, never an audio engine of the recognizer's own. On iOS its session follows `RecognitionOptions::audioSession`. `ConfigureIfNeeded` opens it in `makeRecordingSessionConfig(getSessionState())`, and afterwards gives a session that another stream still holds its category back. `LeaveAlone` ends the session with `AudioSession` when the category cannot record. Switching the category is a route change the app's own streams see. An app that already records should use the next point.
+- **Your own stream** (`AudioInput::AppProvided`): pass its input to an `AudioFeed`. `push()` is called from the audio callback; it mixes the block to mono into a lock-free queue, never locking or allocating. A message-thread timer hands what arrived to `Recognizer::appendAudio`. The session and the microphone are left alone.
+
+```cpp
+auto feed = MS::Speech::AudioFeed {recognizer};
+auto options = MS::Speech::RecognitionOptions {.input = MS::Speech::AudioInput::AppProvided};
+recognizer.start(options);
+
+devices.start(devices.getDefaultDuplexConfig(),
+              [&](MS::AudioCallbackInfo& info)
+              {
+                  feed.push(info.getInput(), info.sampleRate);
+                  // ...the app's own processing
+              });
+```
+
+`Apps/SpeechProbe` is the recognizer by hand: a Speak button and a text field that fills as you talk.
 
 ## Plugins
 

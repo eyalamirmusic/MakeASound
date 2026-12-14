@@ -32,6 +32,10 @@ endfunction()
 if (MAKEASOUND_BUILD_UI_APPS AND NOT ANDROID AND NOT EMSCRIPTEN)
     add_subdirectory(AudioProbe)
     add_subdirectory(VoiceProbe)
+
+    if (TARGET MakeASoundSpeech)
+        add_subdirectory(SpeechProbe)
+    endif ()
 endif ()
 
 # Console apps that block in main(), which a page cannot.

@@ -75,12 +75,6 @@ SessionMode fromMode(AVAudioSessionMode mode)
     return SessionMode::Default;
 }
 
-bool capturesAudio(SessionCategory category)
-{
-    return category == SessionCategory::Record
-           || category == SessionCategory::PlayAndRecord;
-}
-
 AVAudioSessionCategoryOptions toOptions(const SessionOptions& requested,
                                         SessionCategory category)
 {
@@ -158,7 +152,7 @@ Error applySessionConfig(const SessionConfig& config, const SessionRequest& requ
 
         // Asking for a capture side the category cannot carry opens a stream that
         // reads silence, which is harder to diagnose than a refusal.
-        if (request.wantsInput && !capturesAudio(category))
+        if (request.wantsInput && !canRecord(category))
             return Error::INVALID_PARAMETER;
 
         NSError* error = nil;
