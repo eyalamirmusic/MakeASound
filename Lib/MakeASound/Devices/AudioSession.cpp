@@ -1,7 +1,76 @@
 #include "AudioSession.h"
 
+#include <atomic>
+
 namespace MakeASound
 {
+namespace
+{
+std::atomic<int> sessionHolders {0};
+} // namespace
+
+bool canRecord(SessionCategory category) noexcept
+{
+    return category == SessionCategory::Record
+           || category == SessionCategory::PlayAndRecord;
+}
+
+SessionConfig makeSessionConfig(const SessionState& state)
+{
+    auto config = SessionConfig {};
+    config.category = state.category;
+    config.options = state.options;
+    config.mode = state.mode;
+    config.preferredSampleRate = state.sampleRate;
+    config.preferredBlockSize = state.blockSize;
+
+    return config;
+}
+
+SessionConfig makeRecordingSessionConfig(const SessionState& current)
+{
+    if (!current.available)
+        return {};
+
+    auto config = makeSessionConfig(current);
+
+    if (canRecord(current.category))
+        return config;
+
+    config.category = SessionCategory::PlayAndRecord;
+    config.options.defaultToSpeaker = true;
+
+    // A spoken-audio app (a podcast player, say) is a Playback one: PlayAndRecord
+    // refuses the mode, and the whole setCategory with it.
+    if (config.mode == SessionMode::SpokenAudio)
+        config.mode = SessionMode::Default;
+
+    return config;
+}
+
+void holdSession() noexcept
+{
+    sessionHolders.fetch_add(1);
+}
+
+Error releaseSession()
+{
+    auto held = sessionHolders.load();
+
+    while (held > 0 && !sessionHolders.compare_exchange_weak(held, held - 1))
+    {
+    }
+
+    if (held > 1)
+        return Error::NoError;
+
+    return deactivateSession();
+}
+
+int getSessionHolders() noexcept
+{
+    return sessionHolders.load();
+}
 
 SessionOptions getOptionsForCategory(const SessionOptions& options,
                                      SessionCategory category)

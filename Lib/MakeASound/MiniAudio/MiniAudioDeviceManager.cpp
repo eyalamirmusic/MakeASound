@@ -584,7 +584,8 @@ void DeviceManager::stopLocked()
     deviceInitialised = false;
     stopping = false;
 
-    deactivateSession();
+    // Deactivates only if no other stream still holds the session.
+    releaseSession();
 }
 
 Error DeviceManager::openStreamLocked(SessionRequest request)
@@ -662,6 +663,7 @@ Error DeviceManager::openStreamLocked(SessionRequest request)
         return setError(getError(result));
 
     deviceInitialised = true;
+    holdSession();
     framesElapsed = 0;
 
     // What the callback is handed, which is not the backend's period: with fixed

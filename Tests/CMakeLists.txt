@@ -165,6 +165,14 @@ if (APPLE)
     list(APPEND MAKEASOUND_TEST_SOURCES VoiceIONotificationTests.cpp)
 endif ()
 
+# Speech's helpers, the Recognizer's callback rules over a scripted session, the
+# AudioFeed, and the platform's answers without usage descriptions: nothing asks
+# the user and no microphone opens.
+if (TARGET MakeASoundSpeech)
+    list(APPEND MAKEASOUND_TEST_SOURCES SpeechTests.cpp)
+    list(APPEND MAKEASOUND_TEST_TARGETS MakeASoundSpeech)
+endif ()
+
 # A Debug assertion on Windows otherwise opens a dialog no CI runner dismisses;
 # this TU routes it to stderr and aborts, so a case fails instead.
 if (WIN32)

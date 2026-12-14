@@ -44,6 +44,9 @@ option(MAKEASOUND_BUILD_DEVICES
        "Build MakeASound, the device library (audio and MIDI I/O; fetches miniaudio)" ON)
 option(MAKEASOUND_BUILD_MSAMPLER
        "Build MSampler, sample playback for games" ON)
+# Needs the device library. Links Apple's Speech framework into what uses it.
+option(MAKEASOUND_BUILD_SPEECH
+       "Build MakeASoundSpeech, speech to text (SFSpeechRecognizer on Apple)" ON)
 # Off, nothing is fetched for it, Files::OggVorbisReader is not built and
 # MSampler's loadOggVorbis() loads nothing.
 option(MAKEASOUND_BUILD_OGG_VORBIS
