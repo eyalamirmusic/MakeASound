@@ -6,11 +6,13 @@ on:
   pull_request:
   workflow_dispatch:
 
-# A newer push to the same PR cancels the superseded run; pushes to develop and
-# main are never cancelled, only queued behind each other.
+# A newer run on the same ref cancels the superseded one, on every ref: a PR
+# (refs/pull/<n>/merge) and each branch (refs/heads/<name>, develop and main
+# included) are their own group, so only runs of the same PR or branch cancel
+# each other.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: true
 
 # RelWithDebInfo only, everywhere: a Debug build of the same tree doubles a job
 # for a configuration nothing ships, and the checks that need a Debug CRT or
