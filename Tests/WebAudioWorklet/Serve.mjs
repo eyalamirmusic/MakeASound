@@ -83,8 +83,16 @@ server.listen(0, '127.0.0.1', () => {
     '--no-first-run',
     '--no-default-browser-check',
     `--user-data-dir=${profile}`,
+    '--enable-logging=stderr',
     url,
-  ], {stdio: 'ignore'});
+  ], {stdio: ['ignore', 'ignore', 'pipe']});
+
+  // The page's console, for a page that never gets as far as reporting.
+  browser.stderr.on('data', (chunk) => {
+    for (const line of chunk.toString().split('\n'))
+      if (line.includes('CONSOLE'))
+        console.log(line);
+  });
 
   browser.on('exit', (code) => {
     if (code !== null && code !== 0)

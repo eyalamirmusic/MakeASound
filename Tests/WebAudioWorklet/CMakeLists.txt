@@ -8,6 +8,7 @@ set_makeasound_target_settings(WorkletSmoke)
 set(smokeLibrary "${CMAKE_CURRENT_SOURCE_DIR}/WorkletSmoke.js")
 target_link_options(WorkletSmoke PRIVATE
         -sEXIT_RUNTIME=0
+        -sASSERTIONS=1
         -sENVIRONMENT=web,worker
         "SHELL:--js-library \"${smokeLibrary}\"")
 set_property(TARGET WorkletSmoke APPEND PROPERTY LINK_DEPENDS "${smokeLibrary}")
