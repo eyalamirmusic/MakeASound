@@ -833,9 +833,15 @@ jobs:
   # suites run under node (MakeASoundTests is disabled there: node has no audio
   # device). Modelled on eacp's build-web lane. No apt packages: eacp's web
   # target links none of the Linux graphics or libcurl.
+  # The worklet lane builds MAKEASOUND_WEB_AUDIO_WORKLET, whose smoke test plays
+  # silence in the runner's headless Chrome.
   web:
-    name: Web (Emscripten)
+    name: Web (Emscripten${{ matrix.worklet == 'ON' && ', AudioWorklet' || '' }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        worklet: [OFF, ON]
     env:
       EMSCRIPTEN_VERSION: 7.0.0
       CCACHE_COMPILERCHECK: string:emscripten-7.0.0
@@ -850,7 +856,7 @@ jobs:
       - name: Set up the compiler cache
         uses: hendrikmuhs/ccache-action@f09c25b45002a07be2955cbe52e8cee55643f89d # v1.2.24
         with:
-          key: web-emscripten
+          key: web-emscripten-worklet-${{ matrix.worklet }}
           max-size: 1G
           evict-old-files: job
 
@@ -883,6 +889,7 @@ jobs:
           -DCMAKE_TOOLCHAIN_FILE="$EMSDK/upstream/emscripten/cmake/Modules/Platform/Emscripten.cmake"
           -DMAKEASOUND_CI_BUILD=ON
           -DMAKEASOUND_INSTALL_PLUGINS=OFF
+          -DMAKEASOUND_WEB_AUDIO_WORKLET=${{ matrix.worklet }}
           -DCMAKE_C_COMPILER_LAUNCHER=ccache
           -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
           -DEACP_WEB_TEST_NODE="$(command -v node)"

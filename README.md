@@ -179,7 +179,12 @@ loop (miniaudio's own worklet support spins in `emscripten_sleep`, which needs
 ASYNCIFY); a stream started before then plays once the worklet is up. The
 microphone is asked for without the browser's echo cancellation, noise
 suppression or gain control. Under node, which has no AudioContext, the device
-library falls back to miniaudio's null backend, as it does without the option.
+library falls back to miniaudio's null backend, as it does without the option;
+`WebAudioWorklet/playsInChrome` (where eacp finds a Chrome) runs the backend in
+headless Chrome, muted, served cross-origin isolated by
+`Tests/WebAudioWorklet/Serve.mjs`. A worklet's scope has no `performance.now()`,
+so `std::chrono::steady_clock` throws there: audio-thread code reads time through
+`MakeASound::steadyNowUs()` (`Common/Clock.h`), which works in both.
 
 Main options: `MAKEASOUND_BUILD_DEVICES`, `MAKEASOUND_MIDI_BACKEND` (`Auto` or `Null`), `MAKEASOUND_BUILD_SPEECH`, `MAKEASOUND_BUILD_PLUGIN`, `MAKEASOUND_BUILD_HOSTING`, `MAKEASOUND_BUILD_VALIDATOR`, `MAKEASOUND_BUILD_VST3_VALIDATOR`, `MAKEASOUND_BUILD_AAX`, `MAKEASOUND_BUILD_CLAP`, `MAKEASOUND_INSTALL_PLUGINS`, `MAKEASOUND_IOS_TEAM`, `MAKEASOUND_WEB_AUDIO_WORKLET`.
 
