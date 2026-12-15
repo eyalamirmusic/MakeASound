@@ -660,6 +660,9 @@ Error DeviceManager::openStreamLocked(SessionRequest request)
     deviceConfig.notificationCallback = deviceNotificationCallback;
     deviceConfig.pUserData = this;
 
+    if (context.backend == ma_backend_custom && customBackendCallsBackPerPeriod())
+        deviceConfig.noFixedSizedCallback = MA_TRUE;
+
     auto result = ma_device_init(&context, &deviceConfig, &device);
 
     if (result != MA_SUCCESS)

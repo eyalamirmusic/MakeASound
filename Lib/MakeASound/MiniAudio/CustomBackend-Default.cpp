@@ -12,4 +12,9 @@ void setCustomBackend(ma_context_config&)
 {
 }
 
+bool customBackendCallsBackPerPeriod()
+{
+    return false;
+}
+
 } // namespace MakeASound::MiniAudio

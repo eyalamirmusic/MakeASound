@@ -473,6 +473,11 @@ void setCustomBackend(ma_context_config& config)
     callbacks.onDeviceStop = &onDeviceStop;
 }
 
+bool customBackendCallsBackPerPeriod()
+{
+    return true;
+}
+
 } // namespace MakeASound::MiniAudio
 
 // CustomBackend-WebAudioWorklet.js, once a stream's context has closed: no block
