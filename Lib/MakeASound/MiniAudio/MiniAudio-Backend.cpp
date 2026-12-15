@@ -1,4 +1,5 @@
 #include "MiniAudio-Backend.h"
+#include "CustomBackend.h"
 
 #include <algorithm>
 
@@ -96,6 +97,7 @@ Backend getBackend(ma_backend backend)
         case ma_backend_null:
             return Backend::Null;
         case ma_backend_custom:
+            return getCustomBackend();
         default:
             return Backend::Unknown;
     }
@@ -131,11 +133,33 @@ ma_backend getMaBackend(Backend backend)
             return ma_backend_opensl;
         case Backend::WebAudio:
             return ma_backend_webaudio;
+        case Backend::AudioWorklet:
+            return ma_backend_custom;
         case Backend::Null:
         case Backend::Unknown:
         default:
             return ma_backend_null;
     }
+}
+
+Vector<ma_backend> getDefaultBackendOrder(Backend custom)
+{
+    auto order = Vector<ma_backend> {};
+
+    if (custom == Backend::Unknown)
+        return order;
+
+    order.add(ma_backend_custom);
+
+    for (auto i = 0; i < MA_BACKEND_COUNT; ++i)
+    {
+        auto candidate = static_cast<ma_backend>(i);
+
+        if (candidate != ma_backend_custom && ma_is_backend_enabled(candidate))
+            order.add(candidate);
+    }
+
+    return order;
 }
 
 Vector<Backend> probeAvailableBackends()
@@ -146,15 +170,21 @@ Vector<Backend> probeAvailableBackends()
     {
         auto candidate = static_cast<ma_backend>(i);
 
-        if (candidate == ma_backend_null || candidate == ma_backend_custom)
+        if (candidate == ma_backend_null)
+            continue;
+
+        if (candidate == ma_backend_custom && getCustomBackend() == Backend::Unknown)
             continue;
 
         if (!ma_is_backend_enabled(candidate))
             continue;
 
+        auto config = ma_context_config_init();
+        setCustomBackend(config);
+
         auto probe = ma_context {};
 
-        if (ma_context_init(&candidate, 1, nullptr, &probe) != MA_SUCCESS)
+        if (ma_context_init(&candidate, 1, &config, &probe) != MA_SUCCESS)
             continue;
 
         ma_context_uninit(&probe);

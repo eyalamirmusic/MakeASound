@@ -13,6 +13,7 @@
 #         [NO_AUDIO_INPUT]
 #         [NO_INSTALL]
 #         [HOSTS_PLUGINS]
+#         [WEB_THREADS]
 #         [AUV3_APP <Name of another plugin>]
 #         [ORIENTATION <portrait|landscape>]
 #         [DEVICE_FAMILY <iphone|ipad>...]
@@ -82,6 +83,11 @@
 # own in <build>/AndroidStudio, named OUTPUT_NAME, its package BUNDLE_ID, and
 # its manifest asking for RECORD_AUDIO unless NO_AUDIO_INPUT.
 #
+# On the web it is eacp's app too. WEB_THREADS makes it an eacp THREADS
+# executable, which also plays through an AudioWorklet (falling back to the
+# ScriptProcessor) and loads only from a cross-origin isolated page; ignored
+# elsewhere.
+#
 # ORIENTATION and DEVICE_FAMILY shape the iOS app and are ignored elsewhere, bar
 # ORIENTATION, which locks the Android app too.
 # ORIENTATION locks the app to one orientation (UISupportedInterfaceOrientations),
@@ -146,7 +152,8 @@ function(makeasound_add_plugin name)
     set(one_value OUTPUT_NAME BUNDLE_ID VST3_BUNDLE_ID AU_BUNDLE_ID AUV3_BUNDLE_ID
             AAX_BUNDLE_ID CLAP_BUNDLE_ID COMPANY VERSION AAX_WCGUID FOLDER
             BUNDLE_DIRECTORY AUV3_APP ORIENTATION)
-    cmake_parse_arguments(PARSE_ARGV 1 ARG "NO_AUDIO_INPUT;NO_INSTALL;HOSTS_PLUGINS"
+    cmake_parse_arguments(PARSE_ARGV 1 ARG
+            "NO_AUDIO_INPUT;NO_INSTALL;HOSTS_PLUGINS;WEB_THREADS"
             "${one_value}"
             "FORMATS;SOURCES;STANDALONE_SOURCES;STANDALONE_LIBRARIES;DEVICE_FAMILY")
 
@@ -267,10 +274,17 @@ function(makeasound_add_plugin name)
             # in eacp's Android Studio project. On the web eacp's app has the web
             # link options and a page of its own.
             if (EMSCRIPTEN)
+                set(threads)
+
+                if (ARG_WEB_THREADS)
+                    set(threads THREADS)
+                endif ()
+
                 eacp_add_app(${target} ${standalone_sources}
                         BUNDLE_ID "${ARG_BUNDLE_ID}"
                         DISPLAY_NAME "${ARG_OUTPUT_NAME}"
-                        VERSION "${ARG_VERSION}")
+                        VERSION "${ARG_VERSION}"
+                        ${threads})
             elseif (ANDROID)
                 if (ARG_NO_AUDIO_INPUT)
                     set(permissions)

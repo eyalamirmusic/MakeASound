@@ -4,8 +4,11 @@
 
 #include <MakeASound/MakeASound.h>
 #include <MakeASound/MiniAudio/MiniAudio-Backend.h>
+#include <MakeASound/MiniAudio/CustomBackend.h>
 
 #include <NanoTest/NanoTest.h>
+
+#include <algorithm>
 
 namespace MiniAudioDeviceInfoTests
 {
@@ -88,6 +91,35 @@ auto tAnyBesideFixed = test("MiniAudioDeviceInfo/keepsAWiderFixedFormat") = []
 {
     check(collectChannelCount(makeInfo({{0, 48000}, {1, 48000}})) == 2);
     check(collectChannelCount(makeInfo({{0, 48000}, {8, 48000}})) == 8);
+};
+
+// The web's AudioWorklet backend is miniaudio's custom one, where an executable
+// has it (THREADS); Web Audio stays the ScriptProcessor. Elsewhere there is no
+// custom backend to name.
+auto tCustomBackend = test("MiniAudioDeviceInfo/namesTheCustomBackend") = []
+{
+    using namespace MakeASound;
+
+    check(MiniAudio::getBackend(ma_backend_custom) == MiniAudio::getCustomBackend());
+    check(MiniAudio::getMaBackend(Backend::AudioWorklet) == ma_backend_custom);
+    check(MiniAudio::getMaBackend(Backend::WebAudio) == ma_backend_webaudio);
+};
+
+// With no custom backend the order is miniaudio's own; with one, it goes first
+// and miniaudio's follow as its fallbacks.
+auto tBackendOrder = test("MiniAudioDeviceInfo/putsTheCustomBackendFirst") = []
+{
+    using namespace MakeASound;
+
+    check(MiniAudio::getDefaultBackendOrder(Backend::Unknown).empty());
+
+    auto order = MiniAudio::getDefaultBackendOrder(Backend::AudioWorklet);
+
+    check(!order.empty() && order.front() == ma_backend_custom);
+    check(std::count(order.begin(), order.end(), ma_backend_custom) == 1);
+
+    if (ma_is_backend_enabled(ma_backend_webaudio))
+        check(order.contains(ma_backend_webaudio));
 };
 
 } // namespace

@@ -1,4 +1,5 @@
 #include "MiniAudioDeviceManager.h"
+#include "CustomBackend.h"
 #include "../Devices/DeviceQueries.h"
 #include "../Devices/SessionInterruptions.h"
 #include "../Common/Clock.h"
@@ -148,10 +149,17 @@ Error DeviceManager::initContext(Backend backendToUse)
     contextConfig.coreaudio.noAudioSessionActivate = MA_TRUE;
     contextConfig.coreaudio.noAudioSessionDeactivate = MA_TRUE;
 
-    // A null list means miniaudio's own priority order; a list of exactly one fails
-    // rather than being quietly answered by the next backend down.
-    auto result = ma_context_init(
-        named ? &requested : nullptr, named ? 1 : 0, &contextConfig, &context);
+    setCustomBackend(contextConfig);
+
+    // A null list means miniaudio's own priority order, or ours with a custom
+    // backend ahead of it (an AudioWorklet before the ScriptProcessor it falls
+    // back to); a list of exactly one fails rather than being quietly answered by
+    // the next backend down.
+    auto order = getDefaultBackendOrder(getCustomBackend());
+    auto* backends = named ? &requested : order.empty() ? nullptr : order.data();
+    auto count = named ? 1u : static_cast<ma_uint32>(order.size());
+
+    auto result = ma_context_init(backends, count, &contextConfig, &context);
 
     // A backend that won't initialise leaves the manager alive but empty rather than
     // taking down an application over a machine with no working audio.
@@ -657,6 +665,9 @@ Error DeviceManager::openStreamLocked(SessionRequest request)
     deviceConfig.notificationCallback = deviceNotificationCallback;
     deviceConfig.pUserData = this;
 
+    if (context.backend == ma_backend_custom && customBackendCallsBackPerPeriod())
+        deviceConfig.noFixedSizedCallback = MA_TRUE;
+
     auto result = ma_device_init(&context, &deviceConfig, &device);
 
     if (result != MA_SUCCESS)
@@ -979,8 +990,10 @@ bool DeviceManager::isStarved() const
 
 void DeviceManager::ensureRecoveryThread()
 {
-    // A single-threaded platform (the web) has no thread to recover on.
-    if (!eacp::Platform::hasThreads() || recoveryThread.isJoinable())
+    // A single-threaded platform has no thread to recover on, and on the web,
+    // threads or not, Web Audio is reached only from the page's thread.
+    if (eacp::Platform::isWeb() || !eacp::Platform::hasThreads()
+        || recoveryThread.isJoinable())
         return;
 
     recoveryThread.start([this] { runRecovery(); });

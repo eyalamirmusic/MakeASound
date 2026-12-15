@@ -212,6 +212,17 @@ endfunction()
 if (EMSCRIPTEN)
     add_compile_options(-fwasm-exceptions)
     add_link_options(-fwasm-exceptions)
+
+    # eacp's option, declared here first so that it covers every object of the
+    # tree, the dependencies fetched before eacp included: atomics and bulk
+    # memory, so one build of the libraries links into both one-thread and
+    # THREADS (-pthread) executables, the ones that get the AudioWorklet
+    # backend (Lib/Devices.cmake).
+    option(EACP_WEB_ATOMICS "Compile the web build with atomics, for THREADS apps" ON)
+
+    if (EACP_WEB_ATOMICS)
+        add_compile_options(-matomics -mbulk-memory)
+    endif ()
 endif ()
 
 # Android and the web load no plug-in module, so the standalone is their only

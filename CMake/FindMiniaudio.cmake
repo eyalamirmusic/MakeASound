@@ -40,7 +40,9 @@ elseif (WIN32)
     target_link_libraries(miniaudio PRIVATE ole32)
 elseif (EMSCRIPTEN)
     # Web Audio through miniaudio's default ScriptProcessor backend: single
-    # threaded, so no pthreads, and nothing to dlopen.
+    # threaded, so no pthreads, and nothing to dlopen. A THREADS executable
+    # also gets the device library's AudioWorklet one (ma_backend_custom), and
+    # keeps this as its fallback.
 elseif (UNIX)
     find_package(Threads REQUIRED)
     target_link_libraries(miniaudio PRIVATE Threads::Threads ${CMAKE_DL_LIBS} m)
