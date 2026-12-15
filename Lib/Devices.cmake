@@ -59,6 +59,25 @@ else()
             MakeASound/Devices/AudioSession-Default.cpp)
 endif()
 
+# A backend of our own, beside miniaudio's, as its ma_backend_custom: on the web
+# with MAKEASOUND_WEB_AUDIO_WORKLET, audio in an AudioWorklet, in place of
+# miniaudio's ScriptProcessor (MA_NO_WEBAUDIO, in FindMiniaudio.cmake).
+# Elsewhere there is none.
+if(EMSCRIPTEN AND MAKEASOUND_WEB_AUDIO_WORKLET)
+    target_sources(MakeASound PRIVATE
+            MakeASound/MiniAudio/CustomBackend-WebAudioWorklet.cpp)
+
+    set(workletWebLibrary
+            "${CMAKE_CURRENT_LIST_DIR}/MakeASound/MiniAudio/CustomBackend-WebAudioWorklet.js")
+    target_link_options(MakeASound INTERFACE
+            -sAUDIO_WORKLET
+            "SHELL:--js-library \"${workletWebLibrary}\"")
+    set_property(TARGET MakeASound APPEND PROPERTY
+            INTERFACE_LINK_DEPENDS "${workletWebLibrary}")
+else()
+    target_sources(MakeASound PRIVATE MakeASound/MiniAudio/CustomBackend-Default.cpp)
+endif()
+
 # Only iOS's session is interrupted. miniaudio watches it too, but never says
 # whether to resume, so the backend has its own observer.
 if(IOS)

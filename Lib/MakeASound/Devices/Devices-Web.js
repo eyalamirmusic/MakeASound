@@ -19,7 +19,17 @@ addToLibrary({
 
     globalThis.makeAsoundResumesOnGesture = true;
 
+    // miniaudio's ScriptProcessor devices, or the AudioWorklet backend's
+    // started contexts (CustomBackend-WebAudioWorklet.js).
     const resume = () => {
+      const wake = (context) => {
+        if (context.state !== 'running' && context.state !== 'closed')
+          context.resume().catch(() => {});
+      };
+
+      for (const context of globalThis.makeAsoundStartedContexts ?? [])
+        wake(context);
+
       const miniaudio = globalThis.miniaudio;
 
       if (!miniaudio)
@@ -27,10 +37,8 @@ addToLibrary({
 
       for (const device of miniaudio.devices) {
         if (device && device.webaudio
-            && device.state === miniaudio.device_state.started
-            && device.webaudio.state !== 'running'
-            && device.webaudio.state !== 'closed')
-          device.webaudio.resume().catch(() => {});
+            && device.state === miniaudio.device_state.started)
+          wake(device.webaudio);
       }
     };
 

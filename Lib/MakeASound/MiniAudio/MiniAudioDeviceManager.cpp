@@ -1,4 +1,5 @@
 #include "MiniAudioDeviceManager.h"
+#include "CustomBackend.h"
 #include "../Devices/DeviceQueries.h"
 #include "../Devices/SessionInterruptions.h"
 #include "../Common/Clock.h"
@@ -147,6 +148,8 @@ Error DeviceManager::initContext(Backend backendToUse)
     contextConfig.coreaudio.sessionCategory = ma_ios_session_category_none;
     contextConfig.coreaudio.noAudioSessionActivate = MA_TRUE;
     contextConfig.coreaudio.noAudioSessionDeactivate = MA_TRUE;
+
+    setCustomBackend(contextConfig);
 
     // A null list means miniaudio's own priority order; a list of exactly one fails
     // rather than being quietly answered by the next backend down.

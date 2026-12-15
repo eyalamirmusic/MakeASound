@@ -51,6 +51,10 @@ option(MAKEASOUND_BUILD_SPEECH
 # MSampler's loadOggVorbis() loads nothing.
 option(MAKEASOUND_BUILD_OGG_VORBIS
        "Fetch stb_vorbis (public domain) and build Ogg Vorbis reading in MakeASoundFiles and MSampler" OFF)
+# The web only: audio on an AudioWorklet thread instead of a ScriptProcessor on
+# the page's. Its memory is shared, so the page must be cross-origin isolated.
+option(MAKEASOUND_WEB_AUDIO_WORKLET
+       "On the web, run audio in an AudioWorklet (needs COOP/COEP headers)" OFF)
 # Auto is Core MIDI, WinMM or the ALSA sequencer, and the null backend where the
 # platform has none (Android, Emscripten).
 set(MAKEASOUND_MIDI_BACKEND "Auto" CACHE STRING
@@ -212,6 +216,14 @@ endfunction()
 if (EMSCRIPTEN)
     add_compile_options(-fwasm-exceptions)
     add_link_options(-fwasm-exceptions)
+
+    # An AudioWorklet runs in a Wasm Worker on the same memory, which every
+    # object must then be compiled for (atomics and bulk memory). A consumer's
+    # own objects need -sWASM_WORKERS too.
+    if (MAKEASOUND_WEB_AUDIO_WORKLET)
+        add_compile_options(-sWASM_WORKERS)
+        add_link_options(-sWASM_WORKERS)
+    endif ()
 endif ()
 
 # Android and the web load no plug-in module, so the standalone is their only

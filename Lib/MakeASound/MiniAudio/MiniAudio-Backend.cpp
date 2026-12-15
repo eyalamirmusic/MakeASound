@@ -1,4 +1,5 @@
 #include "MiniAudio-Backend.h"
+#include "CustomBackend.h"
 
 #include <algorithm>
 
@@ -96,6 +97,7 @@ Backend getBackend(ma_backend backend)
         case ma_backend_null:
             return Backend::Null;
         case ma_backend_custom:
+            return getCustomBackend();
         default:
             return Backend::Unknown;
     }
@@ -103,6 +105,9 @@ Backend getBackend(ma_backend backend)
 
 ma_backend getMaBackend(Backend backend)
 {
+    if (backend != Backend::Unknown && backend == getCustomBackend())
+        return ma_backend_custom;
+
     switch (backend)
     {
         case Backend::WASAPI:
@@ -146,15 +151,21 @@ Vector<Backend> probeAvailableBackends()
     {
         auto candidate = static_cast<ma_backend>(i);
 
-        if (candidate == ma_backend_null || candidate == ma_backend_custom)
+        if (candidate == ma_backend_null)
+            continue;
+
+        if (candidate == ma_backend_custom && getCustomBackend() == Backend::Unknown)
             continue;
 
         if (!ma_is_backend_enabled(candidate))
             continue;
 
+        auto config = ma_context_config_init();
+        setCustomBackend(config);
+
         auto probe = ma_context {};
 
-        if (ma_context_init(&candidate, 1, nullptr, &probe) != MA_SUCCESS)
+        if (ma_context_init(&candidate, 1, &config, &probe) != MA_SUCCESS)
             continue;
 
         ma_context_uninit(&probe);
