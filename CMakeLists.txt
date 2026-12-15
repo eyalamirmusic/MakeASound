@@ -217,12 +217,20 @@ if (EMSCRIPTEN)
     add_compile_options(-fwasm-exceptions)
     add_link_options(-fwasm-exceptions)
 
-    # An AudioWorklet runs in a Wasm Worker on the same memory, which every
-    # object must then be compiled for (atomics and bulk memory). A consumer's
-    # own objects need -sWASM_WORKERS too.
+    # An AudioWorklet runs in a Wasm Worker on the program's own memory, which
+    # every object must then be compiled for: -pthread, whose C library has
+    # real locks (a Wasm Workers-only one has no pthread functions at all, which
+    # eacp and the C++ runtime need). Nothing starts a pthread: eacp stays
+    # single-threaded (Platform::hasThreads()). A consumer's own objects need
+    # -pthread too.
     if (MAKEASOUND_WEB_AUDIO_WORKLET)
-        add_compile_options(-sWASM_WORKERS)
-        add_link_options(-sWASM_WORKERS)
+        add_compile_options(-pthread)
+        add_link_options(-pthread -Wno-pthreads-mem-growth)
+
+        # A Wasm Workers program cannot be a single file, and it runs only
+        # from a cross-origin isolated page, which a file:// one never is.
+        set(EACP_WEB_SINGLE_FILE OFF CACHE BOOL
+                "Embed each web app's wasm in its .js, for file://")
     endif ()
 endif ()
 

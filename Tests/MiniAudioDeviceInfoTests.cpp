@@ -4,6 +4,7 @@
 
 #include <MakeASound/MakeASound.h>
 #include <MakeASound/MiniAudio/MiniAudio-Backend.h>
+#include <MakeASound/MiniAudio/CustomBackend.h>
 
 #include <NanoTest/NanoTest.h>
 
@@ -88,6 +89,21 @@ auto tAnyBesideFixed = test("MiniAudioDeviceInfo/keepsAWiderFixedFormat") = []
 {
     check(collectChannelCount(makeInfo({{0, 48000}, {1, 48000}})) == 2);
     check(collectChannelCount(makeInfo({{0, 48000}, {8, 48000}})) == 8);
+};
+
+// The web's AudioWorklet backend is miniaudio's custom one, and answers as Web
+// Audio: asking for Web Audio by name must reach it, not the disabled
+// ScriptProcessor. Elsewhere there is no custom backend to name.
+auto tCustomBackend = test("MiniAudioDeviceInfo/namesTheCustomBackend") = []
+{
+    using namespace MakeASound;
+
+    auto custom = MiniAudio::getCustomBackend();
+
+    check(MiniAudio::getBackend(ma_backend_custom) == custom);
+
+    if (custom != Backend::Unknown)
+        check(MiniAudio::getMaBackend(custom) == ma_backend_custom);
 };
 
 } // namespace

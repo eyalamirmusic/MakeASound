@@ -70,7 +70,7 @@ if(EMSCRIPTEN AND MAKEASOUND_WEB_AUDIO_WORKLET)
     set(workletWebLibrary
             "${CMAKE_CURRENT_LIST_DIR}/MakeASound/MiniAudio/CustomBackend-WebAudioWorklet.js")
     target_link_options(MakeASound INTERFACE
-            -sAUDIO_WORKLET
+            -sAUDIO_WORKLET -sWASM_WORKERS
             "SHELL:--js-library \"${workletWebLibrary}\"")
     set_property(TARGET MakeASound APPEND PROPERTY
             INTERFACE_LINK_DEPENDS "${workletWebLibrary}")

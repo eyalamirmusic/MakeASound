@@ -735,6 +735,11 @@ _makeasound_web_suite(MakeASoundTests NESTED_PUMP)
 # device, which node has none of. Run its other groups with --test-group.
 if (EMSCRIPTEN)
     set_tests_properties(MakeASoundTests PROPERTIES DISABLED TRUE)
+
+    # A group that needs no device, run so that the device library's web link
+    # (the AudioWorklet one with MAKEASOUND_WEB_AUDIO_WORKLET) loads and runs.
+    add_test(NAME MakeASoundTests.MiniAudioDeviceInfo
+            COMMAND MakeASoundTests --test-group MiniAudioDeviceInfo)
 endif ()
 
 # Cases that must not run beside each other under `ctest -j`: those opening a
