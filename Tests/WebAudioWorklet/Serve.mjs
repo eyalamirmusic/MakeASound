@@ -1,8 +1,10 @@
 // node Serve.mjs <dir> <page> <chrome> [timeout seconds]
 //
 // Serves <dir> cross-origin isolated (COOP/COEP, which a shared-memory program
-// needs), opens <page> in headless Chrome with its audio muted, the gesture
-// rule off and a fake microphone granted, and exits with what the page posts to /done: 0 if it passed.
+// needs), opens <page> in headless Chrome with its audio muted and played into
+// a fake output (a real device may never start rendering headless, and nothing
+// can reach the speakers), the gesture rule off and a fake microphone granted,
+// and exits with what the page posts to /done: 0 if it passed.
 
 import {spawn} from 'node:child_process';
 import {mkdtempSync, readFileSync, rmSync} from 'node:fs';
@@ -79,6 +81,7 @@ server.listen(0, '127.0.0.1', () => {
   browser = spawn(chrome, [
     '--headless=new',
     '--mute-audio',
+    '--disable-audio-output',
     '--autoplay-policy=no-user-gesture-required',
     '--use-fake-device-for-media-stream',
     '--use-fake-ui-for-media-stream',
