@@ -740,6 +740,10 @@ if (EMSCRIPTEN)
     # (the AudioWorklet one with MAKEASOUND_WEB_AUDIO_WORKLET) loads and runs.
     add_test(NAME MakeASoundTests.MiniAudioDeviceInfo
             COMMAND MakeASoundTests --test-group MiniAudioDeviceInfo)
+
+    if (MAKEASOUND_WEB_AUDIO_WORKLET)
+        add_subdirectory(WebAudioWorklet)
+    endif ()
 endif ()
 
 # Cases that must not run beside each other under `ctest -j`: those opening a
