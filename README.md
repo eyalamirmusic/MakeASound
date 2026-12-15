@@ -154,39 +154,43 @@ node; the ones that wait in eacp's loop need JSPI, which is node 25 or later
 `MakeASoundTests` is built but not run as a whole, since node has no audio
 device: run its other groups with `--test-group`.
 
-`-DMAKEASOUND_WEB_AUDIO_WORKLET=ON` moves the audio off the page's thread into
-an AudioWorklet: a backend of MakeASound's own (`MiniAudio/CustomBackend-WebAudioWorklet`,
-miniaudio's custom backend, in place of its ScriptProcessor one), built on
-Emscripten's Wasm Audio Worklets (`-sAUDIO_WORKLET`, linked by the device
-library). The worklet runs on the program's own memory, so every object of the
-tree is compiled with `-pthread` (a consumer adding MakeASound as a
-subdirectory compiles its own objects with it too; no pthread is ever started),
-the apps are no longer single files (`EACP_WEB_SINGLE_FILE` defaults OFF), and
-the memory is a `SharedArrayBuffer`, which a browser gives only a cross-origin
-isolated page: serve it with
+An executable that is eacp `THREADS` (`eacp_web_executable(<target> THREADS)`,
+which links `-pthread` and sets `EACP_WEB_THREADS`) also gets an AudioWorklet
+backend, `Backend::AudioWorklet`: the audio runs off the page's thread, on
+Emscripten's Wasm Audio Worklets. The device library links it into such
+executables only (`MakeASoundWebAudioWorklet`'s objects and `-sAUDIO_WORKLET`,
+`Lib/Devices.cmake`), so the libraries stay one build for both kinds, relying
+on eacp's `EACP_WEB_ATOMICS` (default ON), which this tree turns on for its
+dependencies too. The backend is picked at run time. With no backend named,
+the AudioWorklet is tried first, where the page is cross-origin isolated and
+the browser has AudioWorklets, and miniaudio's ScriptProcessor (`Backend::WebAudio`)
+follows as its fallback, as it is the only Web Audio backend of a one-thread
+executable. A worklet that fails to start once its stream has opened hands the
+stream to a ScriptProcessor on the same context. `DeviceManager::setBackend`
+names one of the two. A `THREADS` executable needs a `SharedArrayBuffer`, so it
+loads only from a page served with
 
 ```
 Cross-Origin-Opener-Policy: same-origin
 Cross-Origin-Embedder-Policy: require-corp
 ```
 
-(a file:// page, or eacp's `<target>-run` server, which sends neither, cannot
-load it). The rest of the program stays single-threaded: the stream's callback
-runs on the worklet thread, one Web Audio render quantum (128 frames) at a time,
-and must be allocation- and lock-free, as on any other platform. A stream opens
-at once and its worklet starts asynchronously, so nothing waits for the page's
-loop (miniaudio's own worklet support spins in `emscripten_sleep`, which needs
-ASYNCIFY); a stream started before then plays once the worklet is up. The
+(eacp's `<target>-run` serves it so). The stream's callback then runs on the
+worklet thread, one Web Audio render quantum (128 frames) at a time, and must
+be allocation- and lock-free, as on any other platform. A stream opens at once
+and its worklet starts asynchronously, so nothing waits for the page's loop
+(miniaudio's own worklet support spins in `emscripten_sleep`, which needs
+ASYNCIFY). A stream started before then plays once the worklet is up. The
 microphone is asked for without the browser's echo cancellation, noise
-suppression or gain control. Under node, which has no AudioContext, the device
-library falls back to miniaudio's null backend, as it does without the option;
-`WebAudioWorklet/playsInChrome` (where eacp finds a Chrome) runs the backend in
-headless Chrome, muted, served cross-origin isolated by
-`Tests/WebAudioWorklet/Serve.mjs`. A worklet's scope has no `performance.now()`,
-so `std::chrono::steady_clock` throws there: audio-thread code reads time through
-`MakeASound::steadyNowUs()` (`Common/Clock.h`), which works in both.
+suppression or gain control. A worklet's scope has no `performance.now()`, so
+`std::chrono::steady_clock` throws there. Audio-thread code reads time through
+`MakeASound::steadyNowUs()` (`Common/Clock.h`), which works in both. Under
+node, which has no AudioContext, both fall through to miniaudio's null backend
+(`WebAudioBackendTests`, built with and without threads). Where eacp finds a
+Chrome, `Tests/WebAudioWorklet` plays silence through each backend in headless
+Chrome, muted, served cross-origin isolated by `Serve.mjs`.
 
-Main options: `MAKEASOUND_BUILD_DEVICES`, `MAKEASOUND_MIDI_BACKEND` (`Auto` or `Null`), `MAKEASOUND_BUILD_SPEECH`, `MAKEASOUND_BUILD_PLUGIN`, `MAKEASOUND_BUILD_HOSTING`, `MAKEASOUND_BUILD_VALIDATOR`, `MAKEASOUND_BUILD_VST3_VALIDATOR`, `MAKEASOUND_BUILD_AAX`, `MAKEASOUND_BUILD_CLAP`, `MAKEASOUND_INSTALL_PLUGINS`, `MAKEASOUND_IOS_TEAM`, `MAKEASOUND_WEB_AUDIO_WORKLET`.
+Main options: `MAKEASOUND_BUILD_DEVICES`, `MAKEASOUND_MIDI_BACKEND` (`Auto` or `Null`), `MAKEASOUND_BUILD_SPEECH`, `MAKEASOUND_BUILD_PLUGIN`, `MAKEASOUND_BUILD_HOSTING`, `MAKEASOUND_BUILD_VALIDATOR`, `MAKEASOUND_BUILD_VST3_VALIDATOR`, `MAKEASOUND_BUILD_AAX`, `MAKEASOUND_BUILD_CLAP`, `MAKEASOUND_INSTALL_PLUGINS`, `MAKEASOUND_IOS_TEAM`.
 
 ## Using it in your project
 

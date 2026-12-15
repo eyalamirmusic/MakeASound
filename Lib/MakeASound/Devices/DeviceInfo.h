@@ -32,7 +32,10 @@ enum class Backend
     AAudio,
     OpenSL,
     WebAudio,
-    Null
+    Null,
+    // The web's audio on an AudioWorklet thread, where the executable is THREADS
+    // and the page cross-origin isolated; WebAudio is the ScriptProcessor one.
+    AudioWorklet
 };
 
 // Display spelling — "Core Audio", not "CoreAudio". Empty for Backend::Unknown.

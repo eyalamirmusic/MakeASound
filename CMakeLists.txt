@@ -51,10 +51,6 @@ option(MAKEASOUND_BUILD_SPEECH
 # MSampler's loadOggVorbis() loads nothing.
 option(MAKEASOUND_BUILD_OGG_VORBIS
        "Fetch stb_vorbis (public domain) and build Ogg Vorbis reading in MakeASoundFiles and MSampler" OFF)
-# The web only: audio on an AudioWorklet thread instead of a ScriptProcessor on
-# the page's. Its memory is shared, so the page must be cross-origin isolated.
-option(MAKEASOUND_WEB_AUDIO_WORKLET
-       "On the web, run audio in an AudioWorklet (needs COOP/COEP headers)" OFF)
 # Auto is Core MIDI, WinMM or the ALSA sequencer, and the null backend where the
 # platform has none (Android, Emscripten).
 set(MAKEASOUND_MIDI_BACKEND "Auto" CACHE STRING
@@ -217,20 +213,15 @@ if (EMSCRIPTEN)
     add_compile_options(-fwasm-exceptions)
     add_link_options(-fwasm-exceptions)
 
-    # An AudioWorklet runs in a Wasm Worker on the program's own memory, which
-    # every object must then be compiled for: -pthread, whose C library has
-    # real locks (a Wasm Workers-only one has no pthread functions at all, which
-    # eacp and the C++ runtime need). Nothing starts a pthread: eacp stays
-    # single-threaded (Platform::hasThreads()). A consumer's own objects need
-    # -pthread too.
-    if (MAKEASOUND_WEB_AUDIO_WORKLET)
-        add_compile_options(-pthread)
-        add_link_options(-pthread -Wno-pthreads-mem-growth)
+    # eacp's option, declared here first so that it covers every object of the
+    # tree, the dependencies fetched before eacp included: atomics and bulk
+    # memory, so one build of the libraries links into both one-thread and
+    # THREADS (-pthread) executables, the ones that get the AudioWorklet
+    # backend (Lib/Devices.cmake).
+    option(EACP_WEB_ATOMICS "Compile the web build with atomics, for THREADS apps" ON)
 
-        # A Wasm Workers program cannot be a single file, and it runs only
-        # from a cross-origin isolated page, which a file:// one never is.
-        set(EACP_WEB_SINGLE_FILE OFF CACHE BOOL
-                "Embed each web app's wasm in its .js, for file://")
+    if (EACP_WEB_ATOMICS)
+        add_compile_options(-matomics -mbulk-memory)
     endif ()
 endif ()
 

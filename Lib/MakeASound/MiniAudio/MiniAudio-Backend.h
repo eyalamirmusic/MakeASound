@@ -18,6 +18,11 @@ Backend getBackend(ma_backend backend);
 // instead of passing a list. Out-of-range values fall back to ma_backend_null.
 ma_backend getMaBackend(Backend backend);
 
+// What a context with no backend named tries, in order: empty, meaning
+// miniaudio's own order, unless there is a custom backend (Backend `custom`),
+// which goes first, ahead of miniaudio's, which stay as its fallbacks.
+Vector<ma_backend> getDefaultBackendOrder(Backend custom);
+
 // Compiled-in is not enough — a build knows about WASAPI on a machine whose audio
 // service is down — so each candidate is initialised once and kept only if it comes
 // up. Null is left out: miniaudio's silent stand-in, not a driver to offer a user.

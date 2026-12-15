@@ -59,21 +59,39 @@ else()
             MakeASound/Devices/AudioSession-Default.cpp)
 endif()
 
-# A backend of our own, beside miniaudio's, as its ma_backend_custom: on the web
-# with MAKEASOUND_WEB_AUDIO_WORKLET, audio in an AudioWorklet, in place of
-# miniaudio's ScriptProcessor (MA_NO_WEBAUDIO, in FindMiniaudio.cmake).
-# Elsewhere there is none.
-if(EMSCRIPTEN AND MAKEASOUND_WEB_AUDIO_WORKLET)
-    target_sources(MakeASound PRIVATE
-            MakeASound/MiniAudio/CustomBackend-WebAudioWorklet.cpp)
+# A backend of our own, beside miniaudio's, as its ma_backend_custom. On the web
+# it is an AudioWorklet, which needs shared memory, so only an executable that
+# is THREADS (eacp_web_executable, which sets EACP_WEB_THREADS and links
+# -pthread) gets it: MakeASoundWebAudioWorklet's objects, whose strong
+# definitions replace the library's weak "none" (CustomBackend-Web.cpp), and the
+# -sAUDIO_WORKLET link its symbols need. Objects rather than an archive, since a
+# weak definition already satisfies the linker. miniaudio's ScriptProcessor
+# backend stays in every executable, as the fallback. Elsewhere there is none.
+if(EMSCRIPTEN)
+    target_sources(MakeASound PRIVATE MakeASound/MiniAudio/CustomBackend-Web.cpp)
 
-    set(workletWebLibrary
-            "${CMAKE_CURRENT_LIST_DIR}/MakeASound/MiniAudio/CustomBackend-WebAudioWorklet.js")
-    target_link_options(MakeASound INTERFACE
-            -sAUDIO_WORKLET -sWASM_WORKERS
-            "SHELL:--js-library \"${workletWebLibrary}\"")
-    set_property(TARGET MakeASound APPEND PROPERTY
-            INTERFACE_LINK_DEPENDS "${workletWebLibrary}")
+    # eacp refuses a THREADS executable without EACP_WEB_ATOMICS, which leaves
+    # the worklet nothing to be linked into.
+    if (EACP_WEB_ATOMICS)
+        add_library(MakeASoundWebAudioWorklet OBJECT
+                MakeASound/MiniAudio/CustomBackend-WebAudioWorklet.cpp)
+        target_link_libraries(MakeASoundWebAudioWorklet PRIVATE
+                MakeASoundCore miniaudio)
+        makeasound_library_settings(MakeASoundWebAudioWorklet)
+        add_dependencies(MakeASound MakeASoundWebAudioWorklet)
+
+        set(workletWebLibrary
+                "${CMAKE_CURRENT_LIST_DIR}/MakeASound/MiniAudio/CustomBackend-WebAudioWorklet.js")
+        set(isThreads "$<BOOL:$<TARGET_PROPERTY:EACP_WEB_THREADS>>")
+
+        target_link_libraries(MakeASound INTERFACE
+                "$<${isThreads}:$<TARGET_OBJECTS:MakeASoundWebAudioWorklet>>")
+        target_link_options(MakeASound INTERFACE
+                "$<${isThreads}:-sAUDIO_WORKLET;-sWASM_WORKERS;-Wno-pthreads-mem-growth>"
+                "$<${isThreads}:SHELL:--js-library \"${workletWebLibrary}\">")
+        set_property(TARGET MakeASound APPEND PROPERTY
+                INTERFACE_LINK_DEPENDS "${workletWebLibrary}")
+    endif ()
 else()
     target_sources(MakeASound PRIVATE MakeASound/MiniAudio/CustomBackend-Default.cpp)
 endif()

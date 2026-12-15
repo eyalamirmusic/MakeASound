@@ -22,6 +22,15 @@ extern "C"
                                   EMSCRIPTEN_WEBAUDIO_T node,
                                   void* stream);
     void makeasound_worklet_report(const char* message);
+    int makeasound_worklet_refused();
+    void makeasound_worklet_fall_back(EMSCRIPTEN_WEBAUDIO_T context,
+                                      void* stream,
+                                      float* input,
+                                      int inputChannels,
+                                      float* output,
+                                      int outputChannels,
+                                      int quantum,
+                                      int capture);
 }
 
 // Devices-Web.js: a temporary AudioContext's rate, 0 where there is none.
@@ -58,6 +67,11 @@ struct Stream
     std::vector<StackChunk> stack;
     std::vector<float> playbackFrames;
     std::vector<float> captureFrames;
+
+    // Planar quanta a ScriptProcessor fills and empties, when the worklet could
+    // not be made (fallBack()).
+    std::vector<float> fallbackInput;
+    std::vector<float> fallbackOutput;
 
     // Until the node exists, the worklet's start runs on, and an uninit in the
     // meantime only marks the stream abandoned for it to finish.
@@ -202,10 +216,28 @@ bool finishIfAbandoned(Stream& stream)
     return true;
 }
 
-void fail(Stream& stream, const char* message)
+// A worklet that cannot be made leaves the stream to a ScriptProcessor on the
+// same context, which runs process() on the page's thread a quantum at a time
+// (makeasound_worklet_render_fallback), so the open that already succeeded
+// still plays.
+void fallBack(Stream& stream, const char* why)
 {
     stream.pending = false;
-    makeasound_worklet_report(message);
+    makeasound_worklet_report(why);
+
+    stream.fallbackInput.resize(
+        static_cast<size_t>(stream.quantum * stream.captureChannels));
+    stream.fallbackOutput.resize(
+        static_cast<size_t>(stream.quantum * std::max(stream.playbackChannels, 1)));
+
+    makeasound_worklet_fall_back(stream.context,
+                                 &stream,
+                                 stream.fallbackInput.data(),
+                                 stream.captureChannels,
+                                 stream.fallbackOutput.data(),
+                                 std::max(stream.playbackChannels, 1),
+                                 stream.quantum,
+                                 stream.capture ? 1 : 0);
 }
 
 void onProcessorCreated(EMSCRIPTEN_WEBAUDIO_T context, bool success, void* userData)
@@ -216,7 +248,7 @@ void onProcessorCreated(EMSCRIPTEN_WEBAUDIO_T context, bool success, void* userD
         return;
 
     if (!success)
-        return fail(stream, "the AudioWorklet processor could not be created");
+        return fallBack(stream, "the AudioWorklet processor could not be created");
 
     // The input is the microphone's, mixed to the capture channel count.
     auto outputChannels = stream.playback ? stream.playbackChannels : 1;
@@ -249,8 +281,8 @@ void onThreadStarted(EMSCRIPTEN_WEBAUDIO_T context, bool success, void* userData
     if (finishIfAbandoned(stream))
         return;
 
-    if (!success)
-        return fail(stream, "the AudioWorklet could not be started");
+    if (!success || makeasound_worklet_refused() != 0)
+        return fallBack(stream, "the AudioWorklet could not be started");
 
     auto options = WebAudioWorkletProcessorCreateOptions {};
     options.name = "makeasound";
@@ -455,7 +487,7 @@ ma_result onDeviceStop(ma_device* device)
 
 Backend getCustomBackend()
 {
-    return Backend::WebAudio;
+    return Backend::AudioWorklet;
 }
 
 void setCustomBackend(ma_context_config& config)
@@ -479,6 +511,23 @@ bool customBackendCallsBackPerPeriod()
 }
 
 } // namespace MakeASound::MiniAudio
+
+// CustomBackend-WebAudioWorklet.js's ScriptProcessor, on the page's thread, with
+// one quantum of planar frames in the stream's fallback buffers.
+extern "C" EMSCRIPTEN_KEEPALIVE void makeasound_worklet_render_fallback(void* opaque)
+{
+    using namespace MakeASound::MiniAudio::WebAudioWorklet;
+
+    auto& stream = *static_cast<Stream*>(opaque);
+    auto outputChannels = std::max(stream.playbackChannels, 1);
+
+    auto input = AudioSampleFrame {
+        stream.captureChannels, stream.quantum, stream.fallbackInput.data()};
+    auto output = AudioSampleFrame {
+        outputChannels, stream.quantum, stream.fallbackOutput.data()};
+
+    process(stream.capture ? 1 : 0, &input, 1, &output, 0, nullptr, &stream);
+}
 
 // CustomBackend-WebAudioWorklet.js, once a stream's context has closed: no block
 // can name the stream any more.

@@ -105,9 +105,6 @@ Backend getBackend(ma_backend backend)
 
 ma_backend getMaBackend(Backend backend)
 {
-    if (backend != Backend::Unknown && backend == getCustomBackend())
-        return ma_backend_custom;
-
     switch (backend)
     {
         case Backend::WASAPI:
@@ -136,11 +133,33 @@ ma_backend getMaBackend(Backend backend)
             return ma_backend_opensl;
         case Backend::WebAudio:
             return ma_backend_webaudio;
+        case Backend::AudioWorklet:
+            return ma_backend_custom;
         case Backend::Null:
         case Backend::Unknown:
         default:
             return ma_backend_null;
     }
+}
+
+Vector<ma_backend> getDefaultBackendOrder(Backend custom)
+{
+    auto order = Vector<ma_backend> {};
+
+    if (custom == Backend::Unknown)
+        return order;
+
+    order.add(ma_backend_custom);
+
+    for (auto i = 0; i < MA_BACKEND_COUNT; ++i)
+    {
+        auto candidate = static_cast<ma_backend>(i);
+
+        if (candidate != ma_backend_custom && ma_is_backend_enabled(candidate))
+            order.add(candidate);
+    }
+
+    return order;
 }
 
 Vector<Backend> probeAvailableBackends()

@@ -48,20 +48,26 @@ endfunction()
 # On the web a suite runs under node (NanoTest registers it as one entry, run
 # through CMAKE_CROSSCOMPILING_EMULATOR) on node's own file system. NESTED_PUMP,
 # for a suite that waits in eacp's loop, links JSPI, so its node is eacp's test
-# node, the one that has it.
+# node, the one that has it. THREADS makes it an eacp THREADS executable.
 function(_makeasound_web_suite target)
-    cmake_parse_arguments(PARSE_ARGV 1 WEB "NESTED_PUMP" "" "")
+    cmake_parse_arguments(PARSE_ARGV 1 WEB "NESTED_PUMP;THREADS" "" "")
 
     if (NOT EMSCRIPTEN)
         return()
     endif ()
 
+    set(threads "")
+
+    if (WEB_THREADS)
+        set(threads THREADS)
+    endif ()
+
     if (WEB_NESTED_PUMP)
-        eacp_web_executable(${target} NODE_FILESYSTEM NESTED_PUMP NO_GALLERY)
+        eacp_web_executable(${target} NODE_FILESYSTEM NESTED_PUMP NO_GALLERY ${threads})
         set_target_properties(${target} PROPERTIES
                 CROSSCOMPILING_EMULATOR "${EACP_WEB_TEST_NODE}")
     else ()
-        eacp_web_executable(${target} NODE_FILESYSTEM NO_GALLERY)
+        eacp_web_executable(${target} NODE_FILESYSTEM NO_GALLERY ${threads})
     endif ()
 endfunction()
 
@@ -737,11 +743,23 @@ if (EMSCRIPTEN)
     set_tests_properties(MakeASoundTests PROPERTIES DISABLED TRUE)
 
     # A group that needs no device, run so that the device library's web link
-    # (the AudioWorklet one with MAKEASOUND_WEB_AUDIO_WORKLET) loads and runs.
+    # loads and runs.
     add_test(NAME MakeASoundTests.MiniAudioDeviceInfo
             COMMAND MakeASoundTests --test-group MiniAudioDeviceInfo)
 
-    if (MAKEASOUND_WEB_AUDIO_WORKLET)
+    # Which backends a web executable has, under node, built without threads
+    # and as THREADS, which also links the AudioWorklet one.
+    foreach (suite IN ITEMS WebAudioBackendTests WebAudioBackendThreadsTests)
+        nano_add_executable(${suite}
+                SOURCES WebAudioBackendTests.cpp
+                TARGETS MakeASound miniaudio)
+        _makeasound_test_target(${suite})
+    endforeach ()
+
+    _makeasound_web_suite(WebAudioBackendTests)
+    _makeasound_web_suite(WebAudioBackendThreadsTests THREADS)
+
+    if (EACP_WEB_ATOMICS)
         add_subdirectory(WebAudioWorklet)
     endif ()
 endif ()
