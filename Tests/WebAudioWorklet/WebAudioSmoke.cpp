@@ -19,7 +19,7 @@
 #include <eacp/Core/Platform/Platform.h>
 
 #include <emscripten/emscripten.h>
-#include <emscripten/webaudio.h>
+#include <emscripten/threading.h>
 
 #include <algorithm>
 #include <array>
@@ -71,7 +71,9 @@ void finish(const char* why = nullptr)
 
 void onBlock(AudioCallbackInfo& info)
 {
-    if (emscripten_current_thread_is_audio_worklet())
+    // Off the page's thread is on the worklet's: nothing else runs audio.
+    // (emscripten_current_thread_is_audio_worklet exists only with one linked.)
+    if (!emscripten_is_main_runtime_thread())
         ++onTheWorklet;
 
     if (info.numSamples > largestBlock)
