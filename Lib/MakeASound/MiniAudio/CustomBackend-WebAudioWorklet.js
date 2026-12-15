@@ -4,8 +4,7 @@ addToLibrary({
   // An AudioWorklet runs on the program's shared memory, so it needs a
   // cross-origin isolated page, and a browser with AudioWorklets at all.
   // Without them the context fails and miniaudio's ScriptProcessor backend,
-  // next in the order, takes the stream; node has no AudioContext for either,
-  // which leaves it miniaudio's null backend.
+  // next in the order, takes the stream; node has no AudioContext for either.
   makeasound_worklet_is_supported: () =>
     typeof AudioContext != 'undefined' && typeof AudioWorkletNode != 'undefined'
         && globalThis.crossOriginIsolated === true ? 1 : 0,

@@ -116,7 +116,6 @@ auto tBackendOrder = test("MiniAudioDeviceInfo/putsTheCustomBackendFirst") = []
     auto order = MiniAudio::getDefaultBackendOrder(Backend::AudioWorklet);
 
     check(!order.empty() && order.front() == ma_backend_custom);
-    check(order.contains(ma_backend_null));
     check(std::count(order.begin(), order.end(), ma_backend_custom) == 1);
 
     if (ma_is_backend_enabled(ma_backend_webaudio))

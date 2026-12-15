@@ -185,8 +185,9 @@ microphone is asked for without the browser's echo cancellation, noise
 suppression or gain control. A worklet's scope has no `performance.now()`, so
 `std::chrono::steady_clock` throws there. Audio-thread code reads time through
 `MakeASound::steadyNowUs()` (`Common/Clock.h`), which works in both. Under
-node, which has no AudioContext, both fall through to miniaudio's null backend
-(`WebAudioBackendTests`, built with and without threads). Where eacp finds a
+node, which has no AudioContext, neither comes up and, miniaudio having no null
+backend on the web, the device library has no backend (`WebAudioBackendTests`,
+built with and without threads). Where eacp finds a
 Chrome, `Tests/WebAudioWorklet` plays silence through each backend in headless
 Chrome, muted, served cross-origin isolated by `Serve.mjs`.
 
