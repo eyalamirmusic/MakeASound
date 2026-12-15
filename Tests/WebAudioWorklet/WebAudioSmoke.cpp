@@ -1,14 +1,16 @@
 // The web's audio backends in a real browser, built twice: as a THREADS
 // executable, which gets the AudioWorklet backend, and as a one-thread one,
 // which has only miniaudio's ScriptProcessor. Each run plays two seconds: the
-// default output, again once that stream has stopped (its context closed), and
-// a duplex stream on Chrome's fake microphone; the THREADS build then forces the
-// ScriptProcessor (setBackend). Every block must come on the thread its backend
-// runs on (the worklet's, or the page's for a ScriptProcessor or the worklet
-// backend's fallback) and be as long as the stream says, one render quantum on
-// the worklet backend. Whether the duplex run heard the microphone is reported,
-// not required: on macOS getUserMedia waits on the OS's permission for Chrome,
-// which a headless run never gets.
+// THREADS build first forces the ScriptProcessor (setBackend), then every build
+// plays the default output, again once that stream has stopped (its context
+// closed), and a duplex stream on Chrome's fake microphone. Every block must
+// come on the thread its backend runs on (the worklet's, or the page's for a
+// ScriptProcessor or the worklet backend's fallback) and be as long as the
+// stream says, one render quantum on the worklet backend. Whether the duplex run
+// heard the microphone is reported, not required: on macOS getUserMedia waits on
+// the OS's permission for Chrome, which a headless run never gets, and until it
+// resolves miniaudio's ScriptProcessor plays nothing at all, so its duplex run
+// may see no block there.
 //
 // Served by Serve.mjs to headless Chrome, muted, into a fake output; nothing is
 // written to the output anyway. ?refuse makes every worklet fail to start, so
@@ -53,6 +55,7 @@ auto heardInput = std::atomic<bool> {false};
 auto* devices = static_cast<DeviceManager*>(nullptr);
 auto runs = std::vector<Run> {};
 auto current = 0;
+auto forcedNow = Backend::Unknown;
 auto summary = std::string {};
 auto passed = true;
 
@@ -112,20 +115,24 @@ void checkRun(void*)
     auto onWorkletThread =
         expected == Backend::AudioWorklet && web_audio_smoke_refuses_worklets() == 0;
 
-    auto ok = backend == expected && seen > 0 && largest == blockSize
-              && worklet == (onWorkletThread ? seen : 0)
-              && (expected != Backend::AudioWorklet || blockSize <= 128);
+    auto waitedOnMicrophone = runs[current].duplex && backend == Backend::WebAudio
+                              && seen == 0 && !heardInput;
 
-    auto entry = std::array<char, 160> {};
+    auto ok = backend == expected && worklet == (onWorkletThread ? seen : 0)
+              && (expected != Backend::AudioWorklet || blockSize <= 128)
+              && ((seen > 0 && largest == blockSize) || waitedOnMicrophone);
+
+    auto entry = std::array<char, 192> {};
     std::snprintf(entry.data(),
                   entry.size(),
-                  " [%s%s: %d blocks, %d on the worklet, %d of %d frames]%s",
+                  " [%s%s: %d blocks, %d on the worklet, %d of %d frames]%s%s",
                   getBackendName(backend).c_str(),
                   runs[current].duplex ? " duplex" : "",
                   seen,
                   worklet,
                   largest,
                   blockSize,
+                  waitedOnMicrophone ? " (waited on the microphone)" : "",
                   ok ? "" : " <- wrong");
     summary += entry.data();
     passed = passed && ok;
@@ -140,9 +147,13 @@ void startRun()
 {
     const auto& run = runs[current];
 
-    if (devices->getBackend() != run.forced && run.forced != Backend::Unknown
-        && devices->setBackend(run.forced) != Error::NoError)
-        return finish(" the forced backend would not start");
+    if (run.forced != forcedNow)
+    {
+        forcedNow = run.forced;
+
+        if (devices->setBackend(run.forced) != Error::NoError)
+            return finish(" a backend would not start");
+    }
 
     auto config = run.duplex ? devices->getDefaultDuplexConfig()
                              : devices->getDefaultOutputConfig();
@@ -161,10 +172,12 @@ int main()
 {
     using namespace WebAudioSmoke;
 
-    runs = {Run {}, Run {}, Run {Backend::Unknown, true}};
-
     if (eacp::Platform::hasThreads() && web_audio_smoke_refuses_worklets() == 0)
         runs.push_back(Run {Backend::WebAudio, false});
+
+    runs.push_back(Run {});
+    runs.push_back(Run {});
+    runs.push_back(Run {Backend::Unknown, true});
 
     devices = new DeviceManager();
     startRun();
