@@ -155,7 +155,8 @@ node; the ones that wait in eacp's loop need JSPI, which is node 25 or later
 device: run its other groups with `--test-group`.
 
 An executable that is eacp `THREADS` (`eacp_web_executable(<target> THREADS)`,
-which links `-pthread` and sets `EACP_WEB_THREADS`) also gets an AudioWorklet
+which links `-pthread` and sets `EACP_WEB_THREADS`; a standalone through
+`makeasound_add_plugin(... WEB_THREADS)`) also gets an AudioWorklet
 backend, `Backend::AudioWorklet`: the audio runs off the page's thread, on
 Emscripten's Wasm Audio Worklets. The device library links it into such
 executables only (`MakeASoundWebAudioWorklet`'s objects and `-sAUDIO_WORKLET`,
