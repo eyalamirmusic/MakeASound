@@ -29,8 +29,6 @@ Vector<MidiPortInfo> MidiManager::getOutputPorts()
     return {};
 }
 
-// A virtual port's id is rejected the way every backend rejects it, so a caller
-// sees the same error for the same mistake whichever backend it got.
 Error MidiManager::openInput(int portId, const MidiInputCallback&)
 {
     if (portId < 0)
@@ -64,7 +62,6 @@ Vector<int> MidiManager::getOpenInputPorts() const
     return {};
 }
 
-// The audio thread's, and there is nothing to hand over: `out` gains nothing.
 void MidiManager::drainMessages(Vector<MidiInputEvent>&)
 {
 }
@@ -88,7 +85,6 @@ bool MidiManager::isOutputOpen() const
     return false;
 }
 
-// What every backend answers for a send with no output open.
 Error MidiManager::sendMessage(const std::uint8_t*, std::size_t)
 {
     return record(Error::INVALID_USE);

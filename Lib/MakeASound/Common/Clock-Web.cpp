@@ -2,9 +2,6 @@
 
 #include <emscripten/emscripten.h>
 
-// emscripten_get_now(), since std::chrono::steady_clock (CLOCK_MONOTONIC) fails in
-// an AudioWorklet's scope, which has no performance.now(): there it falls back to
-// Date.now(), in milliseconds, on the same epoch the page's -pthread reading has.
 namespace MakeASound
 {
 std::int64_t steadyNowUs() noexcept

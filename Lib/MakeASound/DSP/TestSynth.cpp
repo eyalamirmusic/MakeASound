@@ -7,6 +7,8 @@
 namespace MakeASound::DSP
 {
 
+constexpr auto midiPitchCount = 128;
+
 float TestSynth::noteToFrequency(int note) noexcept
 {
     return 440.f * std::pow(2.f, static_cast<float>(note - 69) / 12.f);
@@ -16,8 +18,7 @@ void TestSynth::prepare(const ProcessSpec& spec)
 {
     sampleRate = spec.sampleRate;
 
-    // A pitch is held at most once, so 128 entries cover every stack.
-    heldNotes.reserve(128);
+    heldNotes.reserve(midiPitchCount);
 
     level.setSampleRate(sampleRate);
     level.setRampTime(0.02f);

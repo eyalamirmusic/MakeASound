@@ -1,8 +1,5 @@
 #pragma once
 
-// Little- and big-endian loads and stores of unsigned words on raw bytes. The
-// ones the WAV and AIFF code calls per sample are inline.
-
 #include <cstdint>
 
 namespace MakeASound::ByteOrder

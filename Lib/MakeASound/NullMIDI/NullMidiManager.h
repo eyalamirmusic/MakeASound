@@ -8,11 +8,7 @@
 namespace MakeASound::NullMIDI
 {
 
-// The backend for a platform with no MIDI API of ours - Android, Emscripten - and
-// for a build that asks for none (MAKEASOUND_MIDI_BACKEND=Null). It is ALSA with
-// no sequencer, on purpose: isAvailable() is false, every enumeration is empty,
-// every open fails with SYSTEM_ERROR, and nothing else does anything. The façade
-// stays constructible and usable, so audio-only code links and runs unchanged.
+// No MIDI: every list is empty and every open fails with SYSTEM_ERROR.
 struct MidiManager : MidiBackend
 {
     bool isAvailable() const override;

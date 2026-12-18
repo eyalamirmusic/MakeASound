@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Guidance for Claude Code in this repository. It is deliberately short: it lists what you need every session and the traps the code doesn't make obvious. For detail, read the code and `README.md`. Comments in the headers are the reference. Reference detail lives in `Docs/`; the index at the end says which file to read when.
+Guidance for Claude Code in this repository. It is deliberately short: it lists what you need every session and the traps the code doesn't make obvious. For detail, read the code and `README.md`. The reference is the code itself, plus `Docs/` and the module READMEs. The index at the end says which `Docs/` file to read when.
 
 ## Layout
 
@@ -40,6 +40,7 @@ On Windows ARM64, build from a VS dev shell (see memory).
 - C++20, namespace `MakeASound` (backends and formats in sub-namespaces). Anything that links `ausdk` is the one exception: it is C++23.
 - Always use `auto` for variables. Use RAII. Everything that does not allocate is `noexcept`. Sizes and indices are `int`.
 - Platform-specific code goes in per-platform TUs (`Name-macOS.cpp`, `-iOS.mm`, `-Windows.cpp`, `-Linux.cpp`, `-Default.cpp`) selected in CMake. Never use `#if` in a shared TU or header.
+- Comments are the exception: name things instead. Read `Docs/Comments.md` before writing or editing comments.
 - `.clang-format`: Allman, 4 spaces, 85 columns. **Never reorder includes**, since the order is intentional.
 - To add a library file, create `Lib/MakeASound/<Folder>/<Name>.{h,cpp}` and list it in that target's `CMakeLists.txt` (`Lib/CMakeLists.txt` for the core, `Lib/Devices.cmake` for `MakeASound`). A core file must not include a `Devices/` header or anything that does. Sources are listed individually. Siblings are included as `"Name.h"`, other folders as `"../Folder/Name.h"`.
 - IDE folders are set with `CMAKE_FOLDER`. `CMake/ExternalFolders.cmake` files every dependency target under `External/`.
@@ -74,3 +75,4 @@ NanoTest, one executable (`MakeASoundTests`), plus `MakeASoundCoreTests`, which 
 - Writing or changing tests, fixtures, identity manifests, allocation suites → `Docs/Tests.md`
 - Plugin hosting and loading → `Docs/Hosting.md`
 - Plugin scanning and the cache → `Docs/PluginScanning.md`
+- Writing or editing comments, or moving them into docs → `Docs/Comments.md`

@@ -9,7 +9,6 @@ namespace MakeASound
 
 namespace Detail
 {
-// Each char is hashed as its unsigned byte, whatever char's signedness.
 template <class Hash, Hash offsetBasis, Hash prime, class Range>
 constexpr Hash fnv1a(const Range& range) noexcept
 {

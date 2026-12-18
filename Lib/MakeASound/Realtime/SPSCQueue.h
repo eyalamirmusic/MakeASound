@@ -8,12 +8,8 @@
 namespace MakeASound
 {
 
-// Bounded FIFO: exactly one thread pushes, one other pops. That contract is
-// what keeps both ends wait-free and allocation-free (safe on an audio thread)
-// with plain acquire/release and no CAS loop. T is assigned across the fence,
-// so keep it small, with copies and moves that neither allocate nor free (a POD,
-// or a shared_ptr whose last reference lives elsewhere); pop() moves the item
-// out of its slot. One slot is held back to tell full from empty.
+// One producer thread, one consumer thread. Audio-thread safe when T's copies and
+// moves neither allocate nor free.
 template <typename T, std::size_t Capacity>
 class SPSCQueue
 {
@@ -30,15 +26,11 @@ public:
             return false;
 
         buffer[write] = item;
-
-        // Release pairs with the consumer's acquire: whoever sees the new
-        // index also sees the slot's contents.
         writeIndex.store(next, std::memory_order_release);
         return true;
     }
 
-    // Producer thread only. How many pushes will succeed from here at least: the
-    // consumer may free more meanwhile, never fewer.
+    // Producer thread only. A lower bound: the consumer may free more meanwhile.
     std::size_t freeSlots() const noexcept
     {
         const auto write = writeIndex.load(std::memory_order_relaxed);
@@ -47,7 +39,7 @@ public:
         return Capacity - used;
     }
 
-    // Consumer thread only. Leaves `out` untouched when empty.
+    // Consumer thread only. Moves the item out; leaves `out` untouched when empty.
     bool pop(T& out) noexcept
     {
         const auto read = readIndex.load(std::memory_order_relaxed);
@@ -55,17 +47,12 @@ public:
         if (read == writeIndex.load(std::memory_order_acquire))
             return false;
 
-        // Moved out, so the slot keeps nothing of the item (a shared_ptr's
-        // reference, say) once it is popped.
         out = std::move(buffer[read]);
-
-        // Release pairs with the producer's acquire: the slot is not seen as
-        // free until we have finished reading it.
         readIndex.store(increment(read), std::memory_order_release);
         return true;
     }
 
-    // Consumer thread only. Copies the front into `out` without removing it.
+    // Consumer thread only.
     bool peek(T& out) const noexcept
     {
         const auto read = readIndex.load(std::memory_order_relaxed);

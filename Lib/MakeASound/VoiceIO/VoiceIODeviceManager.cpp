@@ -14,13 +14,7 @@ namespace MakeASound::VoiceIO
 {
 namespace
 {
-// The most the unit is allowed to ask for in one render, and what the input render
-// buffer holds. The host's callback never sees more than its own maxBlockSize: a
-// render this long is cut into blocks.
 constexpr auto kMaxFramesPerSlice = 4096;
-
-// Room for the microphone to run several slices ahead of the output before frames
-// are dropped. In practice the two alternate and the FIFO holds one slice.
 constexpr auto kFifoCapacity = 4 * kMaxFramesPerSlice;
 
 constexpr auto kDefaultBlockSize = 512;
@@ -214,7 +208,6 @@ Error DeviceManager::start(const StreamConfig& configToUse)
 
     auto error = openLocked();
 
-    // Retrying cannot conjure a missing unit or make a refused format acceptable.
     auto worthRetrying = error != Error::NOT_SUPPORTED
                          && error != Error::INVALID_PARAMETER
                          && error != Error::NO_DEVICES_FOUND;
@@ -296,8 +289,6 @@ Error DeviceManager::configureUnitLocked(int rate)
     if (status != noErr)
         return toError(status);
 
-    // The unit's output is mono on some platforms; a stereo request falls back to
-    // one channel rather than failing the open.
     auto setOutputFormat = [this, rate](int channels)
     {
         return setProperty(unit,
@@ -352,7 +343,6 @@ Error DeviceManager::applyOptionsLocked(const VoiceProcessingOptions& options)
     if (status == noErr)
         status = setFlag(unit, kAUVoiceIOProperty_MuteOutput, options.muteOutput);
 
-    // Newer than the deployment targets; older systems duck at their own level.
     if (__builtin_available(macOS 14.0, iOS 17.0, *))
     {
         auto ducking = AUVoiceIOOtherAudioDuckingConfiguration {};
@@ -372,8 +362,6 @@ Error DeviceManager::openLocked()
     if (!config.input.has_value())
         return setError(Error::NO_DEVICES_FOUND);
 
-    // The session first, as the miniaudio backend does: on iOS the unit takes its
-    // route from it. Following the stream where the app has not said otherwise.
     auto session = makeVoiceSessionConfig(sessionConfig);
 
     if (session.preferredSampleRate == 0)
@@ -488,7 +476,6 @@ void DeviceManager::closeLocked()
     if (unit == nullptr)
         return;
 
-    // Our own teardown stops the unit, which its listener would report.
     stopping = true;
 
     watcher = {};
@@ -503,7 +490,6 @@ void DeviceManager::closeLocked()
 
     stopping = false;
 
-    // Deactivates only if no other stream still holds the session.
     releaseSession();
 }
 
@@ -527,8 +513,6 @@ OSStatus DeviceManager::onInput(AudioUnitRenderActionFlags* flags,
 
     auto status = AudioUnitRender(unit, flags, timeStamp, 1, frames, &list);
 
-    // A microphone the app may not use renders an error; the render side pads
-    // with silence, so the output keeps running either way.
     if (status != noErr)
         return status;
 
@@ -547,9 +531,9 @@ OSStatus DeviceManager::onRender(AudioUnitRenderActionFlags*,
 
     auto total = static_cast<int>(frames);
 
-    // A microphone that ran ahead (a slow start, a hiccup on the output side) is
-    // caught up here, so the input never lags the output by more than a slice.
-    if (fifo.getAvailable() > total * 2 + blockSize)
+    auto inputRanAhead = fifo.getAvailable() > total * 2 + blockSize;
+
+    if (inputRanAhead)
         fifo.trimTo(total);
 
     auto buffers = output != nullptr ? static_cast<int>(output->mNumberBuffers) : 0;
@@ -630,7 +614,6 @@ void DeviceManager::onUnitRunningChanged(AudioUnit changedUnit)
     if (running != 0 || !streamRunning.exchange(false))
         return;
 
-    // An interruption stops the unit too; its own events tell that story.
     if (interrupted)
         return;
 
@@ -667,8 +650,6 @@ void DeviceManager::onPlatformEvent(PlatformEvent event)
             report(DeviceNotification::InterruptionBegan);
             return;
 
-        // Without ShouldResume the system did not ask for playback back: the
-        // host's call.
         case PlatformEvent::InterruptionEnded:
             interrupted = false;
             report(DeviceNotification::InterruptionEnded);
@@ -686,8 +667,9 @@ void DeviceManager::onPlatformEvent(PlatformEvent event)
 
 bool DeviceManager::isStarved() const
 {
-    // A stream already known to be down is recovery's or the host's to restart.
-    if (!shouldRun || !autoRecover || interrupted || !streamRunning)
+    auto knownDown = !shouldRun || !autoRecover || interrupted || !streamRunning;
+
+    if (knownDown)
         return false;
 
     auto last = lastCallbackUs.load();
@@ -761,8 +743,6 @@ bool DeviceManager::tryReopen()
     {
         auto lock = eacp::Threads::ScopedLock(deviceMutex);
 
-        // The host stopped the stream, or an interruption holds the session; the
-        // end of the interruption asks again.
         if (!shouldRun || interrupted)
             return true;
 

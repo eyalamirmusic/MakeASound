@@ -15,15 +15,13 @@
 namespace MakeASound::VoiceIO
 {
 
-// Single producer, single consumer, mono. The unit's input callback writes the
-// processed microphone and its render callback reads it: they normally run on the
-// same IO thread, one after the other, but nothing here relies on it.
+// One writer thread, one reader thread.
 class MonoFifo
 {
 public:
     explicit MonoFifo(int capacityToUse);
 
-    // Drops what does not fit and says so.
+    // Drops what does not fit, and then returns false.
     bool write(const float* source, int frames) noexcept;
 
     // Fills the shortfall with silence. Returns how many frames were real.
@@ -31,7 +29,7 @@ public:
 
     int getAvailable() const noexcept;
 
-    // Throws away the oldest frames so no more than `frames` remain.
+    // Drops the oldest frames.
     void trimTo(int frames) noexcept;
 
     void reset() noexcept;
@@ -43,16 +41,7 @@ private:
     std::atomic<std::uint64_t> readPosition {0};
 };
 
-// The voice-processing stream: one kAudioUnitSubType_VoiceProcessingIO unit with
-// its input element (1) and output element (0) both enabled. The input callback
-// renders the processed microphone into a FIFO; the render callback hands it to the
-// host's callback, in blocks of at most the config's maxBlockSize, with the output
-// the host fills.
-//
-// Recovery mirrors the miniaudio backend: a worker thread re-opens after the unit
-// stops on its own, a device goes away, a new default appears on macOS, an
-// interruption ends asking to resume or the media services reset, and a watchdog
-// catches a unit that goes quiet without saying so.
+// Stream lifecycle and recovery: README.md beside this file.
 class DeviceManager final : public VoiceProcessingBackend
 {
 public:

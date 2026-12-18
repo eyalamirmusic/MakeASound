@@ -38,7 +38,6 @@ inline UInt32 propertySize(AudioUnit unit,
     auto size = UInt32 {0};
     auto writable = Boolean {0};
 
-    // A writable flag to fill in all the same: not every unit checks for null.
     if (AudioUnitGetPropertyInfo(unit, property, scope, element, &size, &writable)
         != noErr)
         return 0;
