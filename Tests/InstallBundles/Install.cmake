@@ -26,6 +26,10 @@ endfunction()
 function(set_target_properties)
 endfunction()
 
+# The Windows formats' version resource, which Tests/VersionInfo checks.
+function(_makeasound_add_version_resource)
+endfunction()
+
 macro(clear_recorded)
     set_property(GLOBAL PROPERTY RECORDED_COMMANDS "")
 endmacro()

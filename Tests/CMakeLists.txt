@@ -637,6 +637,20 @@ if (MAKEASOUND_BUILD_PLUGIN)
     add_subdirectory(BundleIds)
     add_subdirectory(IOSShape)
     add_subdirectory(InstallBundles)
+    add_subdirectory(VersionInfo)
+
+    # The VERSIONINFO the Windows fixtures were given, read back through the
+    # Win32 version API, as an installer reads it; each binary's path a
+    # definition on this source alone, the identities it expects from the
+    # header VersionInfo generates.
+    if (MAKEASOUND_VERSION_INFO_FIXTURES)
+        list(APPEND MAKEASOUND_TEST_SOURCES VersionInfoTests-Windows.cpp)
+        makeasound_isolate_windows_sources(VersionInfoTests-Windows.cpp)
+        set_property(SOURCE VersionInfoTests-Windows.cpp APPEND PROPERTY
+                COMPILE_DEFINITIONS ${MAKEASOUND_VERSION_INFO_DEFINITIONS})
+        set_property(SOURCE VersionInfoTests-Windows.cpp APPEND PROPERTY
+                INCLUDE_DIRECTORIES "${MAKEASOUND_VERSION_INFO_INCLUDE_DIR}")
+    endif ()
 endif ()
 
 # The suites that reach a MIDI backend directly, for whichever one the device
@@ -880,6 +894,11 @@ endif ()
 
 if (MAKEASOUND_BUNDLE_ID_FIXTURES)
     add_dependencies(MakeASoundTests ${MAKEASOUND_BUNDLE_ID_FIXTURES})
+endif ()
+
+if (MAKEASOUND_VERSION_INFO_FIXTURES)
+    add_dependencies(MakeASoundTests ${MAKEASOUND_VERSION_INFO_FIXTURES})
+    target_link_libraries(MakeASoundTests PRIVATE version)
 endif ()
 
 if (MAKEASOUND_TEST_PLUGIN_SCANNER)

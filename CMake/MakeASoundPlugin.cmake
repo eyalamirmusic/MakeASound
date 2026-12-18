@@ -34,7 +34,14 @@
 # embedded app info; the app's settings are filed under the module's vendor and
 # the plugin's name. VERSION (default 1.0.0) is the app's and the
 # VST3 bundle's version string; a VST3 host reads the version from the factory
-# instead, and the AU bundle takes ModuleDescription::version. Every target
+# instead, and the AU bundle takes ModuleDescription::version. On Windows every
+# plug-in binary (the VST3's .vst3, the AAX's .aaxplugin, the .clap) also carries
+# a VERSIONINFO resource, so an installer can read the version from the file:
+# FileVersion and ProductVersion are VERSION as given, the numeric FILEVERSION
+# its leading numbers (1 to 4 of them, the rest 0; see
+# _makeasound_windows_version_fields), ProductName, FileDescription and
+# InternalName OUTPUT_NAME, CompanyName COMPANY (default MakeASound). The
+# standalone's comes from eacp_embed_app_info. Every target
 # goes in the IDE folder <Name>, nested under CMAKE_FOLDER when the caller set
 # one, unless FOLDER names another. A format whose library was not built is
 # skipped silently; targets are global, so this works from a CPM
@@ -595,6 +602,235 @@ function(_makeasound_configure_bundle_plist target template prefix bundle_id out
     set(${out_var} "${plist}" PARENT_SCOPE)
 endfunction()
 
+# The FILEVERSION and PRODUCTVERSION of a Windows VERSIONINFO, four 16-bit fields
+# joined by commas, from VERSION's leading dotted numbers after an optional v or
+# V: 1 to 4 of them, the missing ones 0, anything after them ("-beta2") ignored,
+# since the strings keep VERSION whole. Leading zeros are dropped, as rc reads 010
+# as octal. A VERSION the resource cannot carry is a WARNING, never an error, so a
+# configure that passes elsewhere passes on Windows too: past four numbers only
+# the first four are kept; with no leading number, or one over 65535 (a date such
+# as 20261218), the fields are 0,0,0,0. Needs no target, so the tests run it in
+# script mode (Tests/VersionInfo/Resource.cmake).
+function(_makeasound_windows_version_fields version out_var)
+    string(REGEX MATCH "^[vV]?([0-9]+(\\.[0-9]+)*)" numeric "${version}")
+    set(numeric "${CMAKE_MATCH_1}")
+
+    if (numeric STREQUAL "")
+        message(WARNING "VERSION '${version}' does not begin with a number, so "
+                "the Windows version resource's numeric version is 0.0.0.0")
+        set(${out_var} "0,0,0,0" PARENT_SCOPE)
+        return()
+    endif ()
+
+    string(REPLACE "." ";" fields "${numeric}")
+    list(LENGTH fields count)
+
+    if (count GREATER 4)
+        message(WARNING "VERSION '${version}' has more than the 4 numbers a "
+                "Windows version resource holds; it keeps the first 4")
+        list(SUBLIST fields 0 4 fields)
+    endif ()
+
+    set(result)
+
+    foreach (field IN LISTS fields)
+        string(REGEX REPLACE "^0+([0-9])" "\\1" field "${field}")
+        string(LENGTH "${field}" digits)
+
+        if (digits GREATER 5 OR field GREATER 65535)
+            message(WARNING "VERSION '${version}': ${field} is over 65535, the "
+                    "largest number a Windows version resource holds, so its "
+                    "numeric version is 0.0.0.0")
+            set(${out_var} "0,0,0,0" PARENT_SCOPE)
+            return()
+        endif ()
+
+        list(APPEND result "${field}")
+    endforeach ()
+
+    list(APPEND result 0 0 0)
+    list(SUBLIST result 0 4 result)
+    list(JOIN result "," result)
+    set(${out_var} "${result}" PARENT_SCOPE)
+endfunction()
+
+# VALUE, UTF-8, as the body of a wide .rc string literal (L"...") in ASCII alone:
+# a backslash doubled, a quote doubled (rc's own escape), a line break or tab made
+# a space, and every character past ASCII a \xHHHH UTF-16 escape, two (a
+# surrogate pair) past U+FFFF, U+FFFD for a malformed byte. Always four digits,
+# so a hex digit after one is never read into it. ASCII because UTF-8 bytes do
+# not reach every RC compiler intact: llvm-rc ignores #pragma code_page, and
+# CMake's llvm-rc rule (cmake_llvm_rc) passes the file through the C compiler's
+# preprocessor and rewrites its output, so even llvm-rc's -c65001 still finds
+# bytes it rejects. rc.exe, llvm-rc and windres all read the escapes.
+function(_makeasound_rc_string value out_var)
+    string(REPLACE "\\" "\\\\" value "${value}")
+    string(REPLACE "\"" "\"\"" value "${value}")
+    string(REGEX REPLACE "[\r\n\t]" " " value "${value}")
+    _makeasound_utf8_code_points("${value}" codes)
+    set(result "")
+
+    foreach (code IN LISTS codes)
+        if (code LESS 128)
+            string(ASCII ${code} char)
+            string(APPEND result "${char}")
+            continue()
+        endif ()
+
+        if (code GREATER 65535)
+            math(EXPR code "${code} - 65536")
+            math(EXPR high "55296 + (${code} >> 10)")
+            math(EXPR low "56320 + (${code} & 1023)")
+            set(units ${high} ${low})
+        else ()
+            set(units ${code})
+        endif ()
+
+        foreach (unit IN LISTS units)
+            _makeasound_hex("${unit}" 4 unit)
+            string(APPEND result "\\x${unit}")
+        endforeach ()
+    endforeach ()
+
+    set(${out_var} "${result}" PARENT_SCOPE)
+endfunction()
+
+# NUMBER in upper-case hex, zero-padded to DIGITS.
+function(_makeasound_hex number digits out_var)
+    math(EXPR hex "${number}" OUTPUT_FORMAT HEXADECIMAL)
+    string(SUBSTRING "${hex}" 2 -1 hex)
+    string(TOUPPER "${hex}" hex)
+    string(LENGTH "${hex}" length)
+
+    while (length LESS digits)
+        string(PREPEND hex "0")
+        math(EXPR length "${length} + 1")
+    endwhile ()
+
+    set(${out_var} "${hex}" PARENT_SCOPE)
+endfunction()
+
+# VALUE's code points, in decimal, decoded from its UTF-8: U+FFFD for a malformed
+# byte, a truncated sequence, a surrogate or anything past U+10FFFF, so every one
+# is a character a UTF-16 or C++ escape can name. What _makeasound_rc_string and
+# the tests' C++ literals (Tests/VersionInfo/CppLiteral.cmake) escape.
+function(_makeasound_utf8_code_points value out_var)
+    string(HEX "${value}" hex)
+    string(LENGTH "${hex}" length)
+    set(result "")
+    set(at 0)
+
+    while (at LESS length)
+        string(SUBSTRING "${hex}" ${at} 2 byte)
+        math(EXPR byte "0x${byte}")
+        math(EXPR at "${at} + 2")
+
+        if (byte LESS 128)
+            list(APPEND result ${byte})
+            continue()
+        endif ()
+
+        # The lead byte: how many continuation bytes follow, and its payload.
+        if (byte GREATER_EQUAL 248 OR byte LESS 192)
+            set(more 0)
+            set(code 65533)
+        elseif (byte GREATER_EQUAL 240)
+            set(more 3)
+            math(EXPR code "${byte} & 7")
+        elseif (byte GREATER_EQUAL 224)
+            set(more 2)
+            math(EXPR code "${byte} & 15")
+        else ()
+            set(more 1)
+            math(EXPR code "${byte} & 31")
+        endif ()
+
+        while (more GREATER 0)
+            set(next 0)
+
+            if (at LESS length)
+                string(SUBSTRING "${hex}" ${at} 2 next)
+                math(EXPR next "0x${next}")
+            endif ()
+
+            # Truncated, or not a continuation byte: left for the next character.
+            if (next LESS 128 OR next GREATER_EQUAL 192)
+                set(code 65533)
+                break()
+            endif ()
+
+            math(EXPR code "(${code} << 6) | (${next} & 63)")
+            math(EXPR at "${at} + 2")
+            math(EXPR more "${more} - 1")
+        endwhile ()
+
+        if (code GREATER 1114111 OR (code GREATER_EQUAL 55296 AND code LESS 57344))
+            set(code 65533)
+        endif ()
+
+        list(APPEND result ${code})
+    endwhile ()
+
+    set(${out_var} "${result}" PARENT_SCOPE)
+endfunction()
+
+# Writes PATH, an .rc holding a DLL's VERSIONINFO (id 1; ids are per type), all
+# ASCII, its strings wide (_makeasound_rc_string), so no RC compiler needs to be
+# told a code page. Rewritten only when its content changes, so a reconfigure
+# relinks nothing. Needs no target, so the tests run it in script mode too.
+function(_makeasound_write_version_rc path)
+    cmake_parse_arguments(PARSE_ARGV 1 RC "" "VERSION;COMPANY;NAME;FILENAME" "")
+    _makeasound_windows_version_fields("${RC_VERSION}" numeric_version)
+
+    foreach (field IN ITEMS VERSION COMPANY NAME FILENAME)
+        _makeasound_rc_string("${RC_${field}}" rc_${field})
+    endforeach ()
+
+    file(CONFIGURE OUTPUT "${path}" @ONLY CONTENT [==[
+1 VERSIONINFO
+FILEVERSION @numeric_version@
+PRODUCTVERSION @numeric_version@
+FILEFLAGSMASK 0x3fL
+FILEFLAGS 0x0L
+FILEOS 0x40004L
+FILETYPE 0x2L
+FILESUBTYPE 0x0L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904b0"
+        BEGIN
+            VALUE "CompanyName", L"@rc_COMPANY@"
+            VALUE "FileDescription", L"@rc_NAME@"
+            VALUE "FileVersion", L"@rc_VERSION@"
+            VALUE "InternalName", L"@rc_NAME@"
+            VALUE "OriginalFilename", L"@rc_FILENAME@"
+            VALUE "ProductName", L"@rc_NAME@"
+            VALUE "ProductVersion", L"@rc_VERSION@"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END
+]==])
+endfunction()
+
+# Gives TARGET, a plug-in binary on Windows named <OUTPUT_NAME><SUFFIX>, the
+# VERSIONINFO resource an installer reads its version from, from the caller's
+# ARG_VERSION, ARG_COMPANY and ARG_OUTPUT_NAME. Windows only; the format helpers
+# call it from their Windows branch.
+function(_makeasound_add_version_resource target suffix)
+    set(rc "${CMAKE_CURRENT_BINARY_DIR}/${target}-version.rc")
+    _makeasound_write_version_rc("${rc}"
+            VERSION "${ARG_VERSION}"
+            COMPANY "${ARG_COMPANY}"
+            NAME "${ARG_OUTPUT_NAME}"
+            FILENAME "${ARG_OUTPUT_NAME}${suffix}")
+    target_sources(${target} PRIVATE "${rc}")
+endfunction()
+
 # The last steps of a macOS plug-in bundle's build: the COMMANDS (which may write
 # its Info.plist), the PLIST copied in, PkgInfo, then an ad-hoc signature over
 # all of them.
@@ -660,6 +896,7 @@ function(_makeasound_add_vst3 name)
         set_target_properties(${target} PROPERTIES
                 SUFFIX .vst3
                 LIBRARY_OUTPUT_DIRECTORY "$<1:${bundle}/Contents/${arch}-win>")
+        _makeasound_add_version_resource(${target} .vst3)
 
         file(TO_CMAKE_PATH "$ENV{LOCALAPPDATA}/Programs/Common/VST3" install_dir)
     else ()
@@ -722,6 +959,7 @@ function(_makeasound_add_clap name)
         set_target_properties(${target} PROPERTIES
                 SUFFIX .clap
                 LIBRARY_OUTPUT_DIRECTORY "$<1:${bundle_dir}>")
+        _makeasound_add_version_resource(${target} .clap)
 
         file(TO_CMAKE_PATH "$ENV{LOCALAPPDATA}/Programs/Common/CLAP" install_dir)
     else ()
@@ -1217,6 +1455,7 @@ function(_makeasound_add_aax_windows name target bundle)
     set_target_properties(${target} PROPERTIES
             SUFFIX .aaxplugin
             LIBRARY_OUTPUT_DIRECTORY "$<1:${bundle}/Contents/x64>")
+    _makeasound_add_version_resource(${target} .aaxplugin)
 
     # Either Artifact Signing file named picks Artifact Signing, which then needs
     # both to exist: a missing one never falls back to the thumbprint.
