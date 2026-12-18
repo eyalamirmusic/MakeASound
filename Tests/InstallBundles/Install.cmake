@@ -26,6 +26,10 @@ endfunction()
 function(set_target_properties)
 endfunction()
 
+# The Windows formats' version resource (Tests/VersionInfo checks it).
+function(target_sources)
+endfunction()
+
 macro(clear_recorded)
     set_property(GLOBAL PROPERTY RECORDED_COMMANDS "")
 endmacro()
@@ -50,6 +54,10 @@ endfunction()
 
 # What makeasound_add_plugin's scope holds when it calls a format helper, with the
 # helper called from inside it.
+set(ARG_OUTPUT_NAME "My Plugin")
+set(ARG_COMPANY "MakeASound")
+set(ARG_VERSION "1.0.0")
+
 function(as_plugin install command)
     set(install_bundles ${install})
     cmake_language(CALL ${command} ${ARGN})

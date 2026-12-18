@@ -637,6 +637,7 @@ if (MAKEASOUND_BUILD_PLUGIN)
     add_subdirectory(BundleIds)
     add_subdirectory(IOSShape)
     add_subdirectory(InstallBundles)
+    add_subdirectory(VersionInfo)
 endif ()
 
 # The suites that reach a MIDI backend directly, for whichever one the device
@@ -880,6 +881,10 @@ endif ()
 
 if (MAKEASOUND_BUNDLE_ID_FIXTURES)
     add_dependencies(MakeASoundTests ${MAKEASOUND_BUNDLE_ID_FIXTURES})
+endif ()
+
+if (MAKEASOUND_VERSION_INFO_FIXTURES)
+    add_dependencies(MakeASoundTests ${MAKEASOUND_VERSION_INFO_FIXTURES})
 endif ()
 
 if (MAKEASOUND_TEST_PLUGIN_SCANNER)

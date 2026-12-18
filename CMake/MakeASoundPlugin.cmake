@@ -34,7 +34,14 @@
 # embedded app info; the app's settings are filed under the module's vendor and
 # the plugin's name. VERSION (default 1.0.0) is the app's and the
 # VST3 bundle's version string; a VST3 host reads the version from the factory
-# instead, and the AU bundle takes ModuleDescription::version. Every target
+# instead, and the AU bundle takes ModuleDescription::version. On Windows every
+# plug-in binary (the VST3's .vst3, the AAX's .aaxplugin, the .clap) also carries
+# a VERSIONINFO resource, so an installer can read the version from the file:
+# FileVersion and ProductVersion are VERSION as given, the numeric FILEVERSION
+# its leading numbers (1 to 4 of them, the rest 0; see
+# _makeasound_windows_version_fields), ProductName, FileDescription and
+# InternalName OUTPUT_NAME, CompanyName COMPANY (default MakeASound). The
+# standalone's comes from eacp_embed_app_info. Every target
 # goes in the IDE folder <Name>, nested under CMAKE_FOLDER when the caller set
 # one, unless FOLDER names another. A format whose library was not built is
 # skipped silently; targets are global, so this works from a CPM
@@ -595,6 +602,118 @@ function(_makeasound_configure_bundle_plist target template prefix bundle_id out
     set(${out_var} "${plist}" PARENT_SCOPE)
 endfunction()
 
+# The FILEVERSION and PRODUCTVERSION of a Windows VERSIONINFO, four 16-bit fields
+# joined by commas, from VERSION's leading dotted numbers: 1 to 4 of them, the
+# missing ones 0, anything after them ("-beta2") ignored, since the strings keep
+# VERSION whole. Leading zeros are dropped, as rc reads 010 as octal. No leading
+# number, more than four, or one over 65535 is a FATAL_ERROR: the resource cannot
+# carry it. Needs no target, so the tests run it in script mode
+# (Tests/VersionInfo/Resource.cmake).
+function(_makeasound_windows_version_fields version out_var)
+    string(REGEX MATCH "^[0-9]+(\\.[0-9]+)*" numeric "${version}")
+
+    if (numeric STREQUAL "")
+        message(FATAL_ERROR "VERSION '${version}' does not begin with a number, "
+                "which a Windows version resource needs")
+    endif ()
+
+    string(REPLACE "." ";" fields "${numeric}")
+    list(LENGTH fields count)
+
+    if (count GREATER 4)
+        message(FATAL_ERROR "VERSION '${version}' has more than the 4 numbers a "
+                "Windows version resource holds")
+    endif ()
+
+    set(result)
+
+    foreach (field IN LISTS fields)
+        string(REGEX REPLACE "^0+([0-9])" "\\1" field "${field}")
+        string(LENGTH "${field}" digits)
+
+        if (digits GREATER 5 OR field GREATER 65535)
+            message(FATAL_ERROR "VERSION '${version}': ${field} is over 65535, the "
+                    "largest number a Windows version resource holds")
+        endif ()
+
+        list(APPEND result "${field}")
+    endforeach ()
+
+    list(APPEND result 0 0 0)
+    list(SUBLIST result 0 4 result)
+    list(JOIN result "," result)
+    set(${out_var} "${result}" PARENT_SCOPE)
+endfunction()
+
+# VALUE as the body of an .rc string literal: a backslash doubled, a quote
+# doubled (rc's own escape), and a line break or tab made a space. Anything else,
+# non-ASCII included, stays as it is, for the UTF-8 code page the file declares.
+function(_makeasound_rc_string value out_var)
+    string(REPLACE "\\" "\\\\" value "${value}")
+    string(REPLACE "\"" "\"\"" value "${value}")
+    string(REGEX REPLACE "[\r\n\t]" " " value "${value}")
+    set(${out_var} "${value}" PARENT_SCOPE)
+endfunction()
+
+# Writes PATH, an .rc holding a DLL's VERSIONINFO (id 1; ids are per type), its
+# strings in UTF-8 (#pragma code_page(65001), which rc.exe and llvm-rc both read).
+# Rewritten only when its content changes, so a reconfigure relinks nothing.
+# Needs no target, so the tests run it in script mode too.
+function(_makeasound_write_version_rc path)
+    cmake_parse_arguments(PARSE_ARGV 1 RC "" "VERSION;COMPANY;NAME;FILENAME" "")
+    _makeasound_windows_version_fields("${RC_VERSION}" numeric_version)
+
+    foreach (field IN ITEMS VERSION COMPANY NAME FILENAME)
+        _makeasound_rc_string("${RC_${field}}" rc_${field})
+    endforeach ()
+
+    file(CONFIGURE OUTPUT "${path}" @ONLY CONTENT [==[
+#pragma code_page(65001)
+
+1 VERSIONINFO
+FILEVERSION @numeric_version@
+PRODUCTVERSION @numeric_version@
+FILEFLAGSMASK 0x3fL
+FILEFLAGS 0x0L
+FILEOS 0x40004L
+FILETYPE 0x2L
+FILESUBTYPE 0x0L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904b0"
+        BEGIN
+            VALUE "CompanyName", "@rc_COMPANY@"
+            VALUE "FileDescription", "@rc_NAME@"
+            VALUE "FileVersion", "@rc_VERSION@"
+            VALUE "InternalName", "@rc_NAME@"
+            VALUE "OriginalFilename", "@rc_FILENAME@"
+            VALUE "ProductName", "@rc_NAME@"
+            VALUE "ProductVersion", "@rc_VERSION@"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END
+]==])
+endfunction()
+
+# Gives TARGET, a plug-in binary on Windows named <OUTPUT_NAME><SUFFIX>, the
+# VERSIONINFO resource an installer reads its version from, from the caller's
+# ARG_VERSION, ARG_COMPANY and ARG_OUTPUT_NAME. Windows only; the format helpers
+# call it from their Windows branch.
+function(_makeasound_add_version_resource target suffix)
+    set(rc "${CMAKE_CURRENT_BINARY_DIR}/${target}-version.rc")
+    _makeasound_write_version_rc("${rc}"
+            VERSION "${ARG_VERSION}"
+            COMPANY "${ARG_COMPANY}"
+            NAME "${ARG_OUTPUT_NAME}"
+            FILENAME "${ARG_OUTPUT_NAME}${suffix}")
+    target_sources(${target} PRIVATE "${rc}")
+endfunction()
+
 # The last steps of a macOS plug-in bundle's build: the COMMANDS (which may write
 # its Info.plist), the PLIST copied in, PkgInfo, then an ad-hoc signature over
 # all of them.
@@ -660,6 +779,7 @@ function(_makeasound_add_vst3 name)
         set_target_properties(${target} PROPERTIES
                 SUFFIX .vst3
                 LIBRARY_OUTPUT_DIRECTORY "$<1:${bundle}/Contents/${arch}-win>")
+        _makeasound_add_version_resource(${target} .vst3)
 
         file(TO_CMAKE_PATH "$ENV{LOCALAPPDATA}/Programs/Common/VST3" install_dir)
     else ()
@@ -722,6 +842,7 @@ function(_makeasound_add_clap name)
         set_target_properties(${target} PROPERTIES
                 SUFFIX .clap
                 LIBRARY_OUTPUT_DIRECTORY "$<1:${bundle_dir}>")
+        _makeasound_add_version_resource(${target} .clap)
 
         file(TO_CMAKE_PATH "$ENV{LOCALAPPDATA}/Programs/Common/CLAP" install_dir)
     else ()
@@ -1217,6 +1338,7 @@ function(_makeasound_add_aax_windows name target bundle)
     set_target_properties(${target} PROPERTIES
             SUFFIX .aaxplugin
             LIBRARY_OUTPUT_DIRECTORY "$<1:${bundle}/Contents/x64>")
+    _makeasound_add_version_resource(${target} .aaxplugin)
 
     # Either Artifact Signing file named picks Artifact Signing, which then needs
     # both to exist: a missing one never falls back to the thumbprint.
