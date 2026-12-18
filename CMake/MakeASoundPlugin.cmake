@@ -603,26 +603,32 @@ function(_makeasound_configure_bundle_plist target template prefix bundle_id out
 endfunction()
 
 # The FILEVERSION and PRODUCTVERSION of a Windows VERSIONINFO, four 16-bit fields
-# joined by commas, from VERSION's leading dotted numbers: 1 to 4 of them, the
-# missing ones 0, anything after them ("-beta2") ignored, since the strings keep
-# VERSION whole. Leading zeros are dropped, as rc reads 010 as octal. No leading
-# number, more than four, or one over 65535 is a FATAL_ERROR: the resource cannot
-# carry it. Needs no target, so the tests run it in script mode
-# (Tests/VersionInfo/Resource.cmake).
+# joined by commas, from VERSION's leading dotted numbers after an optional v or
+# V: 1 to 4 of them, the missing ones 0, anything after them ("-beta2") ignored,
+# since the strings keep VERSION whole. Leading zeros are dropped, as rc reads 010
+# as octal. A VERSION the resource cannot carry is a WARNING, never an error, so a
+# configure that passes elsewhere passes on Windows too: past four numbers only
+# the first four are kept; with no leading number, or one over 65535 (a date such
+# as 20261218), the fields are 0,0,0,0. Needs no target, so the tests run it in
+# script mode (Tests/VersionInfo/Resource.cmake).
 function(_makeasound_windows_version_fields version out_var)
-    string(REGEX MATCH "^[0-9]+(\\.[0-9]+)*" numeric "${version}")
+    string(REGEX MATCH "^[vV]?([0-9]+(\\.[0-9]+)*)" numeric "${version}")
+    set(numeric "${CMAKE_MATCH_1}")
 
     if (numeric STREQUAL "")
-        message(FATAL_ERROR "VERSION '${version}' does not begin with a number, "
-                "which a Windows version resource needs")
+        message(WARNING "VERSION '${version}' does not begin with a number, so "
+                "the Windows version resource's numeric version is 0.0.0.0")
+        set(${out_var} "0,0,0,0" PARENT_SCOPE)
+        return()
     endif ()
 
     string(REPLACE "." ";" fields "${numeric}")
     list(LENGTH fields count)
 
     if (count GREATER 4)
-        message(FATAL_ERROR "VERSION '${version}' has more than the 4 numbers a "
-                "Windows version resource holds")
+        message(WARNING "VERSION '${version}' has more than the 4 numbers a "
+                "Windows version resource holds; it keeps the first 4")
+        list(SUBLIST fields 0 4 fields)
     endif ()
 
     set(result)
@@ -632,8 +638,11 @@ function(_makeasound_windows_version_fields version out_var)
         string(LENGTH "${field}" digits)
 
         if (digits GREATER 5 OR field GREATER 65535)
-            message(FATAL_ERROR "VERSION '${version}': ${field} is over 65535, the "
-                    "largest number a Windows version resource holds")
+            message(WARNING "VERSION '${version}': ${field} is over 65535, the "
+                    "largest number a Windows version resource holds, so its "
+                    "numeric version is 0.0.0.0")
+            set(${out_var} "0,0,0,0" PARENT_SCOPE)
+            return()
         endif ()
 
         list(APPEND result "${field}")
@@ -645,20 +654,105 @@ function(_makeasound_windows_version_fields version out_var)
     set(${out_var} "${result}" PARENT_SCOPE)
 endfunction()
 
-# VALUE as the body of an .rc string literal: a backslash doubled, a quote
-# doubled (rc's own escape), and a line break or tab made a space. Anything else,
-# non-ASCII included, stays as it is, for the UTF-8 code page the file declares.
+# VALUE, UTF-8, as the body of a wide .rc string literal (L"...") in ASCII alone:
+# a backslash doubled, a quote doubled (rc's own escape), a line break or tab made
+# a space, and every character past ASCII a \xHHHH UTF-16 escape, two (a
+# surrogate pair) past U+FFFF, U+FFFD for a malformed byte. Always four digits,
+# so a hex digit after one is never read into it. ASCII because UTF-8 bytes do
+# not reach every RC compiler intact: llvm-rc ignores #pragma code_page, and
+# CMake's llvm-rc rule (cmake_llvm_rc) passes the file through the C compiler's
+# preprocessor and rewrites its output, so even llvm-rc's -c65001 still finds
+# bytes it rejects. rc.exe, llvm-rc and windres all read the escapes.
 function(_makeasound_rc_string value out_var)
     string(REPLACE "\\" "\\\\" value "${value}")
     string(REPLACE "\"" "\"\"" value "${value}")
     string(REGEX REPLACE "[\r\n\t]" " " value "${value}")
-    set(${out_var} "${value}" PARENT_SCOPE)
+
+    string(HEX "${value}" hex)
+    string(LENGTH "${hex}" length)
+    set(result "")
+    set(at 0)
+
+    while (at LESS length)
+        string(SUBSTRING "${hex}" ${at} 2 byte)
+        math(EXPR byte "0x${byte}")
+        math(EXPR at "${at} + 2")
+
+        if (byte LESS 128)
+            string(ASCII ${byte} char)
+            string(APPEND result "${char}")
+            continue()
+        endif ()
+
+        # The lead byte: how many continuation bytes follow, and its payload.
+        if (byte GREATER_EQUAL 248 OR byte LESS 192)
+            set(more 0)
+            set(code 65533)
+        elseif (byte GREATER_EQUAL 240)
+            set(more 3)
+            math(EXPR code "${byte} & 7")
+        elseif (byte GREATER_EQUAL 224)
+            set(more 2)
+            math(EXPR code "${byte} & 15")
+        else ()
+            set(more 1)
+            math(EXPR code "${byte} & 31")
+        endif ()
+
+        while (more GREATER 0)
+            set(next 0)
+
+            if (at LESS length)
+                string(SUBSTRING "${hex}" ${at} 2 next)
+                math(EXPR next "0x${next}")
+            endif ()
+
+            # Truncated, or not a continuation byte: left for the next character.
+            if (next LESS 128 OR next GREATER_EQUAL 192)
+                set(code 65533)
+                break()
+            endif ()
+
+            math(EXPR code "(${code} << 6) | (${next} & 63)")
+            math(EXPR at "${at} + 2")
+            math(EXPR more "${more} - 1")
+        endwhile ()
+
+        if (code GREATER 1114111)
+            set(code 65533)
+        endif ()
+
+        if (code GREATER 65535)
+            math(EXPR code "${code} - 65536")
+            math(EXPR high "55296 + (${code} >> 10)")
+            math(EXPR low "56320 + (${code} & 1023)")
+            set(units ${high} ${low})
+        else ()
+            set(units ${code})
+        endif ()
+
+        foreach (unit IN LISTS units)
+            math(EXPR unit "${unit}" OUTPUT_FORMAT HEXADECIMAL)
+            string(SUBSTRING "${unit}" 2 -1 unit)
+            string(TOUPPER "${unit}" unit)
+            string(LENGTH "${unit}" digits)
+
+            while (digits LESS 4)
+                string(PREPEND unit "0")
+                math(EXPR digits "${digits} + 1")
+            endwhile ()
+
+            string(APPEND result "\\x${unit}")
+        endforeach ()
+    endwhile ()
+
+    set(${out_var} "${result}" PARENT_SCOPE)
 endfunction()
 
-# Writes PATH, an .rc holding a DLL's VERSIONINFO (id 1; ids are per type), its
-# strings in UTF-8 (#pragma code_page(65001), which rc.exe and llvm-rc both read).
-# Rewritten only when its content changes, so a reconfigure relinks nothing.
-# Needs no target, so the tests run it in script mode too.
+# Writes PATH, an .rc holding a DLL's VERSIONINFO (id 1; ids are per type), all
+# ASCII, its strings wide (_makeasound_rc_string), so no RC compiler needs to be
+# told a code page. Rewritten only when its content changes, so a reconfigure
+# relinks nothing. Needs no target, so the tests run it in script mode too.
 function(_makeasound_write_version_rc path)
     cmake_parse_arguments(PARSE_ARGV 1 RC "" "VERSION;COMPANY;NAME;FILENAME" "")
     _makeasound_windows_version_fields("${RC_VERSION}" numeric_version)
@@ -668,8 +762,6 @@ function(_makeasound_write_version_rc path)
     endforeach ()
 
     file(CONFIGURE OUTPUT "${path}" @ONLY CONTENT [==[
-#pragma code_page(65001)
-
 1 VERSIONINFO
 FILEVERSION @numeric_version@
 PRODUCTVERSION @numeric_version@
@@ -683,13 +775,13 @@ BEGIN
     BEGIN
         BLOCK "040904b0"
         BEGIN
-            VALUE "CompanyName", "@rc_COMPANY@"
-            VALUE "FileDescription", "@rc_NAME@"
-            VALUE "FileVersion", "@rc_VERSION@"
-            VALUE "InternalName", "@rc_NAME@"
-            VALUE "OriginalFilename", "@rc_FILENAME@"
-            VALUE "ProductName", "@rc_NAME@"
-            VALUE "ProductVersion", "@rc_VERSION@"
+            VALUE "CompanyName", L"@rc_COMPANY@"
+            VALUE "FileDescription", L"@rc_NAME@"
+            VALUE "FileVersion", L"@rc_VERSION@"
+            VALUE "InternalName", L"@rc_NAME@"
+            VALUE "OriginalFilename", L"@rc_FILENAME@"
+            VALUE "ProductName", L"@rc_NAME@"
+            VALUE "ProductVersion", L"@rc_VERSION@"
         END
     END
     BLOCK "VarFileInfo"

@@ -26,8 +26,8 @@ endfunction()
 function(set_target_properties)
 endfunction()
 
-# The Windows formats' version resource (Tests/VersionInfo checks it).
-function(target_sources)
+# The Windows formats' version resource, which Tests/VersionInfo checks.
+function(_makeasound_add_version_resource)
 endfunction()
 
 macro(clear_recorded)
@@ -54,10 +54,6 @@ endfunction()
 
 # What makeasound_add_plugin's scope holds when it calls a format helper, with the
 # helper called from inside it.
-set(ARG_OUTPUT_NAME "My Plugin")
-set(ARG_COMPANY "MakeASound")
-set(ARG_VERSION "1.0.0")
-
 function(as_plugin install command)
     set(install_bundles ${install})
     cmake_language(CALL ${command} ${ARGN})

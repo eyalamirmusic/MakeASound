@@ -1,5 +1,5 @@
-// VersionInfoFixture: a plugin that does nothing, built on Windows by
-// Tests/VersionInfo/CMakeLists.txt in every format it has there, so
+// VersionInfoFixture and VersionInfoFour: a plugin that does nothing, built on
+// Windows by Tests/VersionInfo/CMakeLists.txt with two identities, so
 // CheckVersionInfo.ps1 can read the VERSIONINFO each binary was given. It is
 // never installed or loaded.
 

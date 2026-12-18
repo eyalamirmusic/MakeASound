@@ -1,35 +1,64 @@
 # makeasound_add_plugin's Windows VERSIONINFO, checked at the CMake level:
 #
-#   fields, noNumber, tooMany, overflow, rc
+#   fields, tooMany, noNumber, overflow, rcString, rc
 #                     the helpers in script mode, on every platform
-#                     (Resource.cmake)
+#                     (Resource.cmake); tooMany, noNumber and overflow expect
+#                     their WARNING and no error
+#   compileRc         on Windows with an llvm-rc found, the .rc compiled by it
+#   built*            also prove the .rc through the build's own RC compiler;
+#                     configure with -DCMAKE_RC_COMPILER=<llvm-rc> to prove it
+#                     through CMake's llvm-rc rule
 #   built<FORMAT>     on Windows, the VersionInfo Windows reads from each binary
 #                     VersionInfoFixture built (CheckVersionInfo.ps1): a two-number
 #                     VERSION with a suffix, and a COMPANY with quotes, a
 #                     backslash and non-ASCII letters
+#   builtFourVST3     the same for VersionInfoFour's VST3: a four-number VERSION
+#                     with a leading v, and a COMPANY with CJK and a character
+#                     past U+FFFF (a surrogate pair)
 _makeasound_cmake_script_test(VersionInfo/fields fields Resource.cmake)
-_makeasound_cmake_script_test(VersionInfo/noNumber noNumber Resource.cmake
-        EXPECT_ERROR "does[ \n]+not[ \n]+begin[ \n]+with[ \n]+a[ \n]+number")
-_makeasound_cmake_script_test(VersionInfo/tooMany tooMany Resource.cmake
-        EXPECT_ERROR "more[ \n]+than[ \n]+the[ \n]+4[ \n]+numbers")
-_makeasound_cmake_script_test(VersionInfo/overflow overflow Resource.cmake
-        EXPECT_ERROR "65536[ \n]+is[ \n]+over[ \n]+65535")
+_makeasound_cmake_script_test(VersionInfo/rcString rcString Resource.cmake)
 _makeasound_cmake_script_test(VersionInfo/rc rc Resource.cmake)
+
+foreach (case IN ITEMS tooMany noNumber overflow)
+    _makeasound_cmake_script_test(VersionInfo/${case} ${case} Resource.cmake)
+    set_tests_properties(CMake/VersionInfo/${case} PROPERTIES
+            PASS_REGULAR_EXPRESSION "CMake Warning"
+            FAIL_REGULAR_EXPRESSION "CMake Error")
+endforeach ()
 
 if (NOT WIN32)
     return()
 endif ()
 
-set(version_info_name "VersionInfo Fixture")
-set(version_info_company "Ünïcødé \"Quoted\" Back\\slash Co")
-set(version_info_version "2.5-beta1")
+get_filename_component(cxx_compiler_dir "${CMAKE_CXX_COMPILER}" DIRECTORY)
+find_program(MAKEASOUND_LLVM_RC NAMES llvm-rc HINTS "${cxx_compiler_dir}")
+
+if (MAKEASOUND_LLVM_RC)
+    add_test(NAME CMake/VersionInfo/compileRc
+            COMMAND ${CMAKE_COMMAND}
+                    -D "PLUGIN_CMAKE=${PROJECT_SOURCE_DIR}/CMake/MakeASoundPlugin.cmake"
+                    -D CASE=compileRc -D "LLVM_RC=${MAKEASOUND_LLVM_RC}"
+                    -P "${CMAKE_CURRENT_SOURCE_DIR}/Resource.cmake")
+endif ()
+
+set(version_info_dir "${CMAKE_BINARY_DIR}/VersionInfoFixtures")
 
 makeasound_add_plugin(VersionInfoFixture
         FORMATS VST3 AAX CLAP
-        OUTPUT_NAME "${version_info_name}"
-        COMPANY "${version_info_company}"
-        VERSION "${version_info_version}"
-        BUNDLE_DIRECTORY "${CMAKE_BINARY_DIR}/VersionInfoFixtures"
+        OUTPUT_NAME "VersionInfo Fixture"
+        COMPANY "Ünïcødé \"Quoted\" Back\\slash Co"
+        VERSION "2.5-beta1"
+        BUNDLE_DIRECTORY "${version_info_dir}"
+        NO_INSTALL
+        FOLDER Tests/VersionInfo
+        SOURCES Fixture.cpp)
+
+makeasound_add_plugin(VersionInfoFour
+        FORMATS VST3
+        OUTPUT_NAME "VersionInfo Four"
+        COMPANY "Beat 🎵 日本 Co"
+        VERSION "v1.2.3.4"
+        BUNDLE_DIRECTORY "${version_info_dir}"
         NO_INSTALL
         FOLDER Tests/VersionInfo
         SOURCES Fixture.cpp)
@@ -37,39 +66,57 @@ makeasound_add_plugin(VersionInfoFixture
 find_program(MAKEASOUND_POWERSHELL NAMES pwsh powershell REQUIRED)
 set(version_info_targets "")
 
-foreach (format IN ITEMS VST3 AAX CLAP)
-    set(target VersionInfoFixture-${format})
+# CMake/VersionInfo/<TEST>: <plugin>-<format>'s VersionInfo is NAME, COMPANY and
+# VERSION, its numeric version NUMBERS (four, comma-separated).
+function(version_info_test test plugin format name company version numbers)
+    set(target ${plugin}-${format})
 
     if (NOT TARGET ${target})
-        continue()
+        return()
     endif ()
 
-    list(APPEND version_info_targets ${target})
+    set(version_info_targets ${version_info_targets} ${target} PARENT_SCOPE)
     get_target_property(suffix ${target} SUFFIX)
+    string(REPLACE "," ";" numbers "${numbers}")
+    list(GET numbers 0 major)
+    list(GET numbers 1 minor)
+    list(GET numbers 2 build)
+    list(GET numbers 3 private)
 
     set(expected "${CMAKE_CURRENT_BINARY_DIR}/${target}-expected.txt")
     file(CONFIGURE OUTPUT "${expected}" @ONLY CONTENT [==[
-FileVersion=@version_info_version@
-ProductVersion=@version_info_version@
-FileMajorPart=2
-FileMinorPart=5
-FileBuildPart=0
-FilePrivatePart=0
-ProductMajorPart=2
-ProductMinorPart=5
-ProductName=@version_info_name@
-FileDescription=@version_info_name@
-InternalName=@version_info_name@
-OriginalFilename=@version_info_name@@suffix@
-CompanyName=@version_info_company@
+FileVersion=@version@
+ProductVersion=@version@
+FileMajorPart=@major@
+FileMinorPart=@minor@
+FileBuildPart=@build@
+FilePrivatePart=@private@
+ProductMajorPart=@major@
+ProductMinorPart=@minor@
+ProductBuildPart=@build@
+ProductPrivatePart=@private@
+ProductName=@name@
+FileDescription=@name@
+InternalName=@name@
+OriginalFilename=@name@@suffix@
+CompanyName=@company@
 ]==])
 
-    add_test(NAME CMake/VersionInfo/built${format}
+    add_test(NAME CMake/VersionInfo/${test}
             COMMAND "${MAKEASOUND_POWERSHELL}" -NoProfile -ExecutionPolicy Bypass
                     -File "${CMAKE_CURRENT_SOURCE_DIR}/CheckVersionInfo.ps1"
                     -Binary "$<TARGET_FILE:${target}>"
                     -Expected "${expected}")
+endfunction()
+
+foreach (format IN ITEMS VST3 AAX CLAP)
+    version_info_test(built${format} VersionInfoFixture ${format}
+            "VersionInfo Fixture" "Ünïcødé \"Quoted\" Back\\slash Co" "2.5-beta1"
+            "2,5,0,0")
 endforeach ()
+
+version_info_test(builtFourVST3 VersionInfoFour VST3
+        "VersionInfo Four" "Beat 🎵 日本 Co" "v1.2.3.4" "1,2,3,4")
 
 # The binaries must exist before the tests read them, so they build with the
 # suite, as the bundle-id fixtures do.
