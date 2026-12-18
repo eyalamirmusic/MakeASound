@@ -4,13 +4,14 @@ namespace MakeASound
 {
 namespace
 {
-// Each channel starts on a 64-byte boundary relative to the allocation, so a SIMD
-// path can treat every channel alike.
-constexpr auto channelAlignment = 16;
+constexpr auto channelAlignmentBytes = 64;
+constexpr auto samplesPerAlignment =
+    channelAlignmentBytes / static_cast<int>(sizeof(float));
 
 int alignedStride(int numSamples) noexcept
 {
-    return (numSamples + channelAlignment - 1) / channelAlignment * channelAlignment;
+    return (numSamples + samplesPerAlignment - 1) / samplesPerAlignment
+           * samplesPerAlignment;
 }
 } // namespace
 
@@ -67,7 +68,6 @@ void Buffer::moveFrom(Buffer& other) noexcept
     table = std::move(other.table);
     owning = other.owning;
 
-    // The table moved with its heap block, but the pointer into it is ours now.
     channels = owning ? table.data() : other.channels;
     startSample = other.startSample;
     numChannels = other.numChannels;

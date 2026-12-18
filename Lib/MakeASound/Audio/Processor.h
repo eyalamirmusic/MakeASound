@@ -5,28 +5,23 @@
 namespace MakeASound
 {
 
-// The format-neutral unit of audio work: something that is prepared for a spec
-// and then handed one block at a time. An app runs one through Engine with a
-// device behind it; a plugin is one with a host behind it.
+// Run by Engine over a device, or by a format adapter for a host.
 class Processor
 {
 public:
     virtual ~Processor() = default;
 
-    // What the host sizes the context to. Asked before prepare().
+    // Asked before prepare().
     virtual BusLayout getBusLayout() const { return BusLayout::stereoInOut(); }
 
-    // Before the first process() and again whenever the spec changes. Allocate
-    // here. Host thread only, never concurrently with process(): Engine meets a
-    // re-opened device in a shape nobody prepared for with silence and a restart
-    // request, not with a prepare() on the audio thread.
+    // Host thread, never concurrently with process(); again when the spec changes.
     virtual void prepare(const ProcessSpec& spec) = 0;
 
     // Audio thread. Must not allocate, lock or block.
     virtual void process(ProcessContext& context) noexcept = 0;
 
-    // Audio thread, after a gap in the stream (a restart, an xrun, a device
-    // change): drop any state that spans blocks, keep what prepare() built.
+    // Audio thread, after a gap in the stream: drop state that spans blocks, keep
+    // what prepare() built.
     virtual void reset() noexcept {}
 };
 
