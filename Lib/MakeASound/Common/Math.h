@@ -9,7 +9,7 @@ namespace MakeASound::Math
 template <std::floating_point T>
 inline constexpr auto twoPi = T(2) * std::numbers::pi_v<T>;
 
-// A NaN passes through, so the caller's own finiteness check still sees it.
+// A NaN passes through.
 float clampUnit(float value) noexcept;
 double clampUnit(double value) noexcept;
 

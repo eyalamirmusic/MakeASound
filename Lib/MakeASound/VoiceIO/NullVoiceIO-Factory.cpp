@@ -4,8 +4,6 @@
 namespace MakeASound
 {
 
-// No voice processing off Apple. DeviceManager refuses a config that asks for it
-// with Error::NOT_SUPPORTED before reaching here, so this is only a backstop.
 OwningPointer<VoiceProcessingBackend> makeVoiceProcessingBackend()
 {
     return {};

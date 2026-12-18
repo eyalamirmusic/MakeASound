@@ -7,17 +7,13 @@
 namespace MakeASound::Algorithms
 {
 
-// Allocation-free, so it is safe on the audio thread; the unconditional
-// noexcept assumes the element copy and the comparator never throw.
-// O(N) for already-sorted input, O(N^2) worst case.
+// Audio-thread safe. The element copy and the comparator must not throw.
 template <class Container, class Compare>
 void stableInsertionSort(Container& c, Compare less) noexcept
 {
     auto first = c.begin();
     auto last = c.end();
 
-    // Not first + 1: on an empty container that is past the end, which a
-    // checked iterator refuses.
     if (first == last)
         return;
 
@@ -34,9 +30,7 @@ void stableInsertionSort(Container& c, Compare less) noexcept
     }
 }
 
-// Stable and O(N log N), merging through `scratch`; allocation-free when scratch
-// already has the capacity, an insertion sort otherwise. Bottom-up, so the
-// elements must be cheap to copy.
+// Allocation-free once `scratch` has c's capacity. Elements must be cheap to copy.
 template <class Container, class Compare>
 void stableMergeSort(Container& c, Container& scratch, Compare less) noexcept
 {

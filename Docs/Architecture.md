@@ -1,6 +1,6 @@
 # Architecture
 
-The libraries, formats and tools in this repository, moved verbatim from `CLAUDE.md`. Comments in the headers are the reference.
+The libraries, formats and tools in this repository, moved verbatim from `CLAUDE.md`. The reference is the code itself, plus `Docs/` and the module READMEs.
 
 MakeASound is a C++20 library for platform-agnostic audio, MIDI and audio plugins.
 

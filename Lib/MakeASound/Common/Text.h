@@ -5,15 +5,13 @@
 #include <string>
 #include <string_view>
 
-// ASCII text helpers: names, units, file extensions and the like, matched the way
-// a user types them, independent of the C locale.
+// ASCII only, independent of the C locale.
 namespace MakeASound::Text
 {
 
 bool containsIgnoringCase(std::string_view text, std::string_view part) noexcept;
 
-// Escaped for XML text and attribute values. XML 1.0 has no form for the
-// control characters other than tab, newline and return, so those become '?'.
+// Control characters other than tab, newline and return become '?'.
 std::string escapeXml(std::string_view text);
 
 // Two hex digits a byte, separated by spaces: "0a ff".

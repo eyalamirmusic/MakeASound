@@ -7,9 +7,7 @@
 namespace MakeASound
 {
 
-// One-pole exponential smoother that removes the zipper of block-rate parameter
-// steps. The ramp time is when it arrives: the coefficient covers all but
-// arrivalLevel of the distance by then, and the last step snaps onto the target.
+// One-pole smoother that lands exactly on the target at the end of the ramp time.
 class Smoother
 {
 public:
@@ -25,7 +23,6 @@ public:
         updateRamp();
     }
 
-    // Lands on `value` with no glide, for prepare or a preset load.
     void reset(float value) noexcept
     {
         current = value;
@@ -68,7 +65,7 @@ public:
             sample = next();
     }
 
-    // Advances once per sample, so every channel shares the gain at each sample.
+    // Every channel gets the same gain at each sample.
     void applyGain(Buffer& buffer) noexcept
     {
         if (!isSmoothing())

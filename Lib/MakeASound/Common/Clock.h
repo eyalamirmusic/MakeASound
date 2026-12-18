@@ -3,8 +3,7 @@
 #include <chrono>
 #include <cstdint>
 
-// Readings of std::chrono::steady_clock, counted from its own epoch: compare them
-// with each other, never with wall-clock time, and never persist one.
+// From an arbitrary epoch: compare readings only with each other; never persist.
 namespace MakeASound
 {
 using SteadyTimePoint = std::chrono::steady_clock::time_point;

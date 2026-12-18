@@ -11,9 +11,7 @@ namespace MakeASound::VoiceIO
 {
 namespace
 {
-// A side the host left on the system default is not pinned: the unit opens on the
-// default by itself, and a new default re-opens it there. A side naming another
-// device is pinned to it.
+// Empty for a side that follows the system default.
 std::optional<AudioObjectID>
     findPinnedDevice(const std::optional<StreamParameters>& side, bool input)
 {
@@ -58,7 +56,6 @@ public:
 
     ~MacWatcher() override
     {
-        // Returns once no listener is running, so nothing calls a dead handler.
         for (auto& registration: registrations)
             AudioObjectRemovePropertyListener(
                 registration.object, &registration.address, onChange, this);
