@@ -4,7 +4,7 @@
 //
 // The one place the tests find a component through the registry rather than
 // registering their own: a scan IS a registry lookup, and Apple's units are on
-// every Mac (see CLAUDE.md's test rules).
+// every Mac (see Docs/Invariants.md, "Formats").
 
 #include "HostingFixtures.h"
 
