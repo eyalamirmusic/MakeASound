@@ -1,6 +1,7 @@
 // VersionInfoFixture and VersionInfoFour: a plugin that does nothing, built on
 // Windows by Tests/VersionInfo/CMakeLists.txt with two identities, so
-// CheckVersionInfo.ps1 can read the VERSIONINFO each binary was given. It is
+// Tests/VersionInfoTests-Windows.cpp can read the VERSIONINFO each binary was
+// given. It is
 // never installed or loaded.
 
 #include <MakeASound/Plugin/MakeASoundPlugin.h>
