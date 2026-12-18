@@ -1,8 +1,11 @@
 // The VERSIONINFO makeasound_add_plugin gave the Windows fixtures in
 // Tests/VersionInfo, read back through the Win32 version API, as an installer
 // reads it. Each binary's path comes in as a MAKEASOUND_VERSION_INFO_* definition,
-// empty when that format was not built. The expected identities are the ones
-// Tests/VersionInfo/CMakeLists.txt declares: keep the two in step.
+// empty when that format was not built. The identities expected come from
+// VersionInfoExpected.h, which Tests/VersionInfo/CMakeLists.txt generates from
+// the same values it gives the fixtures.
+
+#include "VersionInfoExpected.h"
 
 #include <NanoTest/NanoTest.h>
 
@@ -120,18 +123,10 @@ std::optional<VersionInfo> readVersionInfo(const std::wstring& file)
     return info;
 }
 
-struct Expected
-{
-    std::wstring name;
-    std::wstring company;
-    std::wstring version;
-    WORD numbers[4];
-};
-
 // The binary at PATH (UTF-8) carries EXPECTED, its OriginalFilename the name
 // plus SUFFIX. An empty PATH is a format that was not built: nothing to check.
 void checkBinary(std::string_view path,
-                 const Expected& expected,
+                 const VersionInfoExpected::Identity& expected,
                  const std::wstring& suffix)
 {
     if (path.empty())
@@ -149,42 +144,37 @@ void checkBinary(std::string_view path,
         check(info->productVersion[part] == expected.numbers[part]);
     }
 
+    auto name = std::wstring(expected.name);
     check(info->companyName == expected.company);
-    check(info->productName == expected.name);
-    check(info->fileDescription == expected.name);
-    check(info->internalName == expected.name);
-    check(info->originalFilename == expected.name + suffix);
+    check(info->productName == name);
+    check(info->fileDescription == name);
+    check(info->internalName == name);
+    check(info->originalFilename == name + suffix);
     check(info->fileVersionText == expected.version);
     check(info->productVersionText == expected.version);
 }
-
-// VersionInfoFixture: a two-number VERSION with a suffix, and a COMPANY with
-// quotes, a backslash and non-ASCII letters.
-const auto fixture = Expected {
-    .name = L"VersionInfo Fixture",
-    .company = L"\u00DCn\u00EFc\u00F8d\u00E9 \"Quoted\" Back\\slash Co",
-    .version = L"2.5-beta1",
-    .numbers = {2, 5, 0, 0}};
-
-// VersionInfoFour: a four-number VERSION with a leading v, and a COMPANY with CJK
-// and a character past U+FFFF, a surrogate pair in UTF-16.
-const auto four = Expected {.name = L"VersionInfo Four",
-                            .company = L"Beat \U0001F3B5 \u65E5\u672C Co",
-                            .version = L"v1.2.3.4",
-                            .numbers = {1, 2, 3, 4}};
 } // namespace
 
 auto tVST3 = test("VersionInfo/vst3") = []
-{ checkBinary(MAKEASOUND_VERSION_INFO_VST3, fixture, L".vst3"); };
+{
+    checkBinary(MAKEASOUND_VERSION_INFO_VST3, VersionInfoExpected::fixture, L".vst3");
+};
 
 auto tAAX = test("VersionInfo/aax") = []
-{ checkBinary(MAKEASOUND_VERSION_INFO_AAX, fixture, L".aaxplugin"); };
+{
+    checkBinary(
+        MAKEASOUND_VERSION_INFO_AAX, VersionInfoExpected::fixture, L".aaxplugin");
+};
 
 auto tCLAP = test("VersionInfo/clap") = []
-{ checkBinary(MAKEASOUND_VERSION_INFO_CLAP, fixture, L".clap"); };
+{
+    checkBinary(MAKEASOUND_VERSION_INFO_CLAP, VersionInfoExpected::fixture, L".clap");
+};
 
+// A four-number VERSION with a leading v, and a company name with a character
+// past U+FFFF, a surrogate pair in UTF-16.
 auto tFour = test("VersionInfo/fourNumbersAndSurrogates") = []
-{ checkBinary(MAKEASOUND_VERSION_INFO_FOUR, four, L".vst3"); };
+{ checkBinary(MAKEASOUND_VERSION_INFO_FOUR, VersionInfoExpected::four, L".vst3"); };
 
 // The reader finds nothing where there is nothing: this test executable has no
 // VERSIONINFO, so a pass above is the resource's, not the reader's invention.

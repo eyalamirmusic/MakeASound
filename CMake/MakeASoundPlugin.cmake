@@ -667,7 +667,54 @@ function(_makeasound_rc_string value out_var)
     string(REPLACE "\\" "\\\\" value "${value}")
     string(REPLACE "\"" "\"\"" value "${value}")
     string(REGEX REPLACE "[\r\n\t]" " " value "${value}")
+    _makeasound_utf8_code_points("${value}" codes)
+    set(result "")
 
+    foreach (code IN LISTS codes)
+        if (code LESS 128)
+            string(ASCII ${code} char)
+            string(APPEND result "${char}")
+            continue()
+        endif ()
+
+        if (code GREATER 65535)
+            math(EXPR code "${code} - 65536")
+            math(EXPR high "55296 + (${code} >> 10)")
+            math(EXPR low "56320 + (${code} & 1023)")
+            set(units ${high} ${low})
+        else ()
+            set(units ${code})
+        endif ()
+
+        foreach (unit IN LISTS units)
+            _makeasound_hex("${unit}" 4 unit)
+            string(APPEND result "\\x${unit}")
+        endforeach ()
+    endforeach ()
+
+    set(${out_var} "${result}" PARENT_SCOPE)
+endfunction()
+
+# NUMBER in upper-case hex, zero-padded to DIGITS.
+function(_makeasound_hex number digits out_var)
+    math(EXPR hex "${number}" OUTPUT_FORMAT HEXADECIMAL)
+    string(SUBSTRING "${hex}" 2 -1 hex)
+    string(TOUPPER "${hex}" hex)
+    string(LENGTH "${hex}" length)
+
+    while (length LESS digits)
+        string(PREPEND hex "0")
+        math(EXPR length "${length} + 1")
+    endwhile ()
+
+    set(${out_var} "${hex}" PARENT_SCOPE)
+endfunction()
+
+# VALUE's code points, in decimal, decoded from its UTF-8: U+FFFD for a malformed
+# byte, a truncated sequence, a surrogate or anything past U+10FFFF, so every one
+# is a character a UTF-16 or C++ escape can name. What _makeasound_rc_string and
+# the tests' C++ literals (Tests/VersionInfo/CppLiteral.cmake) escape.
+function(_makeasound_utf8_code_points value out_var)
     string(HEX "${value}" hex)
     string(LENGTH "${hex}" length)
     set(result "")
@@ -679,8 +726,7 @@ function(_makeasound_rc_string value out_var)
         math(EXPR at "${at} + 2")
 
         if (byte LESS 128)
-            string(ASCII ${byte} char)
-            string(APPEND result "${char}")
+            list(APPEND result ${byte})
             continue()
         endif ()
 
@@ -718,32 +764,11 @@ function(_makeasound_rc_string value out_var)
             math(EXPR more "${more} - 1")
         endwhile ()
 
-        if (code GREATER 1114111)
+        if (code GREATER 1114111 OR (code GREATER_EQUAL 55296 AND code LESS 57344))
             set(code 65533)
         endif ()
 
-        if (code GREATER 65535)
-            math(EXPR code "${code} - 65536")
-            math(EXPR high "55296 + (${code} >> 10)")
-            math(EXPR low "56320 + (${code} & 1023)")
-            set(units ${high} ${low})
-        else ()
-            set(units ${code})
-        endif ()
-
-        foreach (unit IN LISTS units)
-            math(EXPR unit "${unit}" OUTPUT_FORMAT HEXADECIMAL)
-            string(SUBSTRING "${unit}" 2 -1 unit)
-            string(TOUPPER "${unit}" unit)
-            string(LENGTH "${unit}" digits)
-
-            while (digits LESS 4)
-                string(PREPEND unit "0")
-                math(EXPR digits "${digits} + 1")
-            endwhile ()
-
-            string(APPEND result "\\x${unit}")
-        endforeach ()
+        list(APPEND result ${code})
     endwhile ()
 
     set(${out_var} "${result}" PARENT_SCOPE)

@@ -641,12 +641,15 @@ if (MAKEASOUND_BUILD_PLUGIN)
 
     # The VERSIONINFO the Windows fixtures were given, read back through the
     # Win32 version API, as an installer reads it; each binary's path a
-    # definition on this source alone.
+    # definition on this source alone, the identities it expects from the
+    # header VersionInfo generates.
     if (MAKEASOUND_VERSION_INFO_FIXTURES)
         list(APPEND MAKEASOUND_TEST_SOURCES VersionInfoTests-Windows.cpp)
         makeasound_isolate_windows_sources(VersionInfoTests-Windows.cpp)
         set_property(SOURCE VersionInfoTests-Windows.cpp APPEND PROPERTY
                 COMPILE_DEFINITIONS ${MAKEASOUND_VERSION_INFO_DEFINITIONS})
+        set_property(SOURCE VersionInfoTests-Windows.cpp APPEND PROPERTY
+                INCLUDE_DIRECTORIES "${MAKEASOUND_VERSION_INFO_INCLUDE_DIR}")
     endif ()
 endif ()
 

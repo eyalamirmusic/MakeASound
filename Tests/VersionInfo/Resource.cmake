@@ -13,10 +13,14 @@
 #   rcString   strings as wide rc literals in ASCII: quotes and backslashes
 #              doubled, line breaks and tabs made spaces, non-ASCII as \xHHHH
 #              UTF-16 units (a surrogate pair past U+FFFF)
+#   cppLiteral strings as C++ wide literals in ASCII (CppLiteral.cmake): quotes
+#              and backslashes escaped, control characters and non-ASCII as
+#              \uXXXX, past U+FFFF \UXXXXXXXX
 #   rc         the .rc written: its numeric versions and its escaped strings
 #   compileRc  that .rc, from non-ASCII strings, compiled by LLVM_RC (which
 #              rejects a non-ASCII byte unless told its code page)
 include("${PLUGIN_CMAKE}")
+include("${CMAKE_CURRENT_LIST_DIR}/CppLiteral.cmake")
 
 function(expect actual expected)
     if (NOT "${actual}" STREQUAL "${expected}")
@@ -73,6 +77,23 @@ elseif (CASE STREQUAL "rcString")
     expect_rc_string("€uro" "\\x20ACuro")
     expect_rc_string("日本" "\\x65E5\\x672C")
     expect_rc_string("Beat 🎵A" "Beat \\xD83C\\xDFB5A")
+elseif (CASE STREQUAL "cppLiteral")
+    function(expect_literal value expected)
+        _makeasound_cpp_wide_literal("${value}" literal)
+        expect("${literal}" "${expected}")
+    endfunction()
+
+    expect_literal("" "L\"\"")
+    expect_literal("Plain Name 1.0" "L\"Plain Name 1.0\"")
+    expect_literal("Say \"hi\"" "L\"Say \\\"hi\\\"\"")
+    expect_literal("C:\\Back\\slash" "L\"C:\\\\Back\\\\slash\"")
+    expect_literal("Semi;colon" "L\"Semi;colon\"")
+    expect_literal("Line\nbreak\tand tab" "L\"Line\\u000Abreak\\u0009and tab\"")
+    # 2-, 3- and 4-byte UTF-8; a hex digit after an escape stays a character.
+    expect_literal("Ünïcødé" "L\"\\u00DCn\\u00EFc\\u00F8d\\u00E9\"")
+    expect_literal("€uro" "L\"\\u20ACuro\"")
+    expect_literal("日本" "L\"\\u65E5\\u672C\"")
+    expect_literal("Beat 🎵A" "L\"Beat \\U0001F3B5A\"")
 elseif (CASE STREQUAL "rc")
     set(rc "${CMAKE_CURRENT_BINARY_DIR}/VersionInfoTest-version.rc")
     write_test_rc("${rc}")
