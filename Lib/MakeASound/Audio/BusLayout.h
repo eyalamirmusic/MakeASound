@@ -16,9 +16,7 @@ struct Bus
     int numChannels = 2;
     bool isMain = true;
 
-    // Whether a host turns the bus on without being asked (VST3's
-    // kDefaultActive). False for an aux bus that should stay off until the user
-    // routes something to it; a hosted plugin's buses carry what the plugin said.
+    // VST3's kDefaultActive: false keeps an aux bus off until the user routes it.
     bool activeByDefault = true;
 
     MIRO_REFLECT(name, numChannels, isMain, activeByDefault)
@@ -29,15 +27,12 @@ struct MidiBus
     bool operator==(const MidiBus&) const = default;
 
     std::string name = "MIDI";
-
-    // As for Bus.
     bool activeByDefault = true;
 
     MIRO_REFLECT(name, activeByDefault)
 };
 
-// What a Processor reads and writes: bus 0 on each side is the main one by
-// convention, and what nearly every process() is written against.
+// Bus 0 on each side is the main bus.
 struct BusLayout
 {
     bool operator==(const BusLayout&) const = default;
@@ -65,8 +60,7 @@ struct BusLayout
         return layout;
     }
 
-    // Same bus count on every side and the same channel count on every audio
-    // bus; names are not compared.
+    // Same bus and channel counts; names are not compared.
     bool acceptsExactly(const BusLayout& proposed) const noexcept
     {
         auto sameChannels = [](const Vector<Bus>& a, const Vector<Bus>& b)
