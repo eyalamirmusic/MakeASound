@@ -45,6 +45,13 @@ Area-specific invariants, moved verbatim from `CLAUDE.md`. The cross-cutting one
 - AAX on Windows is x64 only: the SDK does not compile for Windows ARM64, so the format is skipped there. Build an x64 tree to test it.
 - `ThirdParty/VST3_SDK` is vendored and trimmed (see `ThirdParty/README.md`).
 
+## AAX
+
+- Each mono or stereo output bus past the main one is an aux output stem, up to Pro Tools' 256 output channels per instance. The host appends the accepted stems' channels to `context.outputs` after the main stem's, in described order, so the first stem the host refuses ends the list and the recorded offsets stay contiguous. `AddAuxOutputStem` is unchecked: a host with no aux outputs returns an error there.
+- `layoutFor` fixes the bus flags before `acceptsLayout`: the stem buses active by default, every other bus past the main one inactive. They stay so even when the host later refuses a stem, since the plugin approved that layout; a refused stem's bus renders into the wrapper's scratch.
+- `describeEffects()` replaces the record of accepted stems, keyed by effect id, the stem formats the controller reports and the class the description created. An instance only binds stems recorded for its own class, and only those whose bus its layout still has at the same width, so it never indexes host outputs past what describe recorded. The rest are cleared every block, and every other aux bus renders into scratch.
+- `createWrapper` counts the aux channels before anything can fail, so an unready instance still clears them. `bindOutput` zeroes each bound stem, so its channels are written even when the plugin or its bypass leaves the bus alone. The aux render path allocates nothing: every table is sized in `createWrapper`.
+
 ## MSampler
 
 - The audio thread never drops the last reference to a sample. Every `Sample` comes from `makeSample()` through `makeMessageThreadPtr()`, whose reaper holds a reference until `use_count()` is 1. A pointer still in a voice, a queued command or the game's hands reads 2 or more; once it reads 1, no other thread can copy it, so the reaper's release on the message thread is safe.
