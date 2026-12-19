@@ -5,8 +5,6 @@
 namespace MakeASound::MSampler
 {
 
-// The message-thread timer behind the automatic poll(), kept out of the header so
-// no eacp type reaches it.
 struct Player::Poller
 {
     explicit Poller(Player& player)
