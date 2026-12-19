@@ -15,48 +15,28 @@
 namespace MakeASound::CoreMIDI
 {
 
-// One open input: the Core MIDI objects behind it, and the pipe its packets go
-// through on Core MIDI's receive thread.
 struct InputPort
 {
     ~InputPort();
 
-    // The mask is read once per packet list, then each packet parsed.
+    // Core MIDI's receive thread.
     void receive(const MIDIPacketList* list);
 
     MidiInputPipe pipe;
 
-    // Exactly one of these: a system source the shared input port is connected
-    // to, or a virtual destination of our own with its own receive block.
+    // Exactly one of these is set.
     MIDIEndpointRef source {};
     MIDIEndpointRef virtualDestination {};
     MIDIPortRef sharedInputPort {};
 };
 
-// Core MIDI delivers notifications on the run loop that was current when the
-// process created its first MIDI client, and keeps that pin even after the
-// thread is gone — a second manager built after the first had died would hear
-// nothing. So the loop belongs to the process, not to a manager: one thread,
-// started on first use and left running, on which a manager's client is created
-// and disposed and its notify block and flag sweep run. Hotplug then works in a
-// CLI too, with no run loop of the app's. Everything else Core MIDI owns — a
-// port connect or disconnect, a virtual endpoint's creation or disposal — runs
-// on whatever thread called for it.
-//
-// Where another library got its client in first the pin is theirs, and the
-// notifications land on whatever loop that was; both paths still carry them.
-//
-// The loop also holds one client of its own for the life of the process. The iOS
-// simulator's MIDIServer exits a few seconds after its last client is disposed,
-// and the process's Core MIDI never reconnects: every later MIDIClientCreate
-// fails for good. With the keep-alive client a manager can come and go any time.
+// The process-wide thread every client lives on; see README.md.
 class NotifyLoop
 {
 public:
     static NotifyLoop& get();
 
-    // Runs `work` on the loop thread and waits for it, so a client is created and
-    // disposed on the thread its notify block and sweep timer run on.
+    // Runs `work` on the loop thread and waits for it.
     void call(const std::function<void()>& work);
 
 private:
@@ -70,10 +50,7 @@ private:
 
 struct MidiManager;
 
-// Where another library pinned the notifications, the notify block runs on their
-// run loop, unserialised against this manager's teardown. So the block holds one
-// of these rather than a pointer: the destructor clears `owner` under the mutex,
-// and a notification already inside has to finish before that returns.
+// The notify block's link to its manager; `owner` is cleared on teardown.
 struct NotifyGate
 {
     eacp::Threads::Mutex mutex;
@@ -102,10 +79,7 @@ struct MidiManager : MidiBackendWithInputs<InputPort>
     Error sendMessage(const std::uint8_t* bytes, std::size_t size) override;
 
 private:
-    // All three run on NotifyLoop's thread, as does the timer start() adds: the
-    // client is created and disposed there because that is where its notify
-    // block lands, and the sweep that turns what the receive thread flagged into
-    // notifications (publishInputFlags) is that timer.
+    // NotifyLoop's thread, all three.
     void start();
     void stop();
     void handleNotification(const MIDINotification* message);
@@ -121,22 +95,16 @@ private:
     MIDIPortRef inputPort {};
     MIDIPortRef outputPort {};
 
-    // The destination openOutput picked, or a virtual source of our own. Sending
-    // to one is MIDISend and to the other MIDIReceived.
     MIDIEndpointRef destination {};
     MIDIEndpointRef virtualSource {};
 
     MidiPortRegistry inputRegistry;
     MidiPortRegistry outputRegistry;
 
-    // Sweeps `inputFlags` on the loop thread, and keeps that loop from returning
-    // for want of anything to do.
     eacp::CFRef<CFRunLoopTimerRef> sweepTimer;
 
     std::shared_ptr<NotifyGate> gate;
 
-    // Virtual inputs have no system port, so they get negative ids that cannot
-    // collide with the registry slots getInputPorts() hands out.
     int nextVirtualPortId {-1};
 };
 

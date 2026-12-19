@@ -1,9 +1,5 @@
 #pragma once
 
-// Internal: what WavReader and AiffReader share: reading chunk payloads while
-// parsing, and decoding interleaved frames from a ByteSource into per-channel
-// float or full-scale int32 buffers.
-
 #include "ByteStreams.h"
 
 #include <cstdint>
@@ -11,17 +7,16 @@
 
 namespace MakeASound::Files::Detail
 {
-// Up to 'count' bytes from 'offset', fewer if the source ends first.
+// Fewer than count bytes if the source ends first.
 std::vector<std::uint8_t>
     readChunkBytes(ByteSource& source, std::int64_t offset, std::int64_t count);
 
-// Where a chunk walk stops: 8 + the form size, but never past the source, and the
-// whole source for a size of 0 (a writer that never filled it in).
+// Never past the source; a form size of 0 means the whole source.
 std::int64_t walkLimit(std::uint64_t formSize, std::int64_t sourceSize) noexcept;
 
 enum class Encoding
 {
-    unsigned8, // WAV 8-bit: offset binary
+    unsigned8,
     signed8,
     int16LE,
     int16BE,
@@ -37,8 +32,6 @@ enum class Encoding
 
 int bytesPerSample(Encoding encoding) noexcept;
 
-// An open file's samples: numFrames interleaved frames of numChannels samples,
-// starting at dataOffset in the source.
 struct FrameLayout
 {
     ByteSource* source = nullptr;
@@ -48,13 +41,10 @@ struct FrameLayout
     Encoding encoding = Encoding::int16LE;
 };
 
-// The buffer readFrames decodes through: a whole number of frames, at least one.
-// Allocated once, when a reader opens.
+// Allocate at open(), so readFrames never does.
 std::vector<std::uint8_t> makeReadScratch(int numChannels, Encoding encoding);
 
-// Frames startFrame .. startFrame + numFramesToRead - 1 into dest[c] for every
-// channel whose pointer is not null; frames outside the file, or that the source
-// no longer supplies, read as 0. Never allocates.
+// Frames the source does not supply read as 0; a null channel is skipped.
 void readFrames(const FrameLayout& layout,
                 Span<std::uint8_t> scratch,
                 std::int64_t startFrame,

@@ -8,6 +8,10 @@ namespace MakeASound::WinMIDI
 {
 namespace
 {
+constexpr auto mtcQuarterFrame = std::uint8_t {0xF1};
+constexpr auto songPosition = std::uint8_t {0xF2};
+constexpr auto songSelect = std::uint8_t {0xF3};
+
 std::string getDeviceName(Direction direction, int portNumber)
 {
     auto device = static_cast<UINT_PTR>(portNumber);
@@ -46,8 +50,6 @@ Error getError(MMRESULT result)
         case MIDIERR_NODEVICE:
             return Error::INVALID_DEVICE;
 
-        // Someone else has the port. An ordinary desktop state rather than a
-        // fault, and the nearest thing the shared enum has to "busy".
         case MMSYSERR_ALLOCATED:
         case MMSYSERR_HANDLEBUSY:
         case MIDIERR_STILLPLAYING:
@@ -105,11 +107,11 @@ int getShortMessageLength(std::uint8_t status)
         case 0xF0:
             return 0;
 
-        case 0xF1: // MTC quarter frame
-        case 0xF3: // song select
+        case mtcQuarterFrame:
+        case songSelect:
             return 2;
 
-        case 0xF2: // song position
+        case songPosition:
             return 3;
 
         default:

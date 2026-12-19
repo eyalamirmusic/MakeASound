@@ -2,6 +2,14 @@
 
 Area-specific invariants, moved verbatim from `CLAUDE.md`. The cross-cutting ones (no throwing on the audio or MIDI path, allocation-free audio thread, id paths, shipped identities, AAX tools, `VST3Common.h` first, the plugin database schema) stay in `CLAUDE.md` under "Hard rules". Read the section for the area you are changing.
 
+## Audio core
+
+- `Buffer` is move-only, because a copy would have to alias or allocate, and neither is right on an audio thread. Its only allocating members are the two owning constructors, `setSize` and `copyOf`. `setSize` never releases capacity, so after one call at the largest shape every equal-or-smaller call is allocation-free.
+- `ProcessContext::prepare` reserves the MIDI buffers (stand-ins included), `paramChanges` and the bus vectors; none of them grows after it.
+- `Processor::prepare` never runs on the audio thread or concurrently with `process`. `Engine` meets a re-opened device in a shape nobody prepared for with silence and a restart request instead.
+- `ProcessSpec::sampleRate` stays a double, exactly as the host gave it; a rounded rate never feeds time-to-sample maths.
+- A `Playhead` field the host did not supply keeps its default (120 BPM, 4/4), so a processor reads every field without a zero tempo or a 0/0 meter. Adapters treat a host tempo or time signature of 0 as not supplied.
+
 ## Device library
 
 - Every notification takes two paths: `notificationCallback` (immediate) and the queue drained by `drainNotifications()`. Keep both fed from `notifyHost`.
@@ -20,6 +28,11 @@ Area-specific invariants, moved verbatim from `CLAUDE.md`. The cross-cutting one
 - ALSA's input thread takes no lock and does not allocate. The host parks it (a `WakeFd` write and a handshake) to change the open-port list; notifications reach `notifyHost` through the sweeper thread; the input buffer is sized once at open. Sends build SysEx fragments on the stack, pointing at the caller's bytes.
 - ALSA port names stay `<client name>:<port name> <client>:<port>`: hosts already store them.
 - Web AudioWorklet: `process()` raises `busy` before reading `closing`, and an uninit raises `closing` before waiting for `busy` to fall (a Dekker pair), so no block touches the device after the wait. A stream is freed only once its context has closed (`makeasound_worklet_closed`). The context is closed, not suspended by `emscripten_destroy_audio_context`, which would leave the worklet's thread behind.
+- MIDI inputs: `drainMessages()` only try-locks the input list and skips the block when it is contended, so the audio thread never waits. A port is built and opened (which allocates) before it joins the list, and its native side is torn down in its destructor, under the lock and before its storage goes. `MidiInputPipe::open` sizes everything the MIDI thread touches, so `feed()` and `drainInto()` stay allocation-free.
+- The MIDI thread never notifies: it raises `MidiInputFlags`, and the backend publishes them from a thread that may lock. `notifyHost` calls the host's callback with no lock held, and a backend updates its own state before raising, so the callback may call back into the manager.
+- MIDI port names (Core MIDI's display-name fallback, WinMM's `szPname` plus port number) are strings hosts already store: don't change how they are composed.
+- WinMM: the input callback calls no multimedia function but `midiInAddBuffer`, and never re-arms a buffer once the port is closing; re-arming one that `midiInReset` handed back wedges the machine minutes later. Outgoing SysEx goes through `sysExOut`, sized at open; a longer dump is refused, never allocated for.
+- Core MIDI sends build their packet lists on the stack (`PacketListBuffer`, not zeroed), never on the heap.
 
 ## Plugin core
 
@@ -40,8 +53,23 @@ Area-specific invariants, moved verbatim from `CLAUDE.md`. The cross-cutting one
 - AAX on Windows is x64 only: the SDK does not compile for Windows ARM64, so the format is skipped there. Build an x64 tree to test it.
 - `ThirdParty/VST3_SDK` is vendored and trimmed (see `ThirdParty/README.md`).
 
+## MSampler
+
+- The audio thread never drops the last reference to a sample. Every `Sample` comes from `makeSample()` through `makeMessageThreadPtr()`, whose reaper holds a reference until `use_count()` is 1. A pointer still in a voice, a queued command or the game's hands reads 2 or more; once it reads 1, no other thread can copy it, so the reaper's release on the message thread is safe.
+- `SPSCQueue::pop()` moves the command out, so a queue slot holds no sample reference once the audio thread has taken it. `Mixer::applyCommands` resets each command's `SamplePtr`, and `moveToTail` moves a voice rather than copying it, so neither touches a last reference.
+- The reaper destroys what it releases outside its mutex, since a destructor may track or release another pointer. It calls `callAfter` outside the mutex too, since a dropped pass ends inside the scheduler and takes the mutex.
+- Each reaper pass is a one-shot `callAfter`, scheduled only while something is tracked, so nothing repeats to keep a web runtime alive past `main()`. A pass that runs schedules the next; one that the scheduler drops unrun only clears the pending flag. The reaper is an immortal singleton, so it outlives every pointer it tracks.
+
 ## Hosting
 
 - `MakeASoundHosting` has no worker protocol: a `WorkerCommand` carries the argv prefix and the `decode` that reads a worker's stdout, and a consumer assembles its own scanner from `FormatManager::scanTarget` and `prepareWorkerProcess`. The example apps' protocol lives in `Apps/ScanProtocol` (`MakeASoundScanProtocol`): `--makeasound-scan <target>` in, one `MAKEASOUND_SCAN:` line out (`scanResultPrefix`), the `ScanWorkerExit` codes. Nothing in `Lib/` may depend on it. Stdout outside worker mode stays empty.
 - No process-wide format registries: what a host scans and stamps is what its `FormatManager` holds. An Audio Unit stamps as its component version, so a cache holding them stamps through the formats (`useFormatStamps`).
 - Hosting tests load only `Tests/HostFixtures` and Apple's built-in AUs. A fixture that crashes or hangs is scanned only through a worker.
+
+## Files
+
+- The readers' `read`/`readInt32` never allocate: each reader allocates its scratch once, at `open()` (`makeReadScratch`), and `FileSource` turns stdio buffering off, because stdio would otherwise allocate its buffer on the first read. The writers allocate their scratch at `open()` too (`makeWriteScratch`).
+- The writers' destructors call `finish()` inside a catch-all, because building the final header can throw `std::bad_alloc` and a consumer's sink may throw, and nothing may leave a destructor.
+- `FileAccess-Default.cpp` needs a 64-bit `off_t`: CMake defines `_FILE_OFFSET_BITS=64` for the library, so 32-bit Linux gets one too. Windows opens through `_wfsopen` with `_SH_DENYNO`, for paths outside the ANSI code page and the same sharing `fopen` gives elsewhere (`_wfopen_s` would deny it).
+- A WAV header written with `headerPadding` puts the first chunk after the format chunk at byte 96 whether the header is RIFF (with `JUNK`) or RF64 (with `ds64`), so `finish()` can turn it into RF64 in place. Keep the `JUNK` and `ds64` sizes in step.
+- AIFF `'sowt'` is written for `pcm16` only, because Core Audio reads every `'sowt'` file as 16-bit.

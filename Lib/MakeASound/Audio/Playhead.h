@@ -7,17 +7,17 @@
 namespace MakeASound
 {
 
-// Quarter notes in a bar of numerator/denominator, each part at least 1.
+// A part of the meter below 1 counts as 1.
 constexpr double quartersPerBar(int numerator, int denominator) noexcept
 {
     return 4.0 * std::max(1, numerator) / std::max(1, denominator);
 }
 
-// The zero-based bar a position falls in. The epsilon keeps a position a
-// rounding error short of a bar line in the new bar.
+// Zero-based.
 inline double barIndexFor(double ppq, double quartersInBar) noexcept
 {
-    return std::floor(ppq / quartersInBar + 1e-9);
+    constexpr auto barLineRoundingTolerance = 1e-9;
+    return std::floor(ppq / quartersInBar + barLineRoundingTolerance);
 }
 
 inline double barStartFor(double ppq, double quartersInBar) noexcept
@@ -48,11 +48,10 @@ struct TimeSignature
     int denominator = 4;
 };
 
-// The host's transport for the current block. Fields the host does not supply
-// keep their defaults, so a processor reads them unconditionally; `isValid` is
-// false where there is no host at all (a device stream, a standalone app).
+// The host's transport for the block. Unsupplied fields hold safe defaults.
 struct Playhead
 {
+    // False with no host at all (a device stream, a standalone app).
     bool isValid = false;
 
     bool isPlaying = false;
@@ -62,8 +61,7 @@ struct Playhead
     // Samples since project start.
     int64_t sampleTime = 0;
 
-    // Quarter notes since project start, and the quarter note the current bar
-    // began on.
+    // Quarter notes since project start.
     double ppqPosition = 0.0;
     double barStartPpq = 0.0;
 
@@ -74,23 +72,14 @@ struct Playhead
     double loopStartPpq = 0.0;
     double loopEndPpq = 0.0;
 
-    // Which of the musical fields the host supplied. True by default, so a host
-    // that fills a Playhead by hand supplies what it set; a format adapter that
-    // reads a host starts from nothingSupplied() and marks each field its host
-    // gave. A field not supplied keeps its safe default above (120 BPM, 4/4,
-    // position, bar start and loop 0), so code that never reads a flag still
-    // divides by no zero tempo and meets no 0/0 meter; an adapter also treats a
-    // host's tempo or time signature of 0 as not supplied. A hosted plugin is
-    // told what is marked as valid (VST3's ProcessContext validity flags, CLAP's
-    // transport flags) and the defaults for the rest; an Audio Unit, whose
-    // callbacks have no flags, is answered with the defaults.
+    // Which musical fields the host supplied; all false from nothingSupplied().
     bool hasTempo = true;
     bool hasTimeSignature = true;
     bool hasPpqPosition = true;
     bool hasBarStart = true;
     bool hasLoopPoints = true;
 
-    // A host supplied the field: each setter marks it, and the playhead valid.
+    // Each setter marks its field supplied and the playhead valid.
     constexpr void setTempo(double newBpm) noexcept
     {
         bpm = newBpm;
@@ -127,8 +116,7 @@ struct Playhead
         isValid = true;
     }
 
-    // Not valid, and supplying none of the musical fields until marked; every
-    // value is its default.
+    // Where a format adapter starts before marking what its host gives.
     static constexpr Playhead nothingSupplied() noexcept
     {
         auto playhead = Playhead {};
@@ -140,10 +128,8 @@ struct Playhead
         return playhead;
     }
 
-    // This playhead with every field it does not supply back at its default,
-    // and a tempo that is not positive and finite, or a time signature with a
-    // part below 1, unmarked and back at its default too. What a host hands a
-    // plugin it hosts.
+    // Unsupplied or out-of-range fields unmarked and back at their defaults: what
+    // a host hands a plugin it hosts.
     constexpr Playhead withSafeDefaults() const noexcept
     {
         constexpr auto defaults = Playhead {};

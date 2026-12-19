@@ -7,9 +7,6 @@ namespace MakeASound
 namespace
 {
 constexpr auto kMaxPendingNotifications = 64;
-
-// Room for a status byte and two data bytes, so the callback's buffer is never
-// too small for the shortest message even when a host asks for nothing.
 constexpr auto kMinSysExBytes = 8;
 } // namespace
 
@@ -45,8 +42,6 @@ void MidiBackend::notifyHost(MidiNotification notification)
         if (pendingNotifications.size() < kMaxPendingNotifications)
             pendingNotifications.add(notification);
 
-        // A copy, so the host's callback runs with nothing held: it is free to
-        // call back into the manager from inside it.
         callback = notificationCallback;
     }
 
@@ -58,7 +53,6 @@ Vector<MidiNotification> MidiBackend::takeNotifications()
 {
     auto lock = eacp::Threads::ScopedLock(notificationMutex);
 
-    // A copy rather than a move, so the queue keeps the capacity it was given.
     auto taken = pendingNotifications;
     pendingNotifications.clear();
 

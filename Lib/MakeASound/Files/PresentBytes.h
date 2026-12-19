@@ -1,15 +1,11 @@
 #pragma once
 
-// Internal: a view of a chunk payload that reads 0 past the bytes present. Shared
-// by the readers; not part of the public interface.
-
 #include <cstdint>
 #include <string>
 
 namespace MakeASound::Files::Detail
 {
-// The bytes of a chunk payload of which 'size' are present. Every load past them
-// (or before 0) reads 0, so a chunk cut short parses with its missing fields 0.
+// Reads 0 outside the present bytes, so a chunk cut short parses as zeros.
 struct PresentBytes
 {
     std::uint8_t at(std::int64_t offset) const noexcept
@@ -45,8 +41,7 @@ struct PresentBytes
         return (std::uint16_t) ((at(offset) << 8) | at(offset + 1));
     }
 
-    // The bytes from 'offset' to the first zero, to offset + width, or to the end
-    // of what is present, whichever comes first.
+    // Stops at a zero, the width or the end, whichever comes first.
     std::string text(std::int64_t offset, std::int64_t width) const
     {
         auto out = std::string();
@@ -62,7 +57,6 @@ struct PresentBytes
         return out;
     }
 
-    // The present bytes in [offset, offset + length), clipped to what is there.
     PresentBytes range(std::int64_t offset, std::int64_t length) const noexcept
     {
         if (offset < 0 || offset >= size || length <= 0)

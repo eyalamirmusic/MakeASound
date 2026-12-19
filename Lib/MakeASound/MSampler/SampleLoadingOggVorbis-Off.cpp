@@ -3,7 +3,6 @@
 namespace MakeASound::MSampler
 {
 
-// Built without MAKEASOUND_BUILD_OGG_VORBIS: no decoder, so nothing loads.
 SamplePtr loadOggVorbis(Files::ByteSource&)
 {
     return nullptr;

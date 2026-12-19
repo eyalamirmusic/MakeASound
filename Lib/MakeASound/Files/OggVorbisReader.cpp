@@ -1,7 +1,5 @@
 #include "OggVorbisReader.h"
 
-// The declarations only: the implementation is compiled once, with its warnings
-// silenced, by the stb_vorbis target (CMake/StbVorbisImpl.c).
 #define STB_VORBIS_HEADER_ONLY
 #include <stb_vorbis.c>
 
@@ -12,7 +10,6 @@ namespace MakeASound::Files
 {
 namespace
 {
-// Frames decoded per call, the most a skipped channel's scratch holds.
 constexpr auto scratchFrames = 4096;
 
 void clearFrames(float* const* dest, int channels, int start, int count) noexcept
@@ -89,8 +86,6 @@ bool OggVorbisReader::open(ByteSource& source)
     auto info = stb_vorbis_get_info(handle);
     auto length = stb_vorbis_stream_length_in_samples(handle);
 
-    // The length comes from the last page, found by seeking to the end: back to
-    // the first frame, so reading starts where a fresh decoder does.
     if (info.channels <= 0 || info.sample_rate == 0
         || length == std::numeric_limits<unsigned int>::max()
         || stb_vorbis_seek_start(handle) == 0)
@@ -136,7 +131,6 @@ bool OggVorbisReader::read(std::int64_t startFrame,
     if (!isOpen() || numFramesToRead < 0 || dest == nullptr)
         return false;
 
-    // Frames before 0, then the ones the stream holds, then silence past its end.
     auto lead = 0;
 
     if (startFrame < 0)
@@ -160,7 +154,7 @@ bool OggVorbisReader::read(std::int64_t startFrame,
         if (stb_vorbis_seek(decoder->handle, static_cast<unsigned int>(first)) != 0)
             position = first;
         else
-            position = -1;
+            position = mustSeek;
     }
 
     if (count > 0 && first == position)
@@ -188,9 +182,10 @@ bool OggVorbisReader::read(std::int64_t startFrame,
             position += got;
         }
 
-        // Ended early (a damaged or cut stream): seek before the next read.
-        if (done < count)
-            position = -1;
+        auto streamEndedEarly = done < count;
+
+        if (streamEndedEarly)
+            position = mustSeek;
     }
 
     clearFrames(dest, channels, lead + done, numFramesToRead - lead - done);

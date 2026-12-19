@@ -69,15 +69,16 @@ void ParameterChanges::spanOf(int position,
     first = std::clamp(change.sampleOffset, 0, blockEnd);
     last = first;
 
-    // A ramp that ended before the block lands its end value at its first.
     if (change.rampSamples > 0)
     {
-        auto end = static_cast<int64_t>(change.sampleOffset) + change.rampSamples;
-        last = static_cast<int>(std::clamp<int64_t>(end, first, blockEnd));
+        auto rampEnd =
+            static_cast<int64_t>(change.sampleOffset) + change.rampSamples;
+        last = static_cast<int>(std::clamp<int64_t>(rampEnd, first, blockEnd));
     }
 
     if (auto next = nextFor(position); next >= 0)
-        last = std::min(last, std::clamp((*this)[next].sampleOffset, 0, blockEnd) - 1);
+        last =
+            std::min(last, std::clamp((*this)[next].sampleOffset, 0, blockEnd) - 1);
 }
 
 } // namespace MakeASound

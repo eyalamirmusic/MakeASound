@@ -7,20 +7,7 @@
 namespace MakeASound
 {
 
-// A planar block of float samples that either owns its storage or refers to
-// storage owned by someone else: a host's channel array, another Buffer, the
-// backend's scratch. Every access goes through a table of per-channel pointers
-// plus a start offset, so a sub-range or a channel subset is another Buffer
-// over the same table with no storage of its own and no channel cap.
-//
-// Move-only. A copy would have to decide between aliasing and allocating, and
-// neither is right on an audio thread, so copying is spelled out: copyOf() for
-// a deep copy, getSubBuffer(0) for an alias. Everything that does not allocate
-// is noexcept; the four members that can allocate are the two owning
-// constructors, setSize and copyOf.
-//
-// Constness lives in the reference: a const Buffer hands out ConstChannels and
-// cannot be sliced, since the slice would be writable.
+// Planar float samples, owned or referred to. Copy with copyOf() or getSubBuffer(0).
 class Buffer
 {
 public:
@@ -35,7 +22,7 @@ public:
     // Owning, zeroed.
     Buffer(int numChannelsToUse, int numSamplesToUse);
 
-    // Referring: channel c is channelsToUse[c] + startSampleToUse.
+    // Referring; the table must outlive the buffer.
     Buffer(float* const* channelsToUse,
            int numChannelsToUse,
            int numSamplesToUse,
@@ -62,9 +49,7 @@ public:
 
     static Buffer copyOf(const Buffer& source);
 
-    // Gives the buffer storage of its own, zeroed, dropping anything it referred
-    // to. Capacity is never released, so after one call at the largest shape every
-    // equal-or-smaller call is allocation-free.
+    // Owning and zeroed. Allocation-free when no larger than an earlier size.
     void setSize(int numChannelsToUse, int numSamplesToUse);
 
     // Drops owned storage and refers instead.
@@ -105,13 +90,11 @@ public:
         return channels[channel] + startSample;
     }
 
-    // The table the channels are read through, with the offset reported beside
-    // it rather than applied: a buffer over sample 0 of its table (every owning
-    // buffer, and anything a host handed over) can pass this straight to a C API.
+    // Not offset by getStartSample().
     float* const* getChannelPointers() const noexcept { return channels; }
     int getStartSample() const noexcept { return startSample; }
 
-    // Referring buffers over part of this one, clamped to its shape.
+    // Referring, clamped to this buffer's shape.
     Buffer getSubBuffer(int start, int numSamplesToUse) noexcept
     {
         auto first = std::clamp(start, 0, numSamples);
@@ -144,7 +127,7 @@ public:
             channel.fill(value);
     }
 
-    // Copies the channels and samples both buffers have; the rest is left as it was.
+    // Only the channels and samples both buffers have.
     void copyFrom(const Buffer& other) noexcept
     {
         forEachSharedChannel(
@@ -187,9 +170,7 @@ public:
         return {channels, startSample, numSamples, numChannels};
     }
 
-    // Yields a Span per channel. The shape is held by value rather than through a
-    // pointer back to the Buffer, so an iterator stays valid once the Buffer it
-    // came from is gone: `for (auto channel: info.getOutput())` is safe.
+    // Holds the shape by value, so it stays valid after its Buffer is gone.
     template <typename T>
     class ChannelIterator
     {
@@ -257,10 +238,7 @@ private:
     bool owning = false;
 };
 
-// A Buffer referring to a read-only channel table (a host's inputs, a const
-// view), only ever handed out as const, so nothing can write through it. Holds
-// no storage and allocates nothing: the table must outlive it, as for any
-// referring Buffer.
+// A referring Buffer reachable only as const; the table must outlive it.
 class ReadOnlyBuffer
 {
 public:
@@ -268,8 +246,6 @@ public:
                    int numChannelsToUse,
                    int numSamplesToUse,
                    int startSampleToUse = 0) noexcept
-        // The one place the const promise is kept by hand: the Buffer is
-        // private and reachable only as const.
         : buffer(const_cast<float* const*>(channelsToUse),
                  numChannelsToUse,
                  numSamplesToUse,
@@ -284,7 +260,7 @@ private:
     Buffer buffer;
 };
 
-// Zeroes a host's channel table, skipping a null table or channel.
+// Skips a null table or channel.
 inline void
     clearChannels(float* const* channels, int numChannels, int numSamples) noexcept
 {

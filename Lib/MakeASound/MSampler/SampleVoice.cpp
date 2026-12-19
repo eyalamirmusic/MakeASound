@@ -52,7 +52,6 @@ void SampleVoice::stop(int fadeSamples) noexcept
     if (sample == nullptr)
         return;
 
-    // Already silent: nothing to fade.
     if (paused)
     {
         clear();
@@ -165,10 +164,12 @@ bool SampleVoice::addTo(Buffer& output) noexcept
         auto fraction = static_cast<float>(position - static_cast<double>(index));
         auto nextIndex = index + 1;
 
-        // A loop reads across its seam into frame 0; a one-shot holds its last
-        // frame rather than ramping towards a silence that is not in the file.
         if (nextIndex >= frames)
-            nextIndex = looping ? 0 : index;
+        {
+            auto loopSeamIndex = 0;
+            auto heldLastFrameIndex = index;
+            nextIndex = looping ? loopSeamIndex : heldLastFrameIndex;
+        }
 
         auto read = [&](int channel) noexcept
         {
