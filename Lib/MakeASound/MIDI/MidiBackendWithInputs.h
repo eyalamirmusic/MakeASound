@@ -11,11 +11,7 @@
 namespace MakeASound
 {
 
-// The half of a backend that is the same on every platform: the list of open
-// inputs, the lock the drain shares with it, the flags their MIDI thread raises,
-// and the last error. `Port` is the backend's own input, which holds a
-// MidiInputPipe named `pipe` beside whatever native handles it needs; opening
-// one, and everything native, stays the backend's.
+// The open-input list shared by every backend. `Port` has a MidiInputPipe `pipe`.
 template <class Port>
 class MidiBackendWithInputs : public MidiBackend
 {
@@ -30,9 +26,6 @@ public:
         return lastError.load(std::memory_order_relaxed);
     }
 
-    // A backend whose input thread has to be kept out of the list while it
-    // changes overrides these two to do that around removeInput() and
-    // removeAllInputs().
     void closeInput(int portId) override { removeInput(portId); }
     void closeAllInputs() override { removeAllInputs(); }
 
@@ -58,8 +51,6 @@ public:
 
     void drainMessages(Vector<MidiInputEvent>& out) override
     {
-        // Contended only while a port is opening or closing, and this is the
-        // audio thread: the events keep, so the block gives up its turn instead.
         auto lock = ScopedTryLock(inputsLock);
 
         if (!lock.held)
@@ -76,9 +67,7 @@ public:
     }
 
 protected:
-    // A port with its pipe opened, not yet in the list: built before the lock is
-    // taken, since sizing the buffers allocates and the drain has better things
-    // to do than wait behind that.
+    // Not yet in the list; pass it to addInput().
     OwningPointer<Port> makeInput(int portId, const MidiInputCallback& cb)
     {
         auto port = EA::makeOwned<Port>();
@@ -97,8 +86,6 @@ protected:
         return added;
     }
 
-    // A port's destructor is where its native side lets go, so it runs under
-    // the lock, before the drain can see the list again.
     void removeInput(int portId)
     {
         auto lock = ScopedSpinLock(inputsLock);
@@ -111,8 +98,7 @@ protected:
         inputs.clear();
     }
 
-    // Turns what the MIDI thread flagged into notifications, on whichever thread
-    // the backend sweeps from.
+    // Never on the audio thread: it notifies.
     void publishInputFlags()
     {
         if (inputFlags.overflowed.exchange(false))
@@ -129,19 +115,14 @@ protected:
     }
 
     EA::OwnedVector<Port> inputs;
-
-    // Guards `inputs` against the thread draining it. An open or close holds it;
-    // drainMessages() only ever tries for it, so the audio thread never waits.
     EA::Locks::PrimitiveSpinLock inputsLock;
 
     MidiInputFlags inputFlags;
 
-    // MidiMessage::timestamp is seconds from here, on MidiManager::now()'s clock.
+    // MidiMessage::timestamp is in seconds from here.
     MidiTimePoint epoch;
 
 private:
-    // sendMessage() is callable from an audio thread and getLastError() from the
-    // host's, so this is read and written across threads.
     std::atomic<Error> lastError {Error::NoError};
 };
 

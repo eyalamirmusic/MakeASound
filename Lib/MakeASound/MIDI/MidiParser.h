@@ -12,17 +12,14 @@
 namespace MakeASound
 {
 
-// A complete message, as a view into storage the parser owns. Valid only for
-// the duration of the sink call — copy what you keep.
+// Valid only during the sink call: copy what you keep.
 struct MidiMessageView
 {
     Span<const std::uint8_t> bytes;
     MidiTimePoint timestamp {};
 };
 
-// A non-owning call target: two pointers, no heap, no std::function. Binds to
-// any callable for the duration of the feed() call it is passed to; a
-// default-constructed one is a no-op.
+// Non-owning and allocation-free: the callable must outlive the feed() call.
 template <class... Args>
 class MidiSink
 {
@@ -55,17 +52,10 @@ private:
 
 using MidiMessageSink = MidiSink<const MidiMessageView&>;
 
-// Byte count of the whole dump as it was seen, including the leading 0xF0 and
-// the terminating 0xF7 when one arrived.
+// The dropped dump's byte count, framing bytes included.
 using MidiSysExDropSink = MidiSink<int>;
 
-// Platform-agnostic MIDI 1.0 byte-stream parser: running status, interleaved
-// realtime bytes, and SysEx assembled into a buffer the owner hands in. Pure —
-// no heap, no locks, no logging, no clock of its own — so every backend can
-// run it straight on the platform's MIDI thread.
-//
-// A message that spans feeds is stamped with the timestamp of the feed it
-// started in; realtime bytes are stamped with the feed they arrived in.
+// MIDI 1.0 byte-stream parser. Allocation- and lock-free: safe on the MIDI thread.
 class MidiParser
 {
 public:
@@ -76,28 +66,22 @@ public:
     MidiParser() = default;
     explicit MidiParser(Span<std::uint8_t> buffer) noexcept;
 
-    // The assembly buffer for SysEx. Anything longer is dropped, so size it for
-    // the largest dump the port should accept. Resets any dump in flight.
+    // A longer dump is dropped. Resets any dump in flight.
     void setSysExBuffer(Span<std::uint8_t> buffer) noexcept;
 
-    // Parses `bytes`, calling `onMessage` once per complete message and
-    // `onSysExDropped` once per dump that overflowed the buffer or was
-    // abandoned. Feeding nothing still runs the timeout, so an owner with a
-    // stalled dump can tick the parser from its own thread.
+    // A message spanning feeds keeps its first feed's timestamp. Empty `bytes`
+    // still runs the SysEx timeout.
     void feed(Span<const std::uint8_t> bytes,
               MidiTimePoint timestamp,
               MidiMessageSink onMessage,
               MidiSysExDropSink onSysExDropped = {}) noexcept;
 
-    // Forgets running status and anything half-parsed, silently.
     void reset() noexcept;
 
-    // Both are filtered by default, matching what the MIDI input side has
-    // always delivered.
+    // Both filtered by default.
     void setIgnoredTypes(bool clock, bool activeSense) noexcept;
 
-    // How long a dump may stall before it is abandoned, measured against the
-    // timestamps fed in rather than any clock of the parser's own.
+    // Measured against the timestamps fed in.
     void setSysExTimeout(Milliseconds timeout) noexcept;
 
     bool isInSysEx() const noexcept { return inSysEx; }

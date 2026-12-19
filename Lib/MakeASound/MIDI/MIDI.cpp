@@ -93,8 +93,6 @@ bool Buffer::addSysEx(const uint8_t* bytes, int size, int sampleOffset) noexcept
         return false;
     }
 
-    // memmove: the source may be this arena's own bytes (a buffer adding one of
-    // its events again), which never overlap the free space, but costs nothing.
     auto* copy = arena.data() + arenaUsed;
     std::memmove(copy, bytes, static_cast<size_t>(size));
     arenaUsed += size;
@@ -129,8 +127,6 @@ void Buffer::rebase(const uint8_t* from, int size, const uint8_t* to) noexcept
     if (size <= 0 || from == to)
         return;
 
-    // As integers: the event may point anywhere, and ordering unrelated
-    // pointers is unspecified.
     auto start = reinterpret_cast<std::uintptr_t>(from);
 
     for (auto& event: *this)
@@ -154,8 +150,6 @@ void Buffer::rebase(const uint8_t* from, int size, const uint8_t* to) noexcept
 
 void Buffer::addFrom(const Buffer& other) noexcept
 {
-    // The merged size, not the source's: a destination that is already holding a
-    // block hits its capacity mid-loop otherwise, and grows a step at a time.
     reserveAtLeast(size() + other.size());
 
     for (auto& e: other)
@@ -252,8 +246,6 @@ Event Event::sysEx(const uint8_t* bytes, int size, int sampleOffset) noexcept
 
     auto sysEx = SysEx {};
 
-    // Malformed input still yields an event, so audio-thread callers can
-    // push it without branching.
     assert(bytes != nullptr && size >= 0 && size <= SysEx::maxBytes
            && "SysEx payload exceeds MIDI::SysEx::maxBytes");
 
@@ -280,7 +272,6 @@ Event Event::sysExReferring(const uint8_t* bytes,
 
     auto message = SysEx {};
 
-    // Past the inline size, `data` holds the address (SysEx::bytes reads it).
     if (bytes != nullptr && size > 0)
     {
         std::memcpy(message.data.data(), &bytes, sizeof(bytes));
@@ -469,7 +460,6 @@ RawBytes toBytes(const Event& event) noexcept
         },
         [&](const SysEx& sx)
         {
-            // Whole or not at all: a truncated dump is a malformed message.
             if (sx.size > RawBytes::maxBytes)
                 return;
 
