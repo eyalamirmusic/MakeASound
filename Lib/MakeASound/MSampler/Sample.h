@@ -10,32 +10,23 @@ namespace MakeASound::MSampler
 
 class Sample;
 
-// How every Sample is held. It is a plain shared_ptr, but every Sample is made by
-// makeSample() through makeMessageThreadPtr(), so the audio thread can copy and
-// drop one freely: the reaper keeps the last reference, and frees the sample on
-// the message thread once nobody else holds it.
+// The audio thread may copy and drop one; it is freed on the message thread.
 using SamplePtr = std::shared_ptr<const Sample>;
 
-// A shared sample over the audio, or null for an empty buffer or a rate <= 0.
-// Message thread (it registers the sample with the reaper, which locks and
-// allocates).
+// Message thread. Null for an empty buffer or a rate <= 0.
 SamplePtr makeSample(Buffer audio, double sampleRate);
 
-// Decoded PCM audio, planar float, at the rate it was recorded at. Immutable once
-// made: a Mixer reads it on the audio thread while the game holds it, so nothing
-// may write to it after construction.
+// Immutable decoded audio, planar float, at its recorded rate.
 class Sample
 {
 public:
-    // Only makeSample() can make a Key, so every Sample is reaper-tracked.
     class Key
     {
         Key() = default;
         friend SamplePtr makeSample(Buffer audio, double sampleRate);
     };
 
-    // Takes the audio: an owning buffer is moved in, a referring one is copied,
-    // so the sample never points at memory someone else frees.
+    // Copies a referring buffer.
     Sample(Key, Buffer audioToUse, double sampleRateToUse);
 
     Sample(const Sample&) = delete;
@@ -47,7 +38,6 @@ public:
     double getSampleRate() const noexcept { return sampleRate; }
     bool isEmpty() const noexcept { return audio.isEmpty() || sampleRate <= 0.0; }
 
-    // The length in seconds at its own rate.
     double getLengthSeconds() const noexcept;
 
     ConstChannel getChannel(int channel) const noexcept

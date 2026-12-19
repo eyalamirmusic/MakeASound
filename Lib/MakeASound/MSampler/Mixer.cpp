@@ -15,15 +15,13 @@ Mixer::Mixer(const MixerOptions& optionsToUse)
 
     soundSlots.resize(static_cast<std::size_t>(numSoundVoices));
 
-    // Room for every voice to fade at once (a stopAll()) plus a replaced music.
-    tails.resize(static_cast<std::size_t>(numSoundVoices) + 2);
+    constexpr auto musicTails = 2;
+    tails.resize(static_cast<std::size_t>(numSoundVoices + musicTails));
 
     masterGain.reset(1.f);
     musicGain.reset(1.f);
     soundGain.reset(1.f);
 }
-
-// --- Control thread ----------------------------------------------------------
 
 bool Mixer::push(CommandType type, float value)
 {
@@ -147,8 +145,6 @@ bool Mixer::setSoundVolume(float volume)
     return true;
 }
 
-// --- Host thread -------------------------------------------------------------
-
 void Mixer::prepare(const ProcessSpec& spec)
 {
     sampleRate = spec.sampleRate;
@@ -180,8 +176,6 @@ void Mixer::prepare(const ProcessSpec& spec)
     for (auto& slot: tails)
         slot.voice.setDeviceRate(sampleRate);
 }
-
-// --- Audio thread ------------------------------------------------------------
 
 void Mixer::reset() noexcept
 {
@@ -227,9 +221,8 @@ void Mixer::renderChunk(Buffer& output) noexcept
     auto numSamples = output.getNumSamples();
     auto channels = std::min(output.getNumChannels(), musicBus.getNumChannels());
 
-    // With no output channel the voices still advance, through one bus channel,
-    // so time keeps moving and one-shots still end.
-    auto busChannels = std::max(channels, 1);
+    constexpr auto minChannelsToAdvanceVoices = 1;
+    auto busChannels = std::max(channels, minChannelsToAdvanceVoices);
 
     auto music = musicBus.getChannelSubset(0, busChannels).getSubBuffer(0, numSamples);
     auto sound = soundBus.getChannelSubset(0, busChannels).getSubBuffer(0, numSamples);
@@ -258,7 +251,6 @@ void Mixer::renderSlot(Slot& slot, Buffer& bus) noexcept
     if (!slot.voice.isActive())
         return;
 
-    // A voice that ends drops its sample here: never the last reference.
     if (!slot.voice.addTo(bus) && &slot == &musicSlot)
         musicEndedSerial.store(slot.serial, std::memory_order_release);
 }
@@ -320,7 +312,6 @@ void Mixer::applyCommands() noexcept
                 break;
         }
 
-        // A dropped sound's sample goes here, never as the last reference.
         command.sample.reset();
     }
 }
@@ -362,15 +353,12 @@ void Mixer::moveToTail(Slot& slot) noexcept
                              [](const Slot& candidate)
                              { return !candidate.voice.isActive(); });
 
-    // Every tail still fading: the oldest is cut short.
     if (tail == tails.end())
         tail = std::min_element(tails.begin(),
                                 tails.end(),
                                 [](const Slot& a, const Slot& b)
                                 { return a.order < b.order; });
 
-    // A move: no reference count changes, and the old tail's sample (if any) is
-    // dropped as a non-last reference.
     *tail = std::move(slot);
     tail->voice.stop(fadeSamples);
     slot.voice.clear();

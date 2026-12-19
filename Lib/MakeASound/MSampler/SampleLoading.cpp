@@ -12,7 +12,6 @@ using Decoding::decode;
 using Decoding::decodeBytes;
 using Decoding::viewBytes;
 
-// Every Ogg stream starts with a page, and every page with "OggS".
 bool startsWithOggPage(Span<const std::uint8_t> bytes) noexcept
 {
     return bytes.size() >= 4 && bytes[0] == 'O' && bytes[1] == 'g' && bytes[2] == 'g'
