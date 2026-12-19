@@ -95,7 +95,6 @@ AVAudioSessionCategoryOptions toOptions(const SessionOptions& requested,
         flags |= AVAudioSessionCategoryOptionAllowBluetooth;
 #endif
 
-        // Record cannot take A2DP, which is output only.
         if (category == SessionCategory::PlayAndRecord)
             flags |= AVAudioSessionCategoryOptionAllowBluetoothA2DP;
     }
@@ -138,8 +137,7 @@ bool hasAudioSession()
     return true;
 }
 
-// The prompt is the system's: it asks on the first activation that can capture,
-// once per install, whatever mayAskUser says.
+// iOS prompts on the first capturing activation, whatever mayAskUser says.
 Error applySessionConfig(const SessionConfig& config, const SessionRequest& request)
 {
     @autoreleasepool
@@ -150,8 +148,6 @@ Error applySessionConfig(const SessionConfig& config, const SessionRequest& requ
                                                      ? SessionCategory::PlayAndRecord
                                                      : SessionCategory::Playback);
 
-        // Asking for a capture side the category cannot carry opens a stream that
-        // reads silence, which is harder to diagnose than a refusal.
         if (request.wantsInput && !canRecord(category))
             return Error::INVALID_PARAMETER;
 
@@ -159,7 +155,6 @@ Error applySessionConfig(const SessionConfig& config, const SessionRequest& requ
 
         auto options = toOptions(config.options, category);
 
-        // An unset mode leaves whatever the app set itself, as it always did.
         auto applied = config.mode.has_value()
                            ? [session setCategory:toCategory(category)
                                              mode:toMode(*config.mode)
@@ -172,8 +167,6 @@ Error applySessionConfig(const SessionConfig& config, const SessionRequest& requ
         if (!applied)
             return Error::INVALID_PARAMETER;
 
-        // Preferences, not settings: the route grants what it can and getSessionState
-        // reports the result, so a refusal here is not worth failing the open over.
         if (config.preferredSampleRate > 0)
             [session setPreferredSampleRate:config.preferredSampleRate error:nil];
 
@@ -197,7 +190,6 @@ Error deactivateSession()
     {
         auto* session = [AVAudioSession sharedInstance];
 
-        // Other apps stay ducked until they are told the session let go.
         auto options =
             AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation;
 

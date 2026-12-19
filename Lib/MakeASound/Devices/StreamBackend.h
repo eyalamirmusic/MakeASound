@@ -8,20 +8,13 @@
 namespace MakeASound
 {
 
-// What DeviceManager needs from whatever runs its stream. Internal: no public
-// header includes this.
-//
-// miniaudio is the backend for everything, and also owns enumeration and the
-// notification queue. A backend that only runs streams for a special case (voice
-// processing on Apple) implements this alone; a full native backend would add
-// enumeration beside it.
+// Internal: what DeviceManager needs from whatever runs its stream. See README.md.
 class StreamBackend
 {
 public:
     virtual ~StreamBackend() = default;
 
-    // On failure nothing is left running. A backend that recovers on its own keeps
-    // retrying a config that names a device, as long as autoRecover is set.
+    // On failure nothing is left running.
     virtual Error start(const StreamConfig& configToUse) = 0;
     virtual void stop() = 0;
 

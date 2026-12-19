@@ -10,16 +10,12 @@ namespace
 {
 constexpr auto sysExStatus = std::uint8_t {0xF0};
 
-// What counts as a MIDI port: anything else on a client is a control or a timer
-// port that would only clutter a host's list.
 constexpr auto midiPortTypes = SND_SEQ_PORT_TYPE_MIDI_GENERIC
                                | SND_SEQ_PORT_TYPE_SYNTH
                                | SND_SEQ_PORT_TYPE_APPLICATION;
 
 unsigned int capabilitiesFor(Direction direction)
 {
-    // A port we read from is one the sequencer calls readable, and a port we
-    // send to is one it calls writable: the names are the port's, not ours.
     if (direction == Direction::Input)
         return SND_SEQ_PORT_CAP_READ | SND_SEQ_PORT_CAP_SUBS_READ;
 
@@ -91,8 +87,6 @@ MidiTimePoint toTimePoint(const snd_seq_event_t& event, MidiTimePoint queueEpoch
 
     const auto& time = event.time.time;
 
-    // A port with no timestamping, or the first nanosecond of the queue: either
-    // way the closest thing to a stamp is the moment it is being read.
     if (!real || (time.tv_sec == 0 && time.tv_nsec == 0))
         return std::chrono::steady_clock::now();
 
@@ -112,8 +106,6 @@ std::string getPortName(snd_seq_client_info_t* client, snd_seq_port_info_t* port
     name += ":";
     name += portName != nullptr ? portName : "";
 
-    // The numeric pair earns its place: two ports of one device are told apart
-    // by nothing else.
     name += " " + std::to_string(snd_seq_port_info_get_client(port));
     name += ":" + std::to_string(snd_seq_port_info_get_port(port));
 
@@ -152,8 +144,6 @@ Vector<MidiPortInfo> getPorts(snd_seq_t* seq,
     {
         auto client = snd_seq_client_info_get_client(clientInfo);
 
-        // The system client owns the announce and timer ports, which carry no
-        // MIDI.
         if (client == SND_SEQ_CLIENT_SYSTEM)
             continue;
 
@@ -218,14 +208,10 @@ int buildEvent(snd_midi_event_t* coder,
 
     const auto* bytes = message.data() + offset;
 
-    // Only the first fragment of a dump begins with 0xF0; the rest are data, so
-    // what makes them a dump is where the message started.
     if (message[0] == sysExStatus)
     {
         auto chunk = std::min(remaining, maxSysExChunkBytes);
 
-        // The event points straight at the caller's bytes, which the send copies
-        // out before it returns: a dump of any size costs no buffer of ours.
         snd_seq_ev_set_sysex(&event, chunk, const_cast<std::uint8_t*>(bytes));
 
         return chunk;
@@ -238,8 +224,6 @@ int buildEvent(snd_midi_event_t* coder,
 
     if (taken <= 0 || event.type == SND_SEQ_EVENT_NONE)
     {
-        // Half a message left in the coder would go out in front of the next
-        // one, so an incomplete stream ends its life here.
         snd_midi_event_reset_encode(coder);
         return 0;
     }

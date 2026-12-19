@@ -1,26 +1,15 @@
 // The JS half of AudioSession-Web.cpp and NativeFormat-Web.cpp.
 
 addToLibrary({
-  // A browser opens an AudioContext suspended until the page has had a gesture,
-  // and miniaudio resumes its streams on the first click or touch only, once.
-  // This resumes every started stream not running on any press or key, for as
-  // long as the page lives, so a key on the typing keyboard starts the sound as
-  // a click does, and a stream opened later is covered too. Safari leaves a
-  // context 'interrupted' (not 'suspended') after a call, the lock screen or
-  // another tab's audio, and a phone browser may stop one while the page is
-  // hidden, so it is tried again when the page shows. Which events count as a
-  // gesture differs: a touch's pointerdown does not on a phone, its pointerup
-  // and touchend do; a resume the browser refuses is let go quietly. Passive
-  // and in the capture phase, so nothing the page does with the event gets in
-  // the way.
+  // Resumes every started stream on any gesture, and when the page shows again.
+  // See Devices/README.md.
   makeasound_resume_on_gesture: () => {
     if (typeof document == 'undefined' || globalThis.makeAsoundResumesOnGesture)
       return;
 
     globalThis.makeAsoundResumesOnGesture = true;
 
-    // miniaudio's ScriptProcessor devices, or the AudioWorklet backend's
-    // started contexts (CustomBackend-WebAudioWorklet.js).
+    // miniaudio's devices and the AudioWorklet backend's started contexts.
     const resume = () => {
       const wake = (context) => {
         if (context.state !== 'running' && context.state !== 'closed')
@@ -56,8 +45,7 @@ addToLibrary({
       window.addEventListener('pageshow', resume);
   },
 
-  // The Audio Session API (Safari 17 and later), set before the stream's
-  // AudioContext is made. Elsewhere there is none to set.
+  // Safari 17+ only; set before the stream's AudioContext is made.
   makeasound_set_web_audio_session_type__deps: ['$UTF8ToString'],
   makeasound_set_web_audio_session_type: (type) => {
     if (typeof navigator == 'undefined' || !navigator.audioSession)
@@ -69,9 +57,7 @@ addToLibrary({
     }
   },
 
-  // What miniaudio's own device query does, once per process rather than once
-  // per device per enumeration: a settings panel enumerates twice a second, and
-  // every AudioContext the query made was a new one. 0 where there is none.
+  // Asked once per process; 0 where there is no AudioContext.
   makeasound_web_sample_rate: () => {
     try {
       const Context = globalThis.AudioContext || globalThis.webkitAudioContext;

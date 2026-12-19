@@ -40,8 +40,6 @@ SessionConfig makeRecordingSessionConfig(const SessionState& current)
     config.category = SessionCategory::PlayAndRecord;
     config.options.defaultToSpeaker = true;
 
-    // A spoken-audio app (a podcast player, say) is a Playback one: PlayAndRecord
-    // refuses the mode, and the whole setCategory with it.
     if (config.mode == SessionMode::SpokenAudio)
         config.mode = SessionMode::Default;
 
@@ -75,10 +73,7 @@ int getSessionHolders() noexcept
 SessionOptions getOptionsForCategory(const SessionOptions& options,
                                      SessionCategory category)
 {
-    // AVAudioSessionTypes.h, option by option. Output-only categories already route
-    // to Bluetooth A2DP and AirPlay and cannot be told so; Bluetooth HFP is a
-    // microphone, so Record keeps it. Ambient always mixes, and ducking from it is
-    // refused.
+    // Per AVAudioSessionTypes.h, option by option.
     auto mixes = category == SessionCategory::Playback
                  || category == SessionCategory::PlayAndRecord;
 

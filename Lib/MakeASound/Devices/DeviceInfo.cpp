@@ -15,7 +15,6 @@ struct BackendName
     const char* label;
 };
 
-// Order is cosmetic; availability is DeviceManager::getAvailableBackends.
 constexpr auto backendNames =
     std::array {BackendName {Backend::WASAPI, "WASAPI"},
                 BackendName {Backend::DirectSound, "DirectSound"},
@@ -133,18 +132,11 @@ bool deviceSupportsSampleRate(const DeviceInfo& device, int rate)
 int pickCompatibleSampleRate(const DeviceInfo& output, const DeviceInfo& input)
 {
     auto supports = [](const DeviceInfo& device, int rate)
-    {
-        // A side that isn't there constrains nothing.
-        return device.sampleRates.empty() || deviceSupportsSampleRate(device, rate);
-    };
+    { return device.sampleRates.empty() || deviceSupportsSampleRate(device, rate); };
 
     auto isCommon = [&](int rate)
     { return supports(output, rate) && supports(input, rate); };
 
-    // The rate a device is already clocked at beats the one it would prefer. Moving a
-    // shared device re-clocks it under every other app using it, and where the
-    // platform resamples instead, the stream quietly pays for a converter nothing in
-    // the API would have shown.
     if (output.currentSampleRate > 0 && isCommon(output.currentSampleRate))
         return output.currentSampleRate;
 
@@ -171,7 +163,6 @@ int pickCompatibleSampleRate(const DeviceInfo& output, const DeviceInfo& input)
     if (!output.sampleRates.empty())
         return output.sampleRates.front();
 
-    // Input-only machine, or an output side that was never filled in.
     if (input.preferredSampleRate > 0)
         return input.preferredSampleRate;
 
