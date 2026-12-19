@@ -55,7 +55,6 @@ constexpr bool isLittleEndian(Encoding encoding) noexcept
            || encoding == Encoding::float64LE;
 }
 
-// Inline, unlike ByteOrder's storeU32BE: it runs per sample.
 template <Encoding encoding>
 void storeU32(std::uint8_t* out, std::uint32_t word) noexcept
 {
@@ -90,8 +89,6 @@ void storeU64(std::uint8_t* out, std::uint64_t word) noexcept
     }
 }
 
-// One sample in the encoding: float input through the full-scale int32, int32
-// input as it is; float files take float input's value unchanged.
 template <Encoding encoding, typename Sample>
 void store(std::uint8_t* out, Sample sample) noexcept
 {
@@ -115,7 +112,7 @@ void store(std::uint8_t* out, Sample sample) noexcept
         if constexpr (isFloatInput)
             value = (double) sample;
         else
-            value = (double) sample / 2147483648.0;
+            value = (double) sample / int32Range;
 
         storeU64<encoding>(out, std::bit_cast<std::uint64_t>(value));
     }
@@ -128,7 +125,6 @@ void store(std::uint8_t* out, Sample sample) noexcept
         else
             fullScale = sample;
 
-        // The top bytes of the full-scale value are the arithmetic shift's low ones.
         auto word = (std::uint32_t) fullScale;
 
         if constexpr (encoding == Encoding::unsigned8)

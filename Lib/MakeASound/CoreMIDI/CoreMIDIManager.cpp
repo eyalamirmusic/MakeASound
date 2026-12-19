@@ -13,15 +13,8 @@ namespace MakeASound::CoreMIDI
 {
 namespace
 {
-// How often the run loop turns what the receive thread flagged into
-// notifications. One sweep per interval, so a host that stopped draining costs a
-// few notifications a second rather than one per dropped message.
 constexpr auto flagSweepSeconds = 0.1;
 
-// The MIDI server is launched on demand and quits once its last client is gone,
-// so a client that arrives while it is going down or coming back up is refused.
-// Relaunching takes under a second, so a client is asked for again for two before
-// the failure stands; a machine with no server at all pays that wait per client.
 constexpr auto clientAttempts = 20;
 constexpr auto clientRetryDelay = eacp::Time::MS {100};
 
@@ -44,7 +37,7 @@ OSStatus createClient(MIDIClientRef& client, Create&& create)
     return status;
 }
 
-// A name Core MIDI can hold, or null for one it cannot encode.
+// Null when the text cannot be encoded.
 eacp::CFRef<CFStringRef> createName(const std::string& text) noexcept
 {
     return {CFStringCreateWithCString(nullptr, text.c_str(), kCFStringEncodingUTF8)};
@@ -53,8 +46,6 @@ eacp::CFRef<CFStringRef> createName(const std::string& text) noexcept
 
 InputPort::~InputPort()
 {
-    // Core MIDI first, so nothing can be in a receive block for storage that is
-    // about to go away with the rest of this object.
     if (virtualDestination != 0)
         MIDIEndpointDispose(virtualDestination);
 
@@ -74,8 +65,6 @@ void InputPort::receive(const MIDIPacketList* list)
 
 NotifyLoop& NotifyLoop::get()
 {
-    // Deliberately never destroyed: the loop has to outlive every client in the
-    // process, static destruction order included.
     return eacp::Singleton::getImmortal<NotifyLoop>();
 }
 
@@ -84,24 +73,17 @@ NotifyLoop::NotifyLoop()
     auto ready = eacp::Threads::TaskSemaphore {};
     auto* signal = &ready;
 
-    // Never returns, so shutdown passes it by as it would a detached thread.
     eacp::Threads::launch(
         [this, signal]
         {
             loop.store(CFRunLoopGetCurrent());
 
-            // A source with nothing to do: CFRunLoopRun returns at once on a loop
-            // that has none, and every manager's timer comes and goes.
             auto context = CFRunLoopSourceContext {};
             context.perform = [](void*) {};
 
             auto* idle = CFRunLoopSourceCreate(nullptr, 0, &context);
             CFRunLoopAddSource(CFRunLoopGetCurrent(), idle, kCFRunLoopDefaultMode);
 
-            // Never disposed, so the MIDI server always has a client of ours (see
-            // the header). Created here, before any manager's, so the
-            // notification pin lands on this loop as before. A failure is the
-            // first manager's to report: its own create fails the same way.
             createClient(keepAlive,
                          [](MIDIClientRef* out)
                          {
@@ -113,8 +95,6 @@ NotifyLoop::NotifyLoop()
 
             signal->signal();
 
-            // Anything in the process can CFRunLoopStop this loop, and every
-            // later call() would then wait on a loop that had returned.
             while (true)
                 CFRunLoopRun();
         },
@@ -156,8 +136,6 @@ MidiManager::MidiManager()
 
 MidiManager::~MidiManager()
 {
-    // Closes the gate first, and waits for whatever was already through it: past
-    // here the notify block has nothing left to call.
     {
         auto lock = eacp::Threads::ScopedLock(gate->mutex);
         gate->owner = nullptr;
@@ -228,8 +206,6 @@ void MidiManager::stop()
         sweepTimer.release();
     }
 
-    // Ports before the client: nothing may still be pointing at this manager by
-    // the time the client that could call it is gone.
     if (inputPort != 0)
         MIDIPortDispose(inputPort);
 
@@ -251,7 +227,6 @@ void MidiManager::handleNotification(const MIDINotification* message)
 
     auto added = message->messageID == kMIDIMsgObjectAdded;
 
-    // kMIDIMsgSetupChanged needs nothing: every enumeration rescans anyway.
     if (!added && message->messageID != kMIDIMsgObjectRemoved)
         return;
 
@@ -310,9 +285,9 @@ InputPort* MidiManager::createInput(int portId, const MidiInputCallback& cb)
 
 Error MidiManager::openInput(int portId, const MidiInputCallback& cb)
 {
-    // A virtual port's id, which no system port answers to. Rejected before the
-    // close below, which would otherwise take that virtual port with it.
-    if (portId < 0)
+    auto isVirtualPortId = portId < 0;
+
+    if (isVirtualPortId)
         return record(Error::INVALID_PARAMETER);
 
     closeInput(portId);
@@ -360,8 +335,6 @@ std::optional<int> MidiManager::openVirtualInput(const std::string& name,
     auto portId = nextVirtualPortId--;
     auto* port = createInput(portId, cb);
 
-    // The names invert here: a port we receive on is a Core MIDI destination,
-    // which is why openVirtualOutput below is the one that makes a source.
     auto endpoint = MIDIEndpointRef {};
     auto status = MIDIDestinationCreateWithBlock(
         client, cfName, &endpoint, ^(const MIDIPacketList* list, void*) {
@@ -439,7 +412,6 @@ bool MidiManager::isOutputOpen() const
 
 Error MidiManager::sendMessage(const std::uint8_t* bytes, std::size_t size)
 {
-    // Sending to nothing used to succeed silently, which reads as a dead cable.
     if (!isOutputOpen())
         return record(Error::INVALID_USE);
 
@@ -450,13 +422,8 @@ Error MidiManager::sendMessage(const std::uint8_t* bytes, std::size_t size)
     auto sent = 0;
     auto buffer = PacketListBuffer {};
 
-    // Core MIDI schedules on the stamp and delivers anything already past at
-    // once, so "now" is a real reading rather than the 0 that loses the message
-    // its timestamp on the way through.
     auto timestamp = static_cast<MIDITimeStamp>(mach_absolute_time());
 
-    // A dump longer than one list goes out as a run of stack-built ones, so
-    // nothing here reaches the heap and no async send request outlives the call.
     while (sent < total)
     {
         auto taken = buildPacketList(buffer, bytes + sent, total - sent, timestamp);

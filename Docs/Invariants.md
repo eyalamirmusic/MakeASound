@@ -2,6 +2,14 @@
 
 Area-specific invariants, moved verbatim from `CLAUDE.md`. The cross-cutting ones (no throwing on the audio or MIDI path, allocation-free audio thread, id paths, shipped identities, AAX tools, `VST3Common.h` first, the plugin database schema) stay in `CLAUDE.md` under "Hard rules". Read the section for the area you are changing.
 
+## Audio core
+
+- `Buffer` is move-only, because a copy would have to alias or allocate, and neither is right on an audio thread. Its only allocating members are the two owning constructors, `setSize` and `copyOf`. `setSize` never releases capacity, so after one call at the largest shape every equal-or-smaller call is allocation-free.
+- `ProcessContext::prepare` reserves the MIDI buffers (stand-ins included), `paramChanges` and the bus vectors; none of them grows after it.
+- `Processor::prepare` never runs on the audio thread or concurrently with `process`. `Engine` meets a re-opened device in a shape nobody prepared for with silence and a restart request instead.
+- `ProcessSpec::sampleRate` stays a double, exactly as the host gave it; a rounded rate never feeds time-to-sample maths.
+- A `Playhead` field the host did not supply keeps its default (120 BPM, 4/4), so a processor reads every field without a zero tempo or a 0/0 meter. Adapters treat a host tempo or time signature of 0 as not supplied.
+
 ## Device library
 
 - Every notification takes two paths: `notificationCallback` (immediate) and the queue drained by `drainNotifications()`. Keep both fed from `notifyHost`.
@@ -12,6 +20,11 @@ Area-specific invariants, moved verbatim from `CLAUDE.md`. The cross-cutting one
 - A stream backend calls `holdSession()` once its stream is open and `releaseSession()` when it closes, never `deactivateSession()`. The last release deactivates, so one `DeviceManager` closing (Speech's microphone, say) does not stop another.
 - Defaults are direction-explicit (`getDefaultOutputConfig()`, `...InputConfig()`, `...DuplexConfig()`), because an unwanted capture side costs a microphone permission. `getDefaultConfig()` is only a legacy alias for the duplex one, kept for old callers: don't use it in new code, examples or docs.
 - Core MIDI clients live on the process-wide `NotifyLoop` thread. ALSA sends use `snd_seq_event_output` and drain, never `_direct`, which allocates. In WinMM, `drainMessages()` is the audio thread's, so nothing that notifies runs there.
+- MIDI inputs: `drainMessages()` only try-locks the input list and skips the block when it is contended, so the audio thread never waits. A port is built and opened (which allocates) before it joins the list, and its native side is torn down in its destructor, under the lock and before its storage goes. `MidiInputPipe::open` sizes everything the MIDI thread touches, so `feed()` and `drainInto()` stay allocation-free.
+- The MIDI thread never notifies: it raises `MidiInputFlags`, and the backend publishes them from a thread that may lock. `notifyHost` calls the host's callback with no lock held, and a backend updates its own state before raising, so the callback may call back into the manager.
+- MIDI port names (Core MIDI's display-name fallback, WinMM's `szPname` plus port number) are strings hosts already store: don't change how they are composed.
+- WinMM: the input callback calls no multimedia function but `midiInAddBuffer`, and never re-arms a buffer once the port is closing; re-arming one that `midiInReset` handed back wedges the machine minutes later. Outgoing SysEx goes through `sysExOut`, sized at open; a longer dump is refused, never allocated for.
+- Core MIDI sends build their packet lists on the stack (`PacketListBuffer`, not zeroed), never on the heap.
 
 ## Plugin core
 
@@ -44,3 +57,11 @@ Area-specific invariants, moved verbatim from `CLAUDE.md`. The cross-cutting one
 - The microphone is a `DeviceManager` input stream. Speech never uses an `AVAudioEngine` or touches `AVAudioSession` directly.
 - `Recognizer::endSession` destroys the session outside `sessionLock`, so its teardown (which may stop a stream) never waits on a thread inside `appendAudio`.
 - `Recognizer::finish` re-checks `Shared::owner` after `onError`, which may destroy the `Recognizer`.
+
+## Files
+
+- The readers' `read`/`readInt32` never allocate: each reader allocates its scratch once, at `open()` (`makeReadScratch`), and `FileSource` turns stdio buffering off, because stdio would otherwise allocate its buffer on the first read. The writers allocate their scratch at `open()` too (`makeWriteScratch`).
+- The writers' destructors call `finish()` inside a catch-all, because building the final header can throw `std::bad_alloc` and a consumer's sink may throw, and nothing may leave a destructor.
+- `FileAccess-Default.cpp` needs a 64-bit `off_t`: CMake defines `_FILE_OFFSET_BITS=64` for the library, so 32-bit Linux gets one too. Windows opens through `_wfsopen` with `_SH_DENYNO`, for paths outside the ANSI code page and the same sharing `fopen` gives elsewhere (`_wfopen_s` would deny it).
+- A WAV header written with `headerPadding` puts the first chunk after the format chunk at byte 96 whether the header is RIFF (with `JUNK`) or RF64 (with `ds64`), so `finish()` can turn it into RF64 in place. Keep the `JUNK` and `ds64` sizes in step.
+- AIFF `'sowt'` is written for `pcm16` only, because Core Audio reads every `'sowt'` file as 16-bit.

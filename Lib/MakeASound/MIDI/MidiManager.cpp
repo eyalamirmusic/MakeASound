@@ -136,7 +136,6 @@ Error MidiManager::sendMessage(const std::uint8_t* bytes, std::size_t size)
 
 Error MidiManager::sendMessage(const MIDI::Event& event)
 {
-    // A SysEx goes whole, at any length (a long one from a Buffer's arena).
     auto scratch = MIDI::RawBytes {};
     auto bytes = MIDI::wireBytes(event, scratch);
 

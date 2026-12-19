@@ -7,13 +7,10 @@
 namespace MakeASound
 {
 
-// One host automation point, by the parameter's index in the plugin's list. A
-// step when rampSamples is 0; otherwise a line whose sample sampleOffset + k
-// (0 <= k <= rampSamples) holds previousValue + (value - previousValue) * k /
-// rampSamples, so it may end past the block. Values are normalized.
+// Normalized; a step when rampSamples is 0, else a line that may end past the block.
 struct ParameterChange
 {
-    // Its value at `sample`, which must not lie before sampleOffset.
+    // `sample` must not lie before sampleOffset.
     float valueAt(int sample) const noexcept;
 
     int index = 0;
@@ -23,39 +20,23 @@ struct ParameterChange
     float previousValue = 0.f;
 };
 
-// A block's automation, sorted by offset, each change carrying both its ends.
-// Reserved ahead of the block and never grown on the audio thread.
-//
-// Two walks split it for code that cannot follow a ramp sample by sample, both
-// allocation-free: forEachSegment() for a plugin's own process (sub-blocks over
-// which it reads its parameters once), forEachStep() for a host feeding a plugin
-// whose format has no ramps (CLAP). Both clamp offsets into the block.
+// Reserved ahead of the block; never grown on the audio thread.
 struct ParameterChanges : Vector<ParameterChange>
 {
-    // Stable and allocation-free, as MIDI::Buffer::sortByOffset().
+    // Stable and allocation-free.
     void sortByOffset() noexcept;
 
-    // Parameter `index` at `sample`, from a sorted list: `fallback` when no
-    // change is for it.
+    // From a sorted list; `fallback` when no change is for `index`.
     float valueAt(int index, int sample, float fallback) const noexcept;
 
-    // The position of the next change after `position` for the same parameter,
-    // or -1.
+    // The next change for the same parameter, or -1.
     int nextFor(int position) const noexcept;
 
-    // The first and last samples of a block of `numSamples` that the change at
-    // `position` sets, from a sorted list: its offset clamped into the block,
-    // and the end of its ramp (its offset, for a step) held short of the next
-    // change of its parameter and of the block's end. `last` < `first` when a
-    // later change at the same sample supersedes it.
+    // From a sorted list. `last` < `first` when a later change supersedes it.
     void spanOf(int position, int numSamples, int& first, int& last) const noexcept;
 
-    // The changes as steps, change by change in list order:
-    // visit(position, offset, value, isLast) once for a step, and for a ramp at
-    // its first sample, every `rampStep` samples along it (each holding its
-    // value there) and at its last, isLast true on a change's final call. The
-    // calls are in time order within a change, not across changes: a host sorts
-    // what it collects. A superseded change is skipped.
+    // visit(position, offset, value, isLast), every `rampStep` samples along a
+    // ramp. In time order within a change only; superseded changes are skipped.
     template <typename Visit>
     void forEachStep(int numSamples, int rampStep, Visit&& visit) const
     {
@@ -78,22 +59,18 @@ struct ParameterChanges : Vector<ParameterChange>
                 continue;
             }
 
-            // A ramp that starts past the block holds its start value in it.
-            auto at = [&change](int sample) noexcept
+            auto valueHeldUntilStart = [&change](int sample) noexcept
             { return change.valueAt(std::max(sample, change.sampleOffset)); };
 
             for (auto sample = first; sample < last; sample += stride)
-                visit(position, sample, at(sample), false);
+                visit(position, sample, valueHeldUntilStart(sample), false);
 
-            visit(position, last, at(last), true);
+            visit(position, last, valueHeldUntilStart(last), true);
         }
     }
 
-    // Consecutive sub-blocks covering [0, numSamples): visit(start, length),
-    // a new one at each change's offset and, while a ramp runs, at most
-    // `rampStep` samples long. Within one, a plugin that reads
-    // valueAt(index, start, current) once is never more than `rampStep`
-    // samples behind a ramp and never misses a step.
+    // visit(start, length) over [0, numSamples), split at each change and every
+    // `rampStep` samples while a ramp runs.
     template <typename Visit>
     void forEachSegment(int numSamples, int rampStep, Visit&& visit) const
     {
