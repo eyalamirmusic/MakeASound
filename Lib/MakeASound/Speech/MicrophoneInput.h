@@ -6,10 +6,7 @@
 
 namespace MakeASound::Speech::Detail
 {
-// AudioInput::Microphone, for a backend that takes audio blocks: the default input
-// device on a DeviceManager of its own, opened in the session the policy allows
-// (see AudioSessionPolicy), its blocks handed to `sink` on the message thread
-// through an AudioFeed. Use it on the message thread.
+// The default input device. Message thread only; `sink` is called there too.
 class MicrophoneInput
 {
 public:
@@ -19,15 +16,14 @@ public:
     MicrophoneInput(const MicrophoneInput&) = delete;
     MicrophoneInput& operator=(const MicrophoneInput&) = delete;
 
-    // Opens the stream. The error says why not, with nothing left open and the
-    // session as it was.
+    // On error, nothing is left open and the session is as it was.
     std::optional<Error> start(AudioSessionPolicy policy);
 
-    // Closes the stream, hands what it heard last to the sink, and puts the
-    // session back. Nothing reaches the sink after it returns.
+    // Nothing reaches the sink after it returns.
     void stop();
 
 private:
+    std::optional<Error> makeRouteCaptureReady(const SessionConfig& session);
     void restoreSession();
 
     AudioFeed feed;

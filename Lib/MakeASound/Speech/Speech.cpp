@@ -6,10 +6,6 @@
 #include <algorithm>
 #include <cmath>
 
-// The rules Speech.h promises, kept here for every backend: a backend reports from
-// any thread through Detail::SessionEvents, and the Recognizer moves each report to
-// the main thread and drops the ones from a session that is no longer current.
-
 namespace MakeASound::Speech
 {
 namespace
@@ -69,9 +65,7 @@ void requestAuthorization(AudioInput input, AuthorizationCallback onResult)
         });
 }
 
-// What a session's events reach the Recognizer through: the owner until it is
-// destroyed, and which of its sessions is the current one. Only touched on the
-// main thread.
+// Main thread only.
 struct Recognizer::Shared
 {
     Recognizer* owner = nullptr;
@@ -189,25 +183,22 @@ void Recognizer::finish(std::optional<Error> error)
     ++shared->generation;
     endSession();
 
-    // onError may destroy the Recognizer; the shared state says whether it did.
-    auto state = shared;
+    auto survivesCallbacks = [state = shared, this] { return state->owner == this; };
 
     if (error)
         onError(*error);
 
-    if (state->owner == this)
+    if (survivesCallbacks())
         onEnded();
 }
 
-// The session is destroyed outside the lock, so its teardown (which may stop a
-// stream) never waits on a thread that is appending audio.
 void Recognizer::endSession()
 {
-    auto ended = OwningPointer<Detail::Session> {};
+    auto destroyedOutsideLock = OwningPointer<Detail::Session> {};
 
     {
         auto lock = eacp::Threads::ScopedLock {sessionLock};
-        ended = std::move(session);
+        destroyedOutsideLock = std::move(session);
     }
 }
 } // namespace MakeASound::Speech

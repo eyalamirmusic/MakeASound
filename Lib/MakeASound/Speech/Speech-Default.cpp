@@ -1,9 +1,5 @@
 #include "SpeechPlatform.h"
 
-// Where there is no recognizer: Windows, Linux, Android and the web. Every query
-// says so, and every session finishes at once with ErrorCode::Unsupported, through
-// the same callbacks as anywhere else.
-
 namespace MakeASound::Speech
 {
 bool isSupported(AudioInput)

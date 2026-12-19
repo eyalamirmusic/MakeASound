@@ -73,6 +73,13 @@ Area-specific invariants, moved verbatim from `CLAUDE.md`. The cross-cutting one
 - No process-wide format registries: what a host scans and stamps is what its `FormatManager` holds. An Audio Unit stamps as its component version, so a cache holding them stamps through the formats (`useFormatStamps`).
 - Hosting tests load only `Tests/HostFixtures` and Apple's built-in AUs. A fixture that crashes or hangs is scanned only through a worker.
 
+## Speech
+
+- Nothing asks the user for anything, or opens the microphone, unless the Info.plist has the usage description it needs: the system ends an app that does. `requestAuthorization` never asks while headless, so the tests never prompt.
+- The microphone is a `DeviceManager` input stream. Speech never uses an `AVAudioEngine` or touches `AVAudioSession` directly.
+- `Recognizer::endSession` destroys the session outside `sessionLock`, so its teardown (which may stop a stream) never waits on a thread inside `appendAudio`.
+- `Recognizer::finish` re-checks `Shared::owner` after `onError`, which may destroy the `Recognizer`.
+
 ## Files
 
 - The readers' `read`/`readInt32` never allocate: each reader allocates its scratch once, at `open()` (`makeReadScratch`), and `FileSource` turns stdio buffering off, because stdio would otherwise allocate its buffer on the first read. The writers allocate their scratch at `open()` too (`makeWriteScratch`).
