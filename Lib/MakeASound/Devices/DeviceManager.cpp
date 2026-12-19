@@ -51,9 +51,6 @@ Error DeviceManager::setBackend(Backend backendToUse)
 
     auto error = pimpl->setBackend(backendToUse);
 
-    // The backend dropped its config; drop ours with it, and the remembered callback
-    // shape, so the next stream's first callback reads as dirty rather than being
-    // compared against one from a different API.
     config = {};
     prevInfo = {};
 
@@ -68,9 +65,6 @@ StreamConfig DeviceManager::makeDefaultConfig(bool wantsOutput,
     auto input = wantsInput ? getDefaultInputDevice() : DeviceInfo {};
     auto output = wantsOutput ? getDefaultOutputDevice() : DeviceInfo {};
 
-    // A side the machine doesn't have stays unset: asking for a duplex stream on a
-    // desktop with no microphone fails the whole open, taking the outputs down with
-    // the input that was never there.
     if (output.hasChannels(false))
         defaultConfig.output = StreamParameters(output, false);
 
@@ -106,8 +100,6 @@ StreamConfig DeviceManager::getDefaultConfig() const
 
 void DeviceManager::setSessionConfig(const SessionConfig& sessionConfigToUse) const
 {
-    // Straight onto the backend, like the notification callback: every open reads it
-    // there, including the ones recovery drives from its own thread.
     pimpl->sessionConfig = sessionConfigToUse;
 
     if (voicePimpl != nullptr)
@@ -177,9 +169,6 @@ VoiceProcessingBackend* DeviceManager::ensureVoiceBackend()
         if (voicePimpl == nullptr)
             return nullptr;
 
-        // Whatever the host set before this backend existed, and the miniaudio
-        // backend's queue for its notifications, so drainNotifications() and the
-        // notification callback hear from both.
         voicePimpl->sessionConfig = pimpl->sessionConfig;
         voicePimpl->autoRecover = pimpl->autoRecover.load();
 
@@ -193,8 +182,6 @@ VoiceProcessingBackend* DeviceManager::ensureVoiceBackend()
 
 void DeviceManager::setNotificationCallback(const NotificationCallback& cb) const
 {
-    // Straight onto the backend rather than forwarded at openStream, so it survives
-    // every re-open and is in place before the first one.
     pimpl->setNotificationCallback(cb);
 }
 
@@ -266,8 +253,6 @@ Error DeviceManager::openStream()
     return pimpl->start(config);
 }
 
-// Refused here, before either backend sees it, rather than handed to miniaudio
-// without the processing: see VoiceProcessingOptions for why there is no fallback.
 Error DeviceManager::openVoiceProcessingStream(const Callback& wrapped)
 {
     usingVoiceProcessing = false;
@@ -293,11 +278,6 @@ Error DeviceManager::openVoiceProcessingStream(const Callback& wrapped)
     return voice->start(config);
 }
 
-// On iOS the route has no input until the session can capture: the context leaves the
-// session alone, so a default duplex config read before any capturing stream comes
-// back without one, and the voice stream would be refused for a microphone it was
-// about to bring up itself. The session decides the route there, so a missing input
-// is taken from it once the voice session is active.
 void DeviceManager::adoptSessionInput()
 {
     if (config.input.has_value() || !hasAudioSession()

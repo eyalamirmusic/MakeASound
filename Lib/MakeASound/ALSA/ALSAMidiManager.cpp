@@ -16,33 +16,17 @@ namespace MakeASound::ALSA
 {
 namespace
 {
-// How long the input thread waits for something to happen before it looks at the
-// clock. The SysEx timeout is measured on that thread, so a dump left hanging by
-// a pulled cable is abandoned within one of these.
 constexpr auto pollTimeoutMs = 100;
 
-// How often the sweeper turns what the input thread left behind into
-// notifications. One sweep per interval, so a host that stopped draining costs a
-// few notifications a second rather than one per dropped message.
 constexpr auto sweepInterval = eacp::Time::MS {100};
 
-// How long the host waits for the input thread to answer a park. It answers
-// within a poll's return; this is only here so a thread that died cannot take
-// the thread that asked with it.
 constexpr auto parkTimeout = eacp::Time::MS {2000};
 
-// Room for a large dump to arrive as one event rather than a run of them. The
-// library allocates it once, here, rather than on the input thread.
 constexpr auto inputBufferBytes = 128 * 1024;
 
-// All the encoder ever sees is a short message: a dump goes out pointing at the
-// caller's own bytes instead.
 constexpr auto encoderBufferBytes = 256;
 
-// alsa-lib writes its own diagnostics to stderr through a process-wide hook. A
-// machine with no sequencer is an ordinary state here, not something to print on
-// a host's terminal, so the hook is silenced for as long as we are the one
-// calling.
+// Silences alsa-lib's process-wide stderr hook while in scope.
 struct ScopedQuietAlsa
 {
     ScopedQuietAlsa() { snd_lib_error_set_handler(&ignore); }
@@ -90,9 +74,6 @@ void WakeFd::clear() noexcept
 
 InputPort::~InputPort()
 {
-    // The input thread is parked for as long as this runs, so unsubscribing is
-    // all there is to do: nothing can be inside the pipe's feed() for storage
-    // that is about to go away with the rest of this object.
     if (seq == nullptr)
         return;
 
@@ -130,15 +111,10 @@ void MidiManager::start()
 {
     auto quiet = ScopedQuietAlsa {};
 
-    // One client for the process, speaking both ways: a subscription is how a
-    // port is opened here, and both directions go through the same handle.
     auto result = snd_seq_open(&seq, "default", SND_SEQ_OPEN_DUPLEX, 0);
 
     if (result < 0)
     {
-        // A machine with no sequencer - a container with no /dev/snd/seq, a
-        // kernel with no snd-seq - is an ordinary state, reported rather than
-        // raised. isAvailable() is false and everything else is a no-op.
         seq = nullptr;
         record(result);
         return;
@@ -160,8 +136,6 @@ void MidiManager::start()
         return;
     }
 
-    // Every message keeps its own status byte, so what the parser sees is the
-    // wire and not a stream leaning on a status it was never handed.
     snd_midi_event_no_status(decoder, 1);
 
     startQueue();
@@ -186,8 +160,6 @@ void MidiManager::start()
         return;
     }
 
-    // Hotplug is a subscription like any other: the system client announces
-    // every port that comes and goes on this one.
     snd_seq_connect_from(
         seq, inputPort, SND_SEQ_CLIENT_SYSTEM, SND_SEQ_PORT_SYSTEM_ANNOUNCE);
 
@@ -256,8 +228,6 @@ void MidiManager::startQueue()
 
     if (queueId < 0)
     {
-        // Without a queue the kernel stamps nothing and arrivals fall back to
-        // the moment they are read.
         queueId = -1;
         return;
     }
@@ -281,8 +251,6 @@ void MidiManager::startQueue()
     auto elapsed = std::chrono::seconds {time->tv_sec}
                    + std::chrono::nanoseconds {time->tv_nsec};
 
-    // Where the queue's clock read zero, taken once: both it and steady_clock
-    // are the machine's monotonic one, so the pair never drifts apart.
     queueEpoch = now - std::chrono::duration_cast<MidiTimePoint::duration>(elapsed);
 }
 
@@ -367,8 +335,6 @@ void MidiManager::processEvents()
 {
     snd_seq_event_t* event = nullptr;
 
-    // Asking what is pending fetches without blocking, which is what keeps this
-    // thread out of a read it would have to be woken from.
     while (snd_seq_event_input_pending(seq, 1) > 0)
     {
         if (snd_seq_event_input(seq, &event) < 0 || event == nullptr)
@@ -410,8 +376,6 @@ InputPort* MidiManager::findPort(const snd_seq_event_t& event)
 {
     for (auto& port: inputs)
     {
-        // A port of our own is told by where the event landed; a subscription
-        // shares one port with every other, so it is told by where it came from.
         if (port->seqPort >= 0)
         {
             if (port->seqPort == event.dest.port)
@@ -432,8 +396,6 @@ void MidiManager::tickPorts()
 {
     auto now = std::chrono::steady_clock::now();
 
-    // Feeding nothing runs the SysEx timeout against a dump nothing is adding
-    // to any more, which is what a poll that timed out is for.
     for (auto& port: inputs)
         port->pipe.feed({}, now);
 }
@@ -464,8 +426,6 @@ void MidiManager::publishFlags()
 
 void MidiManager::park()
 {
-    // A host that opens or closes a port from inside its own MIDI callback is
-    // already on the thread it would otherwise be waiting for.
     if (!running.load() || inputThread.isCurrentThread())
         return;
 
@@ -540,7 +500,6 @@ Address MidiManager::resolveOutput(int portId)
 
 InputPort* MidiManager::createInput(int portId, const MidiInputCallback& cb)
 {
-    // Everything the destructor needs is set before the port reaches the list.
     auto port = makeInput(portId, cb);
 
     port->seq = seq;
@@ -551,8 +510,6 @@ InputPort* MidiManager::createInput(int portId, const MidiInputCallback& cb)
 
 Error MidiManager::openInput(int portId, const MidiInputCallback& cb)
 {
-    // A virtual port's id, which no system port answers to. Rejected before the
-    // close below, which would otherwise take that virtual port with it.
     if (portId < 0)
         return record(Error::INVALID_PARAMETER);
 
@@ -569,8 +526,6 @@ Error MidiManager::openInput(int portId, const MidiInputCallback& cb)
     auto parking = Parked {*this};
     auto* port = createInput(portId, cb);
 
-    // Opening a port here is subscribing to it: what it reads reaches everyone
-    // who asked, us included, until the subscription goes away.
     auto result = snd_seq_connect_from(seq, inputPort, address.client, address.port);
 
     if (result < 0)
@@ -595,8 +550,6 @@ std::optional<int> MidiManager::openVirtualInput(const std::string& name,
 
     auto parking = Parked {*this};
 
-    // A virtual input is a port of ours that anything in the system may send to,
-    // which is what makes it the loopback a machine with no hardware still has.
     auto seqPort =
         createPort(name, SND_SEQ_PORT_CAP_WRITE | SND_SEQ_PORT_CAP_SUBS_WRITE, true);
 
@@ -615,8 +568,6 @@ std::optional<int> MidiManager::openVirtualInput(const std::string& name,
     return portId;
 }
 
-// Parking keeps the input thread out of the list; the lock removeInput takes is
-// for the drain, which parking does nothing for.
 void MidiManager::closeInput(int portId)
 {
     auto parking = Parked {*this};
@@ -700,7 +651,6 @@ int MidiManager::getSendPort() const
 
 Error MidiManager::sendMessage(const std::uint8_t* bytes, std::size_t size)
 {
-    // Sending to nothing used to succeed silently, which reads as a dead cable.
     if (!isOutputOpen())
         return record(Error::INVALID_USE);
 
@@ -710,8 +660,6 @@ Error MidiManager::sendMessage(const std::uint8_t* bytes, std::size_t size)
     auto message = Span<const std::uint8_t>(bytes, static_cast<int>(size));
     auto sent = 0;
 
-    // A dump of any size goes out as a run of stack-built events, so nothing
-    // here reaches the heap and nothing outlives the call.
     while (sent < message.size())
     {
         auto event = snd_seq_event_t {};
@@ -724,8 +672,6 @@ Error MidiManager::sendMessage(const std::uint8_t* bytes, std::size_t size)
         snd_seq_ev_set_subs(&event);
         snd_seq_ev_set_direct(&event);
 
-        // Through the library's own buffer rather than output_direct, which
-        // grows a scratch buffer of its own the first time it is handed a dump.
         auto result = snd_seq_event_output(seq, &event);
 
         if (result < 0)
@@ -734,8 +680,6 @@ Error MidiManager::sendMessage(const std::uint8_t* bytes, std::size_t size)
         sent += taken;
     }
 
-    // Nothing is on its way until this: the send is synchronous, as the façade
-    // says, and the events reach the kernel in the order they were built.
     return record(snd_seq_drain_output(seq));
 }
 

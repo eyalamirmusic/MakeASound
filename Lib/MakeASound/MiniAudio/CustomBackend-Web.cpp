@@ -1,7 +1,6 @@
 #include "CustomBackend.h"
 
-// No custom backend, weak so that a THREADS executable's AudioWorklet one
-// (CustomBackend-WebAudioWorklet.cpp, MakeASoundWebAudioWorklet) replaces it.
+// Weak: MakeASoundWebAudioWorklet's AudioWorklet backend replaces it.
 namespace MakeASound::MiniAudio
 {
 

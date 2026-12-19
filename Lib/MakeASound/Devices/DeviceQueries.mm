@@ -44,9 +44,6 @@ std::optional<std::string> coreAudioStringProperty(AudioObjectID id,
     return eacp::Strings::toStdString(owned);
 }
 
-// AudioObjectIDs are not DeviceInfo::id (a MiniAudio-assigned index), so we match on
-// the device name — which MiniAudio also reads from
-// kAudioDevicePropertyDeviceNameCFString, so the match is exact.
 std::optional<AudioObjectID> findCoreAudioDevice(const std::string& name)
 {
     for (auto id: coreAudioDeviceIds())
@@ -109,8 +106,6 @@ UInt32 queryUInt32(AudioObjectID id,
     return getObjectProperty(id, selector, value, scope) == noErr ? value : 0;
 }
 
-// The stream's own latency, on top of the device's: the HAL keeps them apart and an
-// app that reports only one is short by the other.
 UInt32 queryStreamLatency(AudioObjectID id, AudioObjectPropertyScope scope)
 {
     auto streams = getObjectPropertyArray<AudioStreamID>(
@@ -199,8 +194,6 @@ int getCurrentSampleRate(const DeviceInfo& device)
 
 std::optional<NativeFormat> getNativeFormat(bool /*input*/)
 {
-    // The HAL describes every device on its own; the backend's per-device query is
-    // the same set of property reads and costs nothing extra.
     return std::nullopt;
 }
 

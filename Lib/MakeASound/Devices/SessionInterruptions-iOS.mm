@@ -27,8 +27,6 @@ public:
     {
         @autoreleasepool
         {
-            // Copied into the block. No queue, so nothing waits on a main run loop
-            // that a command-line host does not have.
             auto events = handler;
 
             auto* center = [NSNotificationCenter defaultCenter];

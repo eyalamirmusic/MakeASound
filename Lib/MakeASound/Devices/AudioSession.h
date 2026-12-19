@@ -9,29 +9,22 @@
 namespace MakeASound
 {
 
-// What the platform's audio session lets an app be. Only iOS has one; everywhere
-// else hasAudioSession() is false and the calls below do nothing, but for the
-// web's applySessionConfig, which lets the page's gestures resume a stream the
-// browser opened suspended.
+// Only iOS has a session; elsewhere these do nothing (the web: see README.md).
 enum class SessionCategory
 {
-    // Output only, still audible with the ring switch silent. No microphone, so no
-    // usage description and no recording indicator.
+    // Output only, audible with the ring switch silent.
     Playback,
 
     Record,
 
-    // The only category that can capture, and the reason a duplex app needs
-    // NSMicrophoneUsageDescription.
+    // Needs NSMicrophoneUsageDescription.
     PlayAndRecord,
 
     // Output only, mixed with whatever else is playing and silenced by the switch.
     Ambient
 };
 
-// What the session tunes the route for, on top of the category. VoiceChat is what
-// voice processing wants (PlayAndRecord only); the others are listed for apps that
-// set one themselves.
+// Voice processing uses VoiceChat (PlayAndRecord only).
 enum class SessionMode
 {
     Default,
@@ -47,12 +40,10 @@ struct SessionOptions
     bool mixWithOthers = false;
     bool duckOthers = false;
 
-    // PlayAndRecord routes to the receiver unless this is set, which sounds like a
-    // broken phone.
+    // Without it, PlayAndRecord plays through the receiver.
     bool defaultToSpeaker = true;
 
-    // For PlayAndRecord (and a Bluetooth microphone in Record). Playback and Ambient
-    // always route to Bluetooth speakers and AirPlay, and cannot be asked to.
+    // For PlayAndRecord, and a Bluetooth microphone in Record.
     bool allowBluetooth = true;
     bool allowAirPlay = true;
 
@@ -67,15 +58,10 @@ struct SessionConfig
 
     SessionOptions options;
 
-    // Unset leaves the session's mode alone. A voice-processing stream sets
-    // VoiceChat unless this names another mode (see makeVoiceSessionConfig), and
-    // the session keeps it afterwards: an app that moves from a voice stream to an
-    // ordinary one and wants the Default mode back sets it here.
+    // Unset leaves the mode alone, including the VoiceChat a voice stream left.
     std::optional<SessionMode> mode;
 
-    // What to ask the route for. 0 follows the stream — the rate and block size the
-    // StreamConfig asked for. The route grants what it can either way, and
-    // getSessionState() says what that was.
+    // 0 follows the stream. getSessionState() reports what the route granted.
     int preferredSampleRate = 0;
     int preferredBlockSize = 0;
 
@@ -112,60 +98,42 @@ struct SessionState
                  inputLatencySeconds)
 };
 
-// What the stream opening the session needs from it.
 struct SessionRequest
 {
     // Resolves an unset category: PlayAndRecord with an input, Playback without.
     bool wantsInput = false;
 
-    // Puts the system's microphone prompt up for an input the user has not allowed
-    // (Android). A host's own open asks, recovery's retries never do: they would
-    // put the prompt back every interval after the user declined it.
+    // Android: may show the microphone prompt. Recovery's retries never ask.
     bool mayAskUser = false;
 };
 
 bool hasAudioSession();
 
-// What of `options` the category takes. iOS fails setCategory outright, with the
-// stream never opening, for an option the category cannot carry.
+// Drops options `category` cannot carry; iOS rejects the category over one.
 SessionOptions getOptionsForCategory(const SessionOptions& options,
                                      SessionCategory category);
 
-// Whether a session in `category` can capture: Record and PlayAndRecord.
 bool canRecord(SessionCategory category) noexcept;
 
-// The config that puts the session back as `state` found it: its category,
-// options and mode, and its rate and block size as the preferences.
+// The config that puts the session back as `state` found it.
 SessionConfig makeSessionConfig(const SessionState& state);
 
-// The session a stream that records beside the app's own streams opens with
-// (Speech's microphone, say), from what the session is doing now: `current` as it
-// is where its category can already record; otherwise PlayAndRecord with its
-// options and defaultToSpeaker, so its playback stays on the speaker, and its mode
-// unless PlayAndRecord cannot take it (SpokenAudio, which falls back to Default).
-// Its rate and block size stay the preferences either way, so the route does not
-// move under a stream that is already running. An unavailable session (every
-// platform but iOS) gives an empty config, which follows the stream.
+// For a stream recording beside the app's own (Speech's microphone): the route stays
+// put. Empty where there is no session. See README.md.
 SessionConfig makeRecordingSessionConfig(const SessionState& current);
 
-// Applies the config and activates. NoError where there is no session to apply it
-// to. PERMISSION_DENIED for an input the user has not allowed (Android).
+// Also activates. NoError where there is no session; PERMISSION_DENIED (Android)
+// for a refused input.
 Error applySessionConfig(const SessionConfig& config,
                          const SessionRequest& request = {});
 
 // Deactivates whatever holds it. A stream closing calls releaseSession instead.
 Error deactivateSession();
 
-// Every open stream holds the session, from a successful open to its close, and
-// only the last one to let go deactivates it: an app may run more than one
-// DeviceManager on the one session (its own and Speech's microphone, say), and
-// closing one must not stop the others. The stream backends call these, one
-// release for each hold; an app has no need to. Releasing with nothing held
-// deactivates and leaves the count at zero.
+// Stream backends only, one release per hold; the last release deactivates.
 void holdSession() noexcept;
 Error releaseSession();
 
-// How many streams hold the session now.
 int getSessionHolders() noexcept;
 
 SessionState getSessionState();

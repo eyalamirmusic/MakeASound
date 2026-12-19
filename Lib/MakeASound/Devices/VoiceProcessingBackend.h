@@ -11,19 +11,14 @@ namespace MakeASound
 class VoiceProcessingBackend : public StreamBackend
 {
 public:
-    // Bypass, gain control, output mute and ducking on the running stream, without
-    // re-opening it. INVALID_USE while nothing is running.
+    // Applied without re-opening. INVALID_USE while nothing is running.
     virtual Error setOptions(const VoiceProcessingOptions& options) = 0;
 
-    // Where this backend reports what the device did. DeviceManager points it at
-    // the miniaudio backend's queue, so a host reads one stream of notifications
-    // whichever backend is running.
+    // DeviceManager points this at the miniaudio backend's notifyHost.
     std::function<void(DeviceNotification)> notify = [](DeviceNotification) {};
 };
 
-// The one place a platform names its voice-processing backend: VoiceIO-Factory.cpp
-// on Apple, NullVoiceIO-Factory.cpp elsewhere (selected in Lib/Devices.cmake), which
-// returns null. isVoiceProcessingAvailable() is defined beside each.
+// VoiceIO-Factory.cpp on Apple; NullVoiceIO-Factory.cpp (null) elsewhere.
 OwningPointer<VoiceProcessingBackend> makeVoiceProcessingBackend();
 
 } // namespace MakeASound

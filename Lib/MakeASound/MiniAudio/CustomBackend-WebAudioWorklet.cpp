@@ -40,7 +40,7 @@ namespace MakeASound::MiniAudio
 {
 namespace WebAudioWorklet
 {
-// What miniaudio's own Web Audio backend asks for. A multiple of 16.
+// Must be a multiple of 16.
 constexpr auto stackSize = 128 * 1024;
 
 struct alignas(16) StackChunk
@@ -48,9 +48,8 @@ struct alignas(16) StackChunk
     std::byte bytes[16];
 };
 
-// One stream: an AudioContext of its own, its AudioWorklet scope (a Wasm Worker
-// running on the stack below) and the node in it. Made and torn down on the
-// page's thread; the audio thread reaches it only through process().
+// Made and torn down on the page's thread; the audio thread touches it only in
+// process().
 struct Stream
 {
     ma_device* device = nullptr;
@@ -68,26 +67,17 @@ struct Stream
     std::vector<float> playbackFrames;
     std::vector<float> captureFrames;
 
-    // Planar quanta a ScriptProcessor fills and empties, when the worklet could
-    // not be made (fallBack()).
     std::vector<float> fallbackInput;
     std::vector<float> fallbackOutput;
 
-    // Until the node exists, the worklet's start runs on, and an uninit in the
-    // meantime only marks the stream abandoned for it to finish.
     bool pending = true;
     bool abandoned = false;
 
-    // A Dekker pair: process() raises busy before it reads closing, an uninit
-    // raises closing before it waits for busy to fall, so once that wait ends
-    // no block touches the device again.
     std::atomic<bool> busy {false};
     std::atomic<bool> closing {false};
 };
 
-// Every stream not yet closed, the page's thread's alone. A stream leaves it only
-// once its context has closed (makeasound_worklet_closed), when no block can
-// still name it.
+// Page's thread only.
 std::vector<std::unique_ptr<Stream>>& getStreams()
 {
     static auto streams = std::vector<std::unique_ptr<Stream>> {};
@@ -123,7 +113,6 @@ void render(Stream& stream,
     {
         captured = stream.captureFrames.data();
 
-        // Silence until the microphone is connected, or if it never is.
         auto available =
             numInputs > 0 && inputs[0].samplesPerChannel == frames
                 ? std::min(inputs[0].numberOfChannels, stream.captureChannels)
@@ -163,8 +152,7 @@ void render(Stream& stream,
               0.0f);
 }
 
-// The audio thread: deinterleaved Web Audio blocks in and out, interleaved
-// frames to and from miniaudio, which converts them for the device's callback.
+// Audio thread.
 bool process(int numInputs,
              const AudioSampleFrame* inputs,
              int numOutputs,
@@ -199,14 +187,12 @@ bool process(int numInputs,
     return true;
 }
 
-// The context goes, and the stream with it once the context has closed.
 void close(Stream& stream)
 {
     stream.device = nullptr;
     makeasound_worklet_close(stream.context, stream.node, &stream);
 }
 
-// An uninit that came while the worklet was still starting: its start ends here.
 bool finishIfAbandoned(Stream& stream)
 {
     if (!stream.abandoned)
@@ -216,10 +202,6 @@ bool finishIfAbandoned(Stream& stream)
     return true;
 }
 
-// A worklet that cannot be made leaves the stream to a ScriptProcessor on the
-// same context, which runs process() on the page's thread a quantum at a time
-// (makeasound_worklet_render_fallback), so the open that already succeeded
-// still plays.
 void fallBack(Stream& stream, const char* why)
 {
     stream.pending = false;
@@ -250,7 +232,6 @@ void onProcessorCreated(EMSCRIPTEN_WEBAUDIO_T context, bool success, void* userD
     if (!success)
         return fallBack(stream, "the AudioWorklet processor could not be created");
 
-    // The input is the microphone's, mixed to the capture channel count.
     auto outputChannels = stream.playback ? stream.playbackChannels : 1;
 
     auto options = EmscriptenAudioWorkletNodeCreateOptions {};
@@ -268,8 +249,6 @@ void onProcessorCreated(EMSCRIPTEN_WEBAUDIO_T context, bool success, void* userD
     stream.node = emscripten_create_wasm_audio_worklet_node(
         context, "makeasound", &options, &process, &stream);
 
-    // A capture-only stream is connected too, since a node that reaches no
-    // destination is not processed: its output is silence.
     makeasound_worklet_connect(context, stream.node, stream.capture ? 1 : 0);
     stream.pending = false;
 }
@@ -319,7 +298,6 @@ ma_result onContextUninit(ma_context*)
     return MA_SUCCESS;
 }
 
-// Web Audio has only the default devices, as miniaudio's own backend says.
 ma_result onContextEnumerateDevices(ma_context* context,
                                     ma_enum_devices_callback_proc callback,
                                     void* userData)
@@ -342,7 +320,6 @@ ma_result onContextEnumerateDevices(ma_context* context,
     return MA_SUCCESS;
 }
 
-// Any channel count, at the rate the browser's contexts run at.
 ma_result onContextGetDeviceInfo(ma_context*,
                                  ma_device_type type,
                                  const ma_device_id*,
@@ -368,9 +345,6 @@ ma_result onContextGetDeviceInfo(ma_context*,
     return MA_SUCCESS;
 }
 
-// The context and its descriptors are known at once; the worklet thread and its
-// node come later, asynchronously, so nothing here waits for the page's loop. A
-// stream started before then plays once the node is connected.
 ma_result onDeviceInit(ma_device* device,
                        const ma_device_config* config,
                        ma_device_descriptor* playback,
@@ -395,8 +369,6 @@ ma_result onDeviceInit(ma_device* device,
     stream->playback = wantsPlayback;
     stream->capture = wantsCapture;
 
-    // As miniaudio's backend: a rate is asked for only by a playback stream,
-    // since Firefox captures badly at any rate but the device's.
     auto attributes = EmscriptenWebAudioCreateAttributes {};
     attributes.latencyHint =
         config->performanceProfile == ma_performance_profile_conservative
@@ -512,8 +484,7 @@ bool customBackendCallsBackPerPeriod()
 
 } // namespace MakeASound::MiniAudio
 
-// CustomBackend-WebAudioWorklet.js's ScriptProcessor, on the page's thread, with
-// one quantum of planar frames in the stream's fallback buffers.
+// From the JS ScriptProcessor fallback, on the page's thread.
 extern "C" EMSCRIPTEN_KEEPALIVE void makeasound_worklet_render_fallback(void* opaque)
 {
     using namespace MakeASound::MiniAudio::WebAudioWorklet;
@@ -529,8 +500,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE void makeasound_worklet_render_fallback(void* op
     process(stream.capture ? 1 : 0, &input, 1, &output, 0, nullptr, &stream);
 }
 
-// CustomBackend-WebAudioWorklet.js, once a stream's context has closed: no block
-// can name the stream any more.
+// From JS once the stream's context has closed; frees the stream.
 extern "C" EMSCRIPTEN_KEEPALIVE void makeasound_worklet_closed(void* closed)
 {
     using namespace MakeASound::MiniAudio::WebAudioWorklet;

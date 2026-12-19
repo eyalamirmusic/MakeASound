@@ -8,8 +8,7 @@
 namespace MakeASound
 {
 
-// macOS only (DeviceQueries.mm). The HAL device a DeviceInfo names, matched by
-// name: DeviceInfo::id is a MakeASound registry slot, not an AudioObjectID.
+// Matched by name: DeviceInfo::id is a registry slot, not an AudioObjectID.
 std::optional<AudioObjectID> findCoreAudioDeviceByName(const std::string& name);
 
 } // namespace MakeASound
