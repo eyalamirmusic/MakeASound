@@ -23,6 +23,7 @@
 
 #include <array>
 #include <cstring>
+#include <functional>
 #include <initializer_list>
 #include <map>
 #include <memory>
@@ -167,10 +168,28 @@ struct FakeComponent : AAX_IComponentDescriptor
                     type});
     }
 
-    AAX_Result AddAuxOutputStem(AAX_CFieldIndex, int32_t, const char[]) override
+    // Accepts the first `auxStemLimit` stems, or all of them when negative.
+    AAX_Result
+        AddAuxOutputStem(AAX_CFieldIndex, int32_t format, const char name[]) override
     {
+        ++auxStemsOffered;
+
+        if (auxStemLimit >= 0 && static_cast<int>(auxStems.size()) >= auxStemLimit)
+            return AAX_ERROR_UNIMPLEMENTED;
+
+        auxStems.push_back({static_cast<AAX_EStemFormat>(format), name});
         return AAX_SUCCESS;
     }
+
+    struct AuxStem
+    {
+        AAX_EStemFormat format = AAX_eStemFormat_None;
+        std::string name;
+    };
+
+    std::vector<AuxStem> auxStems;
+    int auxStemLimit = -1;
+    int auxStemsOffered = 0;
 
     AAX_Result AddPrivateData(AAX_CFieldIndex index, int32_t size, uint32_t) override
     {
@@ -267,8 +286,14 @@ struct FakeEffect : AAX_IEffectDescriptor
     AAX_IComponentDescriptor* NewComponentDescriptor() override
     {
         created.push_back(std::make_unique<FakeComponent>());
+
+        if (auxStemLimit)
+            created.back()->auxStemLimit = auxStemLimit();
+
         return created.back().get();
     }
+
+    std::function<int()> auxStemLimit;
 
     AAX_Result AddComponent(AAX_IComponentDescriptor* component) override
     {
@@ -351,8 +376,24 @@ struct FakeCollection : AAX_ICollection
     AAX_IEffectDescriptor* NewDescriptor() override
     {
         created.push_back(std::make_unique<FakeEffect>());
+        created.back()->auxStemLimit = [this]
+        {
+            auto index = componentsCreated++;
+
+            if (refuseAuxStems)
+                return 0;
+
+            return index < static_cast<int>(auxStemLimits.size())
+                       ? auxStemLimits[static_cast<size_t>(index)]
+                       : -1;
+        };
         return created.back().get();
     }
+
+    // Per component in creation order; a component past the end accepts all.
+    bool refuseAuxStems = false;
+    std::vector<int> auxStemLimits;
+    int componentsCreated = 0;
 
     AAX_Result AddEffect(const char* id, AAX_IEffectDescriptor* effect) override
     {
@@ -970,13 +1011,15 @@ struct AdapterHost
     }
 
     // Over `module` under `moduleBundle`, or as the host creates one (the test
-    // module under bundleId) when it is null.
+    // module under bundleId) when it is null. With `requireInit` off, a failed
+    // EffectInit leaves plugin() unusable.
     AdapterHost(const ModuleDescription* module,
                 std::string_view moduleBundle,
                 std::string effectId,
                 AAX_EStemFormat inputFormat,
                 AAX_EStemFormat outputFormat,
-                double rate = sampleRate)
+                double rate = sampleRate,
+                bool requireInit = true)
     {
         controller.effectId = std::move(effectId);
         controller.input = inputFormat;
@@ -996,7 +1039,8 @@ struct AdapterHost
         if (auto* made = adapter->wrapper())
             pluginPtr = static_cast<P*>(&made->plugin());
 
-        nano::check(initResult == AAX_SUCCESS && pluginPtr != nullptr);
+        if (requireInit)
+            nano::check(initResult == AAX_SUCCESS && pluginPtr != nullptr);
 
         adapter->ResetFieldData(
             AAX_FIELD_INDEX(Format::AlgorithmContext, privateData),
@@ -1045,6 +1089,19 @@ struct AdapterHost
         for (size_t ch = 0; ch < outputPointers.size() && ch < inputPointers.size();
              ++ch)
             outputPointers[ch] = inputPointers[ch];
+    }
+
+    void addAuxChannels(int count)
+    {
+        for (auto ch = 0; ch < count; ++ch)
+            outputs.emplace_back(bufferCapacity);
+
+        outputPointers.clear();
+
+        for (auto& channel: outputs)
+            outputPointers.push_back(channel.data());
+
+        context.outputs = outputPointers.data();
     }
 
     void fillInputs(float value)

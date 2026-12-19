@@ -2,6 +2,7 @@
 
 #include "AAXCommon.h"
 #include "AlgorithmContext.h"
+#include "Describe.h"
 #include "Parameters.h"
 #include "../Core/Description.h"
 #include "../Host/LatencyBaseline.h"
@@ -146,6 +147,8 @@ private:
     };
 
     AAX_Result createWrapper();
+    void bindAuxStems(const BusLayout& layout,
+                      const Vector<AcceptedAuxStem>& accepted);
     void registerParameters();
 
     // Set once EffectInit built everything; what a call off the main thread
@@ -242,6 +245,18 @@ private:
 
     Vector<const float*> inputTable;
     Vector<float*> outputTable;
+
+    struct ScratchBus
+    {
+        int bus = 0;
+        int numChannels = 0;
+    };
+
+    Vector<AcceptedAuxStem> boundStems;
+    Vector<AcceptedAuxStem> unboundStems;
+    Vector<ScratchBus> scratchOutputs;
+    Vector<float*> auxTable;
+    int auxChannels = 0;
 
     MIDI::Buffer incoming;
     std::array<std::uint8_t, MIDI::SysEx::maxBytes> sysExBuffer {};

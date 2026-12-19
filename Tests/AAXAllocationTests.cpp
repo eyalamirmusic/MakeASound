@@ -85,6 +85,56 @@ auto tJuce = test("Allocations/aaxJuceSchemeRenderIsOffTheHeap") = []
     check(host.plugin().processed > 0);
 };
 
+// Aux bus b holds b.
+struct MultiOutPlugin : Plugin
+{
+    std::string_view name() const override { return "MultiOut"; }
+
+    BusLayout getBusLayout() const override
+    {
+        auto layout = BusLayout::stereoInOut();
+        layout.outputs.add({"Stereo", 2, false});
+        layout.outputs.add({"Mono", 1, false});
+        layout.outputs.add({"Quad", 4, false});
+        return layout;
+    }
+
+    void prepare(const ProcessSpec&) override {}
+
+    void process(ProcessContext& context) noexcept override
+    {
+        for (auto bus = 1; bus < context.outputs.size(); ++bus)
+            context.outputs[bus].fill(static_cast<float>(bus));
+
+        ++processed;
+    }
+
+    int processed = 0;
+};
+
+auto tMultiOut = test("Allocations/aaxAuxOutputStemRenderIsOffTheHeap") = []
+{
+    auto standIn = Module::ScopedStandIn<MultiOutPlugin>(Module::gainStandIn);
+
+    // Its own description, so the stems are bound whatever ran before.
+    auto collection = FakeCollection {};
+    check(Format::describeEffects(collection, describeModule(), bundleId, "Test")
+          == AAX_SUCCESS);
+
+    auto host = AdapterHost<MultiOutPlugin>(
+        "Gain", AAX_eStemFormat_Stereo, AAX_eStemFormat_Stereo);
+    host.addAuxChannels(3);
+
+    check(allocationsOverBlocks(host) == 0);
+    check(host.plugin().processed > 0);
+
+    // The measured path wrote the stems: Stereo then Mono, after the main pair.
+    host.fillOutputs(9.f);
+    host.render(TestPlugins::blockSize);
+    check(host.output(2, 0) == 1.f && host.output(3, 0) == 1.f);
+    check(host.output(4, 0) == 2.f);
+};
+
 auto tHeld = test("Allocations/aaxHeldParameterRenderIsOffTheHeap") = []
 {
     {

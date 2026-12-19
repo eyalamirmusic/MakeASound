@@ -2212,5 +2212,593 @@ auto tSaveDirty = test("AAX/aSaveOrCompareRightAfterAWriteSeesIt") = []
     check(target.adapter->SetChunk(Format::chunkId, &saved.get()) == AAX_SUCCESS);
     check(near(target.plugin().params.amount.getNormalized(), 0.8));
 };
+
+// Aux bus b holds 10 * b; the main output keeps the input.
+struct MultiOutPlugin : Plugin
+{
+    static constexpr int numOutputs = 6;
+
+    std::string_view name() const override { return "MultiOut"; }
+
+    BusLayout getBusLayout() const override
+    {
+        auto layout = BusLayout::stereoInOut();
+        layout.outputs.add({"Kick", 2, false});
+        layout.outputs.add({"Snare", 1, false});
+        layout.outputs.add({"Surround", 4, false});
+        layout.outputs.add({"Toms", 2, false, false});
+        layout.outputs.add({"", 1, false});
+        return layout;
+    }
+
+    bool acceptsLayout(const BusLayout& proposed) const override
+    {
+        return proposed.outputs.size() == numOutputs
+               && proposed.getMainInputChannels()
+                      == proposed.getMainOutputChannels();
+    }
+
+    void prepare(const ProcessSpec&) override {}
+
+    void process(ProcessContext& context) noexcept override
+    {
+        for (auto bus = 0; bus < context.outputs.size() && bus < numOutputs; ++bus)
+        {
+            auto& buffer = context.outputs[bus];
+            widths[bus] = buffer.getNumChannels();
+
+            for (auto ch = 0; ch < buffer.getNumChannels(); ++ch)
+                if (buffer.getChannelPointers()[ch] == nullptr)
+                    ++nullChannels;
+
+            if (bus > 0)
+                buffer.fill(10.f * static_cast<float>(bus));
+        }
+    }
+
+    std::array<int, numOutputs> widths {};
+    int nullChannels = 0;
+};
+
+BusLayout withOutputs(std::initializer_list<int> widths)
+{
+    auto layout = BusLayout::stereoInOut();
+    layout.outputs.clear();
+
+    for (auto width: widths)
+        layout.outputs.add({"Out", width, layout.outputs.empty(), false});
+
+    return layout;
+}
+
+auto tAuxStemsMainOnly = test("AAX/aMainOnlyLayoutHasNoAuxStemsAndIsUnchanged") = []
+{
+    auto declared = BusLayout::stereoInOut();
+    check(Format::auxOutputStems(declared).empty());
+
+    auto layout = Format::layoutFor(
+        declared, {AAX_eStemFormat_Mono, AAX_eStemFormat_Mono});
+    check(layout.has_value());
+    check(layout->outputs.size() == 1);
+    check(layout->getMainInputChannels() == 1);
+    check(layout->getMainOutputChannels() == 1);
+};
+
+auto tAuxStemsStereo = test("AAX/eachMonoOrStereoAuxBusIsAStemInOrder") = []
+{
+    using Stem = Format::AuxStem;
+
+    check(Format::auxOutputStems(withOutputs({2, 2, 2}))
+          == Vector<Stem> {{1, AAX_eStemFormat_Stereo}, {2, AAX_eStemFormat_Stereo}});
+
+    // Pro Tools carries only mono and stereo aux stems; the rest are skipped.
+    check(Format::auxOutputStems(withOutputs({1, 4, 1, 0, 2, 6}))
+          == Vector<Stem> {{2, AAX_eStemFormat_Mono}, {4, AAX_eStemFormat_Stereo}});
+};
+
+auto tAuxStemsLimit = test("AAX/auxStemsStopAtProTools256ChannelLimit") = []
+{
+    auto layout = withOutputs({2});
+
+    for (auto bus = 0; bus < 200; ++bus)
+        layout.outputs.add({"Aux", 2, false});
+
+    layout.outputs.add({"Last", 1, false});
+
+    auto stems = Format::auxOutputStems(layout);
+    auto total = 2;
+
+    for (const auto& stem: stems)
+        total += Format::channelCount(stem.format);
+
+    // 127 stereo stems fill it to 256; the mono one no longer fits either.
+    check(stems.size() == 127);
+    check(total == 256);
+};
+
+auto tAuxStemsActive = test("AAX/layoutForMarksTheStemBusesActive") = []
+{
+    auto declared = withOutputs({2, 2, 4, 1});
+    auto layout = Format::layoutFor(
+        declared, {AAX_eStemFormat_Stereo, AAX_eStemFormat_Stereo});
+
+    check(layout.has_value());
+    check(layout->outputs.size() == 4);
+    check(layout->outputs[1].activeByDefault);
+    check(!layout->outputs[2].activeByDefault);
+    check(layout->outputs[2].numChannels == 4);
+    check(layout->outputs[3].activeByDefault);
+    check(layout->outputs[3].numChannels == 1);
+
+    // A bus no stem carries is off even when declared on: the host feeds none.
+    declared.outputs[2].activeByDefault = true;
+    layout = Format::layoutFor(
+        declared, {AAX_eStemFormat_Stereo, AAX_eStemFormat_Stereo});
+    check(layout.has_value() && !layout->outputs[2].activeByDefault);
+};
+
+auto tAuxStemsDescribed = test("AAX/eachComponentDescribesTheAuxStems") = []
+{
+    // A main-only plugin describes none. Held: the components live in it.
+    {
+        auto mainOnly = describeTestModule();
+
+        for (auto* component:
+             mainOnly.effect("com.makeasound.tests.Gain")->components)
+            check(component->auxStems.empty());
+    }
+
+    auto standIn = ScopedStandIn<MultiOutPlugin>(Module::gainStandIn);
+    auto collection = describeTestModule();
+    auto& components = collection.effect("com.makeasound.tests.Gain")->components;
+
+    check(stemIndicesOf(*collection.effect("com.makeasound.tests.Gain"), "Gain")
+          == std::set<int> {0, 2});
+
+    for (auto* component: components)
+    {
+        auto& stems = component->auxStems;
+        check(stems.size() == 4);
+
+        if (stems.size() != 4)
+            continue;
+
+        check(stems[0].format == AAX_eStemFormat_Stereo && stems[0].name == "Kick");
+        check(stems[1].format == AAX_eStemFormat_Mono && stems[1].name == "Snare");
+        check(stems[2].format == AAX_eStemFormat_Stereo && stems[2].name == "Toms");
+        check(stems[3].format == AAX_eStemFormat_Mono
+              && stems[3].name == "Aux 5");
+    }
+
+    // Each component's record: bus, width and first channel after the main's.
+    using Accepted = Format::AcceptedAuxStem;
+    auto id = std::string(effectIdFor("Gain"));
+    auto multiOut = MultiOutPlugin {};
+
+    for (auto format: {AAX_eStemFormat_Mono, AAX_eStemFormat_Stereo})
+    {
+        auto main = Format::channelCount(format);
+        check(Format::acceptedAuxStems(id, multiOut, format, format)
+              == Vector<Accepted> {{1, 2, main + 0},
+                                   {2, 1, main + 2},
+                                   {4, 2, main + 3},
+                                   {5, 1, main + 5}});
+    }
+
+    check(Format::acceptedAuxStems(
+              id, multiOut, AAX_eStemFormat_Mono, AAX_eStemFormat_Stereo)
+              .empty());
+
+    // Nor do they apply to another class under the same effect id.
+    check(Format::acceptedAuxStems(
+              id, GainPlugin {}, AAX_eStemFormat_Stereo, AAX_eStemFormat_Stereo)
+              .empty());
+};
+
+// Host channels: main, then Kick L/R, Snare, Toms L/R and the unnamed mono one.
+void checkAuxChannels(AdapterHost<MultiOutPlugin>& host, int main, int sample)
+{
+    check(near(host.output(main + 0, sample), 10.f));
+    check(near(host.output(main + 1, sample), 10.f));
+    check(near(host.output(main + 2, sample), 20.f));
+    check(near(host.output(main + 3, sample), 40.f));
+    check(near(host.output(main + 4, sample), 40.f));
+    check(near(host.output(main + 5, sample), 50.f));
+}
+
+auto tAuxStemsRender = test("AAX/auxBusesRenderIntoTheChannelsAfterTheMainStem") = []
+{
+    auto standIn = ScopedStandIn<MultiOutPlugin>(Module::gainStandIn);
+    describeTestModule();
+
+    for (auto format: {AAX_eStemFormat_Stereo, AAX_eStemFormat_Mono})
+    {
+        auto host = AdapterHost<MultiOutPlugin>("Gain", format, format);
+        auto main = Format::channelCount(format);
+
+        host.addAuxChannels(6);
+        host.fillInputs(0.5f);
+        host.fillOutputs(9.f);
+        host.render(blockSize);
+
+        auto& plugin = host.plugin();
+        check(plugin.widths == std::array<int, 6> {main, 2, 1, 4, 2, 1});
+        check(plugin.nullChannels == 0);
+
+        for (auto ch = 0; ch < main; ++ch)
+            check(near(host.output(ch, blockSize - 1), 0.5f));
+
+        checkAuxChannels(host, main, 0);
+        checkAuxChannels(host, main, blockSize - 1);
+
+        // Past the maximum block, each slice writes at its own offset.
+        host.fillOutputs(9.f);
+        host.render(2500);
+        checkAuxChannels(host, main, 2499);
+        check(near(host.output(0, 2499), 0.5f));
+    }
+};
+
+auto tAuxStemsRefused = test("AAX/aHostWithNoAuxOutputsGetsNoAuxWrites") = []
+{
+    auto standIn = ScopedStandIn<MultiOutPlugin>(Module::gainStandIn);
+    auto refusing = FakeCollection {};
+    refusing.refuseAuxStems = true;
+
+    check(Format::describeEffects(refusing, describeModule(), bundleId, "Test")
+          == AAX_SUCCESS);
+
+    auto id = effectIdFor("Gain");
+    auto multiOut = MultiOutPlugin {};
+    check(Format::acceptedAuxStems(
+              id, multiOut, AAX_eStemFormat_Stereo, AAX_eStemFormat_Stereo)
+              .empty());
+
+    {
+        auto host = AdapterHost<MultiOutPlugin>("Gain");
+        host.addAuxChannels(6);
+        host.fillInputs(0.5f);
+        host.fillOutputs(9.f);
+        host.render(blockSize);
+
+        // The plugin still sees every bus at its width, over scratch.
+        check(host.plugin().widths == std::array<int, 6> {2, 2, 1, 4, 2, 1});
+        check(host.plugin().nullChannels == 0);
+        check(near(host.output(1, 0), 0.5f));
+
+        for (auto ch = 2; ch < 8; ++ch)
+            check(near(host.output(ch, 0), 9.f));
+
+        // The layout the plugin approved at describe, flags and all.
+        auto approved = Format::layoutFor(
+            MultiOutPlugin {}.getBusLayout(),
+            {AAX_eStemFormat_Stereo, AAX_eStemFormat_Stereo});
+        const auto& live = host.wrapper().busLayout();
+
+        check(approved.has_value()
+              && live.outputs.size() == approved->outputs.size());
+
+        for (auto bus = 0; approved && bus < live.outputs.size(); ++bus)
+        {
+            check(live.outputs[bus].activeByDefault
+                  == approved->outputs[bus].activeByDefault);
+            check(live.outputs[bus].numChannels
+                  == approved->outputs[bus].numChannels);
+        }
+
+        check(live.outputs[1].activeByDefault && live.outputs[4].activeByDefault);
+    }
+
+    // A later description asks the host again.
+    describeTestModule();
+    check(!Format::acceptedAuxStems(
+               id, multiOut, AAX_eStemFormat_Stereo, AAX_eStemFormat_Stereo)
+               .empty());
+};
+
+auto tAuxStemsPartial = test("AAX/stemsAcceptedBeforeARefusalStillRender") = []
+{
+    auto standIn = ScopedStandIn<MultiOutPlugin>(Module::gainStandIn);
+    auto partial = FakeCollection {};
+    partial.auxStemLimits.assign(64, 2);
+
+    check(Format::describeEffects(partial, describeModule(), bundleId, "Test")
+          == AAX_SUCCESS);
+
+    // Kick and Snare were accepted; Toms was refused and the last never offered.
+    for (auto* component: partial.effect("com.makeasound.tests.Gain")->components)
+    {
+        check(component->auxStems.size() == 2);
+        check(component->auxStemsOffered == 3);
+    }
+
+    auto host = AdapterHost<MultiOutPlugin>("Gain");
+    host.addAuxChannels(6);
+    host.fillInputs(0.5f);
+    host.fillOutputs(9.f);
+    host.render(blockSize);
+
+    check(host.plugin().widths == std::array<int, 6> {2, 2, 1, 4, 2, 1});
+    check(near(host.output(2, 0), 10.f));
+    check(near(host.output(3, blockSize - 1), 10.f));
+    check(near(host.output(4, 0), 20.f));
+
+    // The host supplies nothing past the accepted stems; nothing is written there.
+    for (auto ch = 5; ch < 8; ++ch)
+        check(near(host.output(ch, 0), 9.f));
+
+    check(host.wrapper().busLayout().outputs[4].activeByDefault);
+};
+
+// Each component's position among every one the collection creates.
+int componentOrdinal(const FakeCollection& collection, const FakeComponent* wanted)
+{
+    auto ordinal = 0;
+
+    for (const auto& effect: collection.created)
+        for (const auto& component: effect->created)
+        {
+            if (component.get() == wanted)
+                return ordinal;
+
+            ++ordinal;
+        }
+
+    return -1;
+}
+
+auto tAuxStemsPerComponent = test("AAX/aRefusalOnOneComponentLeavesTheOthers") = []
+{
+    auto standIn = ScopedStandIn<MultiOutPlugin>(Module::gainStandIn);
+    auto first = describeTestModule();
+    auto* mono = first.effect("com.makeasound.tests.Gain")->components.front();
+    auto monoOrdinal = componentOrdinal(first, mono);
+    check(monoOrdinal >= 0);
+
+    auto mixed = FakeCollection {};
+    mixed.auxStemLimits.assign(64, -1);
+    mixed.auxStemLimits[static_cast<size_t>(monoOrdinal)] = 0;
+
+    check(Format::describeEffects(mixed, describeModule(), bundleId, "Test")
+          == AAX_SUCCESS);
+
+    auto& components = mixed.effect("com.makeasound.tests.Gain")->components;
+    check(components.size() == 2 && components[0]->auxStems.empty()
+          && components[1]->auxStems.size() == 4);
+
+    {
+        auto host =
+            AdapterHost<MultiOutPlugin>("Gain", AAX_eStemFormat_Mono, AAX_eStemFormat_Mono);
+        host.addAuxChannels(6);
+        host.fillOutputs(9.f);
+        host.render(blockSize);
+
+        for (auto ch = 1; ch < 7; ++ch)
+            check(near(host.output(ch, 0), 9.f));
+    }
+
+    auto host = AdapterHost<MultiOutPlugin>("Gain");
+    host.addAuxChannels(6);
+    host.fillInputs(0.5f);
+    host.fillOutputs(9.f);
+    host.render(blockSize);
+    checkAuxChannels(host, 2, blockSize - 1);
+};
+
+auto tAuxStemsMonoLimit = test("AAX/aMonoMainLeaves255ChannelsForAuxStems") = []
+{
+    auto layout = withOutputs({1});
+
+    for (auto bus = 0; bus < 200; ++bus)
+        layout.outputs.add({"Aux", 2, false});
+
+    layout.outputs.add({"Last", 1, false});
+
+    auto stems = Format::auxOutputStems(layout);
+    auto total = 1;
+
+    for (const auto& stem: stems)
+        total += Format::channelCount(stem.format);
+
+    // 127 stereo stems leave one channel, which the mono bus takes.
+    check(stems.size() == 128);
+    check(total == 256);
+    check(!stems.empty() && stems.back().bus == 201
+          && stems.back().format == AAX_eStemFormat_Mono);
+};
+
+auto tAuxStemsNull = test("AAX/nullAuxHostChannelsRenderIntoScratch") = []
+{
+    auto standIn = ScopedStandIn<MultiOutPlugin>(Module::gainStandIn);
+    describeTestModule();
+
+    auto host = AdapterHost<MultiOutPlugin>("Gain");
+    host.addAuxChannels(6);
+    host.fillInputs(0.5f);
+    host.fillOutputs(9.f);
+    host.outputPointers[3] = nullptr;
+    host.outputPointers[4] = nullptr;
+    host.render(blockSize);
+    host.render(2500);
+
+    check(host.plugin().nullChannels == 0);
+    check(host.plugin().widths == std::array<int, 6> {2, 2, 1, 4, 2, 1});
+    check(near(host.output(2, 2499), 10.f));
+    check(near(host.output(5, 2499), 40.f));
+    check(near(host.output(7, 2499), 50.f));
+};
+
+// MultiOutPlugin that turns down every layout while `refuse` is set.
+struct PickyMultiOut : MultiOutPlugin
+{
+    static inline auto refuse = false;
+
+    bool acceptsLayout(const BusLayout& proposed) const override
+    {
+        return !refuse && MultiOutPlugin::acceptsLayout(proposed);
+    }
+};
+
+auto tAuxStemsNotReady = test("AAX/auxChannelsAreClearedBeforeReady") = []
+{
+    auto standIn = ScopedStandIn<PickyMultiOut>(Module::gainStandIn);
+    PickyMultiOut::refuse = false;
+    describeTestModule();
+
+    PickyMultiOut::refuse = true;
+    auto host = AdapterHost<PickyMultiOut>(nullptr,
+                                           {},
+                                           effectIdFor("Gain"),
+                                           AAX_eStemFormat_Stereo,
+                                           AAX_eStemFormat_Stereo,
+                                           sampleRate,
+                                           false);
+    PickyMultiOut::refuse = false;
+
+    check(host.initResult != AAX_SUCCESS);
+    host.addAuxChannels(6);
+    host.fillOutputs(9.f);
+    host.render(blockSize);
+
+    for (auto ch = 0; ch < 8; ++ch)
+        check(near(host.output(ch, blockSize - 1), 0.f));
+};
+
+auto tAuxStemsBypassed = test("AAX/auxChannelsAreClearedUnderBypass") = []
+{
+    auto standIn = ScopedStandIn<MultiOutPlugin>(Module::gainStandIn);
+    describeTestModule();
+
+    auto host = AdapterHost<MultiOutPlugin>("Gain");
+    host.addAuxChannels(6);
+    host.fillInputs(0.5f);
+
+    const auto& list = host.plugin().parameters();
+    check(list.bypassIndex() >= 0);
+
+    if (list.bypassIndex() < 0)
+        return;
+
+    check(host.hostWrites(list[list.bypassIndex()], 1.0) == AAX_SUCCESS);
+
+    // Past the crossfade, then a block the bypass renders alone.
+    for (auto b = 0; b < 10; ++b)
+        host.render(blockSize);
+
+    host.fillOutputs(9.f);
+    host.render(blockSize);
+
+    check(near(host.output(0, 0), 0.5f));
+
+    for (auto ch = 2; ch < 8; ++ch)
+        check(near(host.output(ch, blockSize - 1), 0.f));
+};
+
+// Aux bus b holds 10 * b.
+struct ShiftingMultiOut : Plugin
+{
+    enum class Shape
+    {
+        described,
+        reshaped,
+        trimmed
+    };
+
+    static inline auto shape = Shape::described;
+
+    std::string_view name() const override { return "ShiftingMultiOut"; }
+
+    BusLayout getBusLayout() const override
+    {
+        auto layout = BusLayout::stereoInOut();
+
+        if (shape == Shape::described)
+        {
+            layout.outputs.add({"A", 2, false});
+            layout.outputs.add({"B", 1, false});
+        }
+        else if (shape == Shape::reshaped)
+        {
+            layout.outputs.add({"A", 1, false});
+            layout.outputs.add({"B", 1, false});
+            layout.outputs.add({"C", 2, false});
+        }
+
+        return layout;
+    }
+
+    bool acceptsLayout(const BusLayout& proposed) const override
+    {
+        return proposed.getMainInputChannels() == proposed.getMainOutputChannels();
+    }
+
+    void prepare(const ProcessSpec&) override {}
+
+    void process(ProcessContext& context) noexcept override
+    {
+        for (auto bus = 1; bus < context.outputs.size(); ++bus)
+            context.outputs[bus].fill(10.f * static_cast<float>(bus));
+    }
+};
+
+auto tAuxStemsMismatch = test("AAX/aLayoutChangedSinceDescribeBindsNothingOutOfRange") =
+    []
+{
+    auto standIn = ScopedStandIn<ShiftingMultiOut>(Module::gainStandIn);
+    ShiftingMultiOut::shape = ShiftingMultiOut::Shape::described;
+    describeTestModule();
+
+    // Main pair, then A's two channels and B's one, as the host supplies them.
+    {
+        ShiftingMultiOut::shape = ShiftingMultiOut::Shape::reshaped;
+        auto host = AdapterHost<ShiftingMultiOut>("Gain");
+        host.addAuxChannels(3);
+        host.fillInputs(0.5f);
+        host.fillOutputs(9.f);
+        host.render(2500);
+
+        // A changed width, so its stem is cleared; B still matches and renders.
+        check(near(host.output(2, 2499), 0.f));
+        check(near(host.output(3, 2499), 0.f));
+        check(near(host.output(4, 0), 20.f));
+        check(near(host.output(4, 2499), 20.f));
+        check(host.wrapper().busLayout().outputs.size() == 4);
+    }
+
+    {
+        ShiftingMultiOut::shape = ShiftingMultiOut::Shape::trimmed;
+        auto host = AdapterHost<ShiftingMultiOut>("Gain");
+        host.addAuxChannels(3);
+        host.fillInputs(0.5f);
+        host.fillOutputs(9.f);
+        host.render(blockSize);
+
+        check(near(host.output(1, 0), 0.5f));
+
+        for (auto ch = 2; ch < 5; ++ch)
+            check(near(host.output(ch, blockSize - 1), 0.f));
+    }
+
+    ShiftingMultiOut::shape = ShiftingMultiOut::Shape::described;
+};
+
+// Under ASan, a stale record indexes past the host's outputs array here.
+auto tAuxStemsOtherPlugin = test("AAX/anotherPluginsRecordReachesNoAuxChannel") = []
+{
+    {
+        auto standIn = ScopedStandIn<MultiOutPlugin>(Module::gainStandIn);
+        describeTestModule();
+
+        auto host = AdapterHost<MultiOutPlugin>("Gain");
+        host.addAuxChannels(6);
+        host.render(blockSize);
+    }
+
+    auto host = AdapterHost<GainPlugin>("Gain");
+    host.fillInputs(0.5f);
+    host.render(blockSize);
+    check(host.plugin().processed > 0);
+    check(host.wrapper().busLayout().outputs.size() == 1);
+};
 } // namespace
 } // namespace AAXTests

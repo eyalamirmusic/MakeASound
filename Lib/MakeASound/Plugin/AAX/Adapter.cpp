@@ -119,9 +119,21 @@ AAX_Result Adapter::createWrapper()
     checked = controller->GetSampleRate(&rate);
 
     setCurrentPluginFormat(PluginFormat::AAX);
-    auto wrapper = EA::makeOwned<PluginWrapper>(description->create(),
-                                                PluginFormat::AAX,
-                                                parameterIdentityFor(*description));
+    auto created = description->create();
+
+    // Before anything can fail: until ready, render clears the aux channels too.
+    auto accepted =
+        created != nullptr
+            ? acceptedAuxStems(effectId.StdString(), *created, input, output)
+            : Vector<AcceptedAuxStem> {};
+    outputChannels = channelCount(output);
+    auxChannels = 0;
+
+    for (const auto& stem: accepted)
+        auxChannels += stem.numChannels;
+
+    auto wrapper = EA::makeOwned<PluginWrapper>(
+        std::move(created), PluginFormat::AAX, parameterIdentityFor(*description));
 
     // Unchecked: a host may not implement it. Before the layout, which a plugin
     // may negotiate by host.
@@ -153,6 +165,8 @@ AAX_Result Adapter::createWrapper()
 
     inputTable.resize(inputChannels);
     outputTable.resize(outputChannels);
+
+    bindAuxStems(*layout, accepted);
     incoming.reserveAtLeast(ProcessContext::defaultMidiCapacity);
     parser.setSysExBuffer(sysExBuffer);
 
@@ -163,6 +177,45 @@ AAX_Result Adapter::createWrapper()
     controller->SetSignalLatency(latency.read(pluginWrapper->plugin()));
     ready.store(true, std::memory_order_release);
     return AAX_SUCCESS;
+}
+
+void Adapter::bindAuxStems(const BusLayout& layout,
+                           const Vector<AcceptedAuxStem>& accepted)
+{
+    boundStems.clear();
+    unboundStems.clear();
+    scratchOutputs.clear();
+
+    auto boundChannels = 0;
+
+    for (const auto& stem: accepted)
+    {
+        auto matches = stem.bus > 0 && stem.bus < layout.outputs.size()
+                       && layout.outputs[stem.bus].numChannels == stem.numChannels;
+
+        if (matches)
+        {
+            boundStems.add(stem);
+            boundChannels += stem.numChannels;
+        }
+        else
+        {
+            unboundStems.add(stem);
+        }
+    }
+
+    for (auto bus = 1; bus < layout.outputs.size(); ++bus)
+    {
+        auto carried =
+            std::any_of(boundStems.begin(),
+                        boundStems.end(),
+                        [bus](const auto& stem) { return stem.bus == bus; });
+
+        if (!carried)
+            scratchOutputs.add({bus, layout.outputs[bus].numChannels});
+    }
+
+    auxTable.resize(boundChannels);
 }
 
 void Adapter::registerParameters()
@@ -687,7 +740,7 @@ void Adapter::render(AlgorithmContext& context) noexcept
 
     if (!isReady())
     {
-        clearChannels(context.outputs, outputChannels, frames);
+        clearChannels(context.outputs, outputChannels + auxChannels, frames);
         return;
     }
 
@@ -821,6 +874,28 @@ void Adapter::renderSlice(AlgorithmContext& context,
                        numSamples,
                        hasInputs ? inputTable.data() : nullptr,
                        hasInputs ? inputChannels : 0);
+
+    auto* auxChannel = auxTable.data();
+
+    for (const auto& stem: boundStems)
+    {
+        for (auto channel = 0; channel < stem.numChannels; ++channel)
+        {
+            auto* host = context.outputs[stem.offset + channel];
+            auxChannel[channel] = host != nullptr ? host + start : nullptr;
+        }
+
+        wrapper.bindOutput(stem.bus, auxChannel, stem.numChannels, numSamples);
+        auxChannel += stem.numChannels;
+    }
+
+    for (const auto& stem: unboundStems)
+        for (auto channel = 0; channel < stem.numChannels; ++channel)
+            if (auto* host = context.outputs[stem.offset + channel])
+                std::fill_n(host + start, numSamples, 0.f);
+
+    for (const auto& bus: scratchOutputs)
+        wrapper.bindOutput(bus.bus, nullptr, bus.numChannels, numSamples);
 
     wrapper.process();
 
