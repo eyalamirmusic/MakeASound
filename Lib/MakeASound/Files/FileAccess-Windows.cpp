@@ -7,9 +7,9 @@ namespace MakeASound::Files::Detail
 {
 std::FILE* openFile(const FilePath& path, bool forWriting)
 {
-    // The wide-character path, so names outside the ANSI code page open too, and
-    // shared like fopen's files are elsewhere (_wfopen_s would deny sharing).
-    return _wfsopen(path.wide().c_str(), forWriting ? L"wb" : L"rb", _SH_DENYNO);
+    auto shareLikePosixFopen = _SH_DENYNO;
+    auto mode = forWriting ? L"wb" : L"rb";
+    return _wfsopen(path.wide().c_str(), mode, shareLikePosixFopen);
 }
 
 bool seekFile(std::FILE* file, std::int64_t offset, int whence) noexcept

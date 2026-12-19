@@ -62,7 +62,6 @@ Detail::Encoding encodingFor(BitDepth depth, bool littleEndian) noexcept
     return Encoding::int16BE;
 }
 
-// An AIFF-C compression type and the name COMM gives it.
 struct Compression
 {
     FourCC type;
@@ -80,7 +79,6 @@ Compression compressionFor(BitDepth depth) noexcept
     return {"sowt", "little endian"};
 }
 
-// A Pascal string: a length byte, the text, and a zero when that count is odd.
 void appendPascalString(ByteBuilder& out, std::string_view text)
 {
     out.u8((std::uint32_t) text.size()).append(text);
@@ -93,9 +91,6 @@ AiffWriter::~AiffWriter()
     if (sink == nullptr)
         return;
 
-    // finish() builds the final header and asks the sink to write it, either of
-    // which may throw (std::bad_alloc, a consumer's sink); nothing may leave a
-    // destructor. A caller that needs to know calls finish() itself.
     try
     {
         finish();
@@ -131,7 +126,6 @@ bool AiffWriter::open(ByteSink& newSink, const AiffWriterOptions& options)
     frames = 0;
     failed = false;
 
-    // The header of a finished file with no frames, so the sink holds a valid AIFF.
     auto header = buildHeader();
     headerBytes = (std::int64_t) header.size();
 
@@ -172,8 +166,12 @@ std::vector<std::uint8_t> AiffWriter::buildHeader() const
 
     out.chunk("COMM", common.bytes);
 
-    // SSND: its size, then an offset and a block size of 0 before the samples.
-    out.id("SSND").u32((std::uint32_t) (8 + dataBytes)).u32(0).u32(0);
+    auto soundOffset = 0u;
+    auto soundBlockSize = 0u;
+    out.id("SSND")
+        .u32((std::uint32_t) (8 + dataBytes))
+        .u32(soundOffset)
+        .u32(soundBlockSize);
 
     auto formSize =
         (std::int64_t) out.bytes.size() - 8 + dataBytes + (dataBytes & 1);
@@ -200,11 +198,9 @@ bool AiffWriter::appendFrames(const Sample* const* channels, int numFramesToWrit
     auto frameBytes = numChannels * bytesPerSample(depth);
     auto data = dataBytes + (std::int64_t) numFramesToWrite * frameBytes;
 
-    // The FORM size is the largest field (the SSND size and the frame count are
-    // smaller); a write that would take it past 32 bits is refused without failing
-    // the writer.
-    if (headerBytes - 8 + data + (data & 1) > maxSizeField
-        || frames + numFramesToWrite > maxSizeField)
+    auto formSize = headerBytes - 8 + data + (data & 1);
+
+    if (formSize > maxSizeField || frames + numFramesToWrite > maxSizeField)
         return false;
 
     auto written = Detail::writeFrames(*sink,
