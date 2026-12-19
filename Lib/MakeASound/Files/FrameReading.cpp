@@ -44,8 +44,6 @@ constexpr bool isInteger(Encoding encoding) noexcept
            && encoding != Encoding::float64LE && encoding != Encoding::float64BE;
 }
 
-// An integer sample left-justified in an int32: the stored bits become the top
-// bits of a uint32, which reads back as the signed full-scale value.
 template <Encoding encoding>
 std::int32_t fullScaleAt(const std::uint8_t* in) noexcept
 {
@@ -204,7 +202,6 @@ void read(const FrameLayout& layout,
 {
     auto channels = layout.numChannels;
 
-    // [0, before) precedes frame 0; [before, before + inside) is in the file.
     auto before = 0;
 
     if (startFrame < 0)
@@ -239,8 +236,9 @@ void read(const FrameLayout& layout,
                dest,
                before + done);
 
-        // A source that shrank since open(): what it no longer holds reads as 0.
-        if (framesGot < count)
+        auto sourceShrankSinceOpen = framesGot < count;
+
+        if (sourceShrankSinceOpen)
         {
             clear(channels, dest, before + done + framesGot, before + inside);
             return;
@@ -254,8 +252,6 @@ void read(const FrameLayout& layout,
 std::vector<std::uint8_t>
     readChunkBytes(ByteSource& source, std::int64_t offset, std::int64_t count)
 {
-    // Grown a block at a time as the bytes arrive, so a size field that promises
-    // more than the source holds costs only what is really there.
     constexpr auto blockBytes = std::int64_t {1} << 16;
     auto bytes = std::vector<std::uint8_t>();
 

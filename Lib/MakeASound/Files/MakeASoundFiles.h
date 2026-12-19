@@ -1,8 +1,5 @@
 #pragma once
 
-// The optional audio-file library: WAV and AIFF reading and writing, over byte
-// sources and sinks of the caller's choosing. Built on the core alone.
-
 #include "../MakeASoundCore.h"
 #include "ByteStreams.h"
 #include "MemoryStreams.h"

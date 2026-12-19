@@ -18,10 +18,6 @@ FourCC idAt(const std::uint8_t* bytes) noexcept
     return FourCC::fromLittleEndian(ByteOrder::loadU32LE(bytes));
 }
 
-// The IEEE 754 80-bit extended number of a COMM chunk's rate: sign, 15-bit
-// exponent (bias 16383), 64-bit mantissa with an explicit integer bit. Rounded once
-// to the nearest double (the mantissa's conversion; the scaling is exact for any
-// rate). NaN for infinities and NaNs, which no rate can be.
 double extendedToDouble(PresentBytes bytes, std::int64_t offset) noexcept
 {
     auto signAndExponent = bytes.u16BE(offset);
@@ -45,6 +41,8 @@ struct Common
     FourCC compression = "NONE";
 };
 
+constexpr auto commonBytesUsed = std::int64_t {22};
+
 Common parseCommon(PresentBytes payload, bool isAifc) noexcept
 {
     auto common = Common {};
@@ -53,7 +51,7 @@ Common parseCommon(PresentBytes payload, bool isAifc) noexcept
     common.sampleSize = (std::int16_t) payload.u16BE(6);
     common.rate = extendedToDouble(payload, 8);
 
-    if (isAifc && payload.size >= 22)
+    if (isAifc && payload.size >= commonBytesUsed)
         common.compression = FourCC::fromLittleEndian(payload.u32(18));
 
     return common;
@@ -66,8 +64,6 @@ struct SampleFormat
     bool isLittleEndian = false;
 };
 
-// The samples' depth and byte order for a compression type and sample size, or
-// false for a compression or size this reader does not decode.
 bool chooseSampleFormat(const Common& common, SampleFormat& format) noexcept
 {
     auto type = common.compression;
@@ -171,11 +167,9 @@ bool AiffReader::open(ByteSource& newSource)
 
         if (id == FourCC("COMM") && !commonSeen)
         {
-            // Only the first 22 bytes (the AIFF-C compression type's end) are
-            // used, whatever the size field says.
             commonSeen = true;
             auto bytes = Detail::readChunkBytes(
-                newSource, payload, std::min({size, room, std::int64_t {22}}));
+                newSource, payload, std::min({size, room, commonBytesUsed}));
             common =
                 parseCommon({bytes.data(), (std::int64_t) bytes.size()}, isAifc);
         }

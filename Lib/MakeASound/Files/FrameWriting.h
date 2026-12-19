@@ -1,10 +1,5 @@
 #pragma once
 
-// Internal: what WavWriter and AiffWriter share: building headers in either byte
-// order, and encoding per-channel float or full-scale int32 buffers into
-// interleaved frames written to a ByteSink. The sample encodings are
-// FrameReading.h's, so a writer and a reader name a format the same way.
-
 #include "ByteStreams.h"
 #include "FourCC.h"
 #include "FrameReading.h"
@@ -18,7 +13,6 @@
 
 namespace MakeASound::Files::Detail
 {
-// Appends numbers in 'order', ids and texts to a byte vector.
 template <std::endian order>
 struct ByteBuilder
 {
@@ -74,15 +68,14 @@ struct ByteBuilder
         return *this;
     }
 
-    // The text, a terminating zero, and one more zero when that makes the count
-    // odd: the INFO/adtl text convention.
+    // Zero-terminated, padded to an even size.
     ByteBuilder& textField(const std::string& text)
     {
         append(text);
         return zeros(textFieldSize(text) - text.size());
     }
 
-    // A whole chunk: id, size, payload, and the pad byte for an odd payload.
+    // Pads an odd payload.
     ByteBuilder& chunk(FourCC code, const std::vector<std::uint8_t>& payload)
     {
         id(code).u32((std::uint32_t) payload.size()).append(payload);
@@ -97,18 +90,10 @@ struct ByteBuilder
     std::vector<std::uint8_t> bytes;
 };
 
-// The buffer writeFrames encodes through: a whole number of frames, at least one,
-// about 64 KB. Allocated once, when a writer opens.
+// Allocate at open(), so writeFrames never does.
 std::vector<std::uint8_t> makeWriteScratch(int numChannels, Encoding encoding);
 
-// Encodes numFrames frames, frame f of channel c from channels[c][f] (a null
-// channel writes silence), interleaved channel 0 first, into the sink a scratch
-// at a time. Float input goes to an integer encoding through floatToInt32's
-// full-scale value and an arithmetic shift, and to a float one unchanged (widened
-// for 64 bits); int32 input is shifted, or for float32 int32ToFloat'd (for
-// float64, divided by 2^31 exactly).
-// Returns how many frames the sink accepted: numFrames, or fewer when a write
-// failed. Allocates nothing itself.
+// Returns the frames the sink accepted. A null channel writes silence.
 int writeFrames(ByteSink& sink,
                 Span<std::uint8_t> scratch,
                 Encoding encoding,
