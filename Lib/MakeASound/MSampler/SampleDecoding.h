@@ -1,8 +1,5 @@
 #pragma once
 
-// Internal to MSampler: the decoding every loader shares, here so the Ogg Vorbis
-// loader, in a TU of its own (SampleLoadingOggVorbis-On.cpp), shares it too.
-
 #include "Sample.h"
 #include "../Files/ByteStreams.h"
 #include "../Files/MemoryStreams.h"
@@ -15,7 +12,6 @@
 
 namespace MakeASound::MSampler::Decoding
 {
-// Every reader shares the shape: open, the format, then read(start, count, dest).
 template <typename Reader>
 SamplePtr decode(Files::ByteSource& source)
 {
@@ -35,13 +31,12 @@ SamplePtr decode(Files::ByteSource& source)
     auto numFrames = static_cast<int>(frames);
     auto audio = Buffer(channels, numFrames);
 
-    // In blocks, so a long file is not read through one giant scratch buffer.
-    constexpr auto blockFrames = 65536;
+    constexpr auto maxFramesPerRead = 65536;
     auto pointers = std::vector<float*>(static_cast<std::size_t>(channels));
 
-    for (auto start = 0; start < numFrames; start += blockFrames)
+    for (auto start = 0; start < numFrames; start += maxFramesPerRead)
     {
-        auto count = std::min(blockFrames, numFrames - start);
+        auto count = std::min(maxFramesPerRead, numFrames - start);
 
         for (auto channel = 0; channel < channels; ++channel)
             pointers[static_cast<std::size_t>(channel)] =
@@ -61,8 +56,7 @@ SamplePtr decodeBytes(Span<const std::uint8_t> bytes)
     return decode<Reader>(source);
 }
 
-// A pointer and a count as the Span the loaders take; empty for a null pointer or
-// a count no Span can hold, which every loader turns down.
+// Empty for a null pointer or a size over INT_MAX.
 inline Span<const std::uint8_t> viewBytes(const void* data, std::size_t size) noexcept
 {
     if (data == nullptr
