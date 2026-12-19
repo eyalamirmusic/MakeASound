@@ -8,8 +8,6 @@ namespace MakeASound
 {
 namespace
 {
-// SysEx is the one thing convertMidi does not carry, and the queue tier only
-// takes a dump that fits an Event. Anything longer belongs in callback mode.
 std::optional<MIDI::Event> toEvent(Span<const std::uint8_t> bytes) noexcept
 {
     if (bytes.empty())
@@ -49,10 +47,6 @@ void MidiInputPipe::open(int portIdToUse,
     sysExStorage.resize(static_cast<std::size_t>(sysExBytes));
     parser.setSysExBuffer(Span<std::uint8_t>(sysExStorage));
 
-    // One mode's storage, never both. The callback's message never outgrows the
-    // dump the parser can assemble, so reserving here is what keeps assign() off
-    // the heap on the MIDI thread; queue mode has no use for it, and callback
-    // mode none for the queue.
     if (callback)
         scratch.bytes.reserve(sysExStorage.size());
     else

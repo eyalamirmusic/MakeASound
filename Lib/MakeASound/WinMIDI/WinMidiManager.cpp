@@ -12,8 +12,7 @@ namespace
 {
 constexpr auto headerSize = static_cast<UINT>(sizeof(MIDIHDR));
 
-// How many milliseconds close() spends waiting for the driver to hand its
-// buffers back. midiInReset returns them all, so this is only ever one pass.
+// Retries, one millisecond apart.
 constexpr auto closeAttempts = 100;
 
 bool containsId(const Vector<MidiPortInfo>& ports, int id)
@@ -34,8 +33,7 @@ void rememberIds(Vector<int>& known, const Vector<MidiPortInfo>& ports)
         known.add(port.id);
 }
 
-// WinMM's own thread. Nothing here may call a multimedia function other than
-// midiInAddBuffer, which is the one the ring needs.
+// WinMM's thread: call no multimedia function but midiInAddBuffer.
 void CALLBACK midiInputTrampoline(
     HMIDIIN, UINT message, DWORD_PTR instance, DWORD_PTR param1, DWORD_PTR param2)
 {
@@ -54,8 +52,6 @@ void CALLBACK midiInputTrampoline(
 
 InputPort::~InputPort()
 {
-    // WinMM first, so nothing can be in the callback for storage that is about
-    // to go away with the rest of this object.
     close();
 }
 
@@ -94,10 +90,6 @@ Error InputPort::open(int deviceNumber)
         }
     }
 
-    // WinMM starts counting its milliseconds inside midiInStart, so this is the
-    // one place the two clocks meet. Taken just before rather than just after:
-    // the first message can be delivered before the call returns, and an arrival
-    // a call-duration late beats one racing an unwritten clock base.
     startTime = std::chrono::steady_clock::now();
 
     result = midiInStart(handle);
@@ -141,10 +133,6 @@ void InputPort::close()
     if (running)
         midiInStop(handle);
 
-    // Reset hands every queued buffer back through the callback, and only a
-    // buffer that is back can be unprepared. A callback already past its closing
-    // check can re-arm one behind the reset, so this is a loop rather than a
-    // single pass — midiInClose refuses a handle that still holds a buffer.
     for (auto attempt = 0; attempt < closeAttempts; ++attempt)
     {
         midiInReset(handle);
@@ -180,8 +168,6 @@ void InputPort::handleLongMessage(MIDIHDR* midiHeader,
 
     auto recorded = static_cast<int>(midiHeader->dwBytesRecorded);
 
-    // A failed dump is left to the parser's own recovery: it abandons what it
-    // has when the next status byte arrives, or when the timeout runs out.
     if (!failed && recorded > 0)
     {
         auto* data = reinterpret_cast<const std::uint8_t*>(midiHeader->lpData);
@@ -190,8 +176,6 @@ void InputPort::handleLongMessage(MIDIHDR* midiHeader,
                   toTimePoint(startTime, static_cast<DWORD>(timestamp)));
     }
 
-    // midiInReset hands every buffer back empty on the way out, and re-arming
-    // one then is what wedges the machine minutes later.
     if (recorded == 0 || closing.load(std::memory_order_relaxed))
         return;
 
@@ -200,8 +184,6 @@ void InputPort::handleLongMessage(MIDIHDR* midiHeader,
 
 MidiManager::MidiManager()
 {
-    // The baseline the first diff is measured against: a manager announces what
-    // changed after it came up, not what was already plugged in.
     rememberIds(knownInputs, getPorts(Direction::Input, inputRegistry));
     rememberIds(knownOutputs, getPorts(Direction::Output, outputRegistry));
 }
@@ -219,8 +201,6 @@ Error MidiManager::record(MMRESULT result)
 
 bool MidiManager::isAvailable() const
 {
-    // WinMM ships with every Windows this library builds for; a machine with no
-    // MIDI interface simply enumerates nothing.
     return true;
 }
 
@@ -259,9 +239,6 @@ void MidiManager::publishPortChanges(Vector<int>& known,
         if (!containsId(ports, id))
             ++removed;
 
-    // Brought up to date before anything is raised: a host that enumerates from
-    // inside its own notification callback would otherwise re-enter this while
-    // it was still walking `known`.
     rememberIds(known, ports);
 
     for (auto i = 0; i < added; ++i)
@@ -292,10 +269,6 @@ Error MidiManager::openInput(int portId, const MidiInputCallback& cb)
     if (deviceNumber < 0)
         return record(Error::INVALID_DEVICE);
 
-    // Built before the lock is taken: the pipe sizes its buffers and open()
-    // opens the device, and the drain has better things to do than wait behind
-    // that. A port that failed to open never reaches the list, so its own
-    // destructor is what unwinds it.
     auto port = makeInput(portId, cb);
     auto error = port->open(deviceNumber);
 
@@ -310,8 +283,6 @@ Error MidiManager::openInput(int portId, const MidiInputCallback& cb)
 std::optional<int> MidiManager::openVirtualInput(const std::string&,
                                                  const MidiInputCallback&)
 {
-    // WinMM has no virtual endpoints at all. Windows MIDI Services does, and is
-    // the second Windows TU this seam exists for.
     record(Error::INVALID_USE);
     return std::nullopt;
 }
@@ -349,8 +320,6 @@ void MidiManager::closeOutput()
     if (output == nullptr)
         return;
 
-    // No midiOutReset on the way out: it sends all-notes-off and reset-all-
-    // controllers on all sixteen channels, which closing a port should not do.
     midiOutClose(output);
     output = nullptr;
 }
@@ -362,7 +331,6 @@ bool MidiManager::isOutputOpen() const
 
 Error MidiManager::sendMessage(const std::uint8_t* bytes, std::size_t size)
 {
-    // Sending to nothing used to succeed silently, which reads as a dead cable.
     if (!isOutputOpen())
         return record(Error::INVALID_USE);
 
@@ -387,9 +355,6 @@ Error MidiManager::sendMessage(const std::uint8_t* bytes, std::size_t size)
 
 Error MidiManager::sendSysEx(const std::uint8_t* bytes, int size)
 {
-    // The staging buffer is the manager's SysEx ceiling going out: the send path
-    // is allocation-free after open, so a longer dump is refused rather than
-    // growing the heap under whichever thread called.
     if (size > static_cast<int>(sysExOut.size()))
         return record(Error::INVALID_PARAMETER);
 
@@ -406,10 +371,6 @@ Error MidiManager::sendSysEx(const std::uint8_t* bytes, int size)
 
     result = midiOutLongMsg(output, &midiHeader, headerSize);
 
-    // Unpreparing is the wait: it answers STILLPLAYING until the dump is off the
-    // wire, which is what keeps sendMessage synchronous and the staging buffer
-    // safe to refill. A long dump therefore blocks for as long as the port takes
-    // to send it, so it is not something to do from an audio callback.
     while (midiOutUnprepareHeader(output, &midiHeader, headerSize)
            == MIDIERR_STILLPLAYING)
         eacp::Time::sleep(eacp::Time::MS {1});

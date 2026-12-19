@@ -51,22 +51,13 @@ struct ProgramChange
     int program = 0; // 0..127
 };
 
-// A whole F0..F7 message. Up to inlineBytes live in the event itself, which covers
-// the short control messages (GM/GS/XG reset, MTC, master volume, an identity
-// reply). A longer one keeps only the address of its bytes, so the event stays
-// small: a Buffer holds them in its own arena (Buffer::add and addSysEx copy them
-// there), and an event made by Event::sysExReferring points wherever it was told.
-// Read the bytes through bytes()/begin()/end(), never through `data`, which for
-// a long message holds the address rather than the payload.
-//
-// The device queues carry only inline SysEx; a longer dump from a port needs
-// callback mode, which has no cap.
+// A whole F0..F7 message. Read it through bytes(), never `data`: past inlineBytes,
+// `data` holds the address of the bytes (see README.md).
 struct SysEx
 {
     static constexpr int inlineBytes = 32;
 
-    // The old name of inlineBytes: the most an Event holds by itself, and the
-    // most the device queues carry.
+    // The most the device queues carry; a longer dump needs callback mode.
     static constexpr int maxBytes = inlineBytes;
 
     std::array<uint8_t, inlineBytes> data {};
@@ -74,7 +65,6 @@ struct SysEx
 
     bool isInline() const noexcept { return size <= inlineBytes; }
 
-    // The message's bytes, inline or not; `size` of them.
     const uint8_t* bytes() const noexcept
     {
         if (isInline())
@@ -104,8 +94,7 @@ class Event
 public:
     int sampleOffset = 0;
 
-    // 0..15 for voice/channel messages; -1 for SysEx and anything else
-    // where a MIDI channel is not meaningful.
+    // 0..15; -1 for SysEx and anything else without a channel.
     int channel = 0;
 
     static Event noteOn(int channel,
@@ -137,23 +126,16 @@ public:
     static Event
         programChange(int channel, int program, int sampleOffset = 0) noexcept;
 
-    // Asserts in debug and yields an empty SysEx if `bytes` is null or
-    // `size` is out of [0, SysEx::inlineBytes]. A longer one goes through
-    // Buffer::addSysEx, or sysExReferring.
+    // Up to SysEx::inlineBytes; empty (and asserts in debug) otherwise.
     static Event
         sysEx(const uint8_t* bytes, int size, int sampleOffset = 0) noexcept;
 
-    // Any length. Up to SysEx::inlineBytes it is copied, as sysEx() does; past
-    // that the event refers to `bytes`, which must outlive it, until a Buffer's
-    // add() copies them into that buffer's arena. This is how an adapter hands a
-    // host's dump to PluginWrapper::pushMidiIn without a copy of its own. Empty
-    // when `bytes` is null or `size` is not positive.
+    // Any length. Past SysEx::inlineBytes, `bytes` must outlive the event.
     static Event sysExReferring(const uint8_t* bytes,
                                 int size,
                                 int sampleOffset = 0) noexcept;
 
-    // sysExReferring for a host's unsigned size: nullopt when `bytes` is null or
-    // `size` is 0 or past INT_MAX.
+    // nullopt when `bytes` is null or `size` is 0 or past INT_MAX.
     static std::optional<Event> checkedSysExReferring(const uint8_t* bytes,
                                                       std::uint32_t size,
                                                       int sampleOffset = 0) noexcept;
@@ -201,17 +183,8 @@ private:
     Payload payload = NoteOn {};
 };
 
-// A block's events, plus a byte arena for SysEx longer than SysEx::inlineBytes.
-// The arena is sized once by reserveSysEx() (zero until then) and never grows on
-// its own: add() and addSysEx() copy a long message's bytes into it, and when it
-// cannot hold them they drop the message and count it in sysExDropped(), rather
-// than allocate. clear() empties both. Short events never touch the arena.
-//
-// Copying a buffer copies its arena and points the copies' events at it; moving
-// one keeps the arena's storage, so its events stay valid. Only add(),
-// push_back(), addSysEx() and addFrom() copy a long message's bytes: the Vector
-// members that insert (insert, create, assign, ...) copy the event as it is, so
-// a long SysEx added through them still refers to its old bytes.
+// A block's events plus a fixed arena for long SysEx; see README.md. Only add(),
+// push_back(), addSysEx() and addFrom() copy a long message's bytes.
 struct Buffer : Vector<Event>
 {
     Buffer() = default;
@@ -220,40 +193,31 @@ struct Buffer : Vector<Event>
     Buffer& operator=(const Buffer& other);
     Buffer& operator=(Buffer&& other) noexcept;
 
-    // The event, a long SysEx with its bytes copied into the arena. False, and
-    // nothing added, when the arena has no room for them. The event storage
-    // grows as a Vector's does, so audio-thread callers reserve it and check
-    // capacity() first.
+    // False, nothing added, when the arena is full. Audio-thread callers reserve
+    // the event storage first.
     bool add(const Event& event) noexcept;
     bool push_back(const Event& event) noexcept { return add(event); }
 
-    // A SysEx of any length, its bytes copied: inline up to SysEx::inlineBytes,
-    // into the arena past it. False (and counted, past the inline size) when the
-    // arena is full, or when `bytes` is null or `size` is not positive.
+    // False when the arena is full, `bytes` is null or `size` is not positive.
     bool addSysEx(const uint8_t* bytes, int size, int sampleOffset = 0) noexcept;
 
-    // Every event, and the arena's bytes and drop count.
     void clear() noexcept;
 
-    // Host thread. Grows the arena to at least `bytes`, keeping what it holds;
-    // never shrinks it.
+    // Host thread. Never shrinks the arena.
     void reserveSysEx(int bytes);
 
     int sysExCapacity() const noexcept { return arena.size(); }
     int sysExUsed() const noexcept { return arenaUsed; }
 
-    // Long SysEx dropped for want of arena room since the last clear().
+    // Since the last clear().
     int sysExDropped() const noexcept { return dropped; }
 
     void addFrom(const Buffer& other) noexcept;
 
-    // Stable (ties keep insertion order, so a note-off still precedes a
-    // note-on at the same offset) and allocation-free: audio-thread safe.
+    // Stable and allocation-free: audio-thread safe.
     void sortByOffset() noexcept;
 
 private:
-    // Points every long SysEx that refers into [from, from + size) at the same
-    // place in `to`.
     void rebase(const uint8_t* from, int size, const uint8_t* to) noexcept;
 
     Vector<uint8_t> arena;
@@ -261,8 +225,7 @@ private:
     int dropped = 0;
 };
 
-// nullopt for messages that don't map (SysEx, MTC, song-position, undersized
-// payloads). Allocation-free — callable from any real-time thread.
+// nullopt for SysEx, system messages and short payloads. Allocation-free.
 std::optional<Event>
     convertMidi(const std::uint8_t* bytes, int size, int sampleOffset = 0) noexcept;
 
@@ -277,18 +240,14 @@ struct RawBytes
     const std::uint8_t* end() const noexcept { return data.data() + size; }
 };
 
-// Inverse of convertMidi: normalized floats are quantized to 7-bit / 14-bit
-// and clamped to range. Allocation-free. Empty for a SysEx longer than
-// RawBytes::maxBytes, which wireBytes() carries whole.
+// Inverse of convertMidi. Allocation-free. Empty for a SysEx longer than
+// RawBytes::maxBytes; use wireBytes() for those.
 RawBytes toBytes(const Event& event) noexcept;
 
-// The event as bytes on the wire: a SysEx's own bytes at any length, anything
-// else encoded by toBytes() into `scratch`, which the result may point into.
-// Empty for an event with no bytes. Allocation-free.
+// Any length. The result may point into `scratch`. Allocation-free.
 Span<const std::uint8_t> wireBytes(const Event& event, RawBytes& scratch) noexcept;
 
-// toBytes() for a one-to-three-byte channel message; nullopt for a SysEx or
-// anything else. Allocation-free.
+// nullopt for anything but a channel message. Allocation-free.
 std::optional<RawBytes> channelMessageBytes(const Event& event) noexcept;
 
 std::string toString(const Event& event);

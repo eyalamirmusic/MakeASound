@@ -14,14 +14,27 @@ constexpr auto sysExEnd = std::uint8_t {0xF7};
 constexpr auto timingClock = std::uint8_t {0xF8};
 constexpr auto activeSensing = std::uint8_t {0xFE};
 
-// 0xF4/0xF5 are undefined system common, 0xF9/0xFD undefined realtime. They
-// carry no data bytes, so dropping one cannot desync the stream.
-bool isUndefined(std::uint8_t status) noexcept
+constexpr auto mtcQuarterFrame = std::uint8_t {0xF1};
+constexpr auto songPosition = std::uint8_t {0xF2};
+constexpr auto songSelect = std::uint8_t {0xF3};
+constexpr auto tuneRequest = std::uint8_t {0xF6};
+
+bool isUndefinedSystemCommon(std::uint8_t status) noexcept
 {
-    return status == 0xF4 || status == 0xF5 || status == 0xF9 || status == 0xFD;
+    return status == 0xF4 || status == 0xF5;
 }
 
-// Total length including the status byte; 0 for SysEx and the undefined ones.
+bool isUndefinedRealtime(std::uint8_t status) noexcept
+{
+    return status == 0xF9 || status == 0xFD;
+}
+
+bool isUndefined(std::uint8_t status) noexcept
+{
+    return isUndefinedSystemCommon(status) || isUndefinedRealtime(status);
+}
+
+// Including the status byte; 0 for SysEx and the undefined ones.
 int messageLength(std::uint8_t status) noexcept
 {
     if (status < systemStart)
@@ -32,13 +45,13 @@ int messageLength(std::uint8_t status) noexcept
 
     switch (status)
     {
-        case 0xF1: // MTC quarter frame
+        case mtcQuarterFrame:
             return 2;
-        case 0xF2: // song position
+        case songPosition:
             return 3;
-        case 0xF3: // song select
+        case songSelect:
             return 2;
-        case 0xF6: // tune request
+        case tuneRequest:
             return 1;
         default:
             return 0;
@@ -96,8 +109,6 @@ void MidiParser::parse(std::uint8_t byte,
                        const MidiMessageSink& onMessage,
                        const MidiSysExDropSink& onSysExDropped) noexcept
 {
-    // Realtime bytes may sit anywhere, including between the bytes of another
-    // message or inside a dump, and leave whatever is in flight untouched.
     if (byte >= realtimeStart)
     {
         if (isUndefined(byte))
@@ -121,7 +132,6 @@ void MidiParser::parse(std::uint8_t byte,
                 return;
             }
 
-            // Unterminated: abandon it, then let the status byte through.
             dropSysEx(onSysExDropped);
         }
 
@@ -134,9 +144,9 @@ void MidiParser::parse(std::uint8_t byte,
             return;
         }
 
-        // A stray 0xF7 or an undefined status: nothing to emit, but system
-        // bytes still clear running status.
-        if (byte == sysExEnd || isUndefined(byte))
+        auto isStraySystemByte = byte == sysExEnd || isUndefined(byte);
+
+        if (isStraySystemByte)
         {
             runningStatus = 0;
             return;
@@ -169,7 +179,7 @@ void MidiParser::parse(std::uint8_t byte,
     if (pendingLength == 0)
     {
         if (runningStatus == 0)
-            return; // a data byte with nothing to belong to
+            return;
 
         pending[0] = runningStatus;
         pendingLength = 1;

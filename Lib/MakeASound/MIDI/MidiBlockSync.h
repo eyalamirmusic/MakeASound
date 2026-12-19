@@ -7,18 +7,14 @@ namespace MakeASound
 
 class MidiManager;
 
-// Resolves queued arrival times into sample offsets in the current block.
-// Needs queue-mode inputs (MidiManager::openInput without a callback). Maps
-// [prevBlockStart, now) onto [0, numSamples), so events land one block late —
-// the only way to keep offsets non-negative when MIDI arrives on its own thread.
+// For queue-mode inputs. Events land one block late, at their arrival's offset.
 class MidiBlockSync
 {
 public:
-    // Call once per audio callback; each call advances the window.
+    // Audio thread, once per callback.
     void drainForBlock(MidiManager& midi, int numSamples, int sampleRate);
 
-    // Call after a stream restart, xrun or config change — any gap that
-    // invalidates the previous window.
+    // After a stream restart, xrun or config change.
     void reset() noexcept;
 
     const MidiEvents& events() const noexcept { return buffer; }

@@ -25,11 +25,9 @@ constexpr auto trackId = "MTrk";
 constexpr auto chunkHeaderSize = 8;
 constexpr auto headerDataSize = 6;
 
-// The largest value a 4-byte variable-length quantity holds.
 constexpr auto maxDelta = std::int64_t {0x0FFFFFFF};
-
-// 2^53: the largest tick a time is written at (every integer up to it is a
-// double).
+constexpr auto smpteDropFrameCode = 29;
+constexpr auto dropFrameRate = 30000.0 / 1001.0;
 constexpr auto maxTick = 9007199254740992.0;
 
 std::uint8_t byte(std::uint32_t value) noexcept
@@ -60,8 +58,6 @@ void appendBE32(Bytes& out, std::uint32_t value)
     ByteOrder::storeU32BE(out.data() + out.size() - 4, value);
 }
 
-// The shortest form: 7-bit groups, most significant first, every byte but the
-// last with bit 7 set.
 void appendVlq(Bytes& out, std::uint32_t value)
 {
     std::uint8_t groups[5] = {};
@@ -82,7 +78,6 @@ bool idIs(const std::uint8_t* bytes, const char* id) noexcept
     return std::memcmp(bytes, id, 4) == 0;
 }
 
-// The data bytes that follow a channel or system status byte.
 int dataByteCount(int status) noexcept
 {
     if (status < 0xF0)
@@ -100,15 +95,11 @@ int dataByteCount(int status) noexcept
     return 0;
 }
 
-// Times in ascending order with `<`, a NaN after every number: a strict weak
-// order, so sorting never sees an inconsistent comparison.
-bool timeBefore(double a, double b) noexcept
+bool timeBeforeNanLast(double a, double b) noexcept
 {
     return !std::isnan(a) && (std::isnan(b) || a < b);
 }
 
-// A time rounded to its tick, ties to even; NaN and negative times give 0, and
-// anything past 2^53 gives 2^53.
 std::int64_t tickOf(double time) noexcept
 {
     auto rounded = std::nearbyint(time);
@@ -119,9 +110,6 @@ std::int64_t tickOf(double time) noexcept
     return static_cast<std::int64_t>(std::min(rounded, maxTick));
 }
 
-// Where a stored meta event's data starts (after FF, the type and the length
-// field) and whether the length field matches the data. When the length field
-// is malformed or cut, the data is everything after the type byte.
 struct MetaLayout
 {
     std::size_t dataStart = 2;
@@ -145,15 +133,12 @@ MetaLayout metaLayout(const Bytes& bytes) noexcept
     return {};
 }
 
-// Whether the writer writes this event as an end-of-track: a meta event of
-// type 2F whose data, once its length is re-encoded, is empty.
 bool writesAsEndOfTrack(const Bytes& bytes) noexcept
 {
     return bytes.size() >= 2 && bytes[0] == metaStatus && bytes[1] == endOfTrackType
            && metaLayout(bytes).dataStart == bytes.size();
 }
 
-// Reads over one chunk's bytes; every read fails rather than run past the end.
 struct ChunkReader
 {
     const std::uint8_t* data = nullptr;
@@ -162,8 +147,6 @@ struct ChunkReader
 
     std::int64_t remaining() const noexcept { return size - position; }
 
-    // False when the data ends before the last byte, or when a fourth byte
-    // still has bit 7 set.
     bool readVlq(std::uint32_t& value) noexcept
     {
         value = 0;
@@ -183,7 +166,6 @@ struct ChunkReader
         return false;
     }
 
-    // Appends the next `count` bytes to `bytes`, or fails when fewer remain.
     bool take(Bytes& bytes, std::uint32_t count)
     {
         if (static_cast<std::int64_t>(count) > remaining())
@@ -196,8 +178,6 @@ struct ChunkReader
     }
 };
 
-// One event at the reader's position, in its stored form. False when it runs
-// past the chunk or needs a running status that does not exist.
 bool readEvent(ChunkReader& reader, int& runningStatus, Bytes& bytes)
 {
     auto status = static_cast<int>(reader.data[reader.position]);
@@ -238,7 +218,6 @@ bool readEvent(ChunkReader& reader, int& runningStatus, Bytes& bytes)
     {
         reader.position += 1;
 
-        // Meta, SysEx and system events leave the running status alone.
         if (status < 0xF0)
             runningStatus = status;
     }
@@ -290,8 +269,6 @@ Track readTrack(const std::uint8_t* data, std::int64_t size)
     return track;
 }
 
-// Writes one MTrk chunk to `out`: clamped deltas from the rounded times, running
-// status, and an end-of-track when none was added.
 class TrackWriter
 {
 public:
@@ -303,8 +280,6 @@ public:
         appendBE32(out, 0);
     }
 
-    // An event that cannot be written (empty, not starting with a status byte,
-    // a lone FF, or shorter than its status needs) is skipped, delta included.
     void add(const TimedMessage& message)
     {
         auto& bytes = message.bytes;
@@ -344,8 +319,6 @@ private:
         appendVlq(out, static_cast<std::uint32_t>(delta));
     }
 
-    // Verbatim when the length field matches the data; otherwise re-encoded as
-    // FF type VLQ(data size) data.
     void addMeta(const TimedMessage& message)
     {
         auto& bytes = message.bytes;
@@ -388,8 +361,6 @@ private:
         previousStatus = bytes[0];
     }
 
-    // A channel or system message, at exactly its status's length; a channel
-    // status equal to the previous event's is omitted (running status).
     void addShortMessage(const TimedMessage& message)
     {
         auto& bytes = message.bytes;
@@ -405,7 +376,6 @@ private:
         auto first = bytes.data() + (isChannel && status == previousStatus ? 1 : 0);
         append(out, first, bytes.data() + 1 + dataBytes);
 
-        // Every event sets it, so a meta, SysEx or system event cancels it.
         previousStatus = status;
     }
 
@@ -426,9 +396,6 @@ void writeTrack(Bytes& out, const Track& track)
     writer.finish();
 }
 
-// Every track's events but the end-of-tracks, stably sorted by time, then one
-// end-of-track at the latest time of them all (end-of-tracks included, NaNs
-// not).
 void writeMergedTrack(Bytes& out, const std::vector<Track>& tracks)
 {
     auto merged = std::vector<const TimedMessage*> {};
@@ -453,7 +420,7 @@ void writeMergedTrack(Bytes& out, const std::vector<Track>& tracks)
     std::stable_sort(merged.begin(),
                      merged.end(),
                      [](const TimedMessage* a, const TimedMessage* b)
-                     { return timeBefore(a->time, b->time); });
+                     { return timeBeforeNanLast(a->time, b->time); });
 
     auto writer = TrackWriter {out};
 
@@ -464,11 +431,6 @@ void writeMergedTrack(Bytes& out, const std::vector<Track>& tracks)
     writer.finish();
 }
 
-// The PPQ seconds arithmetic, shared by TempoMap::ticksToSeconds and
-// File::tempoMap so the two give the same bits. 120 bpm until the first tempo;
-// every entry (time signatures too) splits the accumulation; both multiply-adds
-// are fused (one rounding each), written with std::fma rather than left to
-// contraction.
 struct TempoWalk
 {
     explicit TempoWalk(int ticksPerQuarterNote) noexcept
@@ -604,18 +566,15 @@ double TempoMap::ticksToSeconds(double ticks) const noexcept
 
     if (timeFormat < 0)
     {
-        // SMPTE: code 29 is 30 drop-frame, 30000/1001 frames per second; the
-        // other codes are literal, so their product is exact.
         auto frameCode = -(timeFormat >> 8);
         auto ticksPerFrame = timeFormat & 0xFF;
-        auto rate =
-            frameCode == 29 ? 30000.0 / 1001.0 : static_cast<double>(frameCode);
+        auto rate = frameCode == smpteDropFrameCode ? dropFrameRate
+                                                    : static_cast<double>(frameCode);
         return ticks / (rate * static_cast<double>(ticksPerFrame));
     }
 
     auto walk = TempoWalk {timeFormat};
 
-    // Stops at the first entry not before `ticks` (a NaN entry included).
     for (auto& event: events)
     {
         if (!(event.message.time < ticks))
@@ -656,8 +615,6 @@ bool File::readFrom(Span<const std::uint8_t> data)
     auto readTracks = std::vector<Track> {};
     auto position = chunkHeaderSize + headerLength;
 
-    // Other chunks are skipped and not counted; a chunk's length is clamped to
-    // the bytes remaining; whatever follows the last counted track is ignored.
     while (static_cast<int>(readTracks.size()) < declaredTracks
            && size - position >= chunkHeaderSize)
     {
@@ -742,7 +699,7 @@ TempoMap File::tempoMap() const
     std::stable_sort(events.begin(),
                      events.end(),
                      [](const TempoEvent& a, const TempoEvent& b)
-                     { return timeBefore(a.message.time, b.message.time); });
+                     { return timeBeforeNanLast(a.message.time, b.message.time); });
 
     if (timeFormat <= 0)
     {
@@ -752,9 +709,6 @@ TempoMap File::tempoMap() const
         return map;
     }
 
-    // One pass, the same bits as map.ticksToSeconds(time) for each entry: the
-    // entries before a time are a prefix of the sorted map, so each group of
-    // equal times reads the walk so far, then is folded into it.
     auto walk = TempoWalk {timeFormat};
     auto count = events.size();
 

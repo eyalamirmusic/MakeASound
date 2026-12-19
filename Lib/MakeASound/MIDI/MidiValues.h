@@ -1,7 +1,5 @@
 #pragma once
 
-// MIDI 1.0 data values to and from the normalised floats Event carries: 7-bit
-// values over 0..127, pitch bend as 14 bits centred on 8192, over -1..1.
 namespace MakeASound::MIDI
 {
 
