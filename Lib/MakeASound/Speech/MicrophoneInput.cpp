@@ -30,22 +30,8 @@ std::optional<Error> MicrophoneInput::start(AudioSessionPolicy policy)
     auto session = makeRecordingSessionConfig(previous);
     devices.setSessionConfig(session);
 
-    // On iOS the route has no input until the session can capture, so the default
-    // input is read once it can; the stream's own open applies the same config
-    // again.
-    if (hasAudioSession())
-    {
-        appliedSession = true;
-
-        if (auto error = applySessionConfig(session, {.wantsInput = true});
-            error != MakeASound::Error::NoError)
-        {
-            restoreSession();
-            return Error {ErrorCode::AudioSession,
-                          "The audio session would not record: "
-                              + getErrorMessage(error)};
-        }
-    }
+    if (auto error = makeRouteCaptureReady(session))
+        return error;
 
     auto config = devices.getDefaultInputConfig();
 
@@ -77,9 +63,23 @@ void MicrophoneInput::stop()
     restoreSession();
 }
 
-// After this stream let go of the session: a session nothing else holds is
-// deactivated, as the last stream's close does, and one another stream still runs
-// in gets back the category this one changed.
+std::optional<Error>
+    MicrophoneInput::makeRouteCaptureReady(const SessionConfig& session)
+{
+    if (!hasAudioSession())
+        return std::nullopt;
+
+    appliedSession = true;
+    auto error = applySessionConfig(session, {.wantsInput = true});
+
+    if (error == MakeASound::Error::NoError)
+        return std::nullopt;
+
+    restoreSession();
+    return Error {ErrorCode::AudioSession,
+                  "The audio session would not record: " + getErrorMessage(error)};
+}
+
 void MicrophoneInput::restoreSession()
 {
     if (!std::exchange(appliedSession, false))

@@ -11,13 +11,6 @@
 #include <algorithm>
 #include <atomic>
 
-// Apple's Speech framework, the same on iOS and macOS: an SFSpeechRecognizer for
-// the locale, fed through an SFSpeechAudioBufferRecognitionRequest with mono
-// blocks, from MicrophoneInput (a DeviceManager input stream) or from
-// Recognizer::appendAudio. Its results arrive on the main queue. Nothing here asks
-// the user for anything, or opens the microphone, without both usage descriptions
-// in the Info.plist: the system ends an app that does.
-
 namespace MakeASound::Speech
 {
 namespace
@@ -27,6 +20,9 @@ namespace Strings = eacp::Strings;
 
 constexpr auto speechUsageKey = "NSSpeechRecognitionUsageDescription";
 constexpr auto microphoneUsageKey = "NSMicrophoneUsageDescription";
+
+constexpr auto assistantErrorDomain = "kAFAssistantErrorDomain";
+constexpr auto noSpeechDetectedCode = 1110;
 
 bool hasUsageDescription(const char* key)
 {
@@ -146,14 +142,12 @@ Error makeError(NSError* error)
     auto message = Strings::toStdString(error);
     auto domain = Strings::toStdString(error.domain);
 
-    // "No speech detected".
-    if (domain == "kAFAssistantErrorDomain" && error.code == 1110)
+    if (domain == assistantErrorDomain && error.code == noSpeechDetectedCode)
         return {ErrorCode::NoSpeech, message};
 
     return {ErrorCode::RecognitionFailed, message};
 }
 
-// Mono, whatever came in: the recognizer wants one voice, not a layout.
 ObjC::Ptr<AVAudioPCMBuffer> makeMonoBuffer(const Detail::AudioBlock& block)
 {
     auto format = ObjC::Ptr<AVAudioFormat> {
@@ -188,8 +182,7 @@ ObjC::Ptr<AVAudioPCMBuffer> makeMonoBuffer(const Detail::AudioBlock& block)
     return buffer;
 }
 
-// What the result handler and the session share, alive until both let go. Its
-// microphone, when it has one, is created and destroyed on the main thread.
+// Shared by the result handler and the session. `microphone`: main thread only.
 struct SessionCore
 {
     ObjC::Ptr<SFSpeechRecognizer> recognizer;
@@ -366,6 +359,17 @@ std::optional<Error> prepareRecognizer(SessionCore& core,
     return std::nullopt;
 }
 
+void startTaskBeforeAnyAudio(std::shared_ptr<SessionCore> core)
+{
+    auto handler = ^(SFSpeechRecognitionResult* result, NSError* error) {
+      core->handle(result, error);
+    };
+
+    core->task = ObjC::attachPtr(
+        [core->recognizer.get() recognitionTaskWithRequest:core->request.get()
+                                             resultHandler:handler]);
+}
+
 OwningPointer<Detail::Session> startSession(const RecognitionOptions& options,
                                             Detail::SessionEvents events)
 {
@@ -384,14 +388,7 @@ OwningPointer<Detail::Session> startSession(const RecognitionOptions& options,
     if (auto error = prepareRecognizer(*core, options))
         return fail(*error);
 
-    // The task first, so the request has its consumer before the first block.
-    auto handler = ^(SFSpeechRecognitionResult* result, NSError* error) {
-      core->handle(result, error);
-    };
-
-    core->task = ObjC::attachPtr(
-        [core->recognizer.get() recognitionTaskWithRequest:core->request.get()
-                                             resultHandler:handler]);
+    startTaskBeforeAnyAudio(core);
 
     if (options.input == AudioInput::Microphone)
     {

@@ -12,8 +12,7 @@ namespace MakeASound::Speech
 {
 namespace
 {
-// One mono block as it crosses from the audio thread, copied whole into its slot.
-struct FeedBlock
+struct MonoFeedBlock
 {
     std::array<float, AudioFeed::blockFrames> samples {};
     int numFrames = 0;
@@ -23,12 +22,10 @@ struct FeedBlock
 
 struct AudioFeed::Queue
 {
-    SPSCQueue<FeedBlock, queueBlocks> blocks;
+    SPSCQueue<MonoFeedBlock, queueBlocks> blocks;
     std::atomic<int> droppedFrames {0};
 };
 
-// The message-thread timer behind the automatic flush(), kept out of the header
-// so no eacp type reaches it.
 struct AudioFeed::Poller
 {
     explicit Poller(AudioFeed& feed)
@@ -71,7 +68,7 @@ void AudioFeed::push(const Buffer& input, int sampleRate) noexcept
         return;
 
     auto scale = 1.f / static_cast<float>(numChannels);
-    auto block = FeedBlock {};
+    auto block = MonoFeedBlock {};
     block.sampleRate = sampleRate;
 
     for (auto start = 0; start < numFrames; start += blockFrames)
@@ -95,7 +92,7 @@ void AudioFeed::push(const Buffer& input, int sampleRate) noexcept
 
 void AudioFeed::flush()
 {
-    auto block = FeedBlock {};
+    auto block = MonoFeedBlock {};
     auto rate = 0;
 
     auto handOver = [this, &rate]
