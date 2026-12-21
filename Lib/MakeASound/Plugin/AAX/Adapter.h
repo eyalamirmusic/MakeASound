@@ -11,6 +11,7 @@
 #include "../../Realtime/SPSCQueue.h"
 #include "../../Realtime/SpinLock.h"
 
+#include <eacp/Core/Threads/AsyncScope.h>
 #include <eacp/Core/Threads/Mutex.h>
 
 #include <array>
@@ -206,9 +207,6 @@ private:
     OwningPointer<PluginWrapper> pluginWrapper;
     std::atomic<bool> ready {false};
 
-    // Alive with the adapter, for work posted to the message thread.
-    std::shared_ptr<bool> lifetime = std::make_shared<bool>(true);
-
     int inputChannels = 0;
     int outputChannels = 0;
     double sampleRate = 44100.0;
@@ -277,6 +275,9 @@ private:
     // once ready prepares the plugin again at once with the new mode, as
     // JUCE's other wrappers do; a notification that changes nothing does not.
     std::atomic<bool> offline {false};
+
+    // Last, so it is destroyed before anything its posted work reaches.
+    eacp::Threads::AsyncScope asyncScope;
 };
 
 } // namespace MakeASound::AAX

@@ -13,6 +13,8 @@
 #include "pluginterfaces/gui/iplugview.h"
 #include "pluginterfaces/vst/ivsthostapplication.h"
 
+#include <eacp/Core/Threads/EventLoop.h>
+#include <eacp/Core/Threads/ThreadUtils.h>
 #include <eacp/Core/Utils/Console.h>
 #include <eacp/Core/Utils/Strings.h>
 
@@ -420,10 +422,10 @@ uint32 PLUGIN_API Adapter::getTailSamples()
 
 void Adapter::notifyHostIfLatencyChanged()
 {
-    if (!isMessageThread())
+    if (!eacp::Threads::isMainThread())
     {
-        callOnMessageThread([self = Steinberg::IPtr<Adapter>(this)]
-                            { self->notifyHostIfLatencyChanged(); });
+        eacp::Threads::callAsync([self = Steinberg::IPtr<Adapter>(this)]
+                                 { self->notifyHostIfLatencyChanged(); });
         return;
     }
 
@@ -435,10 +437,10 @@ void Adapter::notifyHostIfLatencyChanged()
 
 void Adapter::notifyHostParamValuesChanged()
 {
-    if (!isMessageThread())
+    if (!eacp::Threads::isMainThread())
     {
-        callOnMessageThread([self = Steinberg::IPtr<Adapter>(this)]
-                            { self->notifyHostParamValuesChanged(); });
+        eacp::Threads::callAsync([self = Steinberg::IPtr<Adapter>(this)]
+                                 { self->notifyHostParamValuesChanged(); });
         return;
     }
 
@@ -448,10 +450,10 @@ void Adapter::notifyHostParamValuesChanged()
 
 void Adapter::markHostDirty()
 {
-    if (!isMessageThread())
+    if (!eacp::Threads::isMainThread())
     {
-        callOnMessageThread([self = Steinberg::IPtr<Adapter>(this)]
-                            { self->markHostDirty(); });
+        eacp::Threads::callAsync([self = Steinberg::IPtr<Adapter>(this)]
+                                 { self->markHostDirty(); });
         return;
     }
 

@@ -9,6 +9,7 @@
 #include "../Realtime/MessageThread.h"
 
 #include <eacp/Core/ObjC/Strings.h>
+#include <eacp/Core/Threads/ThreadUtils.h>
 
 #include <algorithm>
 #include <cstddef>
@@ -844,7 +845,7 @@ void Adapter::hostWrites(int index, float plain) noexcept
     // next sync must not write the snapped form back over the host's.
     lastPluginValue[index] = pluginWrapper.getParameter(index);
 
-    if (isMessageThread())
+    if (eacp::Threads::isMainThread())
     {
         notifyHostIfLatencyChanged();
 
@@ -875,7 +876,7 @@ void Adapter::notifyKeyChanged(NSString* key) const
 
 void Adapter::notifyHostIfLatencyChanged()
 {
-    if (isMessageThread())
+    if (eacp::Threads::isMainThread())
         pluginWrapper.takeLatencyChanged();
 
     if (knownLatency.takeChange(plugin()))
@@ -935,7 +936,7 @@ void Adapter::setFullState(NSDictionary<NSString*, id>* fullState,
         saved->loadInto(pluginWrapper, context);
 
         // Off the message thread the timer carries the values into the tree.
-        if (isMessageThread())
+        if (eacp::Threads::isMainThread())
             syncTreeFromPlugin();
         else
             loadToSync = true;

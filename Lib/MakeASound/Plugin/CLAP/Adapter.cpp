@@ -224,7 +224,7 @@ bool Adapter::init() noexcept
 
     assert(isMainThread());
 
-    // What callOnMessageThread queues runs off the host's own loop (Linux).
+    // What callAsync queues runs off the host's own loop (Linux).
     attachHostLoop(hostLoop, host);
 
     try

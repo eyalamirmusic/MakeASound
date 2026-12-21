@@ -3,7 +3,7 @@
 #include "TypingKeyboard.h"
 
 #include <eacp/Graphics/Window/Window.h>
-#include <eacp/Core/Threads/EventLoop.h>
+#include <eacp/Core/Threads/AsyncScope.h>
 #include <eacp/Core/Threads/Timer.h>
 
 #include <algorithm>
@@ -85,7 +85,7 @@ struct StandaloneApp::Shell
     KeyRouter keys {*this};
     PageHost editorHost {*this};
 
-    std::shared_ptr<bool> alive = std::make_shared<bool>(true);
+    eacp::Threads::AsyncScope asyncScope;
 
     // Last, so it stops first.
     eacp::Threads::Timer pollTimer {[this] { tick(); }, pollHz};
@@ -172,17 +172,10 @@ void StandaloneApp::Shell::openSettings()
     };
 
     // Done is in the panel's own tree, so the panel goes once its click is over.
-    auto& shown = settings.open(std::move(panel),
-                                column,
-                                [this, weak = std::weak_ptr<bool>(alive)]
-                                {
-                                    eacp::Threads::callAsync(
-                                        [this, weak]
-                                        {
-                                            if (weak.lock())
-                                                closeSettings();
-                                        });
-                                });
+    auto& shown =
+        settings.open(std::move(panel),
+                      column,
+                      [this] { asyncScope.call([this] { closeSettings(); }); });
 
     screen.show(shown);
 }

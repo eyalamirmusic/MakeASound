@@ -94,16 +94,6 @@ Reclaimer& getReclaimer()
 }
 } // namespace
 
-bool isMessageThread()
-{
-    return eacp::Threads::isMainThread();
-}
-
-void callOnMessageThread(std::function<void()> function)
-{
-    eacp::Threads::callAsync(std::move(function));
-}
-
 void adoptHostMessageThread()
 {
     if (eacp::Platform::isDLL())
