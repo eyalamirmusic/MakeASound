@@ -519,7 +519,6 @@ void Adapter::bindInputs(const AudioTimeStamp* timestamp,
         auto& own = render.inputBuffers[bus];
         auto& list = bufferList(render.inputLists[bus]);
         auto channels = render.tables.inputs[bus].size();
-        render.tables.inputBound[bus] = 0;
 
         // Our memory, which the host fills or points elsewhere.
         list.mNumberBuffers = static_cast<UInt32>(channels);
@@ -534,13 +533,11 @@ void Adapter::bindInputs(const AudioTimeStamp* timestamp,
                    &pullFlags, timestamp, frames, static_cast<NSInteger>(bus), &list)
                    == noErr;
 
-        if (!pulled)
-        {
-            pluginWrapper.bindInput(bus, nullptr, 0, numSamples);
-            continue;
-        }
-
-        render.tables.bindInput(pluginWrapper, bus, list, numSamples);
+        render.tables.bindPulledInput(pluginWrapper,
+                                      bus,
+                                      pulled ? &list : nullptr,
+                                      numSamples,
+                                      AU::AbsentInput::unbound);
     }
 }
 
@@ -636,14 +633,15 @@ void Adapter::bindOutputs(AUAudioFrameCount frames,
                     buffer.mData = own.getChannelPointer(ch);
 
                 buffer.mDataByteSize = bytes;
-                table[ch] = static_cast<float*>(buffer.mData);
             }
+
+            render.tables.bindOutputFrom(
+                pluginWrapper, bus, singleOutput, numSamples);
+            continue;
         }
-        else
-        {
-            for (auto ch = 0; ch < channels; ++ch)
-                table[ch] = own.getChannelPointer(ch);
-        }
+
+        for (auto ch = 0; ch < channels; ++ch)
+            table[ch] = own.getChannelPointer(ch);
 
         render.tables.bindOutput(pluginWrapper, bus, channels, numSamples);
     }
