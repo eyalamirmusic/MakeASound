@@ -6,11 +6,6 @@
 namespace MakeASound
 {
 
-bool isMessageThread();
-
-// Safe from any thread but the audio one: queuing the call allocates.
-void callOnMessageThread(std::function<void()> function);
-
 // Marks the calling thread as the message thread when this code lives in a
 // dynamic library a foreign host loaded; a no-op in an executable. Idempotent.
 // Host's UI thread only.

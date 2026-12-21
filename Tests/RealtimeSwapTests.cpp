@@ -8,6 +8,7 @@
 
 #include <eacp/Core/Threads/EventLoop.h>
 #include <eacp/Core/Threads/Thread.h>
+#include <eacp/Core/Threads/ThreadUtils.h>
 
 #include <atomic>
 
@@ -39,7 +40,7 @@ struct Tracked
 
     ~Tracked()
     {
-        if (!MakeASound::isMessageThread())
+        if (!eacp::Threads::isMainThread())
             ++counts.freedOffMessageThread;
 
         --counts.live;

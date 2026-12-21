@@ -12,6 +12,7 @@
 
 #include <eacp/Core/Apple/CFStrings.h>
 #include <eacp/Core/Threads/Mutex.h>
+#include <eacp/Core/Threads/ThreadUtils.h>
 
 #include <algorithm>
 #include <atomic>
@@ -679,7 +680,7 @@ OSStatus Adapter::SetParameter(AudioUnitParameterID id,
         setFromHost(index, value);
         markToldHost(slotOfIndex[index]);
 
-        if (isMessageThread())
+        if (eacp::Threads::isMainThread())
         {
             notifyHostIfLatencyChanged();
 
@@ -1086,7 +1087,7 @@ Float64 Adapter::GetTailTime() noexcept
 
 void Adapter::notifyHostIfLatencyChanged()
 {
-    if (isMessageThread())
+    if (eacp::Threads::isMainThread())
         pluginWrapper.takeLatencyChanged();
 
     if (latency.takeChange(plugin()))

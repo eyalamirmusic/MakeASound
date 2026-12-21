@@ -7,7 +7,9 @@
 
 #include <Miro/Miro.h>
 
+#include <eacp/Core/Threads/EventLoop.h>
 #include <eacp/Core/Threads/TaskSemaphore.h>
+#include <eacp/Core/Threads/ThreadUtils.h>
 
 #include <algorithm>
 #include <cassert>
@@ -58,7 +60,7 @@ PluginWrapper::PluginWrapper(OwningPointer<Plugin> pluginToUse,
 
 PluginWrapper::~PluginWrapper()
 {
-    assert(isMessageThread());
+    assert(eacp::Threads::isMainThread());
 }
 
 // The shipped rule gives the bypass to a plugin whose declared layout has a main
@@ -288,7 +290,7 @@ std::string_view PluginWrapper::takeBypass(std::string_view document,
 
 std::string PluginWrapper::savePluginState(StateContext stateContext)
 {
-    if (isMessageThread())
+    if (eacp::Threads::isMainThread())
     {
         assert(pluginPtr->isStateSnapshotCurrent());
 
@@ -308,7 +310,7 @@ std::string PluginWrapper::savePluginState(StateContext stateContext)
     auto failure = std::exception_ptr();
     auto done = eacp::Threads::TaskSemaphore();
 
-    callOnMessageThread(
+    eacp::Threads::callAsync(
         [this, stateContext, &document, &failure, &done]
         {
             try
@@ -342,26 +344,15 @@ void PluginWrapper::loadState(std::string_view document, StateContext stateConte
 
     // The plugin's whole load, whatever it re-stages after the document, is the
     // host's: nothing in it marks the host's document modified.
-    if (isMessageThread())
-    {
-        auto quiet = pluginPtr->quietStateChanges();
-        pluginPtr->loadStateExceptParameters(data, stateContext);
-        return;
-    }
-
-    callOnMessageThread(
-        [weak = std::weak_ptr<Live>(live),
-         document = std::string(data),
-         stateContext,
-         stamp]
+    eacp::Threads::callOnMessageThread(
+        std::weak_ptr<Live>(live),
+        [document = std::string(data), stateContext, stamp](Live& alive)
         {
-            auto alive = weak.lock();
+            if (alive.latestLoad.load(std::memory_order_acquire) != stamp)
+                return;
 
-            if (alive && alive->latestLoad.load(std::memory_order_acquire) == stamp)
-            {
-                auto quiet = alive->plugin->quietStateChanges();
-                alive->plugin->loadStateExceptParameters(document, stateContext);
-            }
+            auto quiet = alive.plugin->quietStateChanges();
+            alive.plugin->loadStateExceptParameters(document, stateContext);
         });
 }
 
@@ -387,27 +378,25 @@ bool PluginWrapper::loadForeignState(const ForeignState& state)
         }
     }
 
-    if (isMessageThread())
+    if (eacp::Threads::isMainThread())
         return applyForeignState(*pluginPtr, state, parametersApplied);
 
-    callOnMessageThread(
-        [weak = std::weak_ptr<Live>(live),
-         bytes = std::string(state.bytes),
+    eacp::Threads::callOnMessageThread(
+        std::weak_ptr<Live>(live),
+        [bytes = std::string(state.bytes),
          foreign = state,
          stamp,
-         parametersApplied]
+         parametersApplied](Live& alive)
         {
-            auto alive = weak.lock();
-
-            if (!alive || alive->latestLoad.load(std::memory_order_acquire) != stamp)
+            if (alive.latestLoad.load(std::memory_order_acquire) != stamp)
                 return;
 
             auto copy = foreign;
             copy.bytes = bytes;
 
             // The host read its values when the load returned, before this ran.
-            if (applyForeignState(*alive->plugin, copy, parametersApplied))
-                alive->plugin->notifyHostParameterValuesChanged();
+            if (applyForeignState(*alive.plugin, copy, parametersApplied))
+                alive.plugin->notifyHostParameterValuesChanged();
         });
 
     return true;
@@ -415,18 +404,10 @@ bool PluginWrapper::loadForeignState(const ForeignState& state)
 
 void PluginWrapper::setTrackInfo(TrackInfo info)
 {
-    if (isMessageThread())
-    {
-        pluginPtr->setTrackInfo(std::move(info));
-        return;
-    }
-
-    callOnMessageThread(
-        [weak = std::weak_ptr<Live>(live), info = std::move(info)]() mutable
-        {
-            if (auto alive = weak.lock())
-                alive->plugin->setTrackInfo(std::move(info));
-        });
+    eacp::Threads::callOnMessageThread(
+        std::weak_ptr<Live>(live),
+        [info = std::move(info)](Live& alive) mutable
+        { alive.plugin->setTrackInfo(std::move(info)); });
 }
 
 void PluginWrapper::setHostName(std::string name)

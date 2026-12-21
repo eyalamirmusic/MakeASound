@@ -16,6 +16,7 @@
 
 #include <NanoTest/NanoTest.h>
 
+#include <eacp/Core/Threads/EventLoop.h>
 #include <eacp/Core/Utils/Time.h>
 
 #include <array>
@@ -1134,7 +1135,7 @@ auto tHostLoop = test("CLAP/theHostsLoopPumpsTheMessageLoop") = []
         else
         {
             auto ran = std::make_shared<bool>(false);
-            callOnMessageThread([ran] { *ran = true; });
+            eacp::Threads::callAsync([ran] { *ran = true; });
 
             if (offersPosixFd)
             {

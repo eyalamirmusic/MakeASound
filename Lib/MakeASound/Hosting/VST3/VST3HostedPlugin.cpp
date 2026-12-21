@@ -1,7 +1,6 @@
 #include "../../Plugin/VST3/VST3Common.h"
 #include "VST3HostedPlugin.h"
 #include "../JuceHostCompat.h"
-#include "../../Plugin/Realtime/MessageThread.h"
 #include "../../Plugin/VST3/LegacyMIDI.h"
 #include "VST3Strings.h"
 #include "../../Common/Math.h"
@@ -10,6 +9,9 @@
 #include <public.sdk/source/common/memorystream.h>
 #include <pluginterfaces/vst/ivstunits.h>
 #include <pluginterfaces/vst/vstspeaker.h>
+
+#include <eacp/Core/Threads/EventLoop.h>
+#include <eacp/Core/Threads/ThreadUtils.h>
 
 #include <algorithm>
 #include <cmath>
@@ -1144,7 +1146,7 @@ void VST3HostedPlugin::parameterEdited(ParamID id, float normalized) noexcept
 {
     // Off the message thread the plugin is not called: JUCE's host only ever
     // tells the controller there, and the processor hears it in its block.
-    if (!isMessageThread())
+    if (!eacp::Threads::isMainThread())
     {
         if (auto* param = paramIndex.find(id))
             editedOffMessageThread(*param);
@@ -1181,7 +1183,7 @@ void VST3HostedPlugin::postControllerFlush() noexcept
     {
         auto weak = std::weak_ptr<VST3HostedPlugin*>(self);
 
-        callOnMessageThread(
+        eacp::Threads::callAsync(
             [weak]
             {
                 if (auto alive = weak.lock())

@@ -8,6 +8,8 @@
 #include <AAX_CString.h>
 #include <AAX_Exception.h>
 
+#include <eacp/Core/Threads/ThreadUtils.h>
+
 #include <algorithm>
 #include <chrono>
 #include <limits>
@@ -333,7 +335,7 @@ AAX_Result Adapter::GenerateCoefficients()
         clearDirty();
     }
 
-    if (isMessageThread())
+    if (eacp::Threads::isMainThread())
         notifyHostIfLatencyChanged();
 
     return result;
@@ -421,7 +423,7 @@ void Adapter::flushDirty() noexcept
         clearDirty();
     }
 
-    if (isMessageThread())
+    if (eacp::Threads::isMainThread())
         notifyHostIfLatencyChanged();
 }
 
@@ -563,15 +565,7 @@ AAX_Result Adapter::SetChunk(AAX_CTypeID id, const AAX_SPlugInChunk* chunk)
                 // A JUCE build's state. Off the message thread it runs later,
                 // and its parameterValuesChanged mirrors again then; the settle
                 // is posted just ahead of it.
-                if (isMessageThread())
-                    settlePending();
-                else
-                    callOnMessageThread(
-                        [this, alive = std::weak_ptr<bool>(lifetime)]
-                        {
-                            if (alive.lock())
-                                settlePending();
-                        });
+                asyncScope.callOnMessageThread([this] { settlePending(); });
 
                 auto bytes = readChunk(*chunk);
                 auto state = ForeignState {};
@@ -707,7 +701,7 @@ void Adapter::mirrorParametersToHost(bool all)
 
 void Adapter::notifyHostIfLatencyChanged() noexcept
 {
-    if (isMessageThread())
+    if (eacp::Threads::isMainThread())
         pluginWrapper->takeLatencyChanged();
 
     // Told even before EffectInit's first read, as AAX always has been.

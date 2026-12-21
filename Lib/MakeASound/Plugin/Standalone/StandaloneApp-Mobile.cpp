@@ -2,7 +2,7 @@
 #include "ScreenPages.h"
 
 #include <eacp/Graphics/Window/Window.h>
-#include <eacp/Core/Threads/EventLoop.h>
+#include <eacp/Core/Threads/AsyncScope.h>
 #include <eacp/Core/Threads/Timer.h>
 
 #include <memory>
@@ -48,9 +48,7 @@ struct StandaloneApp::Shell
 
     ScreenHost editorHost;
 
-    // What a deferred close checks: main() can run twice in one process (on
-    // Android), and what it queued outlives the first shell.
-    std::shared_ptr<bool> alive = std::make_shared<bool>(true);
+    eacp::Threads::AsyncScope asyncScope;
 
     // Reopens a picked MIDI port plugged back in. Last, so it stops first.
     eacp::Threads::Timer pollTimer {[this] { pollHost(settings.panel(), host); },
@@ -101,15 +99,7 @@ void StandaloneApp::Shell::openSettings()
     auto& shown = settings.open(
         std::move(panel),
         [](const Graphics::Rect& area) { return area; },
-        [this, weak = std::weak_ptr<bool>(alive)]
-        {
-            eacp::Threads::callAsync(
-                [this, weak]
-                {
-                    if (weak.lock())
-                        closeSettings();
-                });
-        });
+        [this] { asyncScope.call([this] { closeSettings(); }); });
 
     screen.show(shown);
 }

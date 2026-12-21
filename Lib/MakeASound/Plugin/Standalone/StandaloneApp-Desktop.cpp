@@ -5,7 +5,7 @@
 #include "../UI/EditorGeometry.h"
 
 #include <eacp/Graphics/Window/Window.h>
-#include <eacp/Core/Threads/EventLoop.h>
+#include <eacp/Core/Threads/AsyncScope.h>
 #include <eacp/Core/Threads/Timer.h>
 
 #include <memory>
@@ -77,8 +77,7 @@ struct StandaloneApp::Shell
     KeyRouter keys {*this};
     EditorWindowHost editorHost {*this};
 
-    // What a deferred close checks, so one queued past the shell does nothing.
-    std::shared_ptr<bool> alive = std::make_shared<bool>(true);
+    eacp::Threads::AsyncScope asyncScope;
 
     // Reopens a picked MIDI port plugged back in. Last, so it stops first.
     eacp::Threads::Timer pollTimer {[this] { pollHost(panel, host); }, pollHz};
@@ -191,15 +190,8 @@ void StandaloneApp::Shell::showSettings()
         settingsWindow = EA::makeOwned<Graphics::Window>(options);
         settingsWindow->setContentView(*panel);
         settingsWindow->events.input.addListener(keys);
-        settingsWindow->events.onHidden = [this, weak = std::weak_ptr<bool>(alive)]
-        {
-            eacp::Threads::callAsync(
-                [this, weak]
-                {
-                    if (weak.lock())
-                        closeSettings();
-                });
-        };
+        settingsWindow->events.onHidden = [this]
+        { asyncScope.call([this] { closeSettings(); }); };
     }
 
     settingsWindow->setVisible(true);

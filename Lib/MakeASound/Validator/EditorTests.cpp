@@ -5,6 +5,7 @@
 #include "../Plugin/Realtime/MessageThread.h"
 #include "../Common/Clock.h"
 
+#include <eacp/Core/Threads/EventLoop.h>
 #include <eacp/Core/Threads/Thread.h>
 
 #include <algorithm>
@@ -146,7 +147,7 @@ void callOnMessageThreadAndWait(const std::function<void()>& call)
     auto finished = std::make_shared<std::promise<void>>();
     auto result = finished->get_future();
 
-    callOnMessageThread(
+    eacp::Threads::callAsync(
         [finished, &call]
         {
             try

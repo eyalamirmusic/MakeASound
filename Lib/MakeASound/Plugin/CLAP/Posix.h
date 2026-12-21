@@ -5,7 +5,7 @@
 namespace MakeASound::CLAP
 {
 
-// The message loop pumped from the host's own, so what callOnMessageThread
+// The message loop pumped from the host's own, so what callAsync
 // queues runs under a CLAP host. On Linux (Posix-Linux.cpp) init registers
 // messageLoopFd() through the host's clap.posix-fd-support, or, where the host
 // has none, a timer of about 16 ms through clap.timer-support, and the plugin's
