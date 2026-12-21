@@ -1,6 +1,6 @@
 #include "../../Plugin/VST3/VST3Common.h"
 #include "VST3HostedPlugin.h"
-#include "../JuceHostCompat.h"
+#include "../BusChannels.h"
 #include "../../Plugin/VST3/LegacyMIDI.h"
 #include "VST3Strings.h"
 #include "../../Common/Math.h"
@@ -341,8 +341,7 @@ void VST3HostedPlugin::buildParameters()
     }
 
     // JUCE counted every parameter, in its unit tree's order.
-    for (auto position: Compat::juceParameterTreeOrder(paths))
-        controllerIndices.add(listed[position]);
+    setJuceControllerOrder(listed, paths);
 
     setParameters(ParameterList {paramIndex.build(), hostedPluginIdentity()});
 }
@@ -482,21 +481,12 @@ void VST3HostedPlugin::setCurrentProgram(int index)
     }
 
     // The program moved the other values, whether or not the plugin said so.
-    refreshValues();
-    notifyHostParameterValuesChanged();
+    refreshValuesAndNotifyHost();
 }
 
 int VST3HostedPlugin::indexOfParamId(ParamID id) const noexcept
 {
-    return parameters().indexOf(paramIndex.find(id));
-}
-
-int VST3HostedPlugin::indexForControllerIndex(int32_t controllerIndex) const noexcept
-{
-    if (controllerIndex < 0 || controllerIndex >= controllerIndices.size())
-        return -1;
-
-    return controllerIndices[static_cast<int>(controllerIndex)];
+    return indexOfId(paramIndex, id);
 }
 
 bool VST3HostedPlugin::applyArrangement(const BusLayout& proposed) const
@@ -534,17 +524,7 @@ bool VST3HostedPlugin::acceptsLayout(const BusLayout& proposed) const
 
     // The arrangement it holds needs no asking, which an active plugin may not
     // be asked anyway.
-    auto sameCounts = [](const Vector<Bus>& a, const Vector<Bus>& b)
-    {
-        for (auto i = 0; i < a.size(); ++i)
-            if (a[i].numChannels != b[i].numChannels)
-                return false;
-
-        return true;
-    };
-
-    if (sameCounts(proposed.inputs, layout.inputs)
-        && sameCounts(proposed.outputs, layout.outputs))
+    if (sameChannelCounts(proposed, layout))
         return true;
 
     auto accepted = applyArrangement(proposed);
@@ -1284,10 +1264,7 @@ bool VST3HostedPlugin::refreshInfo()
 void VST3HostedPlugin::restart(int32 flags)
 {
     if ((flags & (kParamValuesChanged | kReloadComponent)) != 0)
-    {
-        refreshValues();
-        notifyHostParameterValuesChanged();
-    }
+        refreshValuesAndNotifyHost();
 
     // Reported only when a name moved, so a plugin restarting defensively costs
     // the host nothing.

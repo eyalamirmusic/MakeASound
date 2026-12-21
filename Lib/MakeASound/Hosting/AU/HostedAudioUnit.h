@@ -138,12 +138,6 @@ public:
     void syncEditorWithProcessor() override;
     void refreshParameterValue(int index) override;
 
-    // JUCE's AU host listed every parameter whose info reads, the ones neither
-    // readable nor writable included (parameters() leaves those out), with a
-    // clump's gathered where the clump first appears. -1 for one left out here,
-    // or past the end.
-    int indexForControllerIndex(int32_t controllerIndex) const noexcept override;
-
     // The AudioUnitScheduleParameters events one block holds, sized in
     // prepare(): one per parameter for the audio thread's values (a second
     // value replaces the first) and one per change of a full paramChanges
@@ -177,7 +171,7 @@ private:
     bool refreshInfo();
     void refreshInfoIfDirty();
     void readToldLatency();
-    void refreshValues() noexcept;
+    void refreshValues() noexcept override;
     void signalMainLoop() noexcept;
 
     void parameterEvent(const AudioUnitEvent& event, AudioUnitParameterValue value);
@@ -261,9 +255,6 @@ private:
     // once to read the list: while it is uninitialized, an empty list is that
     // set still, not a changed one.
     bool listsOnlyOnceInitialized = false;
-
-    // Per parameter in JUCE's order, its parameters() index or -1.
-    Vector<int> juceIndices;
 
     // The factory presets' names and numbers, in the unit's order.
     std::vector<std::string> presetNames;
