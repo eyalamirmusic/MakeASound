@@ -1410,7 +1410,6 @@ void Adapter::bindInputs(AudioUnitRenderActionFlags&,
     for (auto bus = 0; bus < tables.inputs.size(); ++bus)
     {
         auto pullFlags = AudioUnitRenderActionFlags {};
-        tables.inputBound[bus] = 0;
 
         auto input = GetInputOrError(static_cast<UInt32>(bus));
         auto pulled =
@@ -1419,18 +1418,10 @@ void Adapter::bindInputs(AudioUnitRenderActionFlags&,
                    == noErr;
         auto buffers = pulled ? input->GetBufferListOrError()
                               : au::ExpectedPtr<AudioBufferList> {};
+        auto* list = pulled && buffers ? buffers.get() : nullptr;
 
-        // Every channel absent: the wrapper hands the plugin silence of the
-        // bus's width.
-        if (!pulled || !buffers || buffers.get() == nullptr)
-        {
-            auto& table = tables.inputs[bus];
-            std::fill(table.begin(), table.end(), nullptr);
-            pluginWrapper.bindInput(bus, table.data(), table.size(), numSamples);
-            continue;
-        }
-
-        tables.bindInput(pluginWrapper, bus, *buffers, numSamples);
+        tables.bindPulledInput(
+            pluginWrapper, bus, list, numSamples, AbsentInput::silentAtBusWidth);
     }
 }
 
@@ -1452,25 +1443,11 @@ void Adapter::bindOutputs(UInt32 frames) noexcept
 
         auto buffers = single ? output->GetBufferListOrError()
                               : output->PrepareBufferOrError(frames);
-        auto& table = tables.outputs[bus];
 
-        // No buffers (an output the host told not to allocate, and is not
-        // rendering now): every channel absent, so the plugin writes scratch of
-        // the bus's width. A null mData among real ones is the wrapper's too.
-        if (!buffers || buffers.get() == nullptr)
-        {
-            std::fill(table.begin(), table.end(), nullptr);
-            pluginWrapper.bindOutput(bus, table.data(), table.size(), numSamples);
-            continue;
-        }
-
-        auto channels =
-            std::min(table.size(), static_cast<int>(buffers->mNumberBuffers));
-
-        for (auto ch = 0; ch < channels; ++ch)
-            table[ch] = static_cast<float*>(buffers->mBuffers[ch].mData);
-
-        tables.bindOutput(pluginWrapper, bus, channels, numSamples);
+        // No buffers: an output the host told not to allocate, and is not
+        // rendering now. A null mData among real ones is the wrapper's too.
+        auto* list = buffers ? buffers.get() : nullptr;
+        tables.bindOutputFrom(pluginWrapper, bus, list, numSamples);
     }
 }
 

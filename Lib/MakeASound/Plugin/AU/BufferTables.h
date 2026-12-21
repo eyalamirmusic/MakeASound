@@ -9,6 +9,14 @@
 namespace MakeASound::AU
 {
 
+// How an input the host gave no buffers for is bound: every channel absent at
+// the bus's width (silence), or with no channels at all.
+enum class AbsentInput
+{
+    silentAtBusWidth,
+    unbound
+};
+
 // The channel pointer tables an Audio Unit binds the plugin's buses through,
 // AU v2's and AUv3's alike, sized to the layout before rendering. Audio thread
 // after resize().
@@ -43,6 +51,57 @@ struct BufferTables
 
         wrapper.bindInput(bus, table.data(), channels, numSamples);
         inputBound[bus] = channels == table.size() ? 1 : 0;
+    }
+
+    // A null list (no input pulled) binds as `absent` says.
+    void bindPulledInput(PluginWrapper& wrapper,
+                         int bus,
+                         const AudioBufferList* list,
+                         int numSamples,
+                         AbsentInput absent) noexcept
+    {
+        inputBound[bus] = 0;
+
+        if (list != nullptr)
+        {
+            bindInput(wrapper, bus, *list, numSamples);
+            return;
+        }
+
+        if (absent == AbsentInput::unbound)
+        {
+            wrapper.bindInput(bus, nullptr, 0, numSamples);
+            return;
+        }
+
+        auto& table = inputs[bus];
+        std::fill(table.begin(), table.end(), nullptr);
+        wrapper.bindInput(bus, table.data(), table.size(), numSamples);
+    }
+
+    // A null list binds every channel absent, so the plugin writes scratch of
+    // the bus's width.
+    void bindOutputFrom(PluginWrapper& wrapper,
+                        int bus,
+                        const AudioBufferList* list,
+                        int numSamples) noexcept
+    {
+        auto& table = outputs[bus];
+
+        if (list == nullptr)
+        {
+            std::fill(table.begin(), table.end(), nullptr);
+            wrapper.bindOutput(bus, table.data(), table.size(), numSamples);
+            return;
+        }
+
+        auto channels =
+            std::min(table.size(), static_cast<int>(list->mNumberBuffers));
+
+        for (auto ch = 0; ch < channels; ++ch)
+            table[ch] = static_cast<float*>(list->mBuffers[ch].mData);
+
+        bindOutput(wrapper, bus, channels, numSamples);
     }
 
     // The output's table, its first `channels` already pointed, bound over the

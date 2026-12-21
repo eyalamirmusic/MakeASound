@@ -1,4 +1,5 @@
 #include "Conversion.h"
+#include "HostTime.h"
 
 #include <algorithm>
 #include <array>
@@ -10,7 +11,7 @@ Playhead readPlayhead(const au::AUBase& unit,
                       const HostCallbackInfo& callbacks,
                       const AudioTimeStamp& timestamp) noexcept
 {
-    auto playhead = Playhead::nothingSupplied();
+    auto host = HostTime {};
 
     // A host may turn down a callback when it cannot supply every output asked
     // for, so after a refusal each output is asked for again alone.
@@ -23,15 +24,10 @@ Playhead readPlayhead(const au::AUBase& unit,
         beatAndTempo || unit.CallHostBeatAndTempo(nullptr, &tempo) == noErr;
 
     if (hasBeat)
-        playhead.setPpqPosition(beat);
+        host.ppqPosition = beat;
 
     if (hasTempo)
-    {
-        playhead.isValid = true;
-
-        if (tempo > 0.0)
-            playhead.setTempo(tempo);
-    }
+        host.tempo = tempo;
 
     auto deltaToNextBeat = UInt32 {};
     auto numerator = Float32 {};
@@ -50,16 +46,11 @@ Playhead readPlayhead(const au::AUBase& unit,
                            == noErr;
 
     if (hasDownBeat)
-        playhead.setBarStart(downBeat);
+        host.barStartPpq = downBeat;
 
     if (hasMeter)
-    {
-        playhead.isValid = true;
-
-        if (numerator > 0.f && denominator > 0)
-            playhead.setTimeSignature(static_cast<int>(numerator),
-                                      static_cast<int>(denominator));
-    }
+        host.timeSignature = TimeSignature {static_cast<int>(numerator),
+                                            static_cast<int>(denominator)};
 
     auto isPlaying = Boolean {};
     auto isRecording = Boolean {};
@@ -97,21 +88,19 @@ Playhead readPlayhead(const au::AUBase& unit,
 
     if (transport == noErr)
     {
-        playhead.isValid = true;
-        playhead.isPlaying = isPlaying != 0;
-        playhead.isRecording = isRecording != 0;
-        playhead.isLooping = isCycling != 0;
-        playhead.sampleTime = static_cast<int64_t>(sampleInTimeline);
-
-        if (withCycle)
-            playhead.setLoopPoints(cycleStart, cycleEnd);
-    }
-    else if ((timestamp.mFlags & kAudioTimeStampSampleTimeValid) != 0)
-    {
-        playhead.sampleTime = static_cast<int64_t>(timestamp.mSampleTime);
+        auto loop = withCycle ? std::optional {LoopPoints {cycleStart, cycleEnd}}
+                              : std::nullopt;
+        host.transport = HostTransport {isPlaying != 0,
+                                        isRecording != 0,
+                                        isCycling != 0,
+                                        static_cast<int64_t>(sampleInTimeline),
+                                        loop};
     }
 
-    return playhead.withSafeDefaults();
+    if ((timestamp.mFlags & kAudioTimeStampSampleTimeValid) != 0)
+        host.streamSampleTime = static_cast<int64_t>(timestamp.mSampleTime);
+
+    return playheadFrom(host);
 }
 
 std::optional<MIDI::Event> channelEvent(
