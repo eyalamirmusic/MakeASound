@@ -1,6 +1,6 @@
 #pragma once
 
-#include <eacp/Core/App/App.h>
+#include <eacp/Core/App/FilePicker.h>
 
 // The "Open plugin…" picker, per platform. A plugin is a bundle (a folder) on
 // macOS, which eacp's file chooser would open into rather than pick, so the
