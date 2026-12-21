@@ -12,49 +12,6 @@ namespace FrameEncoding
 {
 using namespace ByteOrder;
 
-constexpr int sampleBytes(Encoding encoding) noexcept
-{
-    switch (encoding)
-    {
-        case Encoding::unsigned8:
-        case Encoding::signed8:
-            return 1;
-        case Encoding::int16LE:
-        case Encoding::int16BE:
-            return 2;
-        case Encoding::int24LE:
-        case Encoding::int24BE:
-            return 3;
-        case Encoding::int32LE:
-        case Encoding::int32BE:
-        case Encoding::float32LE:
-        case Encoding::float32BE:
-            return 4;
-        case Encoding::float64LE:
-        case Encoding::float64BE:
-            return 8;
-    }
-
-    return 1;
-}
-
-constexpr bool isFloat32(Encoding encoding) noexcept
-{
-    return encoding == Encoding::float32LE || encoding == Encoding::float32BE;
-}
-
-constexpr bool isFloat64(Encoding encoding) noexcept
-{
-    return encoding == Encoding::float64LE || encoding == Encoding::float64BE;
-}
-
-constexpr bool isLittleEndian(Encoding encoding) noexcept
-{
-    return encoding == Encoding::int16LE || encoding == Encoding::int24LE
-           || encoding == Encoding::int32LE || encoding == Encoding::float32LE
-           || encoding == Encoding::float64LE;
-}
-
 template <Encoding encoding>
 void storeU32(std::uint8_t* out, std::uint32_t word) noexcept
 {
@@ -171,7 +128,7 @@ void encodeFrames(const Sample* const* channels,
                   int numFrames,
                   std::uint8_t* out) noexcept
 {
-    constexpr auto width = sampleBytes(encoding);
+    constexpr auto width = bytesPerSample(encoding);
     constexpr auto silence =
         std::uint8_t {encoding == Encoding::unsigned8 ? 0x80 : 0};
     auto stride = numChannels * width;
@@ -204,45 +161,12 @@ void encode(Encoding encoding,
             int numFrames,
             std::uint8_t* out) noexcept
 {
-    switch (encoding)
-    {
-        case Encoding::unsigned8:
-            return encodeFrames<Encoding::unsigned8>(
-                channels, numChannels, firstFrame, numFrames, out);
-        case Encoding::signed8:
-            return encodeFrames<Encoding::signed8>(
-                channels, numChannels, firstFrame, numFrames, out);
-        case Encoding::int16LE:
-            return encodeFrames<Encoding::int16LE>(
-                channels, numChannels, firstFrame, numFrames, out);
-        case Encoding::int16BE:
-            return encodeFrames<Encoding::int16BE>(
-                channels, numChannels, firstFrame, numFrames, out);
-        case Encoding::int24LE:
-            return encodeFrames<Encoding::int24LE>(
-                channels, numChannels, firstFrame, numFrames, out);
-        case Encoding::int24BE:
-            return encodeFrames<Encoding::int24BE>(
-                channels, numChannels, firstFrame, numFrames, out);
-        case Encoding::int32LE:
-            return encodeFrames<Encoding::int32LE>(
-                channels, numChannels, firstFrame, numFrames, out);
-        case Encoding::int32BE:
-            return encodeFrames<Encoding::int32BE>(
-                channels, numChannels, firstFrame, numFrames, out);
-        case Encoding::float32LE:
-            return encodeFrames<Encoding::float32LE>(
-                channels, numChannels, firstFrame, numFrames, out);
-        case Encoding::float32BE:
-            return encodeFrames<Encoding::float32BE>(
-                channels, numChannels, firstFrame, numFrames, out);
-        case Encoding::float64LE:
-            return encodeFrames<Encoding::float64LE>(
-                channels, numChannels, firstFrame, numFrames, out);
-        case Encoding::float64BE:
-            return encodeFrames<Encoding::float64BE>(
-                channels, numChannels, firstFrame, numFrames, out);
-    }
+    dispatchEncoding(encoding,
+                     [&](auto tag) noexcept
+                     {
+                         encodeFrames<decltype(tag)::value>(
+                             channels, numChannels, firstFrame, numFrames, out);
+                     });
 }
 
 template <typename Sample>
@@ -253,7 +177,7 @@ int write(ByteSink& sink,
           int numChannels,
           int numFrames)
 {
-    auto frameBytes = numChannels * sampleBytes(encoding);
+    auto frameBytes = numChannels * bytesPerSample(encoding);
     auto chunkFrames = (int) (scratch.getSize() / (std::size_t) frameBytes);
 
     for (auto done = 0; done < numFrames;)

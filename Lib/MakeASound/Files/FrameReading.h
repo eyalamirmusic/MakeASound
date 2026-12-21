@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ByteStreams.h"
+#include "SampleEncoding.h"
 
 #include <cstdint>
 #include <vector>
@@ -13,24 +14,6 @@ std::vector<std::uint8_t>
 
 // Never past the source; a form size of 0 means the whole source.
 std::int64_t walkLimit(std::uint64_t formSize, std::int64_t sourceSize) noexcept;
-
-enum class Encoding
-{
-    unsigned8,
-    signed8,
-    int16LE,
-    int16BE,
-    int24LE,
-    int24BE,
-    int32LE,
-    int32BE,
-    float32LE,
-    float32BE,
-    float64LE,
-    float64BE
-};
-
-int bytesPerSample(Encoding encoding) noexcept;
 
 struct FrameLayout
 {
