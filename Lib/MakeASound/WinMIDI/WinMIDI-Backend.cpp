@@ -8,10 +8,6 @@ namespace MakeASound::WinMIDI
 {
 namespace
 {
-constexpr auto mtcQuarterFrame = std::uint8_t {0xF1};
-constexpr auto songPosition = std::uint8_t {0xF2};
-constexpr auto songSelect = std::uint8_t {0xF3};
-
 std::string getDeviceName(Direction direction, int portNumber)
 {
     auto device = static_cast<UINT_PTR>(portNumber);
@@ -90,33 +86,10 @@ MidiTimePoint toTimePoint(MidiTimePoint start, DWORD millisecondsSinceStart)
 
 int getShortMessageLength(std::uint8_t status)
 {
-    if (status < 0x80)
-        return 0;
+    auto length = midiMessageLength(status);
+    auto isLoneSystemByte = length == 0 && status > MidiStatus::sysExStart;
 
-    if (status < 0xC0)
-        return 3;
-
-    if (status < 0xE0)
-        return 2;
-
-    if (status < 0xF0)
-        return 3;
-
-    switch (status)
-    {
-        case 0xF0:
-            return 0;
-
-        case mtcQuarterFrame:
-        case songSelect:
-            return 2;
-
-        case songPosition:
-            return 3;
-
-        default:
-            return 1;
-    }
+    return isLoneSystemByte ? 1 : length;
 }
 
 int unpackShortMessage(DWORD packed, std::array<std::uint8_t, 3>& out)

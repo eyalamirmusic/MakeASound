@@ -12,6 +12,21 @@
 namespace MakeASound
 {
 
+namespace MidiStatus
+{
+constexpr auto sysExStart = std::uint8_t {0xF0};
+constexpr auto mtcQuarterFrame = std::uint8_t {0xF1};
+constexpr auto songPosition = std::uint8_t {0xF2};
+constexpr auto songSelect = std::uint8_t {0xF3};
+constexpr auto tuneRequest = std::uint8_t {0xF6};
+constexpr auto sysExEnd = std::uint8_t {0xF7};
+constexpr auto timingClock = std::uint8_t {0xF8};
+constexpr auto activeSensing = std::uint8_t {0xFE};
+} // namespace MidiStatus
+
+// Status byte included. 0 for a data byte, SysEx and the undefined system bytes.
+int midiMessageLength(std::uint8_t status) noexcept;
+
 // Valid only during the sink call: copy what you keep.
 struct MidiMessageView
 {

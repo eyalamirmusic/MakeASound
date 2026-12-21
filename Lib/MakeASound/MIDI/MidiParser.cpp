@@ -9,15 +9,7 @@ constexpr auto statusStart = std::uint8_t {0x80};
 constexpr auto systemStart = std::uint8_t {0xF0};
 constexpr auto realtimeStart = std::uint8_t {0xF8};
 
-constexpr auto sysExStart = std::uint8_t {0xF0};
-constexpr auto sysExEnd = std::uint8_t {0xF7};
-constexpr auto timingClock = std::uint8_t {0xF8};
-constexpr auto activeSensing = std::uint8_t {0xFE};
-
-constexpr auto mtcQuarterFrame = std::uint8_t {0xF1};
-constexpr auto songPosition = std::uint8_t {0xF2};
-constexpr auto songSelect = std::uint8_t {0xF3};
-constexpr auto tuneRequest = std::uint8_t {0xF6};
+using namespace MidiStatus;
 
 bool isUndefinedSystemCommon(std::uint8_t status) noexcept
 {
@@ -33,15 +25,24 @@ bool isUndefined(std::uint8_t status) noexcept
 {
     return isUndefinedSystemCommon(status) || isUndefinedRealtime(status);
 }
+} // namespace
 
-// Including the status byte; 0 for SysEx and the undefined ones.
-int messageLength(std::uint8_t status) noexcept
+int midiMessageLength(std::uint8_t status) noexcept
 {
+    if (status < statusStart)
+        return 0;
+
     if (status < systemStart)
     {
         auto kind = static_cast<std::uint8_t>(status & 0xF0);
         return (kind == 0xC0 || kind == 0xD0) ? 2 : 3;
     }
+
+    if (isUndefined(status))
+        return 0;
+
+    if (status >= realtimeStart)
+        return 1;
 
     switch (status)
     {
@@ -57,7 +58,6 @@ int messageLength(std::uint8_t status) noexcept
             return 0;
     }
 }
-} // namespace
 
 MidiParser::MidiParser(Span<std::uint8_t> buffer) noexcept
     : sysExBuffer(buffer)
@@ -154,7 +154,7 @@ void MidiParser::parse(std::uint8_t byte,
 
         runningStatus = byte < systemStart ? byte : std::uint8_t {0};
 
-        auto length = messageLength(byte);
+        auto length = midiMessageLength(byte);
 
         if (length == 1)
         {
@@ -183,7 +183,7 @@ void MidiParser::parse(std::uint8_t byte,
 
         pending[0] = runningStatus;
         pendingLength = 1;
-        pendingExpected = messageLength(runningStatus);
+        pendingExpected = midiMessageLength(runningStatus);
         pendingTime = timestamp;
     }
 
