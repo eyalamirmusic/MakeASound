@@ -1,5 +1,6 @@
 #include "State.h"
 #include "Adapter.h"
+#include "../../Common/Exceptions.h"
 
 #include <algorithm>
 #include <array>
@@ -120,15 +121,8 @@ bool Adapter::saveState(const clap_ostream& stream, StateContext context) noexce
 {
     assert(isMainThread());
 
-    try
-    {
-        auto document = pluginWrapper.saveState(context);
-        return writeAll(stream, document);
-    }
-    catch (...)
-    {
-        return false;
-    }
+    return tryOr(false,
+                 [&] { return writeAll(stream, pluginWrapper.saveState(context)); });
 }
 
 bool Adapter::loadState(const clap_istream& stream, StateContext context) noexcept

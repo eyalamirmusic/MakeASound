@@ -4,6 +4,7 @@
 #include "../../Realtime/ScopedNoDenormals.h"
 #include "../../Common/Algorithms.h"
 #include "../../Common/Math.h"
+#include "../../Common/Exceptions.h"
 
 #include <Miro/Miro.h>
 
@@ -368,14 +369,12 @@ bool PluginWrapper::loadForeignState(const ForeignState& state)
     if (state.origin == ForeignOrigin::TamberPlugAU
         && pluginPtr->parameters().identity().foreignPlugStateIsNative)
     {
-        try
-        {
-            pluginPtr->loadParameters(state.bytes, state.context);
-            parametersApplied = true;
-        }
-        catch (...)
-        {
-        }
+        ignoreExceptions(
+            [&]
+            {
+                pluginPtr->loadParameters(state.bytes, state.context);
+                parametersApplied = true;
+            });
     }
 
     if (eacp::Threads::isMainThread())

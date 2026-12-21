@@ -4,6 +4,7 @@
 #include "State.h"
 #include "../Core/Identity.h"
 #include "../Realtime/MessageThread.h"
+#include "../../Common/Exceptions.h"
 
 #include <AAX_CString.h>
 #include <AAX_Exception.h>
@@ -656,15 +657,13 @@ AAX_Result
         || !isReady())
         return result;
 
-    try
-    {
-        const auto* name = static_cast<const AAX_IString*>(data)->Get();
-        pluginWrapper->setTrackInfo(TrackInfo {
-            .isValid = true, .name = name != nullptr ? name : std::string()});
-    }
-    catch (...)
-    {
-    }
+    ignoreExceptions(
+        [&]
+        {
+            const auto* name = static_cast<const AAX_IString*>(data)->Get();
+            pluginWrapper->setTrackInfo(TrackInfo {
+                .isValid = true, .name = name != nullptr ? name : std::string()});
+        });
 
     return result;
 }
@@ -715,14 +714,12 @@ void Adapter::notifyHostIfLatencyChanged() noexcept
 // Pro Tools does not render meanwhile.
 void Adapter::prepareAgain()
 {
-    try
-    {
-        pluginWrapper->prepare(
-            sampleRate, maxBlockSize, offline.load(std::memory_order_relaxed));
-    }
-    catch (...)
-    {
-    }
+    ignoreExceptions(
+        [this]
+        {
+            pluginWrapper->prepare(
+                sampleRate, maxBlockSize, offline.load(std::memory_order_relaxed));
+        });
 }
 
 void Adapter::render(AlgorithmContext& context) noexcept
@@ -949,13 +946,7 @@ void Adapter::parameterValuesChanged() noexcept
     if (!pluginWrapper)
         return;
 
-    try
-    {
-        mirrorParametersToHost(true);
-    }
-    catch (...)
-    {
-    }
+    ignoreExceptions([this] { mirrorParametersToHost(true); });
 
     notifyHostIfLatencyChanged();
 }

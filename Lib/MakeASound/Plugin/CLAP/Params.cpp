@@ -1,6 +1,7 @@
 #include "Params.h"
 #include "Adapter.h"
 #include "../../Common/Math.h"
+#include "../../Common/Exceptions.h"
 
 #include <eacp/Core/Utils/Strings.h>
 
@@ -238,17 +239,15 @@ bool Adapter::valueToText(clap_id id,
     const auto& param = pluginWrapper.plugin().parameters()[index];
     auto normalized = toNormalized(param, mappings[index], value);
 
-    try
-    {
-        copyText(param.valueToText(param.toPlain(normalized)),
-                 buffer,
-                 static_cast<int>(std::min(capacity, uint32_t {1u << 30})));
-        return true;
-    }
-    catch (...)
-    {
-        return false;
-    }
+    return tryOr(false,
+                 [&]
+                 {
+                     copyText(
+                         param.valueToText(param.toPlain(normalized)),
+                         buffer,
+                         static_cast<int>(std::min(capacity, uint32_t {1u << 30})));
+                     return true;
+                 });
 }
 
 bool Adapter::textToValue(clap_id id, const char* text, double& value) const noexcept
@@ -260,16 +259,14 @@ bool Adapter::textToValue(clap_id id, const char* text, double& value) const noe
 
     const auto& param = pluginWrapper.plugin().parameters()[index];
 
-    try
-    {
-        auto plain = param.textToValue(text);
-        value = toPublished(param, mappings[index], param.toNormalized(plain));
-        return true;
-    }
-    catch (...)
-    {
-        return false;
-    }
+    return tryOr(false,
+                 [&]
+                 {
+                     auto plain = param.textToValue(text);
+                     value = toPublished(
+                         param, mappings[index], param.toNormalized(plain));
+                     return true;
+                 });
 }
 
 int Adapter::indexOfClapId(clap_id id) const noexcept

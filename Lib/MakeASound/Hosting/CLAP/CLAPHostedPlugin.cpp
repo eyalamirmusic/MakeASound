@@ -3,6 +3,7 @@
 #include "CLAPStreams.h"
 #include "../ScopedFlag.h"
 #include "../../Common/Math.h"
+#include "../../Common/Exceptions.h"
 
 #include <clap/factory/preset-discovery.h>
 #include <clap/fixedpoint.h>
@@ -236,13 +237,7 @@ struct CLAPHostedPlugin::Callbacks
     static void rescanParams(const clap_host* host,
                              clap_param_rescan_flags flags) noexcept
     {
-        try
-        {
-            of(host).rescanParameters(flags);
-        }
-        catch (...)
-        {
-        }
+        ignoreExceptions([&] { of(host).rescanParameters(flags); });
     }
 
     // Nothing of a parameter is kept here (no automation, no modulation).
@@ -290,14 +285,7 @@ struct CLAPHostedPlugin::Callbacks
     static void rescanAudioPorts(const clap_host* host, uint32_t flags) noexcept
     {
         auto& self = of(host);
-
-        try
-        {
-            self.updatePortNames();
-        }
-        catch (...)
-        {
-        }
+        ignoreExceptions([&] { self.updatePortNames(); });
 
         if ((flags & ~uint32_t {CLAP_AUDIO_PORTS_RESCAN_NAMES}) != 0)
             self.raiseIoChanged();
@@ -314,14 +302,7 @@ struct CLAPHostedPlugin::Callbacks
     static void rescanNotePorts(const clap_host* host, uint32_t flags) noexcept
     {
         auto& self = of(host);
-
-        try
-        {
-            self.updatePortNames();
-        }
-        catch (...)
-        {
-        }
+        ignoreExceptions([&] { self.updatePortNames(); });
 
         if ((flags & CLAP_NOTE_PORTS_RESCAN_ALL) != 0)
             self.raiseIoChanged();
@@ -374,13 +355,8 @@ struct CLAPHostedPlugin::Callbacks
         if (found == self.timers.end())
             return false;
 
-        try
-        {
-            self.retiredTimers.push_back(std::move(found->second));
-        }
-        catch (...)
-        {
-        }
+        ignoreExceptions(
+            [&] { self.retiredTimers.push_back(std::move(found->second)); });
 
         self.timers.erase(found);
         return true;
@@ -402,14 +378,7 @@ struct CLAPHostedPlugin::Callbacks
         if (self.pluginFds == nullptr || self.pluginFds->on_fd == nullptr)
             return false;
 
-        try
-        {
-            return self.fdWatches->add(fd, flags);
-        }
-        catch (...)
-        {
-            return false;
-        }
+        return tryOr(false, [&] { return self.fdWatches->add(fd, flags); });
     }
 
     static bool
@@ -420,14 +389,7 @@ struct CLAPHostedPlugin::Callbacks
         if (self.fdWatches == nullptr || !onMainThread())
             return false;
 
-        try
-        {
-            return self.fdWatches->modify(fd, flags);
-        }
-        catch (...)
-        {
-            return false;
-        }
+        return tryOr(false, [&] { return self.fdWatches->modify(fd, flags); });
     }
 
     static bool unregisterFd(const clap_host* host, int fd) noexcept
@@ -437,14 +399,7 @@ struct CLAPHostedPlugin::Callbacks
         if (self.fdWatches == nullptr || !onMainThread())
             return false;
 
-        try
-        {
-            return self.fdWatches->remove(fd);
-        }
-        catch (...)
-        {
-            return false;
-        }
+        return tryOr(false, [&] { return self.fdWatches->remove(fd); });
     }
 
     // clap.gui: every call is [thread-safe]. On the main thread the listener
@@ -466,13 +421,7 @@ struct CLAPHostedPlugin::Callbacks
             return;
         }
 
-        try
-        {
-            listener->guiResizeHintsChanged();
-        }
-        catch (...)
-        {
-        }
+        ignoreExceptions([&] { listener->guiResizeHintsChanged(); });
     }
 
     static bool guiRequestResize(const clap_host* host,
@@ -497,14 +446,9 @@ struct CLAPHostedPlugin::Callbacks
             return true;
         }
 
-        try
-        {
-            return listener->guiResizeRequested(width, height, false);
-        }
-        catch (...)
-        {
-            return false;
-        }
+        return tryOr(false,
+                     [&]
+                     { return listener->guiResizeRequested(width, height, false); });
     }
 
     static bool guiRequestVisibility(const clap_host* host, bool show) noexcept
@@ -522,15 +466,12 @@ struct CLAPHostedPlugin::Callbacks
             return true;
         }
 
-        try
-        {
-            return show ? listener->guiShowRequested()
-                        : listener->guiHideRequested();
-        }
-        catch (...)
-        {
-            return false;
-        }
+        return tryOr(false,
+                     [&]
+                     {
+                         return show ? listener->guiShowRequested()
+                                     : listener->guiHideRequested();
+                     });
     }
 
     static bool guiRequestShow(const clap_host* host) noexcept
@@ -560,13 +501,7 @@ struct CLAPHostedPlugin::Callbacks
             return;
         }
 
-        try
-        {
-            listener->guiClosed(wasDestroyed, false);
-        }
-        catch (...)
-        {
-        }
+        ignoreExceptions([&] { listener->guiClosed(wasDestroyed, false); });
 
         // Unless the listener went from inside, which drops what was kept.
         if (wasDestroyed && self.guiListener.load() == listener)
@@ -616,15 +551,7 @@ CLAPHostedPlugin::~CLAPHostedPlugin()
 {
     // An editor still showing the GUI destroys it while the plugin lives.
     if (auto* listener = guiListener.exchange(nullptr))
-    {
-        try
-        {
-            listener->guiPluginDestroying();
-        }
-        catch (...)
-        {
-        }
-    }
+        ignoreExceptions([&] { listener->guiPluginDestroying(); });
 
     // Nothing posted or ticking reaches this object from here on.
     serviceTimer.reset();
@@ -720,15 +647,7 @@ void CLAPHostedPlugin::serviceGui() noexcept
     auto deliver = [this](auto&& call)
     {
         if (auto* listener = guiListener.load())
-        {
-            try
-            {
-                call(*listener);
-            }
-            catch (...)
-            {
-            }
-        }
+            ignoreExceptions([&] { call(*listener); });
     };
 
     // A GUI the plugin destroyed takes no more calls before its destroy().

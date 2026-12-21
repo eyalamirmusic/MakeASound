@@ -1,6 +1,7 @@
 #include "GuiView.h"
 #include "Adapter.h"
 #include "../UI/GenericEditor.h"
+#include "../../Common/Exceptions.h"
 
 #include <algorithm>
 #include <cmath>
@@ -62,25 +63,23 @@ bool create(const clap_plugin* clap, const char* api, bool isFloating) noexcept
     if (isFloating || !isNativeApi(api) || adapter.guiView() != nullptr)
         return false;
 
-    try
-    {
-        auto& plugin = adapter.plugin();
+    return tryOr(false,
+                 [&]
+                 {
+                     auto& plugin = adapter.plugin();
 
-        if (!plugin.hasEditor())
-            return false;
+                     if (!plugin.hasEditor())
+                         return false;
 
-        auto editor = plugin.createEditor();
+                     auto editor = plugin.createEditor();
 
-        if (!editor)
-            editor = EA::makeOwned<GenericEditor>(plugin);
+                     if (!editor)
+                         editor = EA::makeOwned<GenericEditor>(plugin);
 
-        adapter.guiView().reset(new GuiView(adapter.clapHost(), std::move(editor)));
-        return true;
-    }
-    catch (...)
-    {
-        return false;
-    }
+                     adapter.guiView().reset(
+                         new GuiView(adapter.clapHost(), std::move(editor)));
+                     return true;
+                 });
 }
 
 void destroy(const clap_plugin* clap) noexcept
@@ -101,42 +100,26 @@ bool getSize(const clap_plugin* clap, uint32_t* width, uint32_t* height) noexcep
     if (view == nullptr || width == nullptr || height == nullptr)
         return false;
 
-    try
-    {
-        return view->getSize(*width, *height);
-    }
-    catch (...)
-    {
-        return false;
-    }
+    return tryOr(false, [&] { return view->getSize(*width, *height); });
 }
 
 bool canResize(const clap_plugin* clap) noexcept
 {
     auto* view = viewOf(clap);
 
-    try
-    {
-        return view != nullptr && view->canResize();
-    }
-    catch (...)
-    {
-        return false;
-    }
+    return tryOr(false, [&] { return view != nullptr && view->canResize(); });
 }
 
 bool getResizeHints(const clap_plugin* clap, clap_gui_resize_hints* hints) noexcept
 {
     auto* view = viewOf(clap);
 
-    try
-    {
-        return view != nullptr && hints != nullptr && view->resizeHints(*hints);
-    }
-    catch (...)
-    {
-        return false;
-    }
+    return tryOr(false,
+                 [&]
+                 {
+                     return view != nullptr && hints != nullptr
+                            && view->resizeHints(*hints);
+                 });
 }
 
 bool adjustSize(const clap_plugin* clap, uint32_t* width, uint32_t* height) noexcept
@@ -146,42 +129,27 @@ bool adjustSize(const clap_plugin* clap, uint32_t* width, uint32_t* height) noex
     if (view == nullptr || width == nullptr || height == nullptr)
         return false;
 
-    try
-    {
-        return view->adjustSize(*width, *height);
-    }
-    catch (...)
-    {
-        return false;
-    }
+    return tryOr(false, [&] { return view->adjustSize(*width, *height); });
 }
 
 bool setSize(const clap_plugin* clap, uint32_t width, uint32_t height) noexcept
 {
     auto* view = viewOf(clap);
 
-    try
-    {
-        return view != nullptr && view->setSize(width, height);
-    }
-    catch (...)
-    {
-        return false;
-    }
+    return tryOr(false,
+                 [&] { return view != nullptr && view->setSize(width, height); });
 }
 
 bool setParent(const clap_plugin* clap, const clap_window* window) noexcept
 {
     auto* view = viewOf(clap);
 
-    try
-    {
-        return view != nullptr && window != nullptr && view->setParent(*window);
-    }
-    catch (...)
-    {
-        return false;
-    }
+    return tryOr(false,
+                 [&]
+                 {
+                     return view != nullptr && window != nullptr
+                            && view->setParent(*window);
+                 });
 }
 
 // Floating windows are not offered, so there is nothing to keep above.

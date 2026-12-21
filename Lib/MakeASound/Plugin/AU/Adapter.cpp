@@ -7,6 +7,7 @@
 #include "State.h"
 #include "../Core/Identity.h"
 #include "../Realtime/MessageThread.h"
+#include "../../Common/Exceptions.h"
 
 #include <dispatch/dispatch.h>
 
@@ -1011,14 +1012,12 @@ void Adapter::PropertyChanged(AudioUnitPropertyID id,
     if (id != kAudioUnitProperty_ContextName || scope != kAudioUnitScope_Global)
         return;
 
-    try
-    {
-        pluginWrapper.setTrackInfo(
-            TrackInfo {.isValid = true, .name = toUtf8(GetContextName())});
-    }
-    catch (...)
-    {
-    }
+    ignoreExceptions(
+        [this]
+        {
+            pluginWrapper.setTrackInfo(
+                TrackInfo {.isValid = true, .name = toUtf8(GetContextName())});
+        });
 }
 
 OSStatus Adapter::SetProperty(AudioUnitPropertyID id,
@@ -1135,13 +1134,9 @@ OSStatus Adapter::SaveState(CFPropertyListRef* outData)
     if (result != noErr || outData == nullptr)
         return result;
 
-    try
-    {
-        writeState(*outData, pluginWrapper.saveState(StateContext::Session));
-    }
-    catch (...)
-    {
-    }
+    ignoreExceptions(
+        [&]
+        { writeState(*outData, pluginWrapper.saveState(StateContext::Session)); });
 
     return noErr;
 }
@@ -1151,13 +1146,8 @@ OSStatus Adapter::RestoreState(CFPropertyListRef plist)
     auto saved = std::optional<ClassInfoState> {};
     auto wasBypassed = pluginWrapper.isBypassed();
 
-    try
-    {
-        saved = readClassInfoState(plist, ForeignOrigin::JuceAU);
-    }
-    catch (...)
-    {
-    }
+    ignoreExceptions([&]
+                     { saved = readClassInfoState(plist, ForeignOrigin::JuceAU); });
 
     // Another framework's dictionary (JUCE's, Plug's) loses its parameter data,
     // whose ids are not ours; an AUAudioUnit's own state (the AUv3's on an iPad)

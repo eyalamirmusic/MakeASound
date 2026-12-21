@@ -6,6 +6,7 @@
 #include "State.h"
 #include "../Host/BindHostBuses.h"
 #include "../Realtime/MessageThread.h"
+#include "../../Common/Exceptions.h"
 
 #include <algorithm>
 #include <cassert>
@@ -495,14 +496,7 @@ bool Adapter::setRenderMode(clap_plugin_render_mode mode) noexcept
 void Adapter::trackInfoChanged() noexcept
 {
     assert(isMainThread());
-
-    try
-    {
-        readTrackInfo();
-    }
-    catch (...)
-    {
-    }
+    ignoreExceptions([this] { readTrackInfo(); });
 }
 
 bool Adapter::loadPreset(uint32_t kind,

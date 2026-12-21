@@ -8,6 +8,7 @@
 #include "../Compat/JuceState.h"
 #include "../Host/BindHostBuses.h"
 #include "../../Common/Math.h"
+#include "../../Common/Exceptions.h"
 #include "../Realtime/MessageThread.h"
 
 #include "pluginterfaces/gui/iplugview.h"
@@ -354,20 +355,19 @@ tresult PLUGIN_API Adapter::getState(IBStream* state)
     if (state == nullptr)
         return Steinberg::kInvalidArgument;
 
-    try
-    {
-        auto document = pluginWrapper.saveState(stateContextOf(state));
+    return tryOr<tresult>(Steinberg::kResultFalse,
+                          [&]() -> tresult
+                          {
+                              auto document =
+                                  pluginWrapper.saveState(stateContextOf(state));
 
-        if (document.empty())
-            return Steinberg::kResultOk;
+                              if (document.empty())
+                                  return Steinberg::kResultOk;
 
-        return writeAll(*state, document) ? Steinberg::kResultOk
-                                          : Steinberg::kResultFalse;
-    }
-    catch (...)
-    {
-        return Steinberg::kResultFalse;
-    }
+                              return writeAll(*state, document)
+                                         ? Steinberg::kResultOk
+                                         : Steinberg::kResultFalse;
+                          });
 }
 
 tresult PLUGIN_API Adapter::setBusArrangements(Vst::SpeakerArrangement* inputs,
