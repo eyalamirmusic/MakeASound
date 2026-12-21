@@ -5,6 +5,7 @@
 
 #include <eacp/Core/App/App.h>
 #include <eacp/Core/App/Clipboard.h>
+#include <eacp/Core/App/FilePicker.h>
 
 #include <algorithm>
 #include <optional>
