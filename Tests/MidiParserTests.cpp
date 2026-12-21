@@ -431,5 +431,29 @@ auto tNoBuffer = test("MidiParser/withNoBufferEverySysExIsDropped") = []
     check(recorder.count() == 1);
     check(recorder.is(0, {0x90, 0x3C, 0x64}));
 };
+
+auto tMessageLength = test("MidiParser/messageLengthCoversEveryStatusByteClass") = []
+{
+    using MakeASound::midiMessageLength;
+
+    for (auto byte = 0; byte < 0x80; ++byte)
+        check(midiMessageLength(static_cast<std::uint8_t>(byte)) == 0);
+
+    for (auto byte = 0x80; byte < 0xF0; ++byte)
+    {
+        auto kind = byte & 0xF0;
+        auto expected = (kind == 0xC0 || kind == 0xD0) ? 2 : 3;
+        check(midiMessageLength(static_cast<std::uint8_t>(byte)) == expected);
+    }
+
+    auto system =
+        std::array<int, 16> {0, 2, 3, 2, 0, 0, 1, 0, 1, 0, 1, 1, 1, 0, 1, 1};
+
+    for (auto index = 0; index < 16; ++index)
+    {
+        auto status = static_cast<std::uint8_t>(0xF0 + index);
+        check(midiMessageLength(status) == system[index]);
+    }
+};
 } // namespace
 } // namespace MidiParserTests
