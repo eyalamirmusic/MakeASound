@@ -381,7 +381,7 @@ private:
     void onTimer(clap_id id);
 
     void rescanParameters(uint32_t flags);
-    void refreshValues();
+    void refreshValues() override;
     bool refreshInfo();
     bool parameterSetChanged() const;
 

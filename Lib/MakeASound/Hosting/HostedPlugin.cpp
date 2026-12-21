@@ -1,4 +1,5 @@
 #include "HostedPlugin.h"
+#include "JuceHostCompat.h"
 
 #include <algorithm>
 #include <cmath>
@@ -27,9 +28,30 @@ void HostedPlugin::loadControllerState(const std::string&)
 
 int HostedPlugin::indexForControllerIndex(int32_t controllerIndex) const noexcept
 {
-    return controllerIndex >= 0 && controllerIndex < parameters().size()
-               ? static_cast<int>(controllerIndex)
-               : -1;
+    if (juceControllerIndices.empty())
+        return controllerIndex >= 0 && controllerIndex < parameters().size()
+                   ? static_cast<int>(controllerIndex)
+                   : -1;
+
+    if (controllerIndex < 0 || controllerIndex >= juceControllerIndices.size())
+        return -1;
+
+    return juceControllerIndices[static_cast<int>(controllerIndex)];
+}
+
+void HostedPlugin::setJuceControllerOrder(const Vector<int>& listed,
+                                          const Vector<Vector<int64_t>>& groupPaths)
+{
+    juceControllerIndices.clear();
+
+    for (auto position: Compat::juceParameterTreeOrder(groupPaths))
+        juceControllerIndices.add(listed[position]);
+}
+
+void HostedPlugin::refreshValuesAndNotifyHost()
+{
+    refreshValues();
+    notifyHostParameterValuesChanged();
 }
 
 namespace

@@ -1,6 +1,6 @@
 #include "HostedAudioUnit.h"
 #include "../HostedBusBuffers.h"
-#include "../JuceHostCompat.h"
+#include "../BusChannels.h"
 #include "../ScopedFlag.h"
 #include "../../Common/TestPoints.h"
 #include "../../Common/Math.h"
@@ -570,8 +570,7 @@ void HostedAudioUnit::setCurrentProgram(int index)
     auto any = AudioUnitParameter {
         instance, kAUParameterListener_AnyParameter, kAudioUnitScope_Global, 0};
     AUParameterListenerNotify(nullptr, nullptr, &any);
-    refreshValues();
-    notifyHostParameterValuesChanged();
+    refreshValuesAndNotifyHost();
 }
 
 HostedAudioUnit::~HostedAudioUnit()
@@ -738,15 +737,13 @@ void HostedAudioUnit::buildParameters()
                                                     std::move(strings.values)));
     }
 
-    for (auto position: Compat::juceParameterTreeOrder(clumps))
-        juceIndices.add(listed[position]);
-
+    setJuceControllerOrder(listed, clumps);
     setParameters(ParameterList {paramIndex.build(), hostedPluginIdentity()});
 }
 
 int HostedAudioUnit::indexOfParameterId(AudioUnitParameterID id) const noexcept
 {
-    return parameters().indexOf(paramIndex.find(id));
+    return indexOfId(paramIndex, id);
 }
 
 constexpr AudioUnitPropertyID watchedProperties[] = {
@@ -933,25 +930,20 @@ bool HostedAudioUnit::acceptsLayout(const BusLayout& proposed) const
         || proposed.outputs.size() != layout.outputs.size())
         return false;
 
-    for (auto i = 1; i < proposed.inputs.size(); ++i)
-        if (proposed.inputs[i].numChannels != layout.inputs[i].numChannels)
-            return false;
+    auto firstAuxBus = 1;
 
-    for (auto i = 1; i < proposed.outputs.size(); ++i)
-        if (proposed.outputs[i].numChannels != layout.outputs[i].numChannels)
-            return false;
+    if (!sameChannelCounts(proposed.inputs, layout.inputs, firstAuxBus)
+        || !sameChannelCounts(proposed.outputs, layout.outputs, firstAuxBus))
+        return false;
 
-    auto wantedIn = proposed.inputs.empty() ? 0 : proposed.inputs[0].numChannels;
-    auto wantedOut = proposed.outputs.empty() ? 0 : proposed.outputs[0].numChannels;
+    auto wantedIn = mainChannels(proposed.inputs);
+    auto wantedOut = mainChannels(proposed.outputs);
     auto size = propertySize(instance, kAudioUnitProperty_SupportedNumChannels);
 
     // No SupportedNumChannels: the unit takes what it already has.
     if (size == 0)
-    {
-        auto currentIn = layout.inputs.empty() ? 0 : layout.inputs[0].numChannels;
-        auto currentOut = layout.outputs.empty() ? 0 : layout.outputs[0].numChannels;
-        return wantedIn == currentIn && wantedOut == currentOut;
-    }
+        return wantedIn == mainChannels(layout.inputs)
+               && wantedOut == mainChannels(layout.outputs);
 
     auto supported = std::vector<AUChannelInfo>(size / sizeof(AUChannelInfo));
 
@@ -1308,14 +1300,6 @@ void HostedAudioUnit::syncEditorWithProcessor()
             instance, param->parameterId(), kAudioUnitScope_Global, 0};
         AUParameterListenerNotify(eventListener, nullptr, &target);
     }
-}
-
-int HostedAudioUnit::indexForControllerIndex(int32_t controllerIndex) const noexcept
-{
-    if (controllerIndex < 0 || controllerIndex >= juceIndices.size())
-        return -1;
-
-    return juceIndices[static_cast<int>(controllerIndex)];
 }
 
 void HostedAudioUnit::refreshParameterValue(int index)

@@ -2,6 +2,7 @@
 #include "CLAPModule.h"
 #include "CLAPStreams.h"
 #include "../ScopedFlag.h"
+#include "../BusChannels.h"
 #include "../../Common/Math.h"
 
 #include <clap/factory/preset-discovery.h>
@@ -1087,28 +1088,11 @@ void CLAPHostedPlugin::buildParameters()
 
 int CLAPHostedPlugin::indexOfParamId(clap_id id) const noexcept
 {
-    return parameters().indexOf(paramIndex.find(id));
+    return indexOfId(paramIndex, id);
 }
 
 namespace
 {
-bool sameChannels(const Vector<Bus>& a, const Vector<Bus>& b) noexcept
-{
-    if (a.size() != b.size())
-        return false;
-
-    for (auto i = 0; i < a.size(); ++i)
-        if (a[i].numChannels != b[i].numChannels)
-            return false;
-
-    return true;
-}
-
-bool sameAudio(const BusLayout& a, const BusLayout& b) noexcept
-{
-    return sameChannels(a.inputs, b.inputs) && sameChannels(a.outputs, b.outputs);
-}
-
 const char* portTypeFor(int channels) noexcept
 {
     return channels == 1   ? CLAP_PORT_MONO
@@ -1143,7 +1127,7 @@ std::vector<clap_audio_port_configuration_request>
 
 bool CLAPHostedPlugin::acceptsLayout(const BusLayout& proposed) const
 {
-    if (sameAudio(proposed, layout))
+    if (sameChannelCounts(proposed, layout))
         return true;
 
     // [main-thread & !active]; only the counts of the ports there are.
@@ -1294,7 +1278,7 @@ Vector<BusLayout> CLAPHostedPlugin::supportedLayouts(int maxChannels) const
         auto known = std::any_of(layouts.begin(),
                                  layouts.end(),
                                  [&](const BusLayout& each)
-                                 { return sameAudio(each, configLayout); });
+                                 { return sameChannelCounts(each, configLayout); });
 
         if (!known)
             layouts.add(configLayout);
@@ -1305,7 +1289,7 @@ Vector<BusLayout> CLAPHostedPlugin::supportedLayouts(int maxChannels) const
 
 void CLAPHostedPlugin::applyLayout(const BusLayout& wanted)
 {
-    if (sameAudio(wanted, layout))
+    if (sameChannelCounts(wanted, layout))
         return;
 
     if (configurablePorts != nullptr && wanted.inputs.size() == layout.inputs.size()
@@ -2698,8 +2682,7 @@ void CLAPHostedPlugin::setCurrentProgram(int index)
     if (loaded)
         loadedPresetKey = key;
 
-    refreshValues();
-    notifyHostParameterValuesChanged();
+    refreshValuesAndNotifyHost();
 }
 
 } // namespace MakeASound::Hosting

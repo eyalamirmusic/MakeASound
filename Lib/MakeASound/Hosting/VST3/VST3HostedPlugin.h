@@ -128,14 +128,6 @@ public:
     // The parameter carrying `id`, or -1.
     int indexOfParamId(Steinberg::Vst::ParamID id) const noexcept;
 
-    // A JUCE host's parameter index as a parameters() index: JUCE counted every
-    // controller parameter, hidden ones included, in getParameterInfo order
-    // regrouped by unit (Compat::juceParameterTreeOrder), which is plain
-    // getParameterInfo order unless a unit's parameters are interleaved with
-    // others. -1 for a hidden one, one whose info the plugin refused, or past
-    // the end.
-    int indexForControllerIndex(int32_t controllerIndex) const noexcept override;
-
 private:
     struct ComponentHandler;
     friend struct ComponentHandler;
@@ -170,7 +162,7 @@ private:
     void endEdit(Steinberg::Vst::ParamID id);
     void restart(Steinberg::int32 flags);
 
-    void refreshValues();
+    void refreshValues() override;
     bool refreshInfo();
 
     void bindAudio(ProcessContext& context, int numSamples) noexcept;
@@ -195,9 +187,6 @@ private:
 
     HostedParameterIndex<VST3HostedParameter, &VST3HostedParameter::paramId>
         paramIndex;
-
-    // Per controller parameter, its parameters() index or -1.
-    Vector<int> controllerIndices;
 
     // The program-change parameter and the program names (readPrograms()).
     Steinberg::Vst::ParamID programParamId = Steinberg::Vst::kNoParamId;

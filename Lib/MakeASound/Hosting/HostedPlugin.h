@@ -259,11 +259,31 @@ protected:
     // Starts the fallback's position over, for prepare().
     void rewindFallbackPlayhead() noexcept { fallbackSampleTime = 0; }
 
+    // Message thread: re-reads every parameter value from the plugin.
+    virtual void refreshValues() = 0;
+
+    // Message thread, after the plugin moved values without reporting each.
+    void refreshValuesAndNotifyHost();
+
+    // For indexForControllerIndex(): `listed` is each controller parameter's
+    // parameters() index or -1, `groupPaths` its group path, both in the
+    // plugin's order.
+    void setJuceControllerOrder(const Vector<int>& listed,
+                                const Vector<Vector<int64_t>>& groupPaths);
+
+    template <typename ParameterIndex>
+    int indexOfId(const ParameterIndex& index,
+                  typename ParameterIndex::Id id) const noexcept
+    {
+        return parameters().indexOf(index.find(id));
+    }
+
 private:
     PluginDescription described;
     HostedEditorFactory editors;
     Playhead fallback;
     int64_t fallbackSampleTime = 0;
+    Vector<int> juceControllerIndices;
 
     PendingFlag parameterInfoChanged;
     PendingFlag ioChanged;
