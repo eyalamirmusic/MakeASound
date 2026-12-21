@@ -15,3 +15,5 @@ Suites are gated on which targets exist (see `Tests/CMakeLists.txt`). Allocation
 The per-format allocation suites' format-generic half lives in `Tests/*AllocationDriver.h` (VST3, AU, AUv3, AAX, Standalone, Hosting): the fixture suites call it, and so does `makeasound_add_allocation_tests(<plugin> [TEST_PREFIX <p>])` (`CMake/MakeASoundAllocationTests.cmake`, defined with `MakeASoundPlugin`, so a CPM consumer has it too), which builds `<plugin>-MakeASoundAllocationTests` from `Tests/PluginAllocations/` over every class of that plugin's `describeModule()`; `Tests/PluginAllocations/CMakeLists.txt` runs it over Gain and SynthPlugin. The AU, AUv3 and AAX test hosts get the plugin from the adapter, never from `TestPlugins::Module::lastCreated`.
 
 `PluginTests.cpp` defines the tests' `describeModule()`.
+
+Slow cases carry the CTest label `nightly`, from the name patterns in `makeasound_nightly_tests` at the top of `Tests/CMakeLists.txt`. CI's regular runs use `ctest -LE nightly`; the scheduled nightly run (and a manual run with `nightly` set) runs everything. Run them locally with `ctest --test-dir build -L nightly`.

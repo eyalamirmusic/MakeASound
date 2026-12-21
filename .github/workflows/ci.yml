@@ -5,13 +5,26 @@ on:
     branches: [ main, develop ]
   pull_request:
   workflow_dispatch:
+    inputs:
+      nightly:
+        description: Also run the tests labelled nightly
+        type: boolean
+        default: false
+  # The nightly run, on the default branch (develop), skipped by nightly-gate
+  # when develop had no commits in the last day.
+  schedule:
+    - cron: '0 3 * * *'
 
 # A newer run on the same ref cancels the superseded one, on every ref: a PR
 # (refs/pull/<n>/merge) and each branch (refs/heads/<name>, develop and main
 # included) are their own group, so only runs of the same PR or branch cancel
-# each other.
+# each other. A nightly run is its own group, so a push to develop and the
+# nightly run never cancel each other.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: >-
+    ${{ github.workflow }}-${{
+    (github.event_name == 'schedule' || inputs.nightly) && 'nightly-' || ''
+    }}${{ github.ref }}
   cancel-in-progress: true
 
 # RelWithDebInfo only, everywhere: a Debug build of the same tree doubles a job
@@ -32,12 +45,45 @@ concurrency:
 # preprocessor a second time, so a miss costs the compile and nothing more. What
 # it gives up - a hit after a change the preprocessor would have erased - never
 # happens on a runner. eacp's CI runs the same way.
+#
+# CTEST_EXCLUDE leaves out the slow cases labelled nightly (the list is in
+# Tests/CMakeLists.txt) except in a nightly run, which runs every case with a
+# longer CTEST_TIMEOUT. Where a suite is one ctest entry (iOS, web) it carries
+# no label, so nothing is left out there.
 env:
   CPM_SOURCE_CACHE: ${{ github.workspace }}/.cpm-cache
   CCACHE_DEPEND: '1'
+  CTEST_EXCLUDE: >-
+    ${{ !(github.event_name == 'schedule' || inputs.nightly) && '-LE nightly' || '' }}
+  CTEST_TIMEOUT: >-
+    ${{ (github.event_name == 'schedule' || inputs.nightly) && '600' || '120' }}
 
 jobs:
+  # Only for the scheduled run: skip = true when develop had no commits in the
+  # last day. Every other job runs unless it says skip, so on other events,
+  # where this job is skipped, they run as usual.
+  nightly-gate:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    outputs:
+      skip: ${{ steps.commits.outputs.skip }}
+    steps:
+      - id: commits
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          since=$(date -u -d '25 hours ago' +%Y-%m-%dT%H:%M:%SZ)
+          count=$(gh api "repos/${{ github.repository }}/commits?sha=${{ github.sha }}&since=$since&per_page=1" --jq length)
+          echo "Commits since $since: $count"
+          if [ "$count" = "0" ]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
   build:
+    needs: nightly-gate
+    if: ${{ !cancelled() && needs.nightly-gate.outputs.skip != 'true' }}
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     strategy:
@@ -301,15 +347,15 @@ jobs:
 
       # --no-tests=error so a job that stops producing tests fails loudly instead
       # of passing vacuously; --timeout so a case that hangs (a Windows assertion
-      # dialog, a wait that never ends) fails in two minutes rather than ctest's
-      # default twenty-five. -j 4: each case is its own process with its own
-      # temp folder, and the ones sharing a virtual MIDI port hold a
-      # RESOURCE_LOCK (Tests/VirtualMidiPortLock.cmake).
+      # dialog, a wait that never ends) fails in two minutes (ten in a nightly
+      # run) rather than ctest's default twenty-five. -j 4: each case is its own
+      # process with its own temp folder, and the ones sharing a virtual MIDI
+      # port hold a RESOURCE_LOCK (Tests/VirtualMidiPortLock.cmake).
       - name: Test
         shell: bash
         run: |
-          ctest --test-dir build --build-config RelWithDebInfo \
-                --output-on-failure --no-tests=error --timeout 120 -j 4
+          ctest --test-dir build --build-config RelWithDebInfo $CTEST_EXCLUDE \
+                --output-on-failure --no-tests=error --timeout $CTEST_TIMEOUT -j 4
 
       # Which MIDI cases reached what they measure against the sequencer: each
       # prints a midi-required line on the way (Tests/MidiRequirement.h), which
@@ -456,6 +502,8 @@ jobs:
   # one package needed. The configure fails if the core's link closure names a
   # backend, and MakeASoundCoreTests is an executable linking the core alone.
   core:
+    needs: nightly-gate
+    if: ${{ !cancelled() && needs.nightly-gate.outputs.skip != 'true' }}
     name: Core only (Linux, no devices)
     runs-on: ubuntu-latest
 
@@ -488,12 +536,14 @@ jobs:
         run: cmake --build build-core
 
       - name: Test
-        run: ctest --test-dir build-core --output-on-failure --no-tests=error -j 4
+        run: ctest --test-dir build-core $CTEST_EXCLUDE --output-on-failure --no-tests=error -j 4
 
   # iOS is cross-compiled, so it gets its own job rather than another matrix
   # entry: the configure needs a sysroot/architecture pair, and the suite can
   # only be executed through a booted simulator.
   ios:
+    needs: nightly-gate
+    if: ${{ !cancelled() && needs.nightly-gate.outputs.skip != 'true' }}
     name: iOS (device arm64 + simulator)
     runs-on: macos-latest
 
@@ -621,7 +671,7 @@ jobs:
       # case still propagates out as a non-zero exit.
       - name: Test (simulator)
         shell: bash
-        run: ctest --test-dir build-ios-sim --output-on-failure --no-tests=error --timeout 600
+        run: ctest --test-dir build-ios-sim $CTEST_EXCLUDE --output-on-failure --no-tests=error --timeout 600
 
       # Each example's standalone app installed and launched in the simulator, and
       # still running a few seconds later: the scene, the window, the editor and
@@ -678,6 +728,8 @@ jobs:
   # archive only, unsigned, for a device; the Ninja job above is the one that
   # runs things.
   ios-xcode:
+    needs: nightly-gate
+    if: ${{ !cancelled() && needs.nightly-gate.outputs.skip != 'true' }}
     name: iOS (Xcode generator, device, unsigned)
     runs-on: macos-latest
 
@@ -768,6 +820,8 @@ jobs:
   # link, but nothing runs without an emulator. Gradle, which packages the APKs
   # from <build>/AndroidStudio, is the developer's step.
   android:
+    needs: nightly-gate
+    if: ${{ !cancelled() && needs.nightly-gate.outputs.skip != 'true' }}
     name: Android arm64-v8a (build only)
     runs-on: ubuntu-latest
     env:
@@ -834,6 +888,8 @@ jobs:
   # device). Modelled on eacp's build-web lane. No apt packages: eacp's web
   # target links none of the Linux graphics or libcurl.
   web:
+    needs: nightly-gate
+    if: ${{ !cancelled() && needs.nightly-gate.outputs.skip != 'true' }}
     name: Web (Emscripten)
     runs-on: ubuntu-latest
     env:
@@ -892,5 +948,5 @@ jobs:
 
       - name: Test
         run: >
-          ctest --test-dir build-wasm --output-on-failure --no-tests=error
-          --timeout 300 -j 4
+          ctest --test-dir build-wasm $CTEST_EXCLUDE --output-on-failure
+          --no-tests=error --timeout 300 -j 4

@@ -2,6 +2,17 @@ set(CMAKE_FOLDER Tests)
 
 find_package(NanoTest REQUIRED)
 
+# The slow cases, labelled `nightly`: CI's regular runs skip them (`ctest -LE
+# nightly`), the scheduled nightly run runs them.
+set(makeasound_nightly_tests
+        "^StressorTool/"
+        "^StressorGuiModel/"
+        "^Validator/"
+        "^ValidatorEditor/"
+        "^Files/Hardening/fileOffsetsPastTwoGigabytes$"
+        "^Files/WavWriter/switchesToRF64PastTheRiffLimit$")
+list(JOIN makeasound_nightly_tests "|" makeasound_nightly_matching)
+
 # MakeASoundCoreTests: MakeASoundCore linked into an executable on its own, built
 # whether or not the device library is. The link proves no core TU needs a device
 # symbol; the walk below proves nothing the core links brings a backend in.
@@ -87,7 +98,8 @@ nano_add_executable(MakeASoundFilesTests
         FilesHardeningTests.cpp
         CoreByteOrderTests.cpp
         FilesAllocationHook.cpp
-        TARGETS MakeASoundFiles)
+        TARGETS MakeASoundFiles
+        NIGHTLY_MATCHING "${makeasound_nightly_matching}")
 _makeasound_test_target(MakeASoundFilesTests)
 _makeasound_web_suite(MakeASoundFilesTests)
 
@@ -747,7 +759,8 @@ endif ()
 
 nano_add_executable(MakeASoundTests
         SOURCES ${MAKEASOUND_TEST_SOURCES}
-        TARGETS ${MAKEASOUND_TEST_TARGETS})
+        TARGETS ${MAKEASOUND_TEST_TARGETS}
+        NIGHTLY_MATCHING "${makeasound_nightly_matching}")
 _makeasound_test_target(MakeASoundTests)
 _makeasound_web_suite(MakeASoundTests NESTED_PUMP)
 
