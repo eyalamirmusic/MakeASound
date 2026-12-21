@@ -14,30 +14,8 @@ using ByteBuilder = Detail::ByteBuilder<std::endian::big>;
 
 constexpr auto maxSizeField = std::int64_t {0xffffffffll};
 
-int bytesPerSample(BitDepth depth) noexcept
-{
-    switch (depth)
-    {
-        case BitDepth::pcm8:
-            return 1;
-        case BitDepth::pcm16:
-            return 2;
-        case BitDepth::pcm24:
-            return 3;
-        case BitDepth::pcm32:
-        case BitDepth::float32:
-            return 4;
-        case BitDepth::float64:
-            return 8;
-    }
-
-    return 0;
-}
-
-bool isFloat(BitDepth depth) noexcept
-{
-    return depth == BitDepth::float32 || depth == BitDepth::float64;
-}
+using Detail::bytesPerSample;
+using Detail::isFloat;
 
 Detail::Encoding encodingFor(BitDepth depth, bool littleEndian) noexcept
 {
