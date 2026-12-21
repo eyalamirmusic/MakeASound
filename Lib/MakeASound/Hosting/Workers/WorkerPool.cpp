@@ -5,10 +5,10 @@
 #include <eacp/Core/Threads/Mutex.h>
 #include <eacp/Core/Threads/Thread.h>
 #include <eacp/Core/Threads/Timer.h>
+#include <eacp/Core/Utils/Time.h>
 
 #include <algorithm>
 #include <atomic>
-#include <chrono>
 #include <cstdint>
 #include <limits>
 #include <memory>
@@ -27,8 +27,6 @@ std::string crashCause(const WorkerResult& result)
 // (-Wsubobject-linkage) when a unity build includes this file into its chunk.
 namespace WorkerPoolDetail
 {
-using Clock = std::chrono::steady_clock;
-
 constexpr auto never = std::numeric_limits<std::int64_t>::max();
 
 // What waitForActivity() sleeps on. Raised from eacp's reader threads (a whole
@@ -52,8 +50,9 @@ struct ActivitySignal
     // it returns: a wake first, since a raise is looked into anyway.
     Outcome waitUntil(std::int64_t deadlineMs)
     {
-        const auto deadline = eacp::Threads::SteadyDeadline::from(
-            Clock::time_point(std::chrono::milliseconds(deadlineMs)));
+        // Relative to now, so it holds whichever clock steadyNowMs() reads.
+        const auto deadline = eacp::Time::Instant::now()
+                              + eacp::Time::MS {deadlineMs - steadyNowMs()};
 
         auto guard = eacp::Threads::ScopedLock(lock);
         changed.waitUntil(guard, deadline, [this] { return raised || woken; });
