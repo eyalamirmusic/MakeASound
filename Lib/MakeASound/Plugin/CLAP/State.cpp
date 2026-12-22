@@ -149,13 +149,7 @@ bool Adapter::loadState(const clap_istream& stream, StateContext context) noexce
         return false;
     }
 
-    // The host re-reads every value, so the next block sends none of them.
-    moves.takeAllAsBaseline();
-
-    if (hostParams != nullptr)
-        hostParams->rescan(host, CLAP_PARAM_RESCAN_VALUES);
-
-    checkLatency();
+    parameterValuesChanged();
     return true;
 }
 

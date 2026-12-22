@@ -200,7 +200,7 @@ enum class AUUnits
 {
     // Boolean, Indexed for a whole-number grid, Generic otherwise;
     // HighResolution, the curve's display flag and ValuesHaveStrings, with
-    // value strings listed for a choice or a bool (AU::fillParameterInfo).
+    // value strings listed for a choice or a bool (AU::ParameterSpace).
     Native,
 
     // JUCE's AU (Compat::juceAUParameterInfo).

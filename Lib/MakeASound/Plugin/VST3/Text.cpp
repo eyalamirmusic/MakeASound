@@ -31,7 +31,13 @@ void copyTo(Vst::String128 destination, std::string_view utf8)
     destination[length] = 0;
 }
 
-std::string toUtf8(const Vst::TChar* text)
+std::string toUtf8(const Vst::TChar* text, int size)
+{
+    const auto* end = std::find(text, text + size, Vst::TChar {0});
+    return eacp::Strings::toUtf8({text, static_cast<size_t>(end - text)});
+}
+
+std::string terminatedToUtf8(const Vst::TChar* text)
 {
     if (text == nullptr)
         return {};

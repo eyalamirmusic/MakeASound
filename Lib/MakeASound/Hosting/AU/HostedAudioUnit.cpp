@@ -5,6 +5,7 @@
 #include "../../Common/TestPoints.h"
 #include "../../Common/Math.h"
 #include "../../Common/AudioUnitProperties-Apple.h"
+#include "../../MIDI/MidiParser.h"
 
 #include <eacp/Core/Apple/CFStrings.h>
 #include <eacp/Core/Threads/Mutex.h>
@@ -1677,19 +1678,8 @@ void HostedAudioUnit::receiveMidi(int bus, const MIDIPacketList& packets) noexce
     auto& target = currentContext->midiOut[bus];
 
     // A packet may hold several messages; the length is the status byte's.
-    auto lengthOf = [](std::uint8_t status) -> int
-    {
-        switch (status & 0xf0)
-        {
-            case 0xc0:
-            case 0xd0:
-                return 2;
-            case 0xf0:
-                return 0;
-            default:
-                return 3;
-        }
-    };
+    auto channelMessageLength = [](std::uint8_t status) noexcept
+    { return status < 0xf0 ? midiMessageLength(status) : 0; };
 
     const auto* packet = &packets.packet[0];
 
@@ -1721,10 +1711,10 @@ void HostedAudioUnit::receiveMidi(int bus, const MIDIPacketList& packets) noexce
                 continue;
             }
 
-            auto length = lengthOf(status);
+            auto length = channelMessageLength(status);
 
             // A system real-time byte, or a running status we cannot place.
-            if (length == 0 || (status & 0x80) == 0 || i + length > packet->length)
+            if (length == 0 || i + length > packet->length)
             {
                 ++i;
                 continue;
