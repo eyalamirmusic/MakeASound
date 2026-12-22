@@ -2452,6 +2452,26 @@ auto tMalformedText = test("VST3/malformedUtf8ReachesTheHostAsReplacements") = [
     check(std::u16string_view {text}.size() == 126);
 };
 
+auto tUnterminatedText = test("VST3/anUnterminatedString128IsReadToItsSize") = []
+{
+    using MakeASound::VST3::toUtf8;
+
+    struct
+    {
+        Vst::String128 text;
+        Vst::TChar after[2] = {u'b', 0};
+    } host;
+
+    std::fill(std::begin(host.text), std::end(host.text), u'a');
+    check(toUtf8(host.text) == std::string(128, 'a'));
+
+    host.text[3] = 0;
+    check(toUtf8(host.text) == "aaa");
+
+    const Vst::TChar* pointer = host.text;
+    check(toUtf8(pointer) == "aaa");
+};
+
 // The channel context a host hands IInfoListener: strings and integers by key.
 // Stack-owned, so its reference count is a no-op.
 struct TestChannelContext final : Vst::IAttributeList

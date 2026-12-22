@@ -17,18 +17,9 @@ namespace MakeASound::AU
 CFStringRef copyCFString(std::string_view text);
 std::string toUtf8(CFStringRef text);
 
-// The host's view of one entry: its name, range and unit, IsHighResolution,
-// ValuesHaveStrings (every value has text; hasValueStrings decides the indexed
-// list) and the display flag of its curve. The range is the plain one where the
-// curve is linear or one a display flag draws exactly, and 0..1 otherwise
-// (publishesNormalized), so a host lane over a skewed range moves as the
-// plugin's own controls do.
-void fillParameterInfo(const ParameterList::Entry& entry,
-                       AudioUnitParameterInfo& info);
-
 // Every value an AU host reads or writes (Globals(), SetParameter, the AUv3
 // tree, the text properties) is in this space: plain, or normalized where
-// publishesNormalized says so.
+// publishesNormalized says so (a curve no AU display flag draws).
 bool publishesNormalized(const Parameter& param) noexcept;
 float toHostValue(const Parameter& param, float plain) noexcept;
 float fromHostValue(const Parameter& param, float hostValue) noexcept;
@@ -60,8 +51,8 @@ enum class AUFlavour
 
 // How an AU host, v2 or AUv3, sees a plugin's parameters, by the AU rules of its
 // resolved ParameterIdentity. MakeASound's are everything above: the exposed
-// entries, the plain or normalized range, fillParameterInfo. JUCE's are JUCE's
-// AU (Compat::juceAUParameterInfo): every entry listedInAU (a non-automatable
+// entries and the plain or normalized range. JUCE's are JUCE's AU
+// (Compat::juceAUParameterInfo): every entry listedInAU (a non-automatable
 // one NonRealTime, the added bypass left to the bypass property), 0..1 or
 // 0..steps for a choice and a bool, every value the normalized one times the
 // maximum. Tamber Plug's are the plain range always and Plug's units and flags.

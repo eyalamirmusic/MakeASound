@@ -57,37 +57,6 @@ std::string toUtf8(CFStringRef text)
     return eacp::Strings::toStdString(text);
 }
 
-void fillParameterInfo(const ParameterList::Entry& entry,
-                       AudioUnitParameterInfo& info)
-{
-    const auto& param = *entry.param;
-
-    info = AudioUnitParameterInfo {};
-    info.cfNameString = copyCFString(entry.displayName);
-    CFStringGetCString(
-        info.cfNameString, info.name, sizeof(info.name), kCFStringEncodingUTF8);
-
-    auto normalized = publishesNormalized(param);
-
-    info.minValue = normalized ? 0.f : param.minValue();
-    info.maxValue = normalized ? 1.f : param.maxValue();
-    info.defaultValue = toHostValue(param, param.defaultValue());
-
-    if (param.stateFormat() == Parameter::StateFormat::Bool)
-        info.unit = kAudioUnitParameterUnit_Boolean;
-    else if (isIndexed(param) && !normalized)
-        info.unit = kAudioUnitParameterUnit_Indexed;
-    else
-        info.unit = kAudioUnitParameterUnit_Generic;
-
-    info.flags =
-        kAudioUnitParameterFlag_IsReadable | kAudioUnitParameterFlag_IsWritable
-        | kAudioUnitParameterFlag_HasCFNameString
-        | kAudioUnitParameterFlag_CFNameRelease
-        | kAudioUnitParameterFlag_IsHighResolution
-        | kAudioUnitParameterFlag_ValuesHaveStrings | displayFlag(param.curve());
-}
-
 bool publishesNormalized(const Parameter& param) noexcept
 {
     return param.curve() == Parameter::Curve::Other;

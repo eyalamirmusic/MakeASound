@@ -281,19 +281,7 @@ void Adapter::flush(const clap_input_events* in,
     assert(active ? isAudioThread() : isMainThread());
 
     if (in != nullptr)
-    {
-        auto count = in->size(in);
-
-        for (auto i = uint32_t {0}; i < count; ++i)
-        {
-            const auto* header = in->get(in, i);
-
-            if (header != nullptr && header->space_id == CLAP_CORE_EVENT_SPACE_ID
-                && header->type == CLAP_EVENT_PARAM_VALUE)
-                pushParameterValue(
-                    *reinterpret_cast<const clap_event_param_value*>(header), 0);
-        }
-    }
+        collectParameters(*in, 0);
 
     // Everything completes now and the list is left empty.
     pluginWrapper.applyParameterChanges(0);

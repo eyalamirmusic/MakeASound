@@ -1,4 +1,5 @@
 #include "MidiFile.h"
+#include "MidiParser.h"
 #include "../Common/ByteOrder.h"
 
 #include <algorithm>
@@ -80,19 +81,8 @@ bool idIs(const std::uint8_t* bytes, const char* id) noexcept
 
 int dataByteCount(int status) noexcept
 {
-    if (status < 0xF0)
-    {
-        auto kind = status & 0xF0;
-        return kind == 0xC0 || kind == 0xD0 ? 1 : 2;
-    }
-
-    if (status == 0xF1 || status == 0xF3)
-        return 1;
-
-    if (status == 0xF2)
-        return 2;
-
-    return 0;
+    auto length = midiMessageLength(static_cast<std::uint8_t>(status));
+    return std::max(length, 1) - 1;
 }
 
 bool timeBeforeNanLast(double a, double b) noexcept
