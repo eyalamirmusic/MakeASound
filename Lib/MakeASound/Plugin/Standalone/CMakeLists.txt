@@ -73,8 +73,17 @@ else ()
     set(shell StandaloneApp-Desktop.cpp AppCommands.cpp AppMenu-Default.cpp)
 endif ()
 
+if (WIN32)
+    set(deviceEnumeration ScopedDeviceEnumeration-Windows.cpp)
+    makeasound_isolate_windows_sources(${deviceEnumeration})
+else ()
+    set(deviceEnumeration ScopedDeviceEnumeration-Default.cpp)
+endif ()
+
 add_library(MakeASoundStandalone STATIC
         TypingKeyboard.cpp
+        DeviceScanner.cpp
+        ${deviceEnumeration}
         SettingsPanel.cpp
         EditorWindow.cpp
         StandaloneApp.cpp
