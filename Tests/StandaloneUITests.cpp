@@ -8,15 +8,20 @@
 #include <MakeASound/Plugin/Standalone/TypingKeyboard.h>
 #include <MakeASound/Plugin/Standalone/EditorWindow.h>
 #include <MakeASound/Plugin/Standalone/SettingsPanel.h>
+#include <MakeASound/Plugin/Standalone/DeviceScanner.h>
 #include <MakeASound/Plugin/UI/GenericEditor.h>
 
 #include <NanoTest/NanoTest.h>
 
+#include <eacp/Core/Core.h>
+#include <eacp/Core/Threads/TaskSemaphore.h>
 #include <eacp/Graphics/Graphics/Keyboard.h>
+#include <eacp/Graphics/Window/Window.h>
 #include <eacp/UI/UI.h>
 #include <eacp/GPU/Device/Device.h>
 
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <utility>
@@ -766,6 +771,183 @@ auto tPanelUnlistedBlockSize =
         check(shown[0]->getItemText(0) == "16");
         check(shown[0]->getSelectedIndex() == 0);
     }
+};
+
+using DeviceList = MakeASound::Vector<MakeASound::DeviceInfo>;
+
+DeviceList oneDevice(const std::string& name)
+{
+    auto list = DeviceList {};
+    list.create().name = name;
+    return list;
+}
+
+bool pumpUntil(const std::function<bool()>& ready)
+{
+    return eacp::Threads::runEventLoopUntil(ready, eacp::Time::MS {5000});
+}
+
+auto tScannerDelivers = test("Standalone/deviceScannerListsOffTheMessageThread") = []
+{
+    auto scannedOnMain = std::atomic<bool> {true};
+    auto deliveredOnMain = false;
+    auto delivered = std::string {};
+
+    auto scanner = DeviceScanner {[&]
+                                  {
+                                      scannedOnMain = eacp::Threads::isMainThread();
+                                      return oneDevice("Scanned");
+                                  },
+                                  [&](DeviceList list)
+                                  {
+                                      deliveredOnMain =
+                                          eacp::Threads::isMainThread();
+                                      delivered = list[0].name;
+                                  }};
+
+    scanner.request();
+    check(pumpUntil([&] { return !delivered.empty(); }));
+    check(delivered == "Scanned");
+    check(deliveredOnMain);
+    check(scannedOnMain == eacp::Platform::isWeb());
+};
+
+auto tScannerOneAtATime =
+    test("Standalone/deviceScannerRunsOneScanAtATimeAndRestsAfterIt") = []
+{
+    if (eacp::Platform::isWeb())
+        return;
+
+    auto scans = std::atomic<int> {0};
+    auto deliveries = 0;
+
+    auto scanner = DeviceScanner {[&]
+                                  {
+                                      ++scans;
+                                      eacp::Time::sleepMS(250);
+                                      return DeviceList {};
+                                  },
+                                  [&](DeviceList) { ++deliveries; }};
+
+    scanner.request();
+    scanner.request();
+    check(pumpUntil([&] { return deliveries == 1; }));
+
+    scanner.request();
+    eacp::Threads::runEventLoopFor(eacp::Time::MS {100});
+    check(scans == 1 && deliveries == 1);
+
+    check(pumpUntil(
+        [&]
+        {
+            scanner.request();
+            return deliveries == 2;
+        }));
+    check(scans == 2);
+};
+
+auto tScannerDropsStale =
+    test("Standalone/deviceScannerDropsAResultOlderThanARefresh") = []
+{
+    if (eacp::Platform::isWeb())
+        return;
+
+    auto scans = std::atomic<int> {0};
+    auto started = eacp::Threads::TaskSemaphore {};
+    auto release = eacp::Threads::TaskSemaphore {};
+    auto delivered = std::vector<std::string> {};
+
+    auto scanner =
+        DeviceScanner {[&]
+                       {
+                           if (++scans > 1)
+                               return oneDevice("Fresh");
+
+                           started.signal();
+                           release.waitFor(eacp::Time::MS {5000});
+                           return oneDevice("Stale");
+                       },
+                       [&](DeviceList list) { delivered.push_back(list[0].name); }};
+
+    scanner.request();
+    check(started.waitFor(eacp::Time::MS {5000}));
+    scanner.dropPending();
+    release.signal();
+
+    check(pumpUntil(
+        [&]
+        {
+            scanner.request();
+            return !delivered.empty();
+        }));
+    check(delivered == std::vector<std::string> {"Fresh"});
+};
+
+auto tScannerDestroyedMidScan =
+    test("Standalone/deviceScannerWaitsForItsScanWhenDestroyed") = []
+{
+    if (eacp::Platform::isWeb())
+        return;
+
+    auto started = eacp::Threads::TaskSemaphore {};
+    auto finished = std::atomic<bool> {false};
+    auto delivered = false;
+
+    {
+        auto scanner = DeviceScanner {[&]
+                                      {
+                                          started.signal();
+                                          eacp::Time::sleepMS(100);
+                                          finished = true;
+                                          return DeviceList {};
+                                      },
+                                      [&](DeviceList) { delivered = true; }};
+
+        scanner.request();
+        check(started.waitFor(eacp::Time::MS {5000}));
+    }
+
+    check(finished);
+    eacp::Threads::runEventLoopFor(eacp::Time::MS {50});
+    check(!delivered);
+};
+
+std::vector<std::string> outputChoices(SettingsPanel& panel)
+{
+    auto* output = findAll<eacp::UI::ComboBox>(*panel.getRootComponent()).front();
+    auto names = std::vector<std::string> {};
+
+    for (auto i = 0; i < output->getNumItems(); ++i)
+        names.push_back(output->getItemText(i));
+
+    return names;
+}
+
+auto tPanelFollowsDevices =
+    test("Standalone/settingsPanelFollowsADeviceListThatChanged") = []
+{
+    auto devices = MakeASound::DeviceManager {};
+    auto midi = MakeASound::MidiManager {};
+    auto panel = SettingsPanel {devices, midi, {}};
+    auto before = outputChoices(panel);
+
+    auto window = eacp::Graphics::Window {{.isPrimary = false}};
+    window.setContentView(panel);
+    window.setVisible(true);
+
+    // A runner without a display shows no window, and the panel asks nothing.
+    if (!window.isVisible()
+        || devices.setBackend(MakeASound::Backend::Null)
+               != MakeASound::Error::NoError)
+        return;
+
+    auto nullPanel = SettingsPanel {devices, midi, {}};
+    auto expected = outputChoices(nullPanel);
+
+    if (expected == before)
+        return;
+
+    check(pumpUntil([&] { return outputChoices(panel) == expected; }));
 };
 } // namespace
 } // namespace StandaloneUITests

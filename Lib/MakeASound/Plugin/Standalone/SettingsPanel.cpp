@@ -1,4 +1,5 @@
 #include "SettingsPanel.h"
+#include "DeviceScanner.h"
 #include "../../Devices/DeviceQueries.h"
 #include "../../UI/Dropdown.h"
 
@@ -607,10 +608,10 @@ struct SettingsPanel::Content final : Widgets::Component
 
     const SettingsPanelOptions& options() const { return form.options; }
 
-    Snapshot takeSnapshot() const
+    Snapshot snapshotWithDevices(Vector<DeviceInfo> deviceList) const
     {
         auto result = Snapshot {};
-        result.devices = devices.getDevices();
+        result.devices = std::move(deviceList);
 
         if (options().showMidiInputs)
             result.midiInputs = midi.getInputPorts();
@@ -623,8 +624,25 @@ struct SettingsPanel::Content final : Widgets::Component
 
     void refresh()
     {
-        snapshot = takeSnapshot();
+        scanner.dropPending();
+        snapshot = snapshotWithDevices(devices.getDevices());
         rebuild();
+    }
+
+    void showIfChanged(Snapshot latest)
+    {
+        if (latest.sameAs(snapshot))
+            return;
+
+        snapshot = std::move(latest);
+        rebuild();
+    }
+
+    void showScannedDevices(Vector<DeviceInfo> scanned)
+    {
+        auto latest = snapshot;
+        latest.devices = std::move(scanned);
+        showIfChanged(std::move(latest));
     }
 
     // A panel nobody sees (an app's settings window kept hidden) asks nothing.
@@ -635,13 +653,8 @@ struct SettingsPanel::Content final : Widgets::Component
         if (window == nullptr || !window->isVisible())
             return;
 
-        auto latest = takeSnapshot();
-
-        if (latest.sameAs(snapshot))
-            return;
-
-        snapshot = std::move(latest);
-        rebuild();
+        showIfChanged(snapshotWithDevices(snapshot.devices));
+        scanner.request();
     }
 
     const DeviceInfo* findDevice(int id) const
@@ -960,6 +973,9 @@ struct SettingsPanel::Content final : Widgets::Component
     Widgets::ScrollPanel scroll;
     Form form;
 
+    DeviceScanner scanner {[this] { return devices.getDevices(); },
+                           [this](Vector<DeviceInfo> scanned)
+                           { showScannedDevices(std::move(scanned)); }};
     eacp::Threads::Timer timer {[this] { poll(); }, pollHz};
 };
 
