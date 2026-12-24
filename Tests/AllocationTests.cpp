@@ -851,6 +851,34 @@ auto tTestSynthBlock = test("Allocations/testSynthBlockStaysOffTheHeap") = []
     check(count == 0);
 };
 
+int allocationsWhenResampling(double targetRate, int numSourceFrames)
+{
+    constexpr auto sourceRate = 44100.0;
+
+    auto resampler = MakeASound::DSP::SincResampler {sourceRate, targetRate};
+    auto source = Buffer {2, numSourceFrames};
+    auto target = Buffer {2, resampler.getNumOutputFrames(numSourceFrames)};
+    source.fill(0.5f);
+
+    auto count = allocationsIn([&] { resampler.resample(source, target); });
+
+    check(target[1][0] != 0.f);
+    return static_cast<int>(count);
+}
+
+auto tSincResampler = test("Allocations/sincResamplerStaysOffTheHeap") = []
+{
+    constexpr auto exactRate = 48000.0;
+    constexpr auto interpolatedRate = 48001.0;
+    constexpr auto shorterThanTheKernel = 10;
+
+    for (auto targetRate: {exactRate, interpolatedRate})
+    {
+        check(allocationsWhenResampling(targetRate, 4096) == 0);
+        check(allocationsWhenResampling(targetRate, shorterThanTheKernel) == 0);
+    }
+};
+
 // The miniaudio backend's own callback, reached by opening a duplex stream on
 // miniaudio's null backend and stopping it again: what the open sized (the
 // channel slices, the scratch, config.maxBlockSize) stays, and onCallback is

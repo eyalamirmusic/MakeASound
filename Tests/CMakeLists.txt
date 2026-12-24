@@ -171,6 +171,7 @@ set(MAKEASOUND_TEST_SOURCES
         MidiManagerTests.cpp
         NullMidiBackendTests.cpp
         RealtimeTests.cpp
+        SincResamplerTests.cpp
         TestSynthTests.cpp)
 
 # miniaudio for the suites that drive the backend behind DeviceManager's pimpl
