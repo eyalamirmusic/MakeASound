@@ -48,7 +48,8 @@ struct DeviceManager final : StreamBackend
     // Stops any running stream; device ids from the old backend are invalid after.
     Error setBackend(Backend backendToUse);
 
-    // On failure, recovery keeps retrying unless the config names no device.
+    // Closes the open stream first, a lost one included. On failure, recovery keeps
+    // retrying unless the config names no device.
     Error start(const StreamConfig& configToUse) override;
     void stop() override;
 
@@ -73,6 +74,9 @@ struct DeviceManager final : StreamBackend
 
     // Also used by a stream backend running beside this one (voice processing).
     void notifyHost(DeviceNotification notification);
+
+    // Whether the calling thread is delivering this manager's DeviceLost.
+    bool isInsideLossCallback() const noexcept;
 
     StreamConfig config;
 

@@ -23,6 +23,26 @@ constexpr auto kDropoutMarginUs = std::int64_t {1000};
 
 constexpr auto kMaxPendingNotifications = 64;
 
+thread_local const DeviceManager* managerReportingLoss = nullptr;
+
+class LossCallbackScope
+{
+public:
+    explicit LossCallbackScope(const DeviceManager* manager) noexcept
+        : outer(managerReportingLoss)
+    {
+        managerReportingLoss = manager;
+    }
+
+    ~LossCallbackScope() { managerReportingLoss = outer; }
+
+    LossCallbackScope(const LossCallbackScope&) = delete;
+    LossCallbackScope& operator=(const LossCallbackScope&) = delete;
+
+private:
+    const DeviceManager* outer;
+};
+
 ma_device_config makeDeviceConfig(const StreamConfig& streamConfig,
                                   const ma_device_id* playbackId,
                                   const ma_device_id* captureId,
@@ -636,7 +656,12 @@ const ma_device_id* DeviceManager::findDeviceId(int makeASoundId) const
 
 Error DeviceManager::start(const StreamConfig& configToUse)
 {
+    if (isInsideLossCallback())
+        return Error::INVALID_USE;
+
     auto lock = eacp::Threads::ScopedLock(deviceMutex);
+
+    stopLocked();
 
     config = configToUse;
     reportsLoss = config.lossPolicy == DeviceLossPolicy::StopAndReport;
@@ -967,8 +992,22 @@ void DeviceManager::notifyHost(DeviceNotification notification)
         hostCallback = notificationCallback;
     }
 
-    if (hostCallback)
+    if (!hostCallback)
+        return;
+
+    if (notification == DeviceNotification::DeviceLost)
+    {
+        auto scope = LossCallbackScope(this);
         (*hostCallback)(notification);
+        return;
+    }
+
+    (*hostCallback)(notification);
+}
+
+bool DeviceManager::isInsideLossCallback() const noexcept
+{
+    return managerReportingLoss == this;
 }
 
 Vector<DeviceNotification> DeviceManager::takeNotifications()

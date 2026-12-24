@@ -5,6 +5,8 @@
 #include <MakeASound/MakeASound.h>
 #include <MakeASound/Common/Clock.h>
 
+#include "BoundedRun.h"
+
 #include <NanoTest/NanoTest.h>
 
 #include <eacp/Core/Apple/CFRef.h>
@@ -17,6 +19,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdio>
+#include <memory>
 #include <string>
 #include <thread>
 
@@ -263,6 +266,99 @@ auto tLoss = test("DeviceEvents/reportsARealDeviceLostUnderAStream") = []
     check(manager.getLastError() == Error::DEVICE_DISCONNECT);
     check(manager.start(config, [](AudioCallbackInfo&) {})
           == Error::NO_DEVICES_FOUND);
+};
+
+constexpr auto kRestartRounds = 8;
+
+struct RestartReport
+{
+    std::atomic<int> losses {0};
+    std::atomic<int> expectedLosses {0};
+    std::atomic<int> failedStarts {0};
+    std::atomic<int> silentStreams {0};
+};
+
+void moveToTheNextDeviceOnEveryLoss(const std::shared_ptr<RestartReport>& report)
+{
+    auto manager = DeviceManager {};
+    auto memberUid = findOutputUid(manager);
+
+    if (memberUid.empty())
+        return;
+
+    manager.setNotificationCallback(
+        [report](DeviceNotification notification)
+        {
+            if (notification == DeviceNotification::DeviceLost)
+                ++report->losses;
+        });
+
+    auto start = [&manager, report](const std::string& uid,
+                                    const std::shared_ptr<std::atomic<int>>& blocks)
+    {
+        auto config = StreamConfig {};
+        config.output = StreamParameters::forEndpoint(makeOutputId(uid), 2);
+        config.sampleRate = 48000;
+        config.maxBlockSize = 512;
+        config.lossPolicy = DeviceLossPolicy::StopAndReport;
+
+        if (manager.start(config, [blocks](AudioCallbackInfo&) { ++*blocks; })
+            != Error::NoError)
+            ++report->failedStarts;
+    };
+
+    auto isListed = [&manager](const std::string& uid)
+    {
+        for (const auto& endpoint: manager.getEndpoints())
+            if (endpoint.id == makeOutputId(uid))
+                return true;
+
+        return false;
+    };
+
+    auto current = std::make_unique<PrivateAggregate>(memberUid);
+
+    if (!current->exists() || !waitFor([&] { return isListed(current->uid); }))
+        return;
+
+    auto blocks = std::make_shared<std::atomic<int>>(0);
+    start(current->uid, blocks);
+
+    for (auto round = 1; round <= kRestartRounds; ++round)
+    {
+        auto next = std::make_unique<PrivateAggregate>(memberUid);
+
+        if (!waitFor([&] { return isListed(next->uid) && *blocks > 2; }))
+            ++report->silentStreams;
+
+        report->expectedLosses = round;
+        current->destroy();
+
+        while (report->losses < round)
+            std::this_thread::yield();
+
+        blocks = std::make_shared<std::atomic<int>>(0);
+        start(next->uid, blocks);
+        current = std::move(next);
+    }
+
+    current->destroy();
+    ++report->expectedLosses;
+
+    while (report->losses < report->expectedLosses)
+        std::this_thread::yield();
+}
+
+auto tRestart = test("DeviceEvents/startsAgainAsSoonAsARealDeviceIsLost") = []
+{
+    auto report = std::make_shared<RestartReport>();
+
+    check(Tests::finishesWithin(std::chrono::seconds(60),
+                                [report]
+                                { moveToTheNextDeviceOnEveryLoss(report); }));
+    check(report->failedStarts == 0);
+    check(report->silentStreams == 0);
+    check(report->losses == report->expectedLosses);
 };
 } // namespace
 } // namespace DeviceEventsTests

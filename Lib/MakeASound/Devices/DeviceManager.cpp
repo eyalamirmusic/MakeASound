@@ -128,6 +128,9 @@ SessionConfig DeviceManager::getSessionConfig() const
 
 Error DeviceManager::setConfig(const StreamConfig& configToUse)
 {
+    if (pimpl->isInsideLossCallback())
+        return Error::INVALID_USE;
+
     stop();
     config = configToUse;
     return openStream();
@@ -135,6 +138,10 @@ Error DeviceManager::setConfig(const StreamConfig& configToUse)
 
 Error DeviceManager::start(const StreamConfig& configToUse, const Callback& cb)
 {
+    if (pimpl->isInsideLossCallback())
+        return Error::INVALID_USE;
+
+    stop();
     callback = cb;
     return setConfig(configToUse);
 }

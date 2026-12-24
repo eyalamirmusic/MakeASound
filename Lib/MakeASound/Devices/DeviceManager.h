@@ -56,6 +56,9 @@ public:
     SessionConfig getSessionConfig() const;
 
     // A failure leaves no stream running; a busy device comes back once it frees up.
+    // After DeviceLost, either may be called from another thread at once: it waits for
+    // the lost stream to close, and for a notification callback still running. Called
+    // inside the DeviceLost callback, both change nothing and return INVALID_USE.
     Error setConfig(const StreamConfig& configToUse);
     Error start(const StreamConfig& configToUse, const Callback& cb);
     void stop() const;
@@ -88,6 +91,8 @@ public:
     int getStreamBlockSize() const;
 
 private:
+    friend struct DeviceLossTestAccess;
+
     StreamConfig makeDefaultConfig(bool wantsOutput, bool wantsInput) const;
     Error openStream();
     Error openVoiceProcessingStream(const Callback& wrapped);
