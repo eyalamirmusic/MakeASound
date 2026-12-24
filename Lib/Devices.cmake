@@ -5,6 +5,8 @@ add_library(MakeASound STATIC
         MakeASound/Devices/AudioSession.cpp
         MakeASound/Devices/DeviceInfo.cpp
         MakeASound/Devices/DeviceManager.cpp
+        MakeASound/Devices/DeviceWatcher.cpp
+        MakeASound/Devices/EndpointSource.cpp
         MakeASound/Devices/VoiceProcessing.cpp
         MakeASound/Devices/Engine.cpp
         MakeASound/MiniAudio/MiniAudio-Backend.cpp
@@ -57,6 +59,17 @@ else()
             MakeASound/Devices/DeviceQueries.cpp
             MakeASound/Devices/NativeFormat-Default.cpp
             MakeASound/Devices/AudioSession-Default.cpp)
+endif()
+
+# DeviceWatcher's events; without any, only its refresh() finds changes.
+if(APPLE AND NOT IOS)
+    target_sources(MakeASound PRIVATE MakeASound/Devices/DeviceEvents-macOS.cpp)
+elseif(WIN32)
+    target_sources(MakeASound PRIVATE MakeASound/Devices/DeviceEvents-Windows.cpp)
+    makeasound_isolate_windows_sources(MakeASound/Devices/DeviceEvents-Windows.cpp)
+    target_link_libraries(MakeASound PRIVATE ole32)
+else()
+    target_sources(MakeASound PRIVATE MakeASound/Devices/DeviceEvents-Default.cpp)
 endif()
 
 # A backend of our own, beside miniaudio's, as its ma_backend_custom. On the web

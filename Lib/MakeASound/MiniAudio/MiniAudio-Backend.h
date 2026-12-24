@@ -6,6 +6,9 @@
 #include "../Devices/DeviceInfo.h"
 #include "../Devices/AudioSession.h"
 
+#include <span>
+#include <string>
+
 namespace MakeASound::MiniAudio
 {
 
@@ -30,5 +33,23 @@ Vector<int> collectSampleRates(const ma_device_info& info);
 int collectChannelCount(const ma_device_info& info);
 
 int pickPreferredSampleRate(const Vector<int>& rates);
+
+struct Endpoint
+{
+    EndpointInfo info;
+    ma_device_id deviceId {};
+};
+
+// Empty where the backend only names its default device.
+std::string getEndpointValue(ma_backend backend, const ma_device_id& id);
+
+Vector<Endpoint> collectEndpoints(ma_backend backend,
+                                  std::span<const ma_device_info> playback,
+                                  std::span<const ma_device_info> capture);
+
+SampleFormat getSampleFormat(ma_format format);
+
+// The first entry a shared stream can use.
+EndpointFormat collectEndpointFormat(const ma_device_info& info);
 
 } // namespace MakeASound::MiniAudio

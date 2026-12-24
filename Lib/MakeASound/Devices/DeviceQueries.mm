@@ -44,17 +44,24 @@ std::optional<std::string> coreAudioStringProperty(AudioObjectID id,
     return eacp::Strings::toStdString(owned);
 }
 
-std::optional<AudioObjectID> findCoreAudioDevice(const std::string& name)
+std::optional<AudioObjectID>
+    findCoreAudioDeviceWith(AudioObjectPropertySelector selector,
+                            const std::string& wanted)
 {
     for (auto id: coreAudioDeviceIds())
     {
-        auto deviceName =
-            coreAudioStringProperty(id, kAudioDevicePropertyDeviceNameCFString);
-        if (deviceName && *deviceName == name)
+        auto found = coreAudioStringProperty(id, selector);
+
+        if (found && *found == wanted)
             return id;
     }
 
     return std::nullopt;
+}
+
+std::optional<AudioObjectID> findCoreAudioDevice(const std::string& name)
+{
+    return findCoreAudioDeviceWith(kAudioDevicePropertyDeviceNameCFString, name);
 }
 
 Vector<int> queryFrameSizes(AudioObjectID id)
@@ -190,6 +197,17 @@ int getCurrentSampleRate(const DeviceInfo& device)
         return 0;
 
     return queryNominalSampleRate(*coreAudioId);
+}
+
+int getCurrentSampleRate(const EndpointId& endpoint)
+{
+    if (endpoint.backend != Backend::CoreAudio)
+        return 0;
+
+    auto coreAudioId =
+        findCoreAudioDeviceWith(kAudioDevicePropertyDeviceUID, endpoint.value);
+
+    return coreAudioId ? queryNominalSampleRate(*coreAudioId) : 0;
 }
 
 std::optional<NativeFormat> getNativeFormat(bool /*input*/)

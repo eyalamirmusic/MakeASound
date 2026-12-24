@@ -173,8 +173,10 @@ Error DeviceManager::setBackend(Backend backendToUse)
 
     shouldRun = false;
     stopLocked();
+    deviceLost = false;
 
     deviceCache.clear();
+    endpoints.clear();
     idRegistry.clear();
     config = {};
 
@@ -281,9 +283,9 @@ int DeviceManager::idForDevice(const std::string& name, const Vector<int>& usedI
     return idRegistry.getLastElementIndex();
 }
 
-Error DeviceManager::refreshDeviceCache()
+Error DeviceManager::enumerateDevices(EnumeratedDevices& devices)
 {
-    deviceCache.clear();
+    endpoints.clear();
 
     if (!contextInitialised)
         return setError(Error::SYSTEM_ERROR);
@@ -299,21 +301,37 @@ Error DeviceManager::refreshDeviceCache()
     if (result != MA_SUCCESS)
         return setError(getError(result));
 
+    devices.playback = {playbackInfos, playbackCount};
+    devices.capture = {captureInfos, captureCount};
+    endpoints = collectEndpoints(context.backend, devices.playback, devices.capture);
+
+    return Error::NoError;
+}
+
+Error DeviceManager::refreshDeviceCache()
+{
+    deviceCache.clear();
+
+    auto devices = EnumeratedDevices {};
+
+    if (auto error = enumerateDevices(devices); error != Error::NoError)
+        return error;
+
     auto usedIds = Vector<int> {};
 
-    for (auto i = 0u; i < playbackCount; ++i)
+    for (const auto& playbackInfo: devices.playback)
     {
         auto entry = CachedDevice {};
-        entry.id = idForDevice(playbackInfos[i].name, usedIds);
+        entry.id = idForDevice(playbackInfo.name, usedIds);
         usedIds.add(entry.id);
-        entry.playbackId = playbackInfos[i].id;
+        entry.playbackId = playbackInfo.id;
         entry.hasPlayback = true;
         entry.info =
-            buildDeviceInfo(playbackInfos[i], ma_device_type_playback, entry.id);
+            buildDeviceInfo(playbackInfo, ma_device_type_playback, entry.id);
         deviceCache.add(std::move(entry));
     }
 
-    for (auto i = 0u; i < captureCount; ++i)
+    for (const auto& captureDevice: devices.capture)
     {
         auto matched = false;
 
@@ -322,13 +340,13 @@ Error DeviceManager::refreshDeviceCache()
             if (!cached.hasPlayback)
                 continue;
 
-            if (cached.info.name == captureInfos[i].name)
+            if (cached.info.name == captureDevice.name)
             {
-                cached.captureId = captureInfos[i].id;
+                cached.captureId = captureDevice.id;
                 cached.hasCapture = true;
 
                 auto captureInfo = buildDeviceInfo(
-                    captureInfos[i], ma_device_type_capture, cached.id);
+                    captureDevice, ma_device_type_capture, cached.id);
 
                 cached.info.inputChannels = captureInfo.inputChannels;
                 cached.info.isDefaultInput = captureInfo.isDefaultInput;
@@ -347,12 +365,12 @@ Error DeviceManager::refreshDeviceCache()
         if (!matched)
         {
             auto entry = CachedDevice {};
-            entry.id = idForDevice(captureInfos[i].name, usedIds);
+            entry.id = idForDevice(captureDevice.name, usedIds);
             usedIds.add(entry.id);
-            entry.captureId = captureInfos[i].id;
+            entry.captureId = captureDevice.id;
             entry.hasCapture = true;
             entry.info =
-                buildDeviceInfo(captureInfos[i], ma_device_type_capture, entry.id);
+                buildDeviceInfo(captureDevice, ma_device_type_capture, entry.id);
             deviceCache.add(std::move(entry));
         }
     }
@@ -450,6 +468,163 @@ DeviceInfo DeviceManager::getDefaultOutputDevice()
     return {};
 }
 
+Vector<EndpointInfo> DeviceManager::getEndpoints()
+{
+    auto result = Vector<EndpointInfo> {};
+    readEndpoints(result);
+
+    return result;
+}
+
+Error DeviceManager::readEndpoints(Vector<EndpointInfo>& result)
+{
+    auto lock = eacp::Threads::ScopedLock(deviceMutex);
+
+    auto devices = EnumeratedDevices {};
+    auto error = enumerateDevices(devices);
+
+    result.clear();
+    result.reserve(endpoints.size());
+
+    for (const auto& endpoint: endpoints)
+        result.add(endpoint.info);
+
+    return error;
+}
+
+EndpointFormat DeviceManager::getEndpointFormat(const EndpointId& endpoint)
+{
+    auto lock = eacp::Threads::ScopedLock(deviceMutex);
+
+    const auto* found = findEndpoint(endpoint);
+
+    if (found == nullptr)
+        return {};
+
+    return queryEndpointFormat(&found->deviceId, endpoint.input);
+}
+
+EndpointFormat DeviceManager::getDefaultEndpointFormat(bool input)
+{
+    auto lock = eacp::Threads::ScopedLock(deviceMutex);
+
+    return queryEndpointFormat(nullptr, input);
+}
+
+EndpointFormat DeviceManager::queryEndpointFormat(const ma_device_id* id, bool input)
+{
+    if (!contextInitialised)
+        return {};
+
+    if (auto native = getNativeFormat(input))
+        return {.sampleRate = native->sampleRate,
+                .channels = native->channels,
+                .sampleRates = native->sampleRates};
+
+    auto type = input ? ma_device_type_capture : ma_device_type_playback;
+    auto info = ma_device_info {};
+
+    if (ma_context_get_device_info(&context, type, id, &info) != MA_SUCCESS)
+        return {};
+
+    auto format = collectEndpointFormat(info);
+
+    auto endpoint = EndpointId {.backend = currentBackend,
+                                .input = input,
+                                .value = getEndpointValue(context.backend, info.id)};
+
+    if (auto current = getCurrentSampleRate(endpoint); current > 0)
+        format.sampleRate = current;
+
+    return format;
+}
+
+const Endpoint* DeviceManager::findEndpoint(const EndpointId& id)
+{
+    if (!id.isValid())
+        return nullptr;
+
+    auto find = [&]() -> const Endpoint*
+    {
+        for (const auto& endpoint: endpoints)
+            if (endpoint.info.id == id)
+                return &endpoint;
+
+        return nullptr;
+    };
+
+    if (const auto* known = find())
+        return known;
+
+    auto devices = EnumeratedDevices {};
+    enumerateDevices(devices);
+
+    return find();
+}
+
+Error DeviceManager::chooseDevice(StreamParameters& params,
+                                  bool input,
+                                  std::optional<ma_device_id>& chosen)
+{
+    if (params.selection == DeviceSelection::SystemDefault)
+    {
+        params.device.name = getDefaultDeviceName(input);
+
+        if (reportsLoss)
+            chosen = findDefaultDeviceId(input);
+
+        return Error::NoError;
+    }
+
+    if (params.selection == DeviceSelection::Endpoint)
+    {
+        if (params.endpoint.input != input)
+            return Error::INVALID_PARAMETER;
+
+        const auto* endpoint = findEndpoint(params.endpoint);
+
+        if (endpoint == nullptr)
+            return Error::NO_DEVICES_FOUND;
+
+        params.device.name = endpoint->info.name;
+        chosen = endpoint->deviceId;
+        return Error::NoError;
+    }
+
+    if (deviceCache.empty())
+        refreshDeviceCache();
+
+    for (const auto& cached: deviceCache)
+    {
+        if (cached.id != params.device.id)
+            continue;
+
+        if (input ? cached.hasCapture : cached.hasPlayback)
+        {
+            chosen = input ? cached.captureId : cached.playbackId;
+            break;
+        }
+    }
+
+    if (reportsLoss && !chosen)
+        return Error::NO_DEVICES_FOUND;
+
+    return Error::NoError;
+}
+
+std::optional<ma_device_id> DeviceManager::findDefaultDeviceId(bool input)
+{
+    auto devices = EnumeratedDevices {};
+    enumerateDevices(devices);
+
+    for (const auto& endpoint: endpoints)
+        if (endpoint.info.isDefault && endpoint.info.id.input == input
+            && endpoint.info.id.isValid())
+            return endpoint.deviceId;
+
+    return std::nullopt;
+}
+
 const ma_device_id* DeviceManager::findDeviceId(int makeASoundId) const
 {
     for (const auto& cached: deviceCache)
@@ -464,6 +639,8 @@ Error DeviceManager::start(const StreamConfig& configToUse)
     auto lock = eacp::Threads::ScopedLock(deviceMutex);
 
     config = configToUse;
+    reportsLoss = config.lossPolicy == DeviceLossPolicy::StopAndReport;
+    deviceLost = false;
 
     shouldRun = true;
     ensureRecoveryThread();
@@ -478,7 +655,7 @@ Error DeviceManager::start(const StreamConfig& configToUse)
 
     auto namesADevice = config.input.has_value() || config.output.has_value();
 
-    if (error != Error::NoError && autoRecover && namesADevice)
+    if (error != Error::NoError && recoversByItself() && namesADevice)
         requestRecovery();
 
     return error;
@@ -502,12 +679,12 @@ Error DeviceManager::startLocked()
 
 bool DeviceManager::isRunning() const
 {
-    return streamRunning.load();
+    return streamRunning.load() && !deviceLost.load();
 }
 
 Error DeviceManager::getLastError() const
 {
-    return lastError.load();
+    return deviceLost ? Error::DEVICE_DISCONNECT : lastError.load();
 }
 
 void DeviceManager::stop()
@@ -530,8 +707,8 @@ void DeviceManager::stopLocked()
     if (ma_device_is_started(&device))
         ma_device_stop(&device);
 
-    ma_device_uninit(&device);
     deviceInitialised = false;
+    ma_device_uninit(&device);
     stopping = false;
 
     releaseSession();
@@ -542,38 +719,21 @@ Error DeviceManager::openStreamLocked(SessionRequest request)
     if (!contextInitialised)
         return setError(Error::SYSTEM_ERROR);
 
-    if (deviceCache.empty())
-        refreshDeviceCache();
-
     if (!config.input.has_value() && !config.output.has_value())
         return setError(Error::NO_DEVICES_FOUND);
 
-    const ma_device_id* playbackId = nullptr;
-    const ma_device_id* captureId = nullptr;
+    auto playbackId = std::optional<ma_device_id> {};
+    auto captureId = std::optional<ma_device_id> {};
 
     if (config.output.has_value())
-    {
-        for (const auto& cached: deviceCache)
-        {
-            if (cached.id == config.output->device.id && cached.hasPlayback)
-            {
-                playbackId = &cached.playbackId;
-                break;
-            }
-        }
-    }
+        if (auto error = chooseDevice(*config.output, false, playbackId);
+            error != Error::NoError)
+            return setError(error);
 
     if (config.input.has_value())
-    {
-        for (const auto& cached: deviceCache)
-        {
-            if (cached.id == config.input->device.id && cached.hasCapture)
-            {
-                captureId = &cached.captureId;
-                break;
-            }
-        }
-    }
+        if (auto error = chooseDevice(*config.input, true, captureId);
+            error != Error::NoError)
+            return setError(error);
 
     auto nativePlayback =
         config.output.has_value() ? config.output->device.outputChannels : 0;
@@ -594,8 +754,11 @@ Error DeviceManager::openStreamLocked(SessionRequest request)
         sessionError != Error::NoError)
         return setError(sessionError);
 
-    auto deviceConfig = makeDeviceConfig(
-        config, playbackId, captureId, nativePlayback, nativeCapture);
+    auto deviceConfig = makeDeviceConfig(config,
+                                         playbackId ? &*playbackId : nullptr,
+                                         captureId ? &*captureId : nullptr,
+                                         nativePlayback,
+                                         nativeCapture);
     deviceConfig.dataCallback = audioCallback;
     deviceConfig.notificationCallback = deviceNotificationCallback;
     deviceConfig.pUserData = this;
@@ -833,10 +996,58 @@ void DeviceManager::onNotification(ma_device_notification_type type)
     if (type == ma_device_notification_type_stopped && interrupted)
         return;
 
+    if (type == ma_device_notification_type_stopped && reportsLoss)
+    {
+        reportLoss();
+        return;
+    }
+
     notifyHost(getNotification(type));
 
     if (type == ma_device_notification_type_stopped && autoRecover)
         requestRecovery();
+}
+
+bool DeviceManager::recoversByItself() const
+{
+    return autoRecover && !reportsLoss;
+}
+
+void DeviceManager::reportLoss()
+{
+    if (!shouldRun || deviceLost.exchange(true))
+        return;
+
+    notifyHost(DeviceNotification::DeviceLost);
+
+    {
+        auto lock = eacp::Threads::ScopedLock(recoveryMutex);
+        lossRequested = true;
+    }
+
+    recoveryCv.notifyOne();
+}
+
+void DeviceManager::closeLostStream()
+{
+    auto starved = false;
+
+    {
+        auto lock = eacp::Threads::ScopedLock(deviceMutex);
+
+        auto silent = reportsLoss && isStarved();
+
+        if (silent && silentAtLastCheck)
+            starved = !deviceLost.exchange(true);
+
+        silentAtLastCheck = silent;
+
+        if (deviceLost)
+            stopLocked();
+    }
+
+    if (starved)
+        notifyHost(DeviceNotification::DeviceLost);
 }
 
 void DeviceManager::onInterruption(bool began, bool shouldResume)
@@ -862,13 +1073,15 @@ void DeviceManager::onInterruption(bool began, bool shouldResume)
     notifyHost(shouldResume ? DeviceNotification::InterruptionEndedShouldResume
                             : DeviceNotification::InterruptionEnded);
 
-    if (shouldResume && autoRecover)
+    if (shouldResume && recoversByItself())
         requestRecovery();
 }
 
 bool DeviceManager::isStarved() const
 {
-    if (!shouldRun || !autoRecover || interrupted || !streamRunning)
+    auto watched = autoRecover || reportsLoss;
+
+    if (!shouldRun || !watched || interrupted || !streamRunning)
         return false;
 
     auto last = lastCallbackUs.load();
@@ -901,14 +1114,24 @@ void DeviceManager::runRecovery()
 
     while (true)
     {
-        recoveryCv.waitFor(lock,
-                           kWatchdogInterval,
-                           [this] { return recoveryRequested || recoveryQuit; });
+        recoveryCv.waitFor(
+            lock,
+            kWatchdogInterval,
+            [this] { return recoveryRequested || lossRequested || recoveryQuit; });
 
         if (recoveryQuit)
             return;
 
-        auto starved = !recoveryRequested && isStarved();
+        lossRequested = false;
+
+        if (reportsLoss)
+        {
+            lock.unlock();
+            closeLostStream();
+            lock.lock();
+        }
+
+        auto starved = !recoveryRequested && !reportsLoss && isStarved();
 
         if (!recoveryRequested && !starved)
             continue;
@@ -943,7 +1166,7 @@ bool DeviceManager::tryReopen()
 {
     auto lock = eacp::Threads::ScopedLock(deviceMutex);
 
-    if (!shouldRun || interrupted)
+    if (!shouldRun || interrupted || reportsLoss)
         return true;
 
     stopLocked();
@@ -961,7 +1184,7 @@ void DeviceManager::repointConfigToCache()
 
     auto repoint = [this](std::optional<StreamParameters>& params, bool input)
     {
-        if (!params.has_value())
+        if (!params.has_value() || params->selection != DeviceSelection::Device)
             return;
 
         for (const auto& cached: deviceCache)

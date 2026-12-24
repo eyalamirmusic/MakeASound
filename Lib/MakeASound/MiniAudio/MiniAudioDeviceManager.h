@@ -10,6 +10,8 @@
 #include <atomic>
 #include <cstdint>
 #include <memory>
+#include <optional>
+#include <span>
 #include <string>
 
 namespace MakeASound::MiniAudio
@@ -30,6 +32,14 @@ struct DeviceManager final : StreamBackend
     Vector<DeviceInfo> getDevices();
     DeviceInfo getDefaultInputDevice();
     DeviceInfo getDefaultOutputDevice();
+
+    Vector<EndpointInfo> getEndpoints();
+
+    // Tells a failed enumeration from a machine without devices.
+    Error readEndpoints(Vector<EndpointInfo>& result);
+
+    EndpointFormat getEndpointFormat(const EndpointId& endpoint);
+    EndpointFormat getDefaultEndpointFormat(bool input);
 
     // Probed once and cached.
     const Vector<Backend>& getAvailableBackends();
@@ -72,8 +82,29 @@ private:
     DeviceInfo buildDeviceInfo(const ma_device_info& enumInfo,
                                ma_device_type type,
                                int assignedId);
+    struct EnumeratedDevices
+    {
+        // Owned by the context, until the next enumeration.
+        std::span<const ma_device_info> playback;
+        std::span<const ma_device_info> capture;
+    };
+
+    // Refreshes endpoints too.
+    Error enumerateDevices(EnumeratedDevices& devices);
     Error refreshDeviceCache();
     void resolveDefaults();
+
+    // Enumerates again for an endpoint not seen yet; nullptr if still absent.
+    const Endpoint* findEndpoint(const EndpointId& id);
+    EndpointFormat queryEndpointFormat(const ma_device_id* id, bool input);
+
+    // Leaves the id unset for the system default, unless the stream reports losses.
+    Error chooseDevice(StreamParameters& params,
+                       bool input,
+                       std::optional<ma_device_id>& chosen);
+
+    std::optional<ma_device_id> findDefaultDeviceId(bool input);
+
     const ma_device_id* findDeviceId(int makeASoundId) const;
 
     int idForDevice(const std::string& name, const Vector<int>& usedIds);
@@ -93,6 +124,12 @@ private:
     void runRecovery();
     bool tryReopen();
 
+    bool recoversByItself() const;
+
+    // Any thread; leaves closing the device to the recovery thread.
+    void reportLoss();
+    void closeLostStream();
+
     AudioCallbackStatus getCallbackStatus(std::int64_t previousUs,
                                           std::int64_t nowUs,
                                           int frames) const;
@@ -109,7 +146,7 @@ private:
     bool backendsProbed = false;
 
     ma_device device {};
-    bool deviceInitialised = false;
+    std::atomic<bool> deviceInitialised {false};
 
     struct CachedDevice
     {
@@ -122,6 +159,7 @@ private:
     };
 
     Vector<CachedDevice> deviceCache;
+    Vector<Endpoint> endpoints;
 
     Buffer inputScratch;
     Buffer outputScratch;
@@ -150,6 +188,15 @@ private:
 
     std::atomic<bool> shouldRun {false};
 
+    // The running config's DeviceLossPolicy.
+    std::atomic<bool> reportsLoss {false};
+
+    // Until the next start().
+    std::atomic<bool> deviceLost {false};
+
+    // One silent check alone is what a machine waking from sleep looks like.
+    bool silentAtLastCheck = false;
+
     std::atomic<bool> interrupted {false};
 
     OwningPointer<InterruptionWatcher> interruptionWatcher;
@@ -166,6 +213,7 @@ private:
     eacp::Threads::Mutex recoveryMutex;
     eacp::Threads::ConditionVariable recoveryCv;
     bool recoveryRequested = false;
+    bool lossRequested = false;
     bool recoveryQuit = false;
 };
 

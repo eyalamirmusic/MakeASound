@@ -28,4 +28,9 @@ int getCurrentSampleRate(const DeviceInfo& /*device*/)
     return 0;
 }
 
+int getCurrentSampleRate(const EndpointId& /*endpoint*/)
+{
+    return 0;
+}
+
 } // namespace MakeASound

@@ -257,4 +257,168 @@ int pickPreferredSampleRate(const Vector<int>& rates)
     return 0;
 }
 
+namespace
+{
+template <typename Char>
+std::string getAsciiString(std::span<const Char> text)
+{
+    auto result = std::string {};
+
+    for (auto unit: text)
+    {
+        if (unit == 0)
+            break;
+
+        if (unit > 0x7f)
+            return {};
+
+        result += static_cast<char>(unit);
+    }
+
+    return result;
+}
+
+std::string getHexString(std::span<const ma_uint8> bytes)
+{
+    constexpr auto digits = std::string_view {"0123456789abcdef"};
+
+    auto result = std::string {};
+
+    for (auto byte: bytes)
+    {
+        result += digits[byte >> 4];
+        result += digits[byte & 0xf];
+    }
+
+    return result;
+}
+
+bool isFlaggedDefault(const ma_device_info& info)
+{
+    return info.isDefault != 0;
+}
+} // namespace
+
+std::string getEndpointValue(ma_backend backend, const ma_device_id& id)
+{
+    switch (backend)
+    {
+        case ma_backend_wasapi:
+            return getAsciiString(std::span<const ma_wchar_win32> {id.wasapi});
+        case ma_backend_dsound:
+            return getHexString(id.dsound);
+        case ma_backend_winmm:
+            return std::to_string(id.winmm);
+        case ma_backend_coreaudio:
+            return id.coreaudio;
+        case ma_backend_sndio:
+            return id.sndio;
+        case ma_backend_audio4:
+            return id.audio4;
+        case ma_backend_oss:
+            return id.oss;
+        case ma_backend_pulseaudio:
+            return id.pulse;
+        case ma_backend_alsa:
+            return id.alsa;
+        case ma_backend_opensl:
+            return std::to_string(id.opensl);
+        case ma_backend_null:
+            return std::to_string(id.nullbackend);
+        case ma_backend_aaudio:
+        case ma_backend_jack:
+        case ma_backend_webaudio:
+        case ma_backend_custom:
+        default:
+            return {};
+    }
+}
+
+Vector<Endpoint> collectEndpoints(ma_backend backend,
+                                  std::span<const ma_device_info> playback,
+                                  std::span<const ma_device_info> capture)
+{
+    auto endpoints = Vector<Endpoint> {};
+
+    auto add = [&](const ma_device_info& info, bool input, bool isDefault)
+    {
+        auto endpoint = Endpoint {};
+        endpoint.deviceId = info.id;
+        endpoint.info.name = info.name;
+        endpoint.info.isDefault = isDefault;
+        endpoint.info.id = {.backend = getBackend(backend),
+                            .input = input,
+                            .value = getEndpointValue(backend, info.id)};
+        endpoints.add(std::move(endpoint));
+    };
+
+    for (const auto& info: playback)
+        add(info, false, isFlaggedDefault(info));
+
+    // Core Audio's enumeration also flags the capture side of the default output.
+    auto isDefaultOutput = [&](const ma_device_info& info)
+    {
+        return std::any_of(playback.begin(),
+                           playback.end(),
+                           [&](const ma_device_info& output)
+                           {
+                               return isFlaggedDefault(output)
+                                      && ma_device_id_equal(&output.id, &info.id);
+                           });
+    };
+
+    auto defaultInputs =
+        std::count_if(capture.begin(), capture.end(), isFlaggedDefault);
+
+    for (const auto& info: capture)
+        add(info,
+            true,
+            isFlaggedDefault(info)
+                && (defaultInputs == 1 || !isDefaultOutput(info)));
+
+    return endpoints;
+}
+
+SampleFormat getSampleFormat(ma_format format)
+{
+    switch (format)
+    {
+        case ma_format_u8:
+            return SampleFormat::UInt8;
+        case ma_format_s16:
+            return SampleFormat::Int16;
+        case ma_format_s24:
+            return SampleFormat::Int24;
+        case ma_format_s32:
+            return SampleFormat::Int32;
+        case ma_format_f32:
+            return SampleFormat::Float32;
+        case ma_format_unknown:
+        case ma_format_count:
+        default:
+            return SampleFormat::Unknown;
+    }
+}
+
+EndpointFormat collectEndpointFormat(const ma_device_info& info)
+{
+    auto format = EndpointFormat {};
+    format.sampleRates = collectSampleRates(info);
+
+    for (auto i = 0u; i < info.nativeDataFormatCount; ++i)
+    {
+        const auto& entry = info.nativeDataFormats[i];
+
+        if ((entry.flags & MA_DATA_FORMAT_FLAG_EXCLUSIVE_MODE) != 0)
+            continue;
+
+        format.sampleFormat = getSampleFormat(entry.format);
+        format.sampleRate = static_cast<int>(entry.sampleRate);
+        format.channels = static_cast<int>(entry.channels);
+        break;
+    }
+
+    return format;
+}
+
 } // namespace MakeASound::MiniAudio

@@ -3,6 +3,14 @@
 namespace MakeASound
 {
 
+namespace
+{
+bool selectsByDevice(const std::optional<StreamParameters>& params)
+{
+    return !params.has_value() || params->selection == DeviceSelection::Device;
+}
+} // namespace
+
 bool wantsVoiceProcessing(const StreamConfig& config)
 {
     return config.voiceProcessing.enabled;
@@ -18,6 +26,12 @@ Error validateVoiceProcessingConfig(const StreamConfig& config)
 
     if (!config.input.has_value())
         return Error::NO_DEVICES_FOUND;
+
+    if (!selectsByDevice(config.input) || !selectsByDevice(config.output))
+        return Error::NOT_SUPPORTED;
+
+    if (config.lossPolicy != DeviceLossPolicy::Recover)
+        return Error::NOT_SUPPORTED;
 
     if (config.sampleRate < 0 || config.maxBlockSize < 0)
         return Error::INVALID_PARAMETER;

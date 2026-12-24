@@ -185,6 +185,34 @@ StreamParameters::StreamParameters(const DeviceInfo& deviceToUse,
         nChannels = getDefaultNumChannels(deviceToUse, input);
 }
 
+StreamParameters StreamParameters::forEndpoint(const EndpointId& endpointToUse,
+                                               int numChannels,
+                                               int firstCh)
+{
+    auto params = StreamParameters {};
+    params.selection = DeviceSelection::Endpoint;
+    params.endpoint = endpointToUse;
+    params.nChannels = numChannels;
+    params.firstChannel = firstCh;
+
+    return params;
+}
+
+StreamParameters StreamParameters::forSystemDefault(int numChannels, int firstCh)
+{
+    auto params = StreamParameters {};
+    params.selection = DeviceSelection::SystemDefault;
+    params.nChannels = numChannels;
+    params.firstChannel = firstCh;
+
+    return params;
+}
+
+bool EndpointId::isValid() const
+{
+    return !value.empty();
+}
+
 int getNumChannels(const std::optional<StreamParameters>& params)
 {
     if (params)

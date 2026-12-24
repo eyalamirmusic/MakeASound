@@ -55,6 +55,11 @@ int getCurrentSampleRate(const DeviceInfo& /*device*/)
     }
 }
 
+int getCurrentSampleRate(const EndpointId& /*endpoint*/)
+{
+    return getCurrentSampleRate(DeviceInfo {});
+}
+
 std::optional<NativeFormat> getNativeFormat(bool input)
 {
     @autoreleasepool

@@ -31,6 +31,21 @@ DeviceInfo DeviceManager::getDefaultOutputDevice() const
     return pimpl->getDefaultOutputDevice();
 }
 
+Vector<EndpointInfo> DeviceManager::getEndpoints() const
+{
+    return pimpl->getEndpoints();
+}
+
+EndpointFormat DeviceManager::getEndpointFormat(const EndpointId& endpoint) const
+{
+    return pimpl->getEndpointFormat(endpoint);
+}
+
+EndpointFormat DeviceManager::getDefaultEndpointFormat(bool input) const
+{
+    return pimpl->getDefaultEndpointFormat(input);
+}
+
 Vector<Backend> DeviceManager::getAvailableBackends() const
 {
     return pimpl->getAvailableBackends();

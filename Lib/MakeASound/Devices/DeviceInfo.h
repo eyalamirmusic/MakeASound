@@ -79,6 +79,52 @@ struct DeviceInfo
                  preferredSampleRate)
 };
 
+// One direction of one device. Kept by the backend across runs; see README.md.
+struct EndpointId
+{
+    // False where the backend has no id to give: only the system default opens there.
+    bool isValid() const;
+
+    bool operator==(const EndpointId& other) const = default;
+
+    Backend backend {Backend::Unknown};
+    bool input {false};
+
+    // Opaque.
+    std::string value;
+
+    MIRO_REFLECT(backend, input, value)
+};
+
+struct EndpointInfo
+{
+    EndpointId id;
+    std::string name;
+    bool isDefault {false};
+};
+
+enum class SampleFormat
+{
+    Unknown,
+    UInt8,
+    Int16,
+    Int24,
+    Int32,
+    Float32
+};
+
+struct EndpointFormat
+{
+    // What the device runs, ahead of any conversion for the stream.
+    SampleFormat sampleFormat {SampleFormat::Unknown};
+
+    // 0 where unknown, or where the backend takes any.
+    int sampleRate {};
+    int channels {};
+
+    Vector<int> sampleRates;
+};
+
 enum class Error
 {
     NoError,
@@ -110,6 +156,18 @@ bool deviceSupportsSampleRate(const DeviceInfo& device, int rate);
 // rate, then output-only and input-only fallbacks.
 int pickCompatibleSampleRate(const DeviceInfo& output, const DeviceInfo& input);
 
+enum class DeviceSelection
+{
+    // By StreamParameters::device.
+    Device,
+
+    // By StreamParameters::endpoint; NO_DEVICES_FOUND while it is absent.
+    Endpoint,
+
+    // Follows the system's choice as it changes, where the backend can.
+    SystemDefault
+};
+
 struct StreamParameters
 {
     StreamParameters() = default;
@@ -118,11 +176,21 @@ struct StreamParameters
                      int numChannels = -1,
                      int firstCh = 0);
 
+    // Channels past the device's own are dropped from the callback's buffers.
+    static StreamParameters forEndpoint(const EndpointId& endpointToUse,
+                                        int numChannels,
+                                        int firstCh = 0);
+    static StreamParameters forSystemDefault(int numChannels, int firstCh = 0);
+
     DeviceInfo device;
 
     // Uses the device's channels [firstChannel, firstChannel + nChannels).
     int nChannels {};
     int firstChannel {};
+
+    // Not serialized with the rest of the parameters.
+    DeviceSelection selection {DeviceSelection::Device};
+    EndpointId endpoint;
 
     MIRO_REFLECT(device, nChannels, firstChannel)
 };
@@ -196,7 +264,19 @@ enum class DeviceNotification
     Unlocked,
 
     // The system asks for playback to resume; autoRecover re-opens the stream.
-    InterruptionEndedShouldResume
+    InterruptionEndedShouldResume,
+
+    // In place of Stopped, once per start(), under DeviceLossPolicy::StopAndReport.
+    DeviceLost
+};
+
+enum class DeviceLossPolicy
+{
+    // As DeviceManager::setAutoRecover says.
+    Recover,
+
+    // Never re-opened, never moved to another device, whatever setAutoRecover says.
+    StopAndReport
 };
 
 int getNumChannels(const std::optional<StreamParameters>& params);
@@ -215,6 +295,7 @@ struct StreamConfig
 
     // Not serialized with the rest of the config.
     VoiceProcessingOptions voiceProcessing;
+    DeviceLossPolicy lossPolicy {DeviceLossPolicy::Recover};
 
     MIRO_REFLECT(input, output, sampleRate, maxBlockSize, options)
 };

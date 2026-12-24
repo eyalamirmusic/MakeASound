@@ -25,6 +25,13 @@ public:
     DeviceInfo getDefaultInputDevice() const;
     DeviceInfo getDefaultOutputDevice() const;
 
+    // Every device's every direction, unmerged. Probes no formats, unlike getDevices().
+    Vector<EndpointInfo> getEndpoints() const;
+
+    // Blank for an endpoint that is gone. The device is probed on each call.
+    EndpointFormat getEndpointFormat(const EndpointId& endpoint) const;
+    EndpointFormat getDefaultEndpointFormat(bool input) const;
+
     // Probed once; construct another manager to look again.
     Vector<Backend> getAvailableBackends() const;
 

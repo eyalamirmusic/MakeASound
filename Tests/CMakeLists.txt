@@ -166,6 +166,9 @@ set(MAKEASOUND_TEST_SOURCES
         VoiceProcessingTests.cpp
         MiniAudioNotificationTests.cpp
         MiniAudioDeviceInfoTests.cpp
+        EndpointTests.cpp
+        DeviceWatcherTests.cpp
+        DeviceLossTests.cpp
         MidiParserTests.cpp
         MidiFileTests.cpp
         MidiManagerTests.cpp
@@ -181,6 +184,11 @@ set(MAKEASOUND_TEST_TARGETS MakeASound MakeASoundDSP miniaudio)
 # The voice-processing backend, Apple's only, driven through its event entry point.
 if (APPLE)
     list(APPEND MAKEASOUND_TEST_SOURCES VoiceIONotificationTests.cpp)
+endif ()
+
+# Real device events, from an aggregate device only this process sees.
+if (APPLE AND NOT IOS)
+    list(APPEND MAKEASOUND_TEST_SOURCES DeviceEventsTests-macOS.cpp)
 endif ()
 
 # Speech's helpers, the Recognizer's callback rules over a scripted session, the

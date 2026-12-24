@@ -2,6 +2,7 @@
 
 #include "MakeASoundCore.h"
 #include "Devices/DeviceManager.h"
+#include "Devices/DeviceWatcher.h"
 #include "Devices/Engine.h"
 #include "Devices/AudioSession.h"
 #include "Devices/DeviceQueries.h"

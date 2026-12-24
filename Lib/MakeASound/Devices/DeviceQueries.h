@@ -33,5 +33,6 @@ int getRouteLatency(const DeviceInfo& device, bool input);
 
 // 0 where unavailable.
 int getCurrentSampleRate(const DeviceInfo& device);
+int getCurrentSampleRate(const EndpointId& endpoint);
 
 } // namespace MakeASound
