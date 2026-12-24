@@ -5,34 +5,39 @@ namespace MakeASound
 namespace
 {
 constexpr auto channelAlignmentBytes = 64;
-constexpr auto samplesPerAlignment =
-    channelAlignmentBytes / static_cast<int>(sizeof(float));
 
+template <typename Sample>
 int alignedStride(int numSamples) noexcept
 {
+    constexpr auto samplesPerAlignment =
+        channelAlignmentBytes / static_cast<int>(sizeof(Sample));
+
     return (numSamples + samplesPerAlignment - 1) / samplesPerAlignment
            * samplesPerAlignment;
 }
 } // namespace
 
-Buffer::Buffer(int numChannelsToUse, int numSamplesToUse)
+template <typename Sample>
+SampleBuffer<Sample>::SampleBuffer(int numChannelsToUse, int numSamplesToUse)
 {
     setSize(numChannelsToUse, numSamplesToUse);
 }
 
-Buffer Buffer::copyOf(const Buffer& source)
+template <typename Sample>
+SampleBuffer<Sample> SampleBuffer<Sample>::copyOf(const SampleBuffer& source)
 {
-    auto copy = Buffer {source.getNumChannels(), source.getNumSamples()};
+    auto copy = SampleBuffer {source.getNumChannels(), source.getNumSamples()};
     copy.copyFrom(source);
     return copy;
 }
 
-void Buffer::setSize(int numChannelsToUse, int numSamplesToUse)
+template <typename Sample>
+void SampleBuffer<Sample>::setSize(int numChannelsToUse, int numSamplesToUse)
 {
     numChannels = std::max(0, numChannelsToUse);
     numSamples = std::max(0, numSamplesToUse);
 
-    auto stride = alignedStride(numSamples);
+    auto stride = alignedStride<Sample>(numSamples);
 
     samples.resize(numChannels * stride);
     table.resize(numChannels);
@@ -40,17 +45,18 @@ void Buffer::setSize(int numChannelsToUse, int numSamplesToUse)
     for (auto channel = 0; channel < numChannels; ++channel)
         table[channel] = samples.data() + channel * stride;
 
-    std::fill(samples.begin(), samples.end(), 0.0f);
+    std::fill(samples.begin(), samples.end(), Sample {0});
 
     channels = table.data();
     startSample = 0;
     owning = true;
 }
 
-void Buffer::referTo(float* const* channelsToUse,
-                     int numChannelsToUse,
-                     int numSamplesToUse,
-                     int startSampleToUse) noexcept
+template <typename Sample>
+void SampleBuffer<Sample>::referTo(Sample* const* channelsToUse,
+                                   int numChannelsToUse,
+                                   int numSamplesToUse,
+                                   int startSampleToUse) noexcept
 {
     releaseStorage();
 
@@ -60,7 +66,8 @@ void Buffer::referTo(float* const* channelsToUse,
     numSamples = numSamplesToUse;
 }
 
-void Buffer::moveFrom(Buffer& other) noexcept
+template <typename Sample>
+void SampleBuffer<Sample>::moveFrom(SampleBuffer& other) noexcept
 {
     releaseStorage();
 
@@ -80,14 +87,18 @@ void Buffer::moveFrom(Buffer& other) noexcept
     other.owning = false;
 }
 
-void Buffer::releaseStorage() noexcept
+template <typename Sample>
+void SampleBuffer<Sample>::releaseStorage() noexcept
 {
     if (!owning)
         return;
 
-    samples = Vector<float> {};
-    table = Vector<float*> {};
+    samples = Vector<Sample> {};
+    table = Vector<Sample*> {};
     owning = false;
 }
+
+template class SampleBuffer<float>;
+template class SampleBuffer<double>;
 
 } // namespace MakeASound
