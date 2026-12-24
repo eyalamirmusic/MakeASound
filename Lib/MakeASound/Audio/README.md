@@ -7,7 +7,12 @@ behind it.
 
 ## Buffer
 
-A `Buffer` is planar float samples that it either owns or refers to: a host's
+`SampleBuffer<T>` holds planar `float` or `double` samples. `Buffer` is
+`SampleBuffer<float>`, the type every callback and context uses;
+`SampleBuffer<double>` is the 64-bit buffer, with the same interface. `Buffer`
+is an alias, so forward-declare it by including `BufferFwd.h`.
+
+A `Buffer` is planar samples that it either owns or refers to: a host's
 channel array, another `Buffer`, a backend's scratch. Every access goes through
 a table of per-channel pointers plus a start offset, so a sub-range or a channel
 subset is another `Buffer` over the same table, with no storage of its own and

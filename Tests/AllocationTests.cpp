@@ -585,6 +585,23 @@ auto tBufferSetSizeReuses = test("Allocations/bufferSetSizeReusesItsCapacity") =
     check(buffer.getNumSamples() == 512);
 };
 
+auto tDoubleBufferSetSizeReuses =
+    test("Allocations/doubleBufferSetSizeReusesItsCapacity") = []
+{
+    auto buffer = MakeASound::SampleBuffer<double> {2, 512};
+
+    auto count = allocationsIn(
+        [&]
+        {
+            buffer.setSize(2, 256);
+            buffer.setSize(1, 512);
+            buffer.setSize(2, 512);
+        });
+
+    check(count == 0);
+    check(buffer.getNumSamples() == 512);
+};
+
 auto tInsertionSort = test("Allocations/theBlockSortIsInPlace") = []
 {
     auto values = MakeASound::Vector<int> {};
