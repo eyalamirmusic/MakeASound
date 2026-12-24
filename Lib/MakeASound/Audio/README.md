@@ -9,8 +9,7 @@ behind it.
 
 `SampleBuffer<T>` holds planar `float` or `double` samples. `Buffer` is
 `SampleBuffer<float>`, the type every callback and context uses;
-`SampleBuffer<double>` is the 64-bit buffer, with the same interface. `Buffer`
-is an alias, so forward-declare it by including `BufferFwd.h`.
+`SampleBuffer<double>` is the 64-bit buffer, with the same interface.
 
 A `Buffer` is planar samples that it either owns or refers to: a host's
 channel array, another `Buffer`, a backend's scratch. Every access goes through

@@ -1,6 +1,5 @@
 #pragma once
 
-#include "BufferFwd.h"
 #include "Channel.h"
 
 #include <algorithm>
@@ -248,6 +247,8 @@ private:
 
 extern template class SampleBuffer<float>;
 extern template class SampleBuffer<double>;
+
+using Buffer = SampleBuffer<float>;
 
 // A referring Buffer reachable only as const; the table must outlive it.
 class ReadOnlyBuffer
