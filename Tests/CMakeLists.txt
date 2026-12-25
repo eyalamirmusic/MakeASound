@@ -171,13 +171,14 @@ set(MAKEASOUND_TEST_SOURCES
         MidiManagerTests.cpp
         NullMidiBackendTests.cpp
         RealtimeTests.cpp
+        FFTTests.cpp
         SincResamplerTests.cpp
         TestSynthTests.cpp)
 
 # miniaudio for the suites that drive the backend behind DeviceManager's pimpl
 # directly. eacp-core, for threads, locks, sleeps and the message loop, comes
 # through the core.
-set(MAKEASOUND_TEST_TARGETS MakeASound MakeASoundDSP miniaudio)
+set(MAKEASOUND_TEST_TARGETS MakeASound MakeASoundDSP ESIMD miniaudio)
 
 # The voice-processing backend, Apple's only, driven through its event entry point.
 if (APPLE)
@@ -807,6 +808,10 @@ function(_makeasound_test_tool target define)
     target_compile_definitions(MakeASoundTests PRIVATE
             ${define}="$<TARGET_FILE:${target}>")
 endfunction()
+
+esimd_target_supports_avx2(MakeASoundDSP has_avx2_fft_kernel)
+target_compile_definitions(MakeASoundTests PRIVATE
+        MAKEASOUND_HAS_AVX2_FFT_KERNEL=$<BOOL:${has_avx2_fft_kernel}>)
 
 # VST3Common.h opens each unity batch (CMake/MakeASoundAllocationTests.cmake).
 if (TARGET vst3sdk)
