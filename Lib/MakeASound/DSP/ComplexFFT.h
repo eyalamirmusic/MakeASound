@@ -1,6 +1,6 @@
 #pragma once
 
-#include "FFTKernel.h"
+#include "FFTKernel/FFTKernel.h"
 #include "Spectrum.h"
 
 namespace MakeASound::DSP::Detail

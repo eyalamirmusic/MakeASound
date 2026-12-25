@@ -1,6 +1,6 @@
 #include "Spectrum.h"
 
-#include "FFTKernel.h"
+#include "FFTKernel/FFTKernel.h"
 
 namespace MakeASound::DSP
 {

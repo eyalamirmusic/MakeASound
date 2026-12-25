@@ -842,9 +842,13 @@ function(_makeasound_test_tool target define)
             ${define}="$<TARGET_FILE:${target}>")
 endfunction()
 
-esimd_target_supports_avx2(MakeASoundDSP has_avx2_fft_kernel)
+esimd_target_supports_avx2(MakeASoundFFTKernel has_avx2_fft_kernel)
 target_compile_definitions(MakeASoundTests PRIVATE
         MAKEASOUND_HAS_AVX2_FFT_KERNEL=$<BOOL:${has_avx2_fft_kernel}>)
+
+esimd_target_supports_avx2(MakeASoundSincKernel has_avx2_sinc_kernel)
+target_compile_definitions(MakeASoundTests PRIVATE
+        MAKEASOUND_HAS_AVX2_SINC_KERNEL=$<BOOL:${has_avx2_sinc_kernel}>)
 
 # VST3Common.h opens each unity batch (CMake/MakeASoundAllocationTests.cmake).
 if (TARGET vst3sdk)

@@ -4,12 +4,14 @@ set(CMAKE_FOLDER Lib/DSP)
 add_library(MakeASoundDSP STATIC
         ComplexFFT.cpp
         FFT.cpp
-        FFTKernel.cpp
         SincResampler.cpp
         Spectrum.cpp
         TestSynth.cpp)
 
-esimd_target_kernel_sources(MakeASoundDSP FFTKernelBody.cpp)
+add_subdirectory(FFTKernel)
+add_subdirectory(SincKernel)
 
-target_link_libraries(MakeASoundDSP PUBLIC MakeASoundCore PRIVATE ESIMD)
+target_link_libraries(MakeASoundDSP
+        PUBLIC MakeASoundCore MakeASoundFFTKernel MakeASoundSincKernel
+        PRIVATE ESIMD)
 makeasound_library_settings(MakeASoundDSP)
