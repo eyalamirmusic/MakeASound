@@ -7,8 +7,10 @@
 namespace Visualizer
 {
 
-// The Liquid scene as linear light, one thread per pixel of the target.
-struct LiquidRaymarcher final : eacp::GPU::ComputeProgram
+// The camera and materials of the Liquid scene, for the three kernels that draw it in
+// linear light, one thread per pixel: LiquidMarchKernel, LiquidBodyKernel and
+// LiquidPictureKernel, in that order.
+struct LiquidRaymarcher : eacp::GPU::ComputeProgram
 {
     using Float = eacp::GPU::Float;
     using Float2 = eacp::GPU::Float2;
@@ -21,23 +23,20 @@ struct LiquidRaymarcher final : eacp::GPU::ComputeProgram
     static constexpr auto reflectionSteps = 32u;
     static constexpr auto interiorSteps = 16u;
 
-    LiquidRaymarcher() { compile(); }
+    struct View
+    {
+        Float3 eye;
+        Float3 ray;
+        Float toPool;
+    };
 
-    void define() override
+    View getView()
     {
         using namespace eacp::GPU;
-
-        // The gradient in xyz, the distance in w.
-        auto field = function<Float4(Float3)>(
-            "liquidField", [&](Float3 position) { return getField(position); });
-        auto surroundings = function<Float3(Float3)>(
-            "liquidSurroundings",
-            [&](Float3 direction) { return getSurroundings(direction); });
 
         auto cell = threadPosition();
         auto across = ((toFloat(cell.x) + 0.5f) * 2.f - width) * pixelSize;
         auto up = (height * 0.9f - (toFloat(cell.y) + 0.5f) * 2.f) * pixelSize;
-        auto pixelAngle = getPixelAngle();
 
         auto forward = float3(
             sinYaw * cosPitch * -1.f, sinPitch * -1.f, cosYaw * cosPitch * -1.f);
@@ -51,67 +50,21 @@ struct LiquidRaymarcher final : eacp::GPU::ComputeProgram
                              (Liquid::poolHeight - eye.y()) / min(ray.y(), -0.0005f),
                              1000.f);
 
-        auto along = dot(eye, ray) * -1.f;
-        auto closest = eye + ray * along;
-        auto chord = boundingRadius * boundingRadius - dot(closest, closest);
-        auto halfChord = sqrt(max(chord, 0.f));
-        auto start = max(along - halfChord, 0.05f);
-        auto end = min(along + halfChord, toPool);
+        return {eye, ray, toPool};
+    }
 
-        auto travelled = var(start);
-        auto bestTravelled = var(start);
-        auto bestRatio = var(1000.f);
-        auto step = var(0u);
+    // The gradient in xyz, the distance in w.
+    auto makeFieldFunction()
+    {
+        return function<Float4(Float3)>(
+            "liquidField", [&](Float3 position) { return getField(position); });
+    }
 
-        auto march = [&]
-        {
-            auto distance = var(field(eye + ray * travelled.get()).w());
-            auto ratio = var(distance.get() / travelled.get());
-
-            ifThen(ratio.get() < bestRatio.get(),
-                   [&]
-                   {
-                       bestRatio = ratio.get();
-                       bestTravelled = travelled.get();
-                   });
-
-            ifThen(ratio.get() < pixelAngle * 0.25f, [&] { breakLoop(); });
-            travelled +=
-                max(distance.get() * 0.88f, travelled.get() * pixelAngle * 0.5f);
-            step += 1u;
-        };
-
-        ifThen(chord > 0.f && start < end,
-               [&]
-               { loop(step.get() < surfaceSteps && travelled.get() < end, march); });
-
-        auto coverage =
-            var(1.f - smoothstep(0.3f, 1.3f, bestRatio.get() / pixelAngle));
-        auto light = var(float3(constant(0.f), 0.f, 0.f));
-
-        auto shadeBehind = [&]
-        {
-            light = getBackdrop(ray);
-            ifThen(toPool < 60.f,
-                   [&]
-                   {
-                       light = getPool(
-                           field, surroundings, eye + ray * toPool, ray, toPool);
-                   });
-            light = light.get() + getHalo(eye, ray, toPool);
-        };
-
-        auto shadeBody = [&]
-        {
-            auto body =
-                getBody(field, surroundings, eye + ray * bestTravelled.get(), ray);
-            light = mix(light.get(), body, coverage.get());
-        };
-
-        ifThen(coverage.get() < 0.999f, shadeBehind);
-        ifThen(coverage.get() > 0.001f, shadeBody);
-
-        write(target, cell.x, cell.y, float4(clamp(light.get(), 0.f, 24.f), 1.f));
+    auto makeSurroundingsFunction()
+    {
+        return function<Float3(Float3)>("liquidSurroundings",
+                                        [&](Float3 direction)
+                                        { return getSurroundings(direction); });
     }
 
     Float getPixelAngle() { return pixelSize * 1.6f; }
@@ -465,23 +418,27 @@ struct LiquidRaymarcher final : eacp::GPU::ComputeProgram
         auto sum = float3(constant(0.f), 0.f, 0.f);
 
         for (auto y = std::size_t {0}; y < 4; ++y)
+        {
+            auto firstOfRow = cellAt(below.y(), y) * cells;
+            auto row = float2(constant(0.f), 0.f);
+
             for (auto x = std::size_t {0}; x < 4; ++x)
-            {
-                auto cell = cellAt(below.y(), y) * cells + cellAt(below.x(), x);
-                auto slopeX = slopes[x].x() * weights[y].y();
-                auto slopeZ = weights[x].x() * slopes[y].y();
-                sum = sum
-                      + float3(weights[x].x() * weights[y].y(),
-                               slopeX / Liquid::poolCellSize,
-                               slopeZ / Liquid::poolCellSize)
-                            * pool.read2(cell).x();
-            }
+                row = row
+                      + float2(weights[x].x(), slopes[x].x())
+                            * pool.read2(firstOfRow + cellAt(below.x(), x)).x();
+
+            sum = sum
+                  + float3(row.x() * weights[y].y(),
+                           row.y() * weights[y].y(),
+                           row.x() * slopes[y].y());
+        }
 
         auto isInside = 1.f
                         - smoothstep(Liquid::poolHalfSize * 0.8f,
                                      Liquid::poolHalfSize * 0.98f,
                                      length(place));
-        return sum * isInside;
+        auto perCell = 1.f / Liquid::poolCellSize;
+        return sum * float3(constant(1.f), perCell, perCell) * isInside;
     }
 
     template <typename Field, typename Surroundings>
@@ -625,8 +582,174 @@ struct LiquidRaymarcher final : eacp::GPU::ComputeProgram
     eacp::GPU::Uniform<eacp::GPU::Float> cosYaw;
     eacp::GPU::Uniform<eacp::GPU::Float> sinPitch;
     eacp::GPU::Uniform<eacp::GPU::Float> cosPitch;
+};
+
+// The body's distance along the ray, then how much of the pixel it covers.
+struct LiquidMarchKernel final : LiquidRaymarcher
+{
+    LiquidMarchKernel() { compile(); }
+
+    void define() override
+    {
+        using namespace eacp::GPU;
+
+        auto field = makeFieldFunction();
+        auto [eye, ray, toPool] = getView();
+        auto pixelAngle = getPixelAngle();
+
+        auto along = dot(eye, ray) * -1.f;
+        auto closest = eye + ray * along;
+        auto chord = boundingRadius * boundingRadius - dot(closest, closest);
+        auto halfChord = sqrt(max(chord, 0.f));
+        auto start = max(along - halfChord, 0.05f);
+        auto end = min(along + halfChord, toPool);
+
+        auto travelled = var(start);
+        auto bestTravelled = var(start);
+        auto bestRatio = var(1000.f);
+        auto step = var(0u);
+
+        auto march = [&, eye = eye, ray = ray]
+        {
+            auto distance = var(field(eye + ray * travelled.get()).w());
+            auto ratio = var(distance.get() / travelled.get());
+
+            ifThen(ratio.get() < bestRatio.get(),
+                   [&]
+                   {
+                       bestRatio = ratio.get();
+                       bestTravelled = travelled.get();
+                   });
+
+            ifThen(ratio.get() < pixelAngle * 0.25f, [&] { breakLoop(); });
+            travelled +=
+                max(distance.get() * 0.88f, travelled.get() * pixelAngle * 0.5f);
+            step += 1u;
+        };
+
+        ifThen(chord > 0.f && start < end,
+               [&]
+               { loop(step.get() < surfaceSteps && travelled.get() < end, march); });
+
+        auto coverage = 1.f - smoothstep(0.3f, 1.3f, bestRatio.get() / pixelAngle);
+
+        auto cell = threadPosition();
+        write(target,
+              cell.x,
+              cell.y,
+              float4(bestTravelled.get(), coverage, constant(0.f), 1.f));
+    }
 
     EACP_SHADER(target,
+                motion,
+                balls,
+                width,
+                height,
+                pixelSize,
+                cameraDistance,
+                cameraLift,
+                sinYaw,
+                cosYaw,
+                sinPitch,
+                cosPitch)
+};
+
+// The light of the body and its halo, over whatever is behind them: premultiplied, with
+// how much of the pixel the body covers in w.
+struct LiquidBodyKernel final : LiquidRaymarcher
+{
+    LiquidBodyKernel() { compile(); }
+
+    void define() override
+    {
+        using namespace eacp::GPU;
+
+        auto field = makeFieldFunction();
+        auto surroundings = makeSurroundingsFunction();
+        auto view = getView();
+
+        auto cell = threadPosition();
+        auto hit = var(load(hits, uint2(cell.x, cell.y), 0u));
+        auto travelled = hit.get().x();
+        auto coverage = hit.get().y();
+        auto light = var(float3(constant(0.f), 0.f, 0.f));
+
+        auto shade = [&]
+        {
+            light = getBody(
+                field, surroundings, view.eye + view.ray * travelled, view.ray);
+            light = light.get() * coverage;
+        };
+
+        auto addHalo = [&]
+        {
+            auto halo = getHalo(view.eye, view.ray, view.toPool);
+            light = light.get() + halo * (1.f - coverage);
+        };
+
+        ifThen(coverage > 0.001f, shade);
+        ifThen(coverage < 0.999f, addHalo);
+
+        write(target, cell.x, cell.y, float4(light.get(), coverage));
+    }
+
+    eacp::GPU::Uniform<eacp::GPU::Texture2D> hits;
+
+    EACP_SHADER(hits,
+                target,
+                motion,
+                balls,
+                width,
+                height,
+                pixelSize,
+                cameraDistance,
+                cameraLift,
+                sinYaw,
+                cosYaw,
+                sinPitch,
+                cosPitch)
+};
+
+// The whole picture: the body over the pool and the backdrop.
+struct LiquidPictureKernel final : LiquidRaymarcher
+{
+    LiquidPictureKernel() { compile(); }
+
+    void define() override
+    {
+        using namespace eacp::GPU;
+
+        auto field = makeFieldFunction();
+        auto surroundings = makeSurroundingsFunction();
+        auto [eye, ray, toPool] = getView();
+
+        auto cell = threadPosition();
+        auto covering = var(load(body, uint2(cell.x, cell.y), 0u));
+        auto coverage = covering.get().w();
+        auto light = var(float3(constant(0.f), 0.f, 0.f));
+
+        auto shadeBehind = [&, eye = eye, ray = ray, toPool = toPool]
+        {
+            light = getBackdrop(ray);
+            ifThen(toPool < 60.f,
+                   [&]
+                   {
+                       light = getPool(
+                           field, surroundings, eye + ray * toPool, ray, toPool);
+                   });
+            light = light.get() * (1.f - coverage);
+        };
+
+        ifThen(coverage < 0.999f, shadeBehind);
+        light = light.get() + covering.get().xyz();
+
+        write(target, cell.x, cell.y, float4(clamp(light.get(), 0.f, 24.f), 1.f));
+    }
+
+    eacp::GPU::Uniform<eacp::GPU::Texture2D> body;
+
+    EACP_SHADER(body,
+                target,
                 motion,
                 balls,
                 pool,

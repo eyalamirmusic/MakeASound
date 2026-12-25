@@ -119,9 +119,16 @@ struct LiquidScene final : Scene
         poolKernel.balls = *balls;
         poolKernel.prepare(deviceToUse);
 
-        raymarcher.motion = *motion;
-        raymarcher.balls = *balls;
-        raymarcher.prepare(deviceToUse);
+        auto prepareRaymarcher = [&](auto& kernel)
+        {
+            kernel.motion = *motion;
+            kernel.balls = *balls;
+            kernel.prepare(deviceToUse);
+        };
+
+        prepareRaymarcher(marchKernel);
+        prepareRaymarcher(bodyKernel);
+        prepareRaymarcher(pictureKernel);
 
         upscaler.setVertices(screenQuad);
         upscaler.prepare(target.getPipeline());
@@ -141,10 +148,18 @@ struct LiquidScene final : Scene
             advance(pass, frame.delta);
 
         resize(frame);
-        setCamera(frame);
-        raymarcher.pool = *pools[currentPool];
-        pass.dispatch(raymarcher, image->width(), image->height());
-        pass.barrier();
+        pictureKernel.pool = *pools[currentPool];
+
+        auto raymarch = [&](auto& kernel)
+        {
+            setCamera(kernel, frame);
+            pass.dispatch(kernel, image->width(), image->height());
+            pass.barrier();
+        };
+
+        raymarch(marchKernel);
+        raymarch(bodyKernel);
+        raymarch(pictureKernel);
     }
 
     void draw(RenderPass& pass, const SceneFrame&) override
@@ -197,11 +212,19 @@ struct LiquidScene final : Scene
         descriptor.height = height;
         descriptor.format = TextureFormat::RGBA16Float;
         descriptor.computeWrite = true;
+        body.emplace(device->makeTexture(descriptor));
         image.emplace(device->makeTexture(descriptor));
-        raymarcher.target = *image;
+        descriptor.format = TextureFormat::RG32Float;
+        hits.emplace(device->makeTexture(descriptor));
+
+        marchKernel.target = *hits;
+        bodyKernel.hits = *hits;
+        bodyKernel.target = *body;
+        pictureKernel.body = *body;
+        pictureKernel.target = *image;
     }
 
-    void setCamera(const SceneFrame& frame)
+    void setCamera(LiquidRaymarcher& raymarcher, const SceneFrame& frame) const
     {
         constexpr auto halfViewHeight = 0.335f;
         constexpr auto narrowestHalfView = 0.40f;
@@ -237,11 +260,15 @@ struct LiquidScene final : Scene
     std::optional<Buffer> balls;
     std::array<std::optional<Buffer>, 2> pools;
     std::size_t currentPool = 0;
+    std::optional<Texture> hits;
+    std::optional<Texture> body;
     std::optional<Texture> image;
 
     LiquidMotionKernel motionKernel;
     LiquidPoolKernel poolKernel;
-    LiquidRaymarcher raymarcher;
+    LiquidMarchKernel marchKernel;
+    LiquidBodyKernel bodyKernel;
+    LiquidPictureKernel pictureKernel;
     LiquidUpscaler upscaler;
     bool isSettled = false;
 };

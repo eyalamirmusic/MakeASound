@@ -10,7 +10,9 @@ set(makeasound_nightly_tests
         "^Validator/"
         "^ValidatorEditor/"
         "^Files/Hardening/fileOffsetsPastTwoGigabytes$"
-        "^Files/WavWriter/switchesToRF64PastTheRiffLimit$")
+        "^Files/WavWriter/switchesToRF64PastTheRiffLimit$"
+        "^Visualizer/drawsEverySceneAtTwoSizes$"
+        "^Visualizer/drawsTheSameImageWhenNoTimePasses$")
 list(JOIN makeasound_nightly_tests "|" makeasound_nightly_matching)
 
 # MakeASoundCoreTests: MakeASoundCore linked into an executable on its own, built

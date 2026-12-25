@@ -440,7 +440,7 @@ jobs:
             plutil -lint "$bundle/Contents/Info.plist"
             codesign --verify --strict "$bundle"
           done
-          [ "$found" -eq 3 ] || { echo "ERROR: expected 3 bundles, found $found"; exit 1; }
+          [ "$found" -eq 4 ] || { echo "ERROR: expected 4 bundles, found $found"; exit 1; }
 
       # The same on Windows, where the bundle is a folder around one x64 DLL:
       # Contents/x64/<name>.aaxplugin, exporting exactly the seven ACF entry
@@ -477,7 +477,7 @@ jobs:
             fi
             echo "$bundle: ok"
           done
-          [ "$found" -eq 3 ] || { echo "ERROR: expected 3 bundles, found $found"; exit 1; }
+          [ "$found" -eq 4 ] || { echo "ERROR: expected 4 bundles, found $found"; exit 1; }
 
       # Prove requirement #1: the archive is a real fat binary and every slice
       # is built against the macOS 11.0 minimum.

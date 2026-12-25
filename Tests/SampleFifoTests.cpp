@@ -2,6 +2,7 @@
 
 #include <NanoTest/NanoTest.h>
 
+#include <eacp/Core/Platform/Platform.h>
 #include <eacp/Core/Threads/Thread.h>
 
 #include <algorithm>
@@ -125,6 +126,9 @@ auto tMono = test("SampleFifo/averagesTheChannels") = []
 
 auto tThreads = test("SampleFifo/deliversInOrderBetweenTwoThreads") = []
 {
+    if (!eacp::Platform::hasThreads())
+        return;
+
     constexpr auto total = 1'000'000;
     auto fifo = SampleFifo {1024};
     auto samples = makeRamp(0, total);

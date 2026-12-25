@@ -104,6 +104,11 @@ Area-specific invariants, moved verbatim from `CLAUDE.md`. The cross-cutting one
 - The table is made of plain rows that any kernel can read, because `sincTapsMultiple` is a multiple of every kernel's `sincTapsPerStep`. Loads are unaligned, and only a window wholly inside the source is read a vector at a time.
 - `getInterpolatedSincPosition` gives both the output length and the kernel's positions, so that the two agree.
 
+## The Visualizer's shaders
+
+- WARP, Direct3D's software adapter, crashes on ARM64 when one compiled kernel needs more than about 8 KB of stack: past that its JIT addresses 32-bit stack slots from the zero register instead of `sp`. Functions are inlined at every call, so each unrolled use of `LiquidRaymarcher`'s field costs about 2 KB. That is why Liquid is marched, shaded and composed by three kernels, the largest near 7.5 KB. After adding to one, run the `Visualizer/` tests on Windows ARM64 with `EACP_D3D12_WARP=1`.
+- The field's balls stay unrolled: as a loop inside the marching loops they make a frame about ten times slower on WARP.
+
 ## Files
 
 - The readers' `read`/`readInt32` never allocate: each reader allocates its scratch once, at `open()` (`makeReadScratch`), and `FileSource` turns stdio buffering off, because stdio would otherwise allocate its buffer on the first read. The writers allocate their scratch at `open()` too (`makeWriteScratch`).
