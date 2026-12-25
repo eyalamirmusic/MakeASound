@@ -1,5 +1,9 @@
 #include "Buffer.h"
 
+#include <ESIMD/ESIMD.h>
+
+#include <cstring>
+
 namespace MakeASound
 {
 namespace
@@ -14,6 +18,53 @@ int alignedStride(int numSamples) noexcept
 
     return (numSamples + samplesPerAlignment - 1) / samplesPerAlignment
            * samplesPerAlignment;
+}
+
+std::size_t sampleBytes(int count, std::size_t bytesPerSample) noexcept
+{
+    return static_cast<std::size_t>(count) * bytesPerSample;
+}
+
+template <typename Sample>
+void clearSamples(Sample* target, int count) noexcept
+{
+    if (count > 0)
+        std::memset(target, 0, sampleBytes(count, sizeof(Sample)));
+}
+
+template <typename Sample>
+void copySamples(const Sample* source, Sample* target, int count) noexcept
+{
+    if (count > 0)
+        std::memmove(target, source, sampleBytes(count, sizeof(Sample)));
+}
+
+void scaleSamples(float* samples, float gain, int count) noexcept
+{
+    esimd::multiplyByScalar(samples, gain, samples, count);
+}
+
+void scaleSamples(double* samples, double gain, int count) noexcept
+{
+    for (auto i = 0; i < count; ++i)
+        samples[i] *= gain;
+}
+
+void addSamples(const float* source, float gain, float* target, int count) noexcept
+{
+    if (gain == 1.f)
+        esimd::add(target, source, target, count);
+    else
+        esimd::multiplyAdd(source, gain, target, target, count);
+}
+
+void addSamples(const double* source,
+                double gain,
+                double* target,
+                int count) noexcept
+{
+    for (auto i = 0; i < count; ++i)
+        target[i] += source[i] * gain;
 }
 } // namespace
 
@@ -67,6 +118,52 @@ void SampleBuffer<Sample>::referTo(Sample* const* channelsToUse,
 }
 
 template <typename Sample>
+void SampleBuffer<Sample>::clear() noexcept
+{
+    for (auto channel: *this)
+        clearSamples(channel.data(), numSamples);
+}
+
+template <typename Sample>
+void SampleBuffer<Sample>::fill(Sample value) noexcept
+{
+    for (auto channel: *this)
+        channel.fill(value);
+}
+
+template <typename Sample>
+void SampleBuffer<Sample>::copyFrom(const SampleBuffer& other) noexcept
+{
+    auto sharedChannels = std::min(numChannels, other.numChannels);
+    auto sharedSamples = std::min(numSamples, other.numSamples);
+
+    for (auto channel = 0; channel < sharedChannels; ++channel)
+        copySamples(other.getChannelPointer(channel),
+                    getChannelPointer(channel),
+                    sharedSamples);
+}
+
+template <typename Sample>
+void SampleBuffer<Sample>::addFrom(const SampleBuffer& other, Sample gain) noexcept
+{
+    auto sharedChannels = std::min(numChannels, other.numChannels);
+    auto sharedSamples = std::min(numSamples, other.numSamples);
+
+    for (auto channel = 0; channel < sharedChannels; ++channel)
+        addSamples(other.getChannelPointer(channel),
+                   gain,
+                   getChannelPointer(channel),
+                   sharedSamples);
+}
+
+template <typename Sample>
+void SampleBuffer<Sample>::applyGain(Sample gain) noexcept
+{
+    for (auto channel: *this)
+        scaleSamples(channel.data(), gain, numSamples);
+}
+
+template <typename Sample>
 void SampleBuffer<Sample>::moveFrom(SampleBuffer& other) noexcept
 {
     releaseStorage();
@@ -100,5 +197,15 @@ void SampleBuffer<Sample>::releaseStorage() noexcept
 
 template class SampleBuffer<float>;
 template class SampleBuffer<double>;
+
+void clearChannels(float* const* channels, int numChannels, int numSamples) noexcept
+{
+    if (channels == nullptr)
+        return;
+
+    for (auto ch = 0; ch < numChannels; ++ch)
+        if (auto* channel = channels[ch])
+            clearSamples(channel, numSamples);
+}
 
 } // namespace MakeASound

@@ -11,6 +11,7 @@
 #include <NanoTest/NanoTest.h>
 
 #include <array>
+#include <cstring>
 #include <type_traits>
 
 namespace BufferTests
@@ -743,6 +744,203 @@ auto tDoubleIterates = test("SampleBuffer/doubleIteratesMutableAndConst") = []
     }
 
     check(index == numChannels);
+};
+
+// ---------------------------------------------------------------------------
+// Bulk operations against a scalar reference, bit for bit
+// ---------------------------------------------------------------------------
+
+constexpr auto vectorEdgeLengths = std::array {0, 1, 3, 4, 7, 8, 17, 512};
+constexpr auto startSamples = std::array {0, 1, 3};
+constexpr auto gains = std::array {0.f, 1.f, -1.f, 0.7071f, 3.3f};
+constexpr auto guardSamples = 5;
+
+// Float-precision values even for double, so that a double product is exact and
+// comes out the same whether or not the compiler fuses it with an add.
+template <typename Sample>
+SampleBuffer<Sample> makeNoise(int channels, int samples, unsigned int seed)
+{
+    auto buffer = SampleBuffer<Sample> {channels, samples};
+
+    for (auto channel: buffer)
+        for (auto& sample: channel)
+        {
+            seed = seed * 1664525u + 1013904223u;
+            sample = static_cast<float>(seed >> 8) / 8388608.f - 1.f;
+        }
+
+    return buffer;
+}
+
+// Volatile keeps the compiler from fusing the product into the add.
+template <typename Sample>
+Sample unfusedMultiplyAdd(Sample target, Sample source, Sample gain)
+{
+    volatile Sample product = source * gain;
+    return target + product;
+}
+
+template <typename Sample>
+bool haveSameBits(const SampleBuffer<Sample>& a, const SampleBuffer<Sample>& b)
+{
+    auto bytes = sizeof(Sample) * static_cast<std::size_t>(a.getNumSamples());
+
+    for (auto channel = 0; channel < a.getNumChannels(); ++channel)
+        if (std::memcmp(
+                a.getChannelPointer(channel), b.getChannelPointer(channel), bytes)
+            != 0)
+            return false;
+
+    return true;
+}
+
+// Runs an operation on a slice with one channel and a few samples beyond what
+// its source has, and compares the whole block, so a write outside the shared
+// shape shows as well.
+template <typename Sample, typename Operation, typename Reference>
+void checkAgainstScalar(Operation operation, Reference reference)
+{
+    constexpr auto sourceChannels = 2;
+    constexpr auto targetChannels = 3;
+
+    for (auto length: vectorEdgeLengths)
+        for (auto start: startSamples)
+        {
+            auto total = start + length + guardSamples;
+            auto actual = makeNoise<Sample>(targetChannels, total, 1u);
+            auto expected = SampleBuffer<Sample>::copyOf(actual);
+            auto source = makeNoise<Sample>(sourceChannels, length + 1, 2u);
+
+            for (auto channel = 0; channel < sourceChannels; ++channel)
+                for (auto i = 0; i < length; ++i)
+                {
+                    auto& sample = expected[channel][start + i];
+                    sample = reference(sample, source[channel][i + 1]);
+                }
+
+            auto target = actual.getSubBuffer(start);
+            operation(target, source.getSubBuffer(1), length);
+
+            check(haveSameBits(actual, expected));
+        }
+}
+
+template <typename Sample>
+void checkBulkOperations()
+{
+    using Block = SampleBuffer<Sample>;
+
+    for (auto gainValue: gains)
+    {
+        auto gain = static_cast<Sample>(gainValue);
+
+        checkAgainstScalar<Sample>(
+            [gain](Block& target, const Block& source, int)
+            { target.addFrom(source, gain); },
+            [gain](Sample target, Sample source)
+            { return unfusedMultiplyAdd(target, source, gain); });
+
+        checkAgainstScalar<Sample>(
+            [gain](Block& target, const Block& source, int length)
+            {
+                target.getChannelSubset(0, source.getNumChannels())
+                    .getSubBuffer(0, length)
+                    .applyGain(gain);
+            },
+            [gain](Sample target, Sample) { return target * gain; });
+    }
+
+    checkAgainstScalar<Sample>([](Block& target, const Block& source, int)
+                               { target.copyFrom(source); },
+                               [](Sample, Sample source) { return source; });
+
+    checkAgainstScalar<Sample>(
+        [](Block& target, const Block& source, int length)
+        {
+            target.getChannelSubset(0, source.getNumChannels())
+                .getSubBuffer(0, length)
+                .clear();
+        },
+        [](Sample, Sample) { return Sample {0}; });
+}
+
+auto tBulkFloat = test("Buffer/bulkOperationsMatchAScalarLoop") = []
+{ checkBulkOperations<float>(); };
+
+auto tBulkDouble = test("SampleBuffer/doubleBulkOperationsMatchAScalarLoop") = []
+{ checkBulkOperations<double>(); };
+
+auto tBulkInPlace = test("Buffer/aBufferIsItsOwnSource") = []
+{
+    auto buffer = makeNoise<float>(2, 17, 1u);
+    auto original = Buffer::copyOf(buffer);
+
+    buffer.copyFrom(buffer);
+    check(haveSameBits(buffer, original));
+
+    buffer.addFrom(buffer);
+    original.applyGain(2.f);
+    check(haveSameBits(buffer, original));
+};
+
+auto tCopyOverlapping = test("Buffer/copyFromAnOverlappingSliceMovesTheSamples") = []
+{
+    constexpr auto length = 17;
+    constexpr auto shift = 3;
+
+    auto original = makeNoise<float>(1, length + shift, 1u);
+
+    auto later = Buffer::copyOf(original);
+    later.getSubBuffer(shift).copyFrom(later);
+
+    auto earlier = Buffer::copyOf(original);
+    earlier.copyFrom(earlier.getSubBuffer(shift));
+
+    for (auto i = 0; i < length; ++i)
+    {
+        check(later[0][i + shift] == original[0][i]);
+        check(earlier[0][i] == original[0][i + shift]);
+    }
+};
+
+template <typename Sample>
+void checkEmptyShapes()
+{
+    auto operateOn =
+        [](SampleBuffer<Sample>& target, const SampleBuffer<Sample>& source)
+    {
+        target.clear();
+        target.fill(Sample {1});
+        target.applyGain(Sample {2});
+        target.copyFrom(source);
+        target.addFrom(source);
+        target.addFrom(source, Sample {2});
+    };
+
+    Sample* nullChannels[] {nullptr, nullptr};
+    auto noTable = SampleBuffer<Sample> {};
+    auto noSamples = SampleBuffer<Sample> {nullChannels, 2, 0};
+    auto full = makeNoise<Sample>(2, 8, 1u);
+
+    operateOn(noTable, full);
+    operateOn(noSamples, full);
+
+    auto untouched = SampleBuffer<Sample>::copyOf(full);
+
+    for (auto* source: {&noTable, &noSamples})
+    {
+        full.copyFrom(*source);
+        full.addFrom(*source);
+        full.addFrom(*source, Sample {2});
+    }
+
+    check(haveSameBits(full, untouched));
+}
+
+auto tEmptyShapes = test("Buffer/operationsAcceptEmptyAndNullChannels") = []
+{
+    checkEmptyShapes<float>();
+    checkEmptyShapes<double>();
 };
 } // namespace
 } // namespace BufferTests

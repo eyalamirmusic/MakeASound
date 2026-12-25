@@ -1,8 +1,8 @@
 set(CMAKE_FOLDER Lib)
 
 # MakeASoundCore: the audio and MIDI vocabulary and the processing types. No
-# device backend: it includes no Devices/ header and links only Miro and
-# eacp-core (FilePath, Common/FilePath.h).
+# device backend: it includes no Devices/ header and links only Miro, eacp-core
+# (FilePath, Common/FilePath.h) and, privately, ESIMD (Audio/Buffer.cpp).
 # The web's clock is one an AudioWorklet can read too (Clock-Web.cpp).
 if (EMSCRIPTEN)
     set(makeasoundClock MakeASound/Common/Clock-Web.cpp)
@@ -27,7 +27,7 @@ add_library(MakeASoundCore STATIC
 
 add_library(MakeASound::Core ALIAS MakeASoundCore)
 
-target_link_libraries(MakeASoundCore PUBLIC Miro eacp-core)
+target_link_libraries(MakeASoundCore PUBLIC Miro eacp-core PRIVATE ESIMD)
 target_include_directories(MakeASoundCore PUBLIC ${CMAKE_CURRENT_LIST_DIR})
 makeasound_library_settings(MakeASoundCore)
 

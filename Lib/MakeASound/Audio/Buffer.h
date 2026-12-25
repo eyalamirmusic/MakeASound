@@ -124,40 +124,14 @@ public:
         return getChannelSubset(channel, 1);
     }
 
-    void clear() noexcept { fill(Sample {0}); }
-
-    void fill(Sample value) noexcept
-    {
-        for (auto channel: *this)
-            channel.fill(value);
-    }
+    void clear() noexcept;
+    void fill(Sample value) noexcept;
 
     // Only the channels and samples both buffers have.
-    void copyFrom(const SampleBuffer& other) noexcept
-    {
-        forEachSharedChannel(
-            other,
-            [](Span<Sample> target, Span<const Sample> source, int count)
-            { std::copy_n(source.begin(), count, target.begin()); });
-    }
+    void copyFrom(const SampleBuffer& other) noexcept;
+    void addFrom(const SampleBuffer& other, Sample gain = Sample {1}) noexcept;
 
-    void addFrom(const SampleBuffer& other, Sample gain = Sample {1}) noexcept
-    {
-        forEachSharedChannel(
-            other,
-            [gain](Span<Sample> target, Span<const Sample> source, int count)
-            {
-                for (auto i = 0; i < count; ++i)
-                    target[i] += source[i] * gain;
-            });
-    }
-
-    void applyGain(Sample gain) noexcept
-    {
-        for (auto channel: *this)
-            for (auto& sample: channel)
-                sample *= gain;
-    }
+    void applyGain(Sample gain) noexcept;
 
     Iterator begin() noexcept { return {channels, startSample, numSamples, 0}; }
 
@@ -224,17 +198,6 @@ private:
     void moveFrom(SampleBuffer& other) noexcept;
     void releaseStorage() noexcept;
 
-    template <typename Operation>
-    void forEachSharedChannel(const SampleBuffer& other,
-                              Operation operation) noexcept
-    {
-        auto count = std::min(numChannels, other.numChannels);
-        auto length = std::min(numSamples, other.numSamples);
-
-        for (auto channel = 0; channel < count; ++channel)
-            operation(getChannel(channel), other.getChannel(channel), length);
-    }
-
     Sample* const* channels = nullptr;
     int startSample = 0;
     int numChannels = 0;
@@ -273,15 +236,6 @@ private:
 };
 
 // Skips a null table or channel.
-inline void
-    clearChannels(float* const* channels, int numChannels, int numSamples) noexcept
-{
-    if (channels == nullptr)
-        return;
-
-    for (auto ch = 0; ch < numChannels; ++ch)
-        if (auto* channel = channels[ch])
-            std::fill_n(channel, std::max(0, numSamples), 0.f);
-}
+void clearChannels(float* const* channels, int numChannels, int numSamples) noexcept;
 
 } // namespace MakeASound
