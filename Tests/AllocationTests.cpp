@@ -45,6 +45,7 @@ using MakeASound::MidiTimePoint;
 using MakeASound::ProcessContext;
 using MakeASound::Processor;
 using MakeASound::ProcessSpec;
+using MakeASound::SampleFifo;
 using MakeASound::Span;
 using MakeASound::SPSCQueue;
 using MakeASound::MIDI::Event;
@@ -640,6 +641,35 @@ auto tSpscQueue = test("Allocations/theSpscQueueNeverGrows") = []
 
     check(count == 0);
     check(moved == 200);
+};
+
+auto tSampleFifo = test("Allocations/theSampleFifoNeverGrows") = []
+{
+    auto fifo = SampleFifo {512};
+    auto block = Buffer {2, 100};
+    auto popped = std::array<float, 100> {};
+    auto numConsumed = 0;
+
+    auto count = allocationsIn(
+        [&]
+        {
+            for (auto i = 0; i < 20; ++i)
+            {
+                fifo.pushMono(block);
+                fifo.push(block.getChannel(0));
+                fifo.pop({popped.data(), 100});
+                fifo.popAll([&](MakeASound::ConstChannel part)
+                            { numConsumed += part.size(); });
+            }
+
+            for (auto i = 0; i < 20; ++i)
+                fifo.pushMono(block);
+
+            fifo.discard();
+        });
+
+    check(count == 0);
+    check(numConsumed == 2000);
 };
 
 auto tProcessContext =

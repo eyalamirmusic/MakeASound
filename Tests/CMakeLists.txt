@@ -88,7 +88,7 @@ nano_add_executable(MakeASoundCoreTests
         TARGETS MakeASoundCore)
 _makeasound_test_target(MakeASoundCoreTests)
 _makeasound_web_suite(MakeASoundCoreTests)
-target_sources(MakeASoundCoreTests PRIVATE TextTests.cpp)
+target_sources(MakeASoundCoreTests PRIVATE TextTests.cpp SampleFifoTests.cpp)
 
 # The audio-file library over the core alone, so it runs in a core-only build too.
 # The core's byte-order helpers are tested here, beside the readers built on them.
@@ -190,6 +190,7 @@ endif ()
 
 set(MAKEASOUND_TEST_SOURCES
         SPSCQueueTests.cpp
+        SampleFifoTests.cpp
         BufferTests.cpp
         ProcessContextTests.cpp
         EngineTests.cpp
@@ -212,6 +213,18 @@ set(MAKEASOUND_TEST_SOURCES
 # directly. eacp-core, for threads, locks, sleeps and the message loop, comes
 # through the core.
 set(MAKEASOUND_TEST_TARGETS MakeASound MakeASoundDSP ESIMD miniaudio)
+
+if (TARGET MakeASoundGPU)
+    list(APPEND MAKEASOUND_TEST_SOURCES
+            GPUFFTTests.cpp
+            GPUSpectrumAnalyzerTests.cpp)
+    list(APPEND MAKEASOUND_TEST_TARGETS MakeASoundGPU)
+endif ()
+
+if (TARGET VisualizerHeadless)
+    list(APPEND MAKEASOUND_TEST_SOURCES VisualizerTests.cpp)
+    list(APPEND MAKEASOUND_TEST_TARGETS VisualizerHeadless VisualizerCore)
+endif ()
 
 # The voice-processing backend, Apple's only, driven through its event entry point.
 if (APPLE)
