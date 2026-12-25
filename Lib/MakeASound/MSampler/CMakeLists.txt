@@ -13,6 +13,12 @@ else ()
     target_sources(MSampler PRIVATE SampleLoadingOggVorbis-Off.cpp)
 endif ()
 
+if (MAKEASOUND_BUILD_FLAC)
+    target_sources(MSampler PRIVATE SampleLoadingFlac-On.cpp)
+else ()
+    target_sources(MSampler PRIVATE SampleLoadingFlac-Off.cpp)
+endif ()
+
 add_library(MakeASound::MSampler ALIAS MSampler)
 
 target_link_libraries(MSampler PUBLIC MakeASoundCore MakeASoundFiles)

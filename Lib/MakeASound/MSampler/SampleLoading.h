@@ -25,7 +25,14 @@ SamplePtr loadOggVorbis(const void* data, std::size_t size);
 
 bool canLoadOggVorbis() noexcept;
 
-// Picks the format from the bytes: Ogg Vorbis, else WAV, else AIFF.
+// Always null unless canLoadFlac().
+SamplePtr loadFlac(Files::ByteSource& source);
+SamplePtr loadFlac(Span<const std::uint8_t> bytes);
+SamplePtr loadFlac(const void* data, std::size_t size);
+
+bool canLoadFlac() noexcept;
+
+// Picks the format from the bytes: Ogg Vorbis, else FLAC, else WAV, else AIFF.
 SamplePtr loadAudioFile(Span<const std::uint8_t> bytes);
 SamplePtr loadAudioFile(const void* data, std::size_t size);
 

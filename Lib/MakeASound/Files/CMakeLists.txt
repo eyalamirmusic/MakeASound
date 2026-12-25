@@ -23,6 +23,14 @@ if (MAKEASOUND_BUILD_OGG_VORBIS)
     target_link_libraries(MakeASoundFiles PRIVATE stb_vorbis)
 endif ()
 
+if (MAKEASOUND_BUILD_FLAC)
+    target_sources(MakeASoundFiles PRIVATE
+            FlacPriming.cpp
+            FlacReader.cpp
+            FlacWriter.cpp)
+    target_link_libraries(MakeASoundFiles PRIVATE FLAC::FLAC)
+endif ()
+
 add_library(MakeASound::Files ALIAS MakeASoundFiles)
 
 target_link_libraries(MakeASoundFiles PUBLIC MakeASoundCore)

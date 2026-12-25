@@ -119,6 +119,28 @@ if (MAKEASOUND_BUILD_OGG_VORBIS)
     target_include_directories(MakeASoundFilesTests PRIVATE "${ogg_generated}")
 endif ()
 
+# FLAC, only with MAKEASOUND_BUILD_FLAC. Its fixtures reach the cases the same way,
+# as <name>Flac.inc (see FlacFixture.h).
+if (MAKEASOUND_BUILD_FLAC)
+    set(flac_generated "${CMAKE_CURRENT_BINARY_DIR}/FlacFixture")
+
+    foreach (name IN ITEMS Stereo16 Mono24 Mono8 Stereo32)
+        set(flac_fixture "${CMAKE_CURRENT_SOURCE_DIR}/Fixtures/${name}.flac")
+        set_property(DIRECTORY APPEND PROPERTY
+                CMAKE_CONFIGURE_DEPENDS "${flac_fixture}")
+
+        file(READ "${flac_fixture}" flac_hex HEX)
+        string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," flac_bytes "${flac_hex}")
+        file(CONFIGURE OUTPUT "${flac_generated}/${name}Flac.inc"
+                CONTENT "${flac_bytes}\n")
+    endforeach ()
+
+    target_sources(MakeASoundFilesTests PRIVATE
+            FilesFlacReaderTests.cpp
+            FilesFlacWriterTests.cpp)
+    target_include_directories(MakeASoundFilesTests PRIVATE "${flac_generated}")
+endif ()
+
 # MSampler rendered offline, pumping eacp's message loop to see samples freed on
 # the message thread; MSamplerPlayer too where the device library is built.
 if (TARGET MSampler)
@@ -130,6 +152,13 @@ if (TARGET MSampler)
         list(APPEND MSAMPLER_TEST_SOURCES MSamplerOggVorbisTests.cpp)
     else ()
         list(APPEND MSAMPLER_TEST_SOURCES MSamplerOggVorbisOffTests.cpp)
+    endif ()
+
+    # The FLAC loader's, the same way.
+    if (MAKEASOUND_BUILD_FLAC)
+        list(APPEND MSAMPLER_TEST_SOURCES MSamplerFlacTests.cpp)
+    else ()
+        list(APPEND MSAMPLER_TEST_SOURCES MSamplerFlacOffTests.cpp)
     endif ()
 
     # Not on the web, whose suites run under node, which has no audio device.
@@ -146,6 +175,10 @@ if (TARGET MSampler)
 
     if (MAKEASOUND_BUILD_OGG_VORBIS)
         target_include_directories(MSamplerTests PRIVATE "${ogg_generated}")
+    endif ()
+
+    if (MAKEASOUND_BUILD_FLAC)
+        target_include_directories(MSamplerTests PRIVATE "${flac_generated}")
     endif ()
 endif ()
 
