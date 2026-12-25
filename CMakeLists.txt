@@ -84,6 +84,9 @@ option(MAKEASOUND_BUILD_STRESSOR
 option(MAKEASOUND_BUILD_VST3_VALIDATOR
        "Fetch Steinberg's VST 3 validator and link it into Stressor, for its opt-in \"vst3 validator\" job"
        ON)
+option(MAKEASOUND_BUILD_CONVOLUTION_BENCH
+       "Build ConvolutionBench, which checks and times the DSP library's convolvers (with the rest of Tools/ only)"
+       OFF)
 option(MAKEASOUND_BUILD_EXAMPLES
        "Build the example plugins in Plugins/ (with MAKEASOUND_BUILD_ALL only)" ON)
 option(MAKEASOUND_INSTALL_PLUGINS "Copy each built plug-in bundle into the user's plug-in folder" ON)

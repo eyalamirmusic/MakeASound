@@ -36,7 +36,9 @@ ConstChannel Spectrum::getImaginary() const noexcept
     return bins.isEmpty() ? ConstChannel {} : bins[imaginaryChannel];
 }
 
-void multiplyAdd(const Spectrum& a, const Spectrum& b, Spectrum& sum) noexcept
+void multiplyAdd(const ConstSpectrumView& a,
+                 const ConstSpectrumView& b,
+                 const SpectrumView& sum) noexcept
 {
     auto numBins = sum.getNumBins();
 

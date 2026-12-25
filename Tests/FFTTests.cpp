@@ -25,6 +25,7 @@ using MakeASound::DSP::FFT;
 using MakeASound::DSP::getMagnitudes;
 using MakeASound::DSP::multiplyAdd;
 using MakeASound::DSP::Spectrum;
+using MakeASound::DSP::SpectrumBank;
 
 namespace
 {
@@ -547,6 +548,63 @@ auto tMultiplyAddMismatch =
         multiplyAdd(a, b, sum);
         check(holdsOnly(sum, marker));
     }
+};
+
+bool startsACacheLine(ConstChannel values)
+{
+    return reinterpret_cast<std::uintptr_t>(values.data()) % 64 == 0;
+}
+
+auto tBankLayout = test("Spectrum/bankAlignsAndSeparatesItsSpectra") = []
+{
+    constexpr auto numSpectra = 5;
+
+    for (auto numBins: {1, 2, 16, 17, 33, 65, 1025})
+    {
+        auto bank = SpectrumBank {numSpectra, numBins};
+        check(bank.getNumSpectra() == numSpectra);
+
+        for (auto index = 0; index < numSpectra; ++index)
+        {
+            auto spectrum = bank[index];
+            check(spectrum.getNumBins() == numBins);
+            check(startsACacheLine(spectrum.getReal()));
+            check(startsACacheLine(spectrum.getImaginary()));
+            check(holdsOnly(spectrum.getReal(), 0.f));
+            check(holdsOnly(spectrum.getImaginary(), 0.f));
+
+            spectrum.getReal().fill(static_cast<float>(index + 1));
+            spectrum.getImaginary().fill(static_cast<float>(-index - 1));
+        }
+
+        for (auto index = 0; index < numSpectra; ++index)
+        {
+            auto value = static_cast<float>(index + 1);
+            check(holdsOnly(bank[index].getReal(), value));
+            check(holdsOnly(bank[index].getImaginary(), -value));
+        }
+
+        bank.clear();
+        check(holdsOnly(bank[numSpectra - 1].getImaginary(), 0.f));
+    }
+};
+
+auto tBankMove = test("Spectrum/movingABankKeepsItsViewsValid") = []
+{
+    auto source = SpectrumBank {3, 33};
+    auto view = source[2];
+    view.getReal().fill(marker);
+
+    auto constructed = SpectrumBank {std::move(source)};
+    auto moved = SpectrumBank {1, 5};
+    moved = std::move(constructed);
+
+    check(source.isEmpty());
+    check(source.getNumSpectra() == 0);
+    check(constructed.getNumSpectra() == 0);
+    check(moved.getNumSpectra() == 3);
+    check(moved[2].getReal().data() == view.getReal().data());
+    check(holdsOnly(view.getReal(), marker));
 };
 
 auto tMagnitudes = test("Spectrum/magnitudesCombineBothParts") = []
