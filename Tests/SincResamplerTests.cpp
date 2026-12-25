@@ -3,13 +3,18 @@
 // to accuracyRates.
 
 #include <MakeASound/DSP/MakeASoundDSP.h>
+#include <MakeASound/DSP/SincKernel/SincKernel.h>
+
+#include <ESIMD/KernelTiers.h>
 
 #include <NanoTest/NanoTest.h>
 
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <numbers>
+#include <random>
 #include <source_location>
 #include <sstream>
 #include <string>
@@ -562,6 +567,226 @@ auto tEqualRates = test("SincResampler/equalRatesCopyTheSource") = []
 
     for (auto channel = 0; channel < output.getNumChannels(); ++channel)
         check(areIdentical(output[channel], source[channel]));
+};
+
+using Kernel = MakeASound::DSP::Detail::SincKernel;
+using Table = MakeASound::DSP::Detail::SincTable;
+using Signal = std::vector<float>;
+
+constexpr auto marker = 7.f;
+constexpr auto kernelRoundings = 4.0;
+
+// Noise between NaNs, so that a read past either end spoils the result.
+class GuardedNoise
+{
+public:
+    GuardedNoise(int numValues, unsigned seed)
+        : values(static_cast<std::size_t>(numValues + 2 * guard),
+                 std::numeric_limits<float>::quiet_NaN())
+    {
+        auto generator = std::minstd_rand {seed + 1};
+        auto last = values.end() - guard;
+
+        for (auto value = values.begin() + guard; value != last; ++value)
+            *value = static_cast<float>(generator() % 20001) / 10000.f - 1.f;
+    }
+
+    const float* data() const { return values.data() + guard; }
+
+private:
+    static constexpr auto guard = 64;
+
+    Signal values;
+};
+
+struct NoiseTable
+{
+    NoiseTable(Table tableToUse, int numRows)
+        : table(tableToUse)
+    {
+        for (auto row = 0; row < numRows; ++row)
+        {
+            noise.emplace_back(table.numTaps, static_cast<unsigned>(row) + 100);
+            rows.push_back(noise.back().data());
+        }
+
+        table.rows = rows.data();
+    }
+
+    NoiseTable(const NoiseTable&) = delete;
+    NoiseTable& operator=(const NoiseTable&) = delete;
+
+    Table table;
+    std::vector<GuardedNoise> noise;
+    std::vector<const float*> rows;
+};
+
+struct ReferenceSum
+{
+    double value = 0.0;
+    double magnitude = 0.0;
+};
+
+struct ReferencePosition
+{
+    std::int64_t sourceFrame = 0;
+    int phase = 0;
+    double blend = 0.0;
+};
+
+ReferenceSum sumTaps(const Table& table,
+                     const float* source,
+                     int numSourceFrames,
+                     std::int64_t sourceFrame,
+                     int row)
+{
+    auto sum = ReferenceSum {};
+
+    for (auto tap = 0; tap < table.numTaps; ++tap)
+    {
+        auto index = sourceFrame + 1 - table.numTaps / 2 + tap;
+
+        if (index >= 0 && index < numSourceFrames)
+        {
+            auto product = static_cast<double>(source[index]) * table.rows[row][tap];
+            sum.value += product;
+            sum.magnitude += std::abs(product);
+        }
+    }
+
+    return sum;
+}
+
+ReferencePosition getReferencePosition(const Table& table, int targetFrame)
+{
+    if (table.exactPhases)
+    {
+        auto phases = static_cast<std::int64_t>(targetFrame) * table.phaseStep;
+        return {phases / table.numPhases,
+                static_cast<int>(phases % table.numPhases)};
+    }
+
+    auto position = targetFrame * table.sourceRate / table.targetRate;
+    auto sourceFrame = std::floor(position);
+    auto phasePosition = (position - sourceFrame) * table.numPhases;
+    auto phase = std::floor(phasePosition);
+
+    return {static_cast<std::int64_t>(sourceFrame),
+            static_cast<int>(phase),
+            phasePosition - phase};
+}
+
+ReferenceSum getReference(const Table& table,
+                          const float* source,
+                          int numSourceFrames,
+                          int targetFrame)
+{
+    auto [sourceFrame, phase, blend] = getReferencePosition(table, targetFrame);
+    auto first = sumTaps(table, source, numSourceFrames, sourceFrame, phase);
+
+    if (table.exactPhases)
+        return first;
+
+    auto second = sumTaps(table, source, numSourceFrames, sourceFrame, phase + 1);
+    return {first.value + blend * (second.value - first.value),
+            first.magnitude + second.magnitude};
+}
+
+double getTargetFramesPerSourceFrame(const Table& table)
+{
+    if (table.exactPhases)
+        return static_cast<double>(table.numPhases) / table.phaseStep;
+
+    return table.targetRate / table.sourceRate;
+}
+
+std::string describe(const Table& table, int numSourceFrames, int targetFrame)
+{
+    auto text = std::ostringstream {};
+    text << "frame " << targetFrame << " from " << numSourceFrames << ", "
+         << table.numTaps << " taps, " << table.numPhases << " phases, "
+         << getTargetFramesPerSourceFrame(table) << " times the rate";
+    return text.str();
+}
+
+void checkKernel(const Kernel& kernel, const Table& table, int numSourceFrames)
+{
+    auto noise = GuardedNoise {numSourceFrames, 1};
+    auto framesToSilence =
+        (numSourceFrames + table.numTaps) * getTargetFramesPerSourceFrame(table);
+    auto numTargetFrames = static_cast<int>(framesToSilence) + 3;
+    auto target = Signal(static_cast<std::size_t>(numTargetFrames) + 1, marker);
+
+    kernel.resample(
+        table, noise.data(), numSourceFrames, target.data(), numTargetFrames);
+
+    for (auto frame = 0; frame < numTargetFrames; ++frame)
+    {
+        auto reference = getReference(table, noise.data(), numSourceFrames, frame);
+        auto error =
+            std::abs(target[static_cast<std::size_t>(frame)] - reference.value);
+        auto limit = kernelRoundings * std::numeric_limits<float>::epsilon()
+                     * reference.magnitude;
+
+        check(error <= limit, describe(table, numSourceFrames, frame));
+    }
+
+    check(target.back() == marker);
+}
+
+void checkEveryKernel(const Table& table, int numRows)
+{
+    auto noiseTable = NoiseTable {table, numRows};
+
+    for (const auto& kernel: esimd::runnableKernels<Kernel>())
+        for (auto numSourceFrames: {0, 1, 31, 32, 33, 64, 95, 161, 700})
+            checkKernel(kernel, noiseTable.table, numSourceFrames);
+}
+
+constexpr int testedTapCounts[] = {32, 64, 96, 160};
+
+auto tKernelCount = test("SincResampler/avx2KernelIsRunnableWhereSupported") = []
+{
+    auto hasAvx2Kernel =
+        MAKEASOUND_HAS_AVX2_SINC_KERNEL != 0 && esimd::cpu::hasAvx2Fma();
+
+    check(esimd::runnableKernels<Kernel>().size() == (hasAvx2Kernel ? 2 : 1));
+};
+
+auto tKernelExact = test("SincResampler/everyRunnableKernelFiltersExactPhases") = []
+{
+    struct Step
+    {
+        int numPhases = 0;
+        int phaseStep = 0;
+    };
+
+    for (auto [numPhases, phaseStep]:
+         {Step {160, 147}, {147, 160}, {1, 1}, {2, 1}, {1, 4}, {3, 7}, {1024, 1023}})
+        for (auto numTaps: testedTapCounts)
+            checkEveryKernel({.numTaps = numTaps,
+                              .numPhases = numPhases,
+                              .exactPhases = true,
+                              .phaseStep = phaseStep},
+                             numPhases);
+};
+
+auto tKernelInterpolated =
+    test("SincResampler/everyRunnableKernelFiltersInterpolatedPhases") = []
+{
+    for (auto rates: {Rates {44100, 48001},
+                      {48001, 44100},
+                      {44100, 62366.8},
+                      {44100.5, 11025},
+                      {1, 2},
+                      {3, 1}})
+        for (auto numPhases: {64, 1024})
+            for (auto numTaps: testedTapCounts)
+                checkEveryKernel({.numTaps = numTaps,
+                                  .numPhases = numPhases,
+                                  .sourceRate = rates.source,
+                                  .targetRate = rates.target},
+                                 numPhases + 1);
 };
 } // namespace
 } // namespace SincResamplerTests

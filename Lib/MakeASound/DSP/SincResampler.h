@@ -35,27 +35,12 @@ public:
     void resample(const Buffer& source, Buffer& target) const noexcept;
 
 private:
-    struct SourcePosition
-    {
-        std::int64_t frame = 0;
-        int row = 0;
-        float blend = 0.f;
-    };
-
     bool hasValidRates() const noexcept { return sourceRate > 0.0; }
 
     void choosePhases(double cutoff, double stopbandDecibels);
     double getInterpolatedPosition(std::int64_t outputFrame) const noexcept;
     std::int64_t countExactFrames(int numSourceFrames) const noexcept;
     std::int64_t countInterpolatedFrames(int numSourceFrames) const noexcept;
-    SourcePosition getSourcePosition(int outputFrame) const noexcept;
-
-    float filter(ConstChannel source, const SourcePosition& position) const noexcept;
-    float filterInside(const float* window,
-                       const SourcePosition& position) const noexcept;
-    float filterAcrossEdge(ConstChannel source,
-                           std::int64_t start,
-                           const SourcePosition& position) const noexcept;
 
     Buffer phaseRows;
     double sourceRate = 0.0;

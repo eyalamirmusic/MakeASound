@@ -1,6 +1,8 @@
 #include "SincResampler.h"
 
-#include <ESIMD/Vector.h>
+#include "SincKernel/SincKernel.h"
+
+#include <ESIMD/KernelTiers.h>
 
 #include <algorithm>
 #include <bit>
@@ -14,91 +16,12 @@ namespace MakeASound::DSP
 {
 namespace
 {
-using Lanes = esimd::F32;
-
-constexpr auto tapsMultiple = 32;
 constexpr auto maxExactPhases = 1024;
 constexpr auto minInterpolatedPhases = 64;
 constexpr auto maxInterpolatedPhases = 4096;
 constexpr auto blendHeadroomDecibels = 6.0;
 constexpr auto maxExactRate = 1.0e9;
 constexpr std::int64_t maxFrames = std::numeric_limits<int>::max();
-
-constexpr auto accumulatorCount = std::min(4, tapsMultiple / Lanes::lanes);
-constexpr auto tapsPerStep = accumulatorCount * Lanes::lanes;
-
-static_assert(accumulatorCount >= 2 && tapsMultiple % tapsPerStep == 0);
-
-struct Accumulator
-{
-    void add(const float* samples, const float* coefficients) noexcept
-    {
-        for (auto i = 0; i < accumulatorCount; ++i)
-        {
-            auto offset = i * Lanes::lanes;
-            sums[i] = sums[i].fma(Lanes::load(samples + offset),
-                                  Lanes::load(coefficients + offset));
-        }
-    }
-
-    float total() const noexcept
-    {
-        auto sum = sums[0];
-
-        for (auto i = 1; i < accumulatorCount; ++i)
-            sum = sum + sums[i];
-
-        return sum.reduceAdd();
-    }
-
-    Lanes sums[accumulatorCount];
-};
-
-float dot(const float* samples, const float* coefficients, int taps) noexcept
-{
-    auto sum = Accumulator {};
-
-    for (auto tap = 0; tap < taps; tap += tapsPerStep)
-        sum.add(samples + tap, coefficients + tap);
-
-    return sum.total();
-}
-
-float blendRows(float first, float second, float blend) noexcept
-{
-    return first + blend * (second - first);
-}
-
-float blendedDot(const float* samples,
-                 const float* firstRow,
-                 const float* secondRow,
-                 float blend,
-                 int taps) noexcept
-{
-    auto first = Accumulator {};
-    auto second = Accumulator {};
-
-    for (auto tap = 0; tap < taps; tap += tapsPerStep)
-    {
-        first.add(samples + tap, firstRow + tap);
-        second.add(samples + tap, secondRow + tap);
-    }
-
-    return blendRows(first.total(), second.total(), blend);
-}
-
-float clippedDot(ConstChannel source, std::int64_t start, ConstChannel row) noexcept
-{
-    auto numTaps = static_cast<std::int64_t>(row.size());
-    auto first = std::clamp<std::int64_t>(-start, 0, numTaps);
-    auto last = std::clamp<std::int64_t>(source.size() - start, first, numTaps);
-    auto sum = 0.f;
-
-    for (auto tap = first; tap < last; ++tap)
-        sum += source.data()[start + tap] * row.data()[tap];
-
-    return sum;
-}
 
 double besselI0(double x) noexcept
 {
@@ -227,8 +150,9 @@ int interpolatedPhaseCount(double cutoff, double stopbandDecibels) noexcept
 int tapCount(const SincQuality& quality, double scale) noexcept
 {
     auto zeroCrossings = std::max(1, quality.zeroCrossings);
-    auto multiples = std::ceil(2.0 * zeroCrossings / scale / tapsMultiple);
-    return static_cast<int>(multiples) * tapsMultiple;
+    auto multiples =
+        std::ceil(2.0 * zeroCrossings / scale / Detail::sincTapsMultiple);
+    return static_cast<int>(multiples) * Detail::sincTapsMultiple;
 }
 } // namespace
 
@@ -286,7 +210,8 @@ void SincResampler::choosePhases(double cutoff, double stopbandDecibels)
 double
     SincResampler::getInterpolatedPosition(std::int64_t outputFrame) const noexcept
 {
-    return static_cast<double>(outputFrame) * sourceRate / targetRate;
+    return Detail::getInterpolatedSincPosition(
+        static_cast<double>(outputFrame), sourceRate, targetRate);
 }
 
 std::int64_t SincResampler::countExactFrames(int numSourceFrames) const noexcept
@@ -325,59 +250,6 @@ int SincResampler::getNumOutputFrames(int numSourceFrames) const noexcept
     return static_cast<int>(std::min(count, maxFrames));
 }
 
-SincResampler::SourcePosition
-    SincResampler::getSourcePosition(int outputFrame) const noexcept
-{
-    if (exactPhases)
-    {
-        auto inPhases = static_cast<std::int64_t>(outputFrame) * phaseStep;
-        return {inPhases / numPhases, static_cast<int>(inPhases % numPhases)};
-    }
-
-    auto position = getInterpolatedPosition(outputFrame);
-    auto frame = static_cast<std::int64_t>(position);
-    auto tablePosition = (position - static_cast<double>(frame)) * numPhases;
-    auto row = static_cast<int>(tablePosition);
-
-    return {frame, row, static_cast<float>(tablePosition - row)};
-}
-
-float SincResampler::filterInside(const float* window,
-                                  const SourcePosition& position) const noexcept
-{
-    const auto* row = phaseRows.getChannelPointer(position.row);
-
-    if (exactPhases)
-        return dot(window, row, numTaps);
-
-    const auto* nextRow = phaseRows.getChannelPointer(position.row + 1);
-    return blendedDot(window, row, nextRow, position.blend, numTaps);
-}
-
-float SincResampler::filterAcrossEdge(ConstChannel source,
-                                      std::int64_t start,
-                                      const SourcePosition& position) const noexcept
-{
-    auto value = clippedDot(source, start, phaseRows[position.row]);
-
-    if (exactPhases)
-        return value;
-
-    auto nextValue = clippedDot(source, start, phaseRows[position.row + 1]);
-    return blendRows(value, nextValue, position.blend);
-}
-
-float SincResampler::filter(ConstChannel source,
-                            const SourcePosition& position) const noexcept
-{
-    auto start = position.frame - (numTaps / 2 - 1);
-
-    if (start >= 0 && start + numTaps <= source.size())
-        return filterInside(source.data() + start, position);
-
-    return filterAcrossEdge(source, start, position);
-}
-
 void SincResampler::resample(const Buffer& source, Buffer& target) const noexcept
 {
     if (!hasValidRates() || sourceRate == targetRate)
@@ -390,16 +262,23 @@ void SincResampler::resample(const Buffer& source, Buffer& target) const noexcep
         return;
     }
 
+    const auto& kernel = esimd::widestKernel<Detail::SincKernel>();
+    auto table = Detail::SincTable {.rows = phaseRows.getChannelPointers(),
+                                    .numTaps = numTaps,
+                                    .numPhases = numPhases,
+                                    .exactPhases = exactPhases,
+                                    .phaseStep = phaseStep,
+                                    .sourceRate = sourceRate,
+                                    .targetRate = targetRate};
+
     auto sharedChannels = std::min(source.getNumChannels(), target.getNumChannels());
 
     for (auto channel = 0; channel < sharedChannels; ++channel)
-    {
-        auto input = source[channel];
-        auto output = target[channel];
-
-        for (auto frame = 0; frame < target.getNumSamples(); ++frame)
-            output[frame] = filter(input, getSourcePosition(frame));
-    }
+        kernel.resample(table,
+                        source.getChannelPointer(channel),
+                        source.getNumSamples(),
+                        target.getChannelPointer(channel),
+                        target.getNumSamples());
 
     for (auto channel = sharedChannels; channel < target.getNumChannels(); ++channel)
         target[channel].fill(0.f);
