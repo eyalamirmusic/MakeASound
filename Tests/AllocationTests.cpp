@@ -20,6 +20,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <new>
 #include <optional>
 #include <string>
@@ -903,6 +904,84 @@ auto tFFT = test("Allocations/fftStaysOffTheHeap") = []
         check(magnitudes[0][0] != 0.f);
         check(signals[1][0] != 0.f);
     }
+};
+
+void checkConvolverStaysOffTheHeap(
+    MakeASound::DSP::ConvolverLatency latency,
+    MakeASound::DSP::Detail::PartitionLength partitionLength)
+{
+    using namespace MakeASound::DSP;
+
+    constexpr auto blockSize = 128;
+    constexpr auto numSamples = 1000;
+
+    auto impulseResponse = Buffer {1, numSamples};
+    impulseResponse.fill(0.5f);
+
+    auto convolver = Convolver {std::make_shared<const PartitionedImpulseResponse>(
+                                    impulseResponse[0], blockSize, partitionLength),
+                                latency};
+    auto samples = Buffer {1, numSamples};
+    samples.fill(0.5f);
+
+    auto count = allocationsIn(
+        [&]
+        {
+            convolver.reset();
+
+            for (auto length: {0, 1, 33, blockSize, 3 * blockSize + 1})
+            {
+                auto block = samples[0].first(length);
+                convolver.process(block, block);
+            }
+        });
+
+    check(count == 0);
+    check(samples[0][3 * blockSize] != 0.5f);
+}
+
+auto tConvolver = test("Allocations/convolverStaysOffTheHeap") = []
+{
+    using MakeASound::DSP::ConvolverLatency;
+    using MakeASound::DSP::Detail::PartitionLength;
+
+    for (auto latency: {ConvolverLatency::Zero, ConvolverLatency::OneBlock})
+        for (auto partitionLength:
+             {PartitionLength::OneBlock, PartitionLength::ThreeBlocks})
+            checkConvolverStaysOffTheHeap(latency, partitionLength);
+};
+
+auto tTwoStageConvolver = test("Allocations/twoStageConvolverStaysOffTheHeap") = []
+{
+    using namespace MakeASound::DSP;
+
+    constexpr auto blockSize = 32;
+    constexpr auto tailBlockSize = 128;
+    constexpr auto numSamples = 1000;
+
+    auto impulseResponse = Buffer {1, numSamples};
+    impulseResponse.fill(0.5f);
+
+    auto convolver =
+        TwoStageConvolver {std::make_shared<const TwoStageImpulseResponse>(
+            impulseResponse[0], blockSize, tailBlockSize)};
+    auto samples = Buffer {1, numSamples};
+    samples.fill(0.5f);
+
+    auto count = allocationsIn(
+        [&]
+        {
+            convolver.reset();
+
+            for (auto length: {0, 1, 33, tailBlockSize, 3 * tailBlockSize + 1})
+            {
+                auto block = samples[0].first(length);
+                convolver.process(block, block);
+            }
+        });
+
+    check(count == 0);
+    check(samples[0][3 * tailBlockSize] != 0.5f);
 };
 
 auto tFirstSpectrumOperation =

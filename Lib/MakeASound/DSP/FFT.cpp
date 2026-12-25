@@ -87,15 +87,14 @@ Spectrum FFT::makeSpectrum() const
     return Spectrum {getNumBins()};
 }
 
-bool FFT::accepts(ConstChannel signal, const Spectrum& spectrum) const noexcept
+bool FFT::accepts(ConstChannel signal, int numBins) const noexcept
 {
-    return getSize() > 0 && signal.size() == getSize()
-           && spectrum.getNumBins() == getNumBins();
+    return getSize() > 0 && signal.size() == getSize() && numBins == getNumBins();
 }
 
-void FFT::forward(ConstChannel signal, Spectrum& spectrum) noexcept
+void FFT::forward(ConstChannel signal, const SpectrumView& spectrum) noexcept
 {
-    if (!accepts(signal, spectrum))
+    if (!accepts(signal, spectrum.getNumBins()))
     {
         spectrum.clear();
         return;
@@ -123,9 +122,9 @@ void FFT::forward(ConstChannel signal, Spectrum& spectrum) noexcept
     imaginary[nyquist] = 0.f;
 }
 
-void FFT::inverse(const Spectrum& spectrum, Channel signal) noexcept
+void FFT::inverse(const ConstSpectrumView& spectrum, Channel signal) noexcept
 {
-    if (!accepts(signal, spectrum))
+    if (!accepts(signal, spectrum.getNumBins()))
     {
         signal.fill(0.f);
         return;
