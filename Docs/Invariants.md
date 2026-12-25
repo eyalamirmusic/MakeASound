@@ -5,6 +5,7 @@ Area-specific invariants, moved verbatim from `CLAUDE.md`. The cross-cutting one
 ## Audio core
 
 - `SampleBuffer<T>` (`float` or `double`; `Buffer` is `SampleBuffer<float>`) is move-only, because a copy would have to alias or allocate, and neither is right on an audio thread. Its only allocating members are the two owning constructors, `setSize` and `copyOf`. `setSize` never releases capacity, so after one call at the largest shape every equal-or-smaller call is allocation-free.
+- `SampleBuffer`'s bulk operations live in `Buffer.cpp` and go through ESIMD's array functions (`applyGain` and `addFrom` on floats) or `memset` and `memmove` (`clear`, `copyFrom`, `clearChannels`), which are optimized in Debug builds too. A loop in their place would be fast only where the compiler optimizes it. No public header includes ESIMD. `addFrom` never fuses its multiply and add on floats, so every platform gets the same bits.
 - `ProcessContext::prepare` reserves the MIDI buffers (stand-ins included), `paramChanges` and the bus vectors; none of them grows after it.
 - `Processor::prepare` never runs on the audio thread or concurrently with `process`. `Engine` meets a re-opened device in a shape nobody prepared for with silence and a restart request instead.
 - `ProcessSpec::sampleRate` stays a double, exactly as the host gave it; a rounded rate never feeds time-to-sample maths.

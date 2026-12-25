@@ -6,7 +6,7 @@ Guidance for Claude Code in this repository. It is deliberately short: it lists 
 
 MakeASound is a C++20 library for platform-agnostic audio, MIDI and audio plugins. Each library is described in full in `Docs/Architecture.md`.
 
-- `MakeASoundCore` (`Audio/`, `Common/`, `Realtime/`, the MIDI vocabulary): no device backend, links only Miro and eacp-core.
+- `MakeASoundCore` (`Audio/`, `Common/`, `Realtime/`, the MIDI vocabulary): no device backend, links only Miro, eacp-core and (privately) ESIMD.
 - `MakeASound` (`Devices/`, `MIDI/`, `UI/`): `DeviceManager`, `MidiManager`, `Engine`, over the core.
 - `MakeASoundFiles` (`Files/`), `MakeASoundDSP` (`DSP/`), `MSampler` (`MSampler/`): on the core, device-free.
 - `MakeASoundSpeech` (`Speech/`): speech to text, over the device library.
