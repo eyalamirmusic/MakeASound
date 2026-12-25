@@ -879,6 +879,43 @@ auto tSincResampler = test("Allocations/sincResamplerStaysOffTheHeap") = []
     }
 };
 
+auto tFFT = test("Allocations/fftStaysOffTheHeap") = []
+{
+    for (auto size: {2, 1024, 2048})
+    {
+        auto fft = MakeASound::DSP::FFT {size};
+        auto spectrum = fft.makeSpectrum();
+        auto sum = fft.makeSpectrum();
+        auto signals = Buffer {2, size};
+        auto magnitudes = Buffer {1, fft.getNumBins()};
+        signals[0].fill(0.5f);
+
+        auto count = allocationsIn(
+            [&]
+            {
+                fft.forward(signals[0], spectrum);
+                multiplyAdd(spectrum, spectrum, sum);
+                getMagnitudes(sum, magnitudes[0]);
+                fft.inverse(sum, signals[1]);
+            });
+
+        check(count == 0);
+        check(magnitudes[0][0] != 0.f);
+        check(signals[1][0] != 0.f);
+    }
+};
+
+auto tFirstSpectrumOperation =
+    test("Allocations/firstSpectrumOperationStaysOffTheHeap") = []
+{
+    auto spectrum = MakeASound::DSP::Spectrum {17};
+    auto sum = MakeASound::DSP::Spectrum {17};
+    spectrum.getReal().fill(1.f);
+
+    check(allocationsIn([&] { multiplyAdd(spectrum, spectrum, sum); }) == 0);
+    check(sum.getReal()[0] == 1.f);
+};
+
 // The miniaudio backend's own callback, reached by opening a duplex stream on
 // miniaudio's null backend and stopping it again: what the open sized (the
 // channel slices, the scratch, config.maxBlockSize) stays, and onCallback is
