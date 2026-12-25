@@ -30,10 +30,11 @@ A C++20 library for platform-agnostic audio, MIDI and audio plugins.
 
 - WAV reading and writing (with RF64 and metadata chunks) and AIFF/AIFF-C reading and writing, over any `ByteSource` or `ByteSink`, on the core alone.
 - PCM 8 to 32 bits and IEEE float 32 and 64 bits; AIFF writes big-endian PCM, or as AIFF-C little-endian 16-bit `sowt` and `fl32`/`fl64` floats.
+- Opt-in (`MAKEASOUND_BUILD_FLAC`): FLAC reading at 4 to 32 bits and writing at 16 or 24.
 
 **Sample playback** (`MSampler`)
 
-- Decoded, shareable `Sample`s, loaded from WAV, AIFF or (opt-in, `MAKEASOUND_BUILD_OGG_VORBIS`) Ogg Vorbis bytes in memory or any `ByteSource`, and always freed on the message thread (`makeMessageThreadPtr`).
+- Decoded, shareable `Sample`s, loaded from WAV, AIFF or (opt-in, `MAKEASOUND_BUILD_OGG_VORBIS` and `MAKEASOUND_BUILD_FLAC`) Ogg Vorbis and FLAC bytes in memory or any `ByteSource`, and always freed on the message thread (`makeMessageThreadPtr`).
 - A game-style `Mixer` processor: a looping, pausable music voice and a pool of one-shot sound voices, with master, music and sound volumes.
 - Controlled from the game thread through a lock-free queue. Volume changes are smoothed and stops are faded. Samples at other rates are resampled.
 
@@ -383,11 +384,13 @@ writer.write(channelPointers, numFrames);   // const float* const*
 writer.finish();
 ```
 
+`-DMAKEASOUND_BUILD_FLAC=ON` (default OFF) fetches libFLAC (BSD-3-Clause) and adds `Files::FlacReader` and `Files::FlacWriter`, in the same shape. Include `FlacReader.h` and `FlacWriter.h` directly, since the umbrella leaves them out. `FlacWriter` takes `pcm16` or `pcm24`, and a `compressionLevel` from 0 to 8.
+
 ## Sample playback
 
 `MSampler` (alias `MakeASound::MSampler`, namespace `MS::MSampler`, umbrella `<MakeASound/MSampler/MSampler.h>`) plays decoded samples for a game. It links the core and `MakeASoundFiles`, and uses the core's eacp-core for the message thread (`-DMAKEASOUND_BUILD_MSAMPLER=OFF` leaves it out). The `Mixer` is a `Processor`, so `Engine` runs it, or a device callback can call `render(buffer)` itself.
 
-`loadWav` and `loadAiff` are always there. `-DMAKEASOUND_BUILD_OGG_VORBIS=ON` (default OFF) fetches stb_vorbis (public domain) and adds `Files::OggVorbisReader` and a working `loadOggVorbis`; without it `loadOggVorbis` is still declared and loads nothing, and `canLoadOggVorbis()` says which build this is. `loadAudioFile` takes bytes starting with an Ogg page (`OggS`) as Ogg Vorbis, and anything else as WAV, then AIFF.
+`loadWav` and `loadAiff` are always there. `-DMAKEASOUND_BUILD_OGG_VORBIS=ON` (default OFF) fetches stb_vorbis (public domain) and adds `Files::OggVorbisReader` and a working `loadOggVorbis`; without it `loadOggVorbis` is still declared and loads nothing, and `canLoadOggVorbis()` says which build this is. `loadFlac` and `canLoadFlac()` work the same way with `-DMAKEASOUND_BUILD_FLAC=ON`. `loadAudioFile` takes bytes starting with an Ogg page (`OggS`) as Ogg Vorbis, bytes starting with `fLaC` as FLAC, and anything else as WAV, then AIFF.
 
 ```cpp
 #include <MakeASound/MakeASound.h>
@@ -546,4 +549,4 @@ makeasound_add_plugin(GainApp
 
 ## License
 
-MIT; see [LICENSE](LICENSE). The vendored VST3 SDK is MIT, and Apple's AudioUnitSDK (fetched for AU on macOS) is Apache-2.0. Avid's AAX SDK is fetched only with `MAKEASOUND_BUILD_AAX` and is GPLv3 unless you hold Avid's license agreement, so an AAX binary built with it is too.
+MIT; see [LICENSE](LICENSE). The vendored VST3 SDK is MIT, and Apple's AudioUnitSDK (fetched for AU on macOS) is Apache-2.0. libFLAC is fetched only with `MAKEASOUND_BUILD_FLAC` and is BSD-3-Clause, so a binary built with it must reproduce libFLAC's copyright notice. Avid's AAX SDK is fetched only with `MAKEASOUND_BUILD_AAX` and is GPLv3 unless you hold Avid's license agreement, so an AAX binary built with it is too.

@@ -25,7 +25,7 @@ A `Sample` is immutable. Its constructor copies a referring `Buffer`, so it neve
 
 ## Loading
 
-`loadWav`, `loadAiff` and `loadOggVorbis` each take a `ByteSource`, a `Span` or a pointer and size (the shape an embedded resource comes in). They decode the whole file at its own rate and return null when the bytes do not decode or hold no frames. WAV covers what `Files::WavReader` reads (PCM 8 to 32 bits, float 32 and 64, RIFF or RF64); AIFF covers AIFF and AIFF-C. `loadOggVorbis` always returns null unless `canLoadOggVorbis()`. `loadAudioFile` picks Ogg Vorbis when the bytes start with `OggS`, whatever the file's name, and otherwise tries WAV, then AIFF.
+`loadWav`, `loadAiff`, `loadOggVorbis` and `loadFlac` each take a `ByteSource`, a `Span` or a pointer and size (the shape an embedded resource comes in). They decode the whole file at its own rate and return null when the bytes do not decode or hold no frames. WAV covers what `Files::WavReader` reads (PCM 8 to 32 bits, float 32 and 64, RIFF or RF64); AIFF covers AIFF and AIFF-C. `loadOggVorbis` always returns null unless `canLoadOggVorbis()`, and `loadFlac` unless `canLoadFlac()`. `loadAudioFile` picks Ogg Vorbis when the bytes start with `OggS` and FLAC when they start with `fLaC`, whatever the file's name, and otherwise tries WAV, then AIFF.
 
 ## SampleVoice
 

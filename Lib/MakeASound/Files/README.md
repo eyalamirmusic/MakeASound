@@ -1,7 +1,8 @@
 # Files
 
 `MakeASoundFiles`: WAV and AIFF reading and writing over byte sources and sinks,
-built on the core alone. The umbrella is `<MakeASound/Files/MakeASoundFiles.h>`.
+built on the core alone, with opt-in FLAC reading and writing and Ogg Vorbis
+reading. The umbrella is `<MakeASound/Files/MakeASoundFiles.h>`.
 
 ## Bytes
 
@@ -40,8 +41,8 @@ float64 one widens them. `int32` input is shifted, or for float32 goes through
 
 ## Readers
 
-`WavReader`, `AiffReader` and `OggVorbisReader` share one shape: `open()` parses
-the file and returns false (leaving every accessor at its default, 0) for one it
+`WavReader`, `AiffReader`, `OggVorbisReader` and `FlacReader` share one shape:
+`open()` parses the file and returns false (leaving every accessor at its default, 0) for one it
 cannot decode; opening again forgets the previous file. `read()` fills
 `dest[0]` to `dest[numChannels() - 1]`; frames before 0 or past the end read as
 0, a null channel pointer is skipped, and it returns false, with `dest`
@@ -65,6 +66,20 @@ One thread reads at a time.
   (up to `INT_MAX` bytes), so the source need not outlive the reader. Reading on
   from where the last `read()` stopped decodes straight on; anywhere else seeks.
   Frames a damaged stream does not decode read as 0.
+- `FlacReader`: native FLAC (not in Ogg), 4 to 32 bits, decoded through libFLAC.
+  Built only with `MAKEASOUND_BUILD_FLAC`, so it is not in the umbrella: include
+  `FlacReader.h` directly. It streams from the source, which must outlive the
+  reader. A stream whose header does not give its length is decoded once from
+  start to end at `open()` to find it, and does not open if no audio frame
+  decodes. A stated length that could not fit in the file's bytes, even with
+  every block as small as FLAC allows, is ignored and found the same way.
+  Otherwise the stated length stands, and frames past the end of a file cut
+  short read as 0. Every length `open()` reports fits in the file's bytes: a
+  stream whose decoded length does not, such as one cut out of the middle of a
+  broadcast, does not open. How much of the source one search for a frame may
+  read is bounded: when a hostile file uses that up, the block, and more blocks
+  each time reading on fails again, reads as 0. Damaged frames read as 0 and the rest still decodes. No tags,
+  pictures, cue sheet or channel mask.
 
 ## Writers
 
@@ -90,6 +105,23 @@ a disk.
   big-endian (`fl32`, `fl64`); `littleEndian` gives `sowt` and needs `pcm16`. A
   write that would take the `FORM` size past 32 bits is refused: false, nothing
   written, the writer still open. No metadata.
+- `FlacWriter`: the same contract, except that the data is never padded. Built
+  only with `MAKEASOUND_BUILD_FLAC`: include `FlacWriter.h` directly. 1 to 8
+  channels of `pcm16` or `pcm24` (FLAC is integer-only), holding the same samples
+  as a WAV of that depth; the rate is stored as its integer part, 1 to 1048575.
+  `compressionLevel` is libFLAC's, 0 (fastest) to 8 (smallest). `finish()` patches
+  in the totals and the MD5, so the sink must be able to seek. No seektable, and
+  no metadata beyond what libFLAC writes itself. libFLAC holds back up to a block
+  (1152 frames at levels 0 to 2, 4096 above) before it reaches the sink:
+  `framesWritten()` counts the frames `write()` and `writeInt32()` accepted, and
+  once the writer has failed only those that reached the sink. After a sink
+  failure mid-stream `finish()` returns false and, unlike `WavWriter`'s, cannot
+  patch the totals: the header keeps an unknown length and a zero MD5, up to a
+  block of accepted frames is missing, and the sink may not be left at the end of
+  the file. An exception from the sink comes out of the call that met it: after
+  one from `write()` or `writeInt32()` the writer is still open but failed, and
+  `finish()` closes it and returns false, or throws if the sink's `seek()` throws
+  again; after one from `finish()` it is closed.
 
 ## Metadata
 
