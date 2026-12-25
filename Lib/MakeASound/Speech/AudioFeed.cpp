@@ -10,7 +10,7 @@
 
 namespace MakeASound::Speech
 {
-namespace
+namespace Detail
 {
 struct MonoFeedBlock
 {
@@ -18,11 +18,11 @@ struct MonoFeedBlock
     int numFrames = 0;
     int sampleRate = 0;
 };
-} // namespace
+} // namespace Detail
 
 struct AudioFeed::Queue
 {
-    SPSCQueue<MonoFeedBlock, queueBlocks> blocks;
+    SPSCQueue<Detail::MonoFeedBlock, queueBlocks> blocks;
     std::atomic<int> droppedFrames {0};
 };
 
@@ -68,7 +68,7 @@ void AudioFeed::push(const Buffer& input, int sampleRate) noexcept
         return;
 
     auto scale = 1.f / static_cast<float>(numChannels);
-    auto block = MonoFeedBlock {};
+    auto block = Detail::MonoFeedBlock {};
     block.sampleRate = sampleRate;
 
     for (auto start = 0; start < numFrames; start += blockFrames)
@@ -92,7 +92,7 @@ void AudioFeed::push(const Buffer& input, int sampleRate) noexcept
 
 void AudioFeed::flush()
 {
-    auto block = MonoFeedBlock {};
+    auto block = Detail::MonoFeedBlock {};
     auto rate = 0;
 
     auto handOver = [this, &rate]
