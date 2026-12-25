@@ -9,6 +9,7 @@ MakeASound is a C++20 library for platform-agnostic audio, MIDI and audio plugin
 - `MakeASoundCore` (`Audio/`, `Common/`, `Realtime/`, the MIDI vocabulary): no device backend, links only Miro, eacp-core and (privately) ESIMD.
 - `MakeASound` (`Devices/`, `MIDI/`, `UI/`): `DeviceManager`, `MidiManager`, `Engine`, over the core.
 - `MakeASoundFiles` (`Files/`), `MakeASoundDSP` (`DSP/`), `MSampler` (`MSampler/`): on the core, device-free.
+- `MakeASoundGPU` (`GPU/`): the FFT and a spectrum analyzer in compute shaders, over `MakeASoundDSP` and eacp-gpu; skipped without eacp-gpu.
 - `MakeASoundSpeech` (`Speech/`): speech to text, over the device library.
 - `MakeASoundPlugin` (`Plugin/`): the SDK-free plugin core; formats on top (Standalone, VST3, AU v2, AUv3, AAX, CLAP); `MakeASoundPluginUI`.
 - `MakeASoundHosting` (`Hosting/`), `MakeASoundValidator` (`Validator/`), tools `Stressor` and `AUv3Probe` (`Tools/`).

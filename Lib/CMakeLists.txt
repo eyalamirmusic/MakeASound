@@ -23,7 +23,8 @@ add_library(MakeASoundCore STATIC
         MakeASound/MIDI/MidiValues.cpp
         MakeASound/MIDI/MIDI.cpp
         MakeASound/Common/Text.cpp
-        MakeASound/Realtime/PendingFlag.cpp)
+        MakeASound/Realtime/PendingFlag.cpp
+        MakeASound/Realtime/SampleFifo.cpp)
 
 add_library(MakeASound::Core ALIAS MakeASoundCore)
 
@@ -38,6 +39,7 @@ else ()
 endif ()
 
 add_subdirectory(MakeASound/DSP)
+add_subdirectory(MakeASound/GPU)
 
 if (MAKEASOUND_BUILD_PLUGIN)
     add_subdirectory(MakeASound/Plugin)

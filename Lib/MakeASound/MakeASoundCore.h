@@ -6,6 +6,7 @@
 #include "Common/Common.h"
 #include "Realtime/PendingFlag.h"
 #include "Realtime/SPSCQueue.h"
+#include "Realtime/SampleFifo.h"
 #include "Realtime/ScopedNoDenormals.h"
 #include "Realtime/Smoother.h"
 #include "Realtime/SpinLock.h"
