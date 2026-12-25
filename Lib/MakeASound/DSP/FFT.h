@@ -25,13 +25,13 @@ public:
     Spectrum makeSpectrum() const;
 
     // Allocation-free, unscaled. Silent on a size mismatch. No overlap allowed.
-    void forward(ConstChannel signal, Spectrum& spectrum) noexcept;
+    void forward(ConstChannel signal, const SpectrumView& spectrum) noexcept;
 
     // Allocation-free. Undoes forward(), scaling included, under the same conditions.
-    void inverse(const Spectrum& spectrum, Channel signal) noexcept;
+    void inverse(const ConstSpectrumView& spectrum, Channel signal) noexcept;
 
 private:
-    bool accepts(ConstChannel signal, const Spectrum& spectrum) const noexcept;
+    bool accepts(ConstChannel signal, int numBins) const noexcept;
 
     Detail::ComplexFFT halfSizeTransform;
     Detail::RealFFTKernel passes;

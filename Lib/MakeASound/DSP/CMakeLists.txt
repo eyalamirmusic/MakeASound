@@ -3,10 +3,15 @@ set(CMAKE_FOLDER Lib/DSP)
 # MakeASoundDSP: processors on the core vocabulary alone, linked only by what asks.
 add_library(MakeASoundDSP STATIC
         ComplexFFT.cpp
+        Convolver.cpp
         FFT.cpp
+        PartitionedImpulseResponse.cpp
         SincResampler.cpp
         Spectrum.cpp
-        TestSynth.cpp)
+        SpectrumBank.cpp
+        TestSynth.cpp
+        TwoStageConvolver.cpp
+        TwoStageImpulseResponse.cpp)
 
 add_subdirectory(FFTKernel)
 add_subdirectory(SincKernel)

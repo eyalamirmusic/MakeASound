@@ -207,6 +207,7 @@ set(MAKEASOUND_TEST_SOURCES
         MidiManagerTests.cpp
         NullMidiBackendTests.cpp
         RealtimeTests.cpp
+        ConvolverTests.cpp
         FFTTests.cpp
         SincResamplerTests.cpp
         TestSynthTests.cpp)
