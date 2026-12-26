@@ -68,19 +68,19 @@ public:
     // Every channel gets the same gain at each sample.
     void applyGain(Buffer& buffer) noexcept
     {
-        if (!isSmoothing())
-        {
-            buffer.applyGain(current);
-            return;
-        }
+        auto unaliased = *this;
+        auto sample = 0;
 
-        for (auto sample = 0; sample < buffer.getNumSamples(); ++sample)
+        for (; unaliased.isSmoothing() && sample < buffer.getNumSamples(); ++sample)
         {
-            auto gain = next();
+            auto gain = unaliased.next();
 
             for (auto channel = 0; channel < buffer.getNumChannels(); ++channel)
                 buffer[channel][sample] *= gain;
         }
+
+        *this = unaliased;
+        buffer.getSubBuffer(sample).applyGain(current);
     }
 
 private:

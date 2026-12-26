@@ -37,5 +37,5 @@ endif ()
 
 add_library(MakeASound::Files ALIAS MakeASoundFiles)
 
-target_link_libraries(MakeASoundFiles PUBLIC MakeASoundCore)
+target_link_libraries(MakeASoundFiles PUBLIC MakeASoundCore PRIVATE ESIMD)
 makeasound_library_settings(MakeASoundFiles)

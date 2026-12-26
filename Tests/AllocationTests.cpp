@@ -853,6 +853,22 @@ auto tSmootherSteps = test("Allocations/smootherStepsOffTheHeap") = []
     check(smoother.isSmoothing());
 };
 
+auto tSmootherSettles = test("Allocations/smootherSettlesMidBlockOffTheHeap") = []
+{
+    auto smoother = MakeASound::Smoother();
+    smoother.setSampleRate(48000);
+    smoother.setRampTime(0.005f);
+    smoother.setTarget(1.f);
+
+    auto buffer = Buffer(2, 512);
+    buffer.fill(1.f);
+
+    auto count = allocationsIn([&] { smoother.applyGain(buffer); });
+
+    check(count == 0);
+    check(!smoother.isSmoothing());
+};
+
 auto tTestSynthBlock = test("Allocations/testSynthBlockStaysOffTheHeap") = []
 {
     auto synth = MakeASound::DSP::TestSynth();

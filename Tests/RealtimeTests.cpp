@@ -5,7 +5,9 @@
 
 #include <NanoTest/NanoTest.h>
 
+#include <bit>
 #include <cmath>
+#include <cstdint>
 #include <thread>
 
 namespace RealtimeTests
@@ -173,6 +175,74 @@ auto tSettledGainIsFlat = test("Smoother/settledApplyGainIsAPlainMultiply") = []
     for (auto channel: buffer)
         for (auto sample: channel)
             check(sample == 1.f);
+};
+
+Buffer makeRampInput(int numChannels, int numSamples)
+{
+    auto buffer = Buffer(numChannels, numSamples);
+
+    for (auto channel = 0; channel < numChannels; ++channel)
+        for (auto s = 0; s < numSamples; ++s)
+            buffer[channel][s] = std::sin(0.37f * static_cast<float>(s + channel));
+
+    return buffer;
+}
+
+void applyGainPerSample(Smoother& smoother, Buffer& buffer)
+{
+    for (auto s = 0; s < buffer.getNumSamples(); ++s)
+    {
+        auto gain = smoother.next();
+
+        for (auto channel: buffer)
+            channel[s] *= gain;
+    }
+}
+
+bool haveSameSamples(const Buffer& a, const Buffer& b)
+{
+    for (auto channel = 0; channel < a.getNumChannels(); ++channel)
+        for (auto s = 0; s < a.getNumSamples(); ++s)
+            if (std::bit_cast<std::uint32_t>(a[channel][s])
+                != std::bit_cast<std::uint32_t>(b[channel][s]))
+                return false;
+
+    return true;
+}
+
+void checkApplyGainMatchesNext(int numChannels, int numSamples, float seconds)
+{
+    auto actual = makeSmoother(seconds, 0.2f);
+    auto expected = makeSmoother(seconds, 0.2f);
+
+    for (auto target: {0.9f, -0.3f})
+    {
+        actual.setTarget(target);
+        expected.setTarget(target);
+
+        auto buffer = makeRampInput(numChannels, numSamples);
+        auto reference = Buffer::copyOf(buffer);
+        actual.applyGain(buffer);
+        applyGainPerSample(expected, reference);
+
+        check(haveSameSamples(buffer, reference));
+        check(actual.isSmoothing() == expected.isSmoothing());
+
+        for (auto s = 0; s < rampSamples; ++s)
+            check(actual.next() == expected.next());
+    }
+}
+
+auto tApplyGainMatches = test("Smoother/applyGainMatchesNextBitForBit") = []
+{
+    constexpr auto settlesAfter100Samples = 100.f / sampleRate;
+    constexpr auto settlesAfter64Samples = 64.f / sampleRate;
+
+    for (auto numChannels: {1, 2, 6})
+        for (auto numSamples: {0, 1, 7, 64, 333, 2048})
+            for (auto seconds:
+                 {0.f, settlesAfter64Samples, settlesAfter100Samples, rampSeconds})
+                checkApplyGainMatchesNext(numChannels, numSamples, seconds);
 };
 
 auto tFlushes = test("ScopedNoDenormals/flushesDenormalsToZero") = []

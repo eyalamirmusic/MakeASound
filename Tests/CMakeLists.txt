@@ -98,7 +98,7 @@ nano_add_executable(MakeASoundFilesTests
         SOURCES FilesWavReaderTests.cpp FilesWavWriterTests.cpp
         FilesAiffReaderTests.cpp FilesAiffWriterTests.cpp FilesStreamTests.cpp
         FilesHardeningTests.cpp FilesAudioFileLoadingTests.cpp
-        CoreByteOrderTests.cpp
+        FilesFrameConversionTests.cpp CoreByteOrderTests.cpp
         FilesAllocationHook.cpp
         TARGETS MakeASoundFiles
         NIGHTLY_MATCHING "${makeasound_nightly_matching}")
@@ -158,7 +158,8 @@ endif ()
 # MSampler rendered offline, pumping eacp's message loop to see samples freed on
 # the message thread; MSamplerPlayer too where the device library is built.
 if (TARGET MSampler)
-    set(MSAMPLER_TEST_SOURCES MSamplerTests.cpp FilesAllocationHook.cpp)
+    set(MSAMPLER_TEST_SOURCES
+            MSamplerTests.cpp MSamplerVoiceTests.cpp FilesAllocationHook.cpp)
     set(MSAMPLER_TEST_TARGETS MSampler)
 
     # The Ogg Vorbis loader's cases, or without it the one that it loads nothing.

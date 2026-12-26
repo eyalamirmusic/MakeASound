@@ -74,6 +74,7 @@ Area-specific invariants, moved verbatim from `CLAUDE.md`. The cross-cutting one
 - The reaper destroys what it releases outside its mutex, since a destructor may track or release another pointer. It calls `callAfter` outside the mutex too, since a dropped pass ends inside the scheduler and takes the mutex.
 - Each reaper pass is a one-shot `callAfter`, scheduled only while something is tracked, so nothing repeats to keep a web runtime alive past `main()`. A pass that runs schedules the next; one that the scheduler drops unrun only clears the pending flag. The reaper is an immortal singleton, so it outlives every pointer it tracks.
 - `releaseHostMessageThread()` drains the reaper before it detaches: afterwards no pass runs, and what is still tracked would leak with the unloaded module.
+- `SampleVoice::addTo` renders in runs, over which the voice reads its sample in one way. `esimd::readInterpolated` reads the frame after each position, and may round a position differently from the code that counted the run, so `countSamplesBefore` keeps every position after a run's first a small margin away from the frame where the run must end. Without the margin a rounded position could read past the sample. A run always has at least one sample, and its first position is exact.
 
 ## Convolution
 
