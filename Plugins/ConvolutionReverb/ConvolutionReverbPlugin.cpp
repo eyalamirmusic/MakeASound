@@ -92,20 +92,10 @@ void ConvolutionReverbPlugin::process(ProcessContext& context) noexcept
     updateSmootherTargets();
     player.process(dry, output);
 
-    for (auto n = 0; n < numSamples; ++n)
-    {
-        auto wetLevel = mix.next();
-        auto dryLevel = 1.f - wetLevel * getNextResponseLevel();
-        auto level = gain.next();
-
-        for (auto channel = 0; channel < output.getNumChannels(); ++channel)
-        {
-            auto dryChannel = std::min(channel, dry.getNumChannels() - 1);
-            auto mixed =
-                dry[dryChannel][n] * dryLevel + output[channel][n] * wetLevel;
-            output[channel][n] = mixed * level;
-        }
-    }
+    if (areLevelsSettled())
+        mixAtSettledLevels(dry, output);
+    else
+        mixAtRampingLevels(dry, output);
 }
 
 int ConvolutionReverbPlugin::tailSamples() const noexcept
@@ -199,6 +189,51 @@ void ConvolutionReverbPlugin::updateSmootherTargets() noexcept
     hasResponse = player.getTailLengthInSamples() > 0;
     mix.setTarget(bypassed ? 0.f : params.mix.get());
     gain.setTarget(bypassed ? 1.f : params.outputGain.gain());
+}
+
+bool ConvolutionReverbPlugin::areLevelsSettled() const noexcept
+{
+    auto finalResponseLevel = hasResponse ? 1.f : 0.f;
+
+    return !mix.isSmoothing() && !gain.isSmoothing()
+           && responseLevel == finalResponseLevel;
+}
+
+void ConvolutionReverbPlugin::mixAtSettledLevels(Buffer& dry,
+                                                 Buffer& output) noexcept
+{
+    auto wetLevel = mix.getCurrent();
+    auto dryLevel = 1.f - wetLevel * responseLevel;
+
+    output.applyGain(wetLevel);
+
+    for (auto channel = 0; channel < output.getNumChannels(); ++channel)
+    {
+        auto dryChannel = std::min(channel, dry.getNumChannels() - 1);
+        output.getSingleChannel(channel).addFrom(dry.getSingleChannel(dryChannel),
+                                                 dryLevel);
+    }
+
+    output.applyGain(gain.getCurrent());
+}
+
+void ConvolutionReverbPlugin::mixAtRampingLevels(const Buffer& dry,
+                                                 Buffer& output) noexcept
+{
+    for (auto n = 0; n < output.getNumSamples(); ++n)
+    {
+        auto wetLevel = mix.next();
+        auto dryLevel = 1.f - wetLevel * getNextResponseLevel();
+        auto level = gain.next();
+
+        for (auto channel = 0; channel < output.getNumChannels(); ++channel)
+        {
+            auto dryChannel = std::min(channel, dry.getNumChannels() - 1);
+            auto mixed =
+                dry[dryChannel][n] * dryLevel + output[channel][n] * wetLevel;
+            output[channel][n] = mixed * level;
+        }
+    }
 }
 
 float ConvolutionReverbPlugin::getNextResponseLevel() noexcept

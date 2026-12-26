@@ -2,8 +2,11 @@
 #include "../Common/ByteOrder.h"
 #include "ConversionRules.h"
 
+#include <ESIMD/ESIMD.h>
+
 #include <algorithm>
 #include <bit>
+#include <cstring>
 #include <type_traits>
 
 namespace MakeASound::Files::Detail
@@ -121,6 +124,65 @@ void store(std::uint8_t* out, Sample sample) noexcept
     }
 }
 
+template <Encoding encoding>
+void encodeSamples(const float* in, std::uint8_t* out, int count) noexcept
+{
+    if constexpr (encoding == Encoding::int16LE)
+        esimd::floatToInt16(in, out, count);
+    else if constexpr (encoding == Encoding::int24LE)
+        esimd::floatToInt24(in, out, count);
+    else
+        std::memcpy(out, in, (std::size_t) count * sizeof(float));
+}
+
+inline bool isFullStereo(const float* const* channels, int numChannels) noexcept
+{
+    return numChannels == 2 && channels[0] != nullptr && channels[1] != nullptr;
+}
+
+inline void interleave(const float* const* channels,
+                       int numChannels,
+                       int firstFrame,
+                       int numFrames,
+                       float* out) noexcept
+{
+    if (isFullStereo(channels, numChannels))
+        return esimd::interleave(
+            channels[0] + firstFrame, channels[1] + firstFrame, out, numFrames);
+
+    for (auto channel = 0; channel < numChannels; ++channel)
+    {
+        auto* in = channels[channel];
+
+        for (auto frame = 0; frame < numFrames; ++frame)
+            out[frame * numChannels + channel] =
+                in == nullptr ? 0.0f : in[firstFrame + frame];
+    }
+}
+
+template <Encoding encoding>
+void encodeInBlocks(const float* const* channels,
+                    int numChannels,
+                    int firstFrame,
+                    int numFrames,
+                    std::uint8_t* out) noexcept
+{
+    auto blockFrames = floatBlockSize / numChannels;
+    FloatBlock block;
+
+    for (auto done = 0; done < numFrames;)
+    {
+        auto count = std::min(blockFrames, numFrames - done);
+        auto numSamples = count * numChannels;
+
+        interleave(channels, numChannels, firstFrame + done, count, block.data());
+        encodeSamples<encoding>(block.data(), out, numSamples);
+
+        out += numSamples * bytesPerSample(encoding);
+        done += count;
+    }
+}
+
 template <Encoding encoding, typename Sample>
 void encodeFrames(const Sample* const* channels,
                   int numChannels,
@@ -128,6 +190,19 @@ void encodeFrames(const Sample* const* channels,
                   int numFrames,
                   std::uint8_t* out) noexcept
 {
+    if constexpr (std::is_same_v<Sample, float> && hasVectorConversion(encoding))
+    {
+        if (numChannels == 1 && channels[0] != nullptr)
+            return encodeSamples<encoding>(channels[0] + firstFrame, out, numFrames);
+
+        constexpr auto anyChannelCount = isInteger(encoding);
+
+        if ((anyChannelCount && numChannels <= floatBlockSize)
+            || isFullStereo(channels, numChannels))
+            return encodeInBlocks<encoding>(
+                channels, numChannels, firstFrame, numFrames, out);
+    }
+
     constexpr auto width = bytesPerSample(encoding);
     constexpr auto silence =
         std::uint8_t {encoding == Encoding::unsigned8 ? 0x80 : 0};

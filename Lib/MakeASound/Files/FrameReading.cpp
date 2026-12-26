@@ -2,8 +2,11 @@
 #include "../Common/ByteOrder.h"
 #include "ConversionRules.h"
 
+#include <ESIMD/ESIMD.h>
+
 #include <algorithm>
 #include <bit>
+#include <cstring>
 #include <type_traits>
 
 namespace MakeASound::Files::Detail
@@ -76,6 +79,38 @@ Sample decodeAt(const std::uint8_t* in) noexcept
     }
 }
 
+template <Encoding encoding>
+void decodeSamples(const std::uint8_t* in, float* out, int count) noexcept
+{
+    if constexpr (encoding == Encoding::int16LE)
+        esimd::int16ToFloat(in, out, count);
+    else if constexpr (encoding == Encoding::int24LE)
+        esimd::int24ToFloat(in, out, count);
+    else
+        std::memcpy(out, in, (std::size_t) count * sizeof(float));
+}
+
+template <Encoding encoding>
+void decodeStereo(const std::uint8_t* bytes,
+                  int numFrames,
+                  float* left,
+                  float* right) noexcept
+{
+    constexpr auto blockFrames = floatBlockSize / 2;
+    FloatBlock block;
+
+    for (auto done = 0; done < numFrames;)
+    {
+        auto count = std::min(blockFrames, numFrames - done);
+
+        decodeSamples<encoding>(bytes, block.data(), count * 2);
+        esimd::deinterleave(block.data(), left + done, right + done, count);
+
+        bytes += count * 2 * bytesPerSample(encoding);
+        done += count;
+    }
+}
+
 template <Encoding encoding, typename Sample>
 void decodeFrames(const std::uint8_t* bytes,
                   int numFrames,
@@ -83,6 +118,16 @@ void decodeFrames(const std::uint8_t* bytes,
                   Sample* const* dest,
                   int destOffset) noexcept
 {
+    if constexpr (std::is_same_v<Sample, float> && hasVectorConversion(encoding))
+    {
+        if (numChannels == 1 && dest[0] != nullptr)
+            return decodeSamples<encoding>(bytes, dest[0] + destOffset, numFrames);
+
+        if (numChannels == 2 && dest[0] != nullptr && dest[1] != nullptr)
+            return decodeStereo<encoding>(
+                bytes, numFrames, dest[0] + destOffset, dest[1] + destOffset);
+    }
+
     constexpr auto width = bytesPerSample(encoding);
     auto stride = numChannels * width;
 

@@ -67,6 +67,9 @@ private:
     bool loadSelection();
     void announceTailIfChanged() noexcept;
     void updateSmootherTargets() noexcept;
+    bool areLevelsSettled() const noexcept;
+    void mixAtSettledLevels(Buffer& dry, Buffer& output) noexcept;
+    void mixAtRampingLevels(const Buffer& dry, Buffer& output) noexcept;
     float getNextResponseLevel() noexcept;
 
     double announcedTailSeconds = 0.0;

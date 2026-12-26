@@ -45,7 +45,9 @@ private:
     };
 
     void fadeTo(float target, int fadeSamples, FadeAction action) noexcept;
-    bool advanceFade() noexcept;
+    bool isFading() const noexcept { return fade != fadeTarget; }
+    int advanceFade(float* levels, int maxCount) noexcept;
+    void finishFade() noexcept;
 
     SamplePtr sample;
     double position = 0.0;
