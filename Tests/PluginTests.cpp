@@ -92,9 +92,11 @@ struct RecordingListener : HostEditListener
     void performParameterEdit(int, float) noexcept override {}
     void endParameterEdit(int) noexcept override {}
     void latencyChanged() noexcept override { ++latency; }
+    void tailChanged() noexcept override { ++tail; }
     void parameterInfoChanged() noexcept override { ++info; }
 
     int latency = 0;
+    int tail = 0;
     int info = 0;
 };
 
@@ -1383,15 +1385,19 @@ auto tListener = test("Plugin/hostNotificationsReachTheListener") = []
     auto& plugin = wrapper.plugin();
 
     plugin.notifyHostLatencyChanged();
+    plugin.notifyHostTailChanged();
 
     auto listener = RecordingListener {};
     plugin.setHostEditListener(&listener);
     plugin.notifyHostLatencyChanged();
+    check(listener.tail == 0);
+    plugin.notifyHostTailChanged();
     plugin.notifyHostParameterInfoChanged();
     plugin.notifyHostParameterInfoChanged();
 
     check(plugin.hostEditListener() == &listener);
     check(listener.latency == 1);
+    check(listener.tail == 1);
     check(listener.info == 2);
 };
 

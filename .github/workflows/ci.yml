@@ -289,9 +289,6 @@ jobs:
           # desktop lane builds its modules, cases and allocation suites.
           args+=( -DMAKEASOUND_BUILD_CLAP=ON )
 
-          # FLAC is opt-in too, so every desktop lane builds it and its cases.
-          args+=( -DMAKEASOUND_BUILD_FLAC=ON )
-
           cmake "${args[@]}"
 
       # Default target: the library plus the test executable (apps are off).

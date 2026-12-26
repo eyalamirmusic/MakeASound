@@ -679,6 +679,73 @@ auto tTail = test("CLAP/theTailIsReportedInSamples") = []
     check(host.tail->get(host.clap) == std::numeric_limits<uint32_t>::max());
 };
 
+auto tTailChange = test("CLAP/aTailChangeIsToldOnceFromTheNextBlock") = []
+{
+    auto host = PluginHost<TailPlugin> {};
+    auto& plugin = host.plugin();
+    host.fillBlock(blockSize);
+    host.run();
+    check(host.host.tailChanges == 0);
+
+    plugin.tail = 4800;
+    plugin.notifyHostTailChanged();
+    check(host.host.processRequests == 1);
+    plugin.tail = 9600;
+    plugin.notifyHostTailChanged();
+    check(host.host.tailChanges == 0);
+
+    host.flush();
+    host.clap->on_main_thread(host.clap);
+    check(host.host.tailChanges == 0);
+
+    host.run();
+    check(host.host.tailChanges == 1);
+    check(host.tail->get(host.clap) == 9600);
+
+    host.run();
+    check(host.host.tailChanges == 1);
+    check(host.host.restarts == 0);
+};
+
+auto tTailWhileInactive = test("CLAP/aTailChangeWhileInactiveWaitsForABlock") = []
+{
+    auto host = PluginHost<TailPlugin> {};
+    host.stop();
+
+    host.plugin().tail = 4800;
+    host.plugin().notifyHostTailChanged();
+    check(host.host.processRequests == 0);
+
+    host.flush();
+    check(host.configure(48000.0, maxBlock));
+    check(host.host.tailChanges == 0);
+
+    host.fillBlock(blockSize);
+    host.run();
+    check(host.host.tailChanges == 1);
+};
+
+auto tTailUnsupported = test("CLAP/aHostWithoutTheTailExtensionIsNotTold") = []
+{
+    auto host = PluginHost<TailPlugin>(
+        [](const clap_host* h)
+        {
+            TestHost::self(h).offersTail = false;
+            auto* adapter = new MakeASound::CLAP::Adapter(
+                h, &testDescriptor(), EA::makeOwned<TailPlugin>());
+            return adapter->clapPlugin();
+        },
+        0);
+
+    host.plugin().tail = 4800;
+    host.plugin().notifyHostTailChanged();
+    host.fillBlock(blockSize);
+    check(host.run() == CLAP_PROCESS_CONTINUE);
+    check(host.host.tailChanges == 0);
+    check(host.host.processRequests == 0);
+    check(host.tail->get(host.clap) == 4800);
+};
+
 auto tRender = test("CLAP/anOfflineRenderReachesTheBlockAsOffline") = []
 {
     auto host = PluginHost<GainPlugin> {};

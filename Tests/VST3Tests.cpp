@@ -2339,6 +2339,18 @@ auto tLatency = test("VST3/latencyRestartsOnceTheHostHasABaseline") = []
           == static_cast<Steinberg::uint32>(Plugin::infiniteTail - 1));
 };
 
+auto tTailChange = test("VST3/aTailChangeRestartsNothing") = []
+{
+    auto host = AdapterHost<LatencyPlugin> {};
+    check(host.adapter->getLatencySamples() == 0);
+    auto restarts = host.handler.restarts.size();
+
+    host.plugin().tail = 256;
+    host.plugin().notifyHostTailChanged();
+    check(host.handler.restarts.size() == restarts);
+    check(host.adapter->getTailSamples() == 256);
+};
+
 auto tInfoChanged = test("VST3/parameterInfoChangedRestartsTitles") = []
 {
     auto host = AdapterHost<LatencyPlugin> {};

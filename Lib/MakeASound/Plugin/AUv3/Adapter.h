@@ -117,6 +117,7 @@ public:
     void performParameterEdit(int index, float normalized) noexcept override;
     void endParameterEdit(int index) noexcept override;
     void latencyChanged() noexcept override;
+    void tailChanged() noexcept override;
     void parameterInfoChanged() noexcept override;
     void parameterValuesChanged() noexcept override;
 

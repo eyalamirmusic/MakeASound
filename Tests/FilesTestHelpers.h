@@ -50,6 +50,25 @@ AllocationStats allocationsIn(Fn&& fn)
     return stopWatchingAllocations();
 }
 
+// Makes the global operator new fail on any thread for anything larger.
+void setLargestAllocation(std::size_t numBytes) noexcept;
+
+struct ScopedAllocationLimit
+{
+    explicit ScopedAllocationLimit(std::size_t numBytes) noexcept
+    {
+        setLargestAllocation(numBytes);
+    }
+
+    ~ScopedAllocationLimit()
+    {
+        setLargestAllocation(std::numeric_limits<std::size_t>::max());
+    }
+
+    ScopedAllocationLimit(const ScopedAllocationLimit&) = delete;
+    ScopedAllocationLimit& operator=(const ScopedAllocationLimit&) = delete;
+};
+
 // Appends numbers and text in either byte order.
 struct ByteWriter
 {

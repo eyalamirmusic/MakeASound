@@ -167,6 +167,12 @@ void Plugin::notifyHostLatencyChanged() noexcept
         editListener->latencyChanged();
 }
 
+void Plugin::notifyHostTailChanged() noexcept
+{
+    if (editListener != nullptr)
+        editListener->tailChanged();
+}
+
 void Plugin::fitBypassDelay() noexcept
 {
     if (hostBypass == nullptr)

@@ -1,7 +1,6 @@
 set(CMAKE_FOLDER Lib/MSampler)
 
 add_library(MSampler STATIC
-        MessageThreadPtr.cpp
         Sample.cpp
         SampleLoading.cpp
         SampleVoice.cpp
@@ -11,12 +10,6 @@ if (MAKEASOUND_BUILD_OGG_VORBIS)
     target_sources(MSampler PRIVATE SampleLoadingOggVorbis-On.cpp)
 else ()
     target_sources(MSampler PRIVATE SampleLoadingOggVorbis-Off.cpp)
-endif ()
-
-if (MAKEASOUND_BUILD_FLAC)
-    target_sources(MSampler PRIVATE SampleLoadingFlac-On.cpp)
-else ()
-    target_sources(MSampler PRIVATE SampleLoadingFlac-Off.cpp)
 endif ()
 
 add_library(MakeASound::MSampler ALIAS MSampler)

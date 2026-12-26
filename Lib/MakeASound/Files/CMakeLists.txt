@@ -9,7 +9,8 @@ add_library(MakeASoundFiles STATIC
         WavReader.cpp
         WavWriter.cpp
         AiffReader.cpp
-        AiffWriter.cpp)
+        AiffWriter.cpp
+        AudioFileLoading.cpp)
 
 if (WIN32)
     target_sources(MakeASoundFiles PRIVATE FileAccess-Windows.cpp)
@@ -25,10 +26,13 @@ endif ()
 
 if (MAKEASOUND_BUILD_FLAC)
     target_sources(MakeASoundFiles PRIVATE
+            AudioFileLoadingFlac-On.cpp
             FlacPriming.cpp
             FlacReader.cpp
             FlacWriter.cpp)
     target_link_libraries(MakeASoundFiles PRIVATE FLAC::FLAC)
+else ()
+    target_sources(MakeASoundFiles PRIVATE AudioFileLoadingFlac-Off.cpp)
 endif ()
 
 add_library(MakeASound::Files ALIAS MakeASoundFiles)

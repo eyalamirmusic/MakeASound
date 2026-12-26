@@ -2,6 +2,7 @@
 #include "MessageThreadPlatform.h"
 
 #include "../../Common/Common.h"
+#include "../../Realtime/MessageThreadPtr.h"
 
 #include <eacp/Core/Platform/Platform.h>
 #include <eacp/Core/Threads/EventLoop.h>
@@ -102,8 +103,14 @@ void adoptHostMessageThread()
 
 void releaseHostMessageThread()
 {
-    if (eacp::Platform::isDLL())
-        eacp::Threads::detachCurrentThreadAsMain();
+    if (!eacp::Platform::isDLL())
+        return;
+
+    while (reapMessageThreadPtrsNow() > 0)
+    {
+    }
+
+    eacp::Threads::detachCurrentThreadAsMain();
 }
 
 void startReclaiming(Reclaimable& reclaimable)

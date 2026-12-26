@@ -12,3 +12,4 @@
 #include "WavWriter.h"
 #include "AiffReader.h"
 #include "AiffWriter.h"
+#include "AudioFileLoading.h"

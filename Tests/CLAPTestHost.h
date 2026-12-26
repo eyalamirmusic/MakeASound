@@ -55,6 +55,7 @@ struct TestHost
 
         state.mark_dirty = [](const clap_host* h) { self(h).dirtyMarks++; };
         latency.changed = [](const clap_host* h) { self(h).latencyChanges++; };
+        tail.changed = [](const clap_host* h) { self(h).tailChanges++; };
 
         threadCheck.is_main_thread = [](const clap_host*) { return true; };
         threadCheck.is_audio_thread = [](const clap_host*) { return true; };
@@ -161,6 +162,9 @@ struct TestHost
         if (std::strcmp(id, CLAP_EXT_LATENCY) == 0)
             return &me.latency;
 
+        if (std::strcmp(id, CLAP_EXT_TAIL) == 0 && me.offersTail)
+            return &me.tail;
+
         if (std::strcmp(id, CLAP_EXT_THREAD_CHECK) == 0)
             return &me.threadCheck;
 
@@ -190,7 +194,7 @@ struct TestHost
     void clearRecords()
     {
         flushRequests = restarts = processRequests = callbacks = 0;
-        dirtyMarks = latencyChanges = 0;
+        dirtyMarks = latencyChanges = tailChanges = 0;
         rescans.clear();
         resizeHintsChanges = showRequests = hideRequests = 0;
         resizeRequests.clear();
@@ -201,6 +205,7 @@ struct TestHost
     clap_host_params params {};
     clap_host_state state {};
     clap_host_latency latency {};
+    clap_host_tail tail {};
     clap_host_thread_check threadCheck {};
     clap_host_track_info trackInfo {};
     clap_host_posix_fd_support posixFd {};
@@ -223,6 +228,10 @@ struct TestHost
     int callbacks = 0;
     int dirtyMarks = 0;
     int latencyChanges = 0;
+    int tailChanges = 0;
+
+    // Set before the plugin's init.
+    bool offersTail = true;
     std::vector<uint32_t> rescans;
 
     // clap.gui's host side, offered unless turned off before the plugin's init:

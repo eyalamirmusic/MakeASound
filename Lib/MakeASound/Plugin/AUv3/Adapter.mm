@@ -999,6 +999,11 @@ void Adapter::latencyChanged() noexcept
     notifyHostIfLatencyChanged();
 }
 
+void Adapter::tailChanged() noexcept
+{
+    notifyKeyChanged(@"tailTime");
+}
+
 // The tree hears of each value that moved now rather than at the next tick.
 void Adapter::parameterValuesChanged() noexcept
 {

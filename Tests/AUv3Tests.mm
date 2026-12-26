@@ -1472,6 +1472,21 @@ auto tLatency = test("AUv3/aLatencyChangeIsObservedOnceTheHostHasABaseline") = [
     check(std::isinf(host.unit.tailTime) && host.unit.tailTime > 0.0);
 };
 
+auto tTailChange = test("AUv3/aTailChangeIsObservedAndReadBack") = []
+{
+    auto standIn = ScopedStandIn<LatencyPlugin>(Module::gainStandIn);
+    auto host = UnitHost<LatencyPlugin>("Gain");
+    auto& plugin = host.plugin();
+    auto tail = ScopedKeyObserver(host.unit, @"tailTime");
+    auto latency = ScopedKeyObserver(host.unit, @"latency");
+
+    plugin.tail = 4800;
+    plugin.notifyHostTailChanged();
+    check(tail.count() == 1);
+    check(latency.count() == 0);
+    check(near(host.unit.tailTime, 4800.0 / sampleRate));
+};
+
 auto tTreeRebuilt = test("AUv3/parameterInfoChangedRebuildsTheTree") = []
 {
     auto host = UnitHost<GainPlugin>("Gain");

@@ -9,7 +9,7 @@
 #include <algorithm>
 #include <utility>
 
-namespace MakeASound::MSampler
+namespace MakeASound
 {
 
 namespace
@@ -116,4 +116,4 @@ int reapMessageThreadPtrsNow()
     return getReaper().reap();
 }
 
-} // namespace MakeASound::MSampler
+} // namespace MakeASound

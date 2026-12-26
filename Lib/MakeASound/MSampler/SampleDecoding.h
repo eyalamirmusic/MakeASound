@@ -1,52 +1,29 @@
 #pragma once
 
 #include "Sample.h"
-#include "../Files/ByteStreams.h"
+#include "../Files/AudioFileDecoding.h"
 #include "../Files/MemoryStreams.h"
 
-#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
-#include <vector>
+#include <optional>
+#include <utility>
 
 namespace MakeASound::MSampler::Decoding
 {
+inline SamplePtr toSample(std::optional<Files::LoadedAudio> loaded)
+{
+    if (!loaded)
+        return nullptr;
+
+    return makeSample(std::move(loaded->audio), loaded->sampleRate);
+}
+
 template <typename Reader>
 SamplePtr decode(Files::ByteSource& source)
 {
-    auto reader = Reader();
-
-    if (!reader.open(source))
-        return nullptr;
-
-    auto channels = reader.numChannels();
-    auto frames = reader.numFrames();
-    auto rate = reader.sampleRate();
-
-    if (channels <= 0 || frames <= 0 || rate <= 0.0
-        || frames > std::numeric_limits<int>::max())
-        return nullptr;
-
-    auto numFrames = static_cast<int>(frames);
-    auto audio = Buffer(channels, numFrames);
-
-    constexpr auto maxFramesPerRead = 65536;
-    auto pointers = std::vector<float*>(static_cast<std::size_t>(channels));
-
-    for (auto start = 0; start < numFrames; start += maxFramesPerRead)
-    {
-        auto count = std::min(maxFramesPerRead, numFrames - start);
-
-        for (auto channel = 0; channel < channels; ++channel)
-            pointers[static_cast<std::size_t>(channel)] =
-                audio.getChannelPointer(channel) + start;
-
-        if (!reader.read(start, count, pointers.data()))
-            return nullptr;
-    }
-
-    return makeSample(std::move(audio), rate);
+    return toSample(Files::Detail::decodeFile<Reader>(source));
 }
 
 template <typename Reader>

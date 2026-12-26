@@ -10,6 +10,14 @@ else ()
     message(STATUS "Visualizer skipped (needs MakeASoundGPU and MakeASoundPluginUI)")
 endif ()
 
+if (MAKEASOUND_BUILD_FLAC AND TARGET MakeASoundConvolution
+        AND TARGET MakeASoundPluginUI)
+    add_subdirectory(ConvolutionReverb)
+else ()
+    message(STATUS "ConvolutionReverb skipped (needs MAKEASOUND_BUILD_FLAC, "
+            "MakeASoundConvolution and MakeASoundPluginUI)")
+endif ()
+
 # A custom standalone app needs the default one's window tier to compose, and
 # this one is a desktop app: a second window and a menu bar.
 if (TARGET MakeASoundStandalone AND NOT IOS AND NOT ANDROID)

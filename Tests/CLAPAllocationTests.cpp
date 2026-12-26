@@ -71,6 +71,17 @@ auto tHeldPath = test("Allocations/clapHeldParameterPathIsOffTheHeap") = []
     check(!host.out.ofType(CLAP_EVENT_PARAM_GESTURE_END).empty());
 };
 
+auto tTailChange = test("Allocations/clapTailChangeIsOffTheHeap") = []
+{
+    auto host = PluginHost<GainPlugin> {};
+    host.fillBlock(maxBlock);
+    host.run();
+
+    check(allocationsIn([&] { host.plugin().notifyHostTailChanged(); }) == 0);
+    check(allocationsIn([&] { host.run(); }) == 0);
+    check(host.host.tailChanges == 1);
+};
+
 auto tIdleEdits = test("Allocations/clapIdleEditorEditsAreOffTheHeap") = []
 {
     auto host = PluginHost<GainPlugin> {};

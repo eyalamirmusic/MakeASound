@@ -97,13 +97,22 @@ target_sources(MakeASoundCoreTests PRIVATE TextTests.cpp SampleFifoTests.cpp)
 nano_add_executable(MakeASoundFilesTests
         SOURCES FilesWavReaderTests.cpp FilesWavWriterTests.cpp
         FilesAiffReaderTests.cpp FilesAiffWriterTests.cpp FilesStreamTests.cpp
-        FilesHardeningTests.cpp
+        FilesHardeningTests.cpp FilesAudioFileLoadingTests.cpp
         CoreByteOrderTests.cpp
         FilesAllocationHook.cpp
         TARGETS MakeASoundFiles
         NIGHTLY_MATCHING "${makeasound_nightly_matching}")
 _makeasound_test_target(MakeASoundFilesTests)
 _makeasound_web_suite(MakeASoundFilesTests)
+
+# The impulse response player, on no device or plugin library. Its cases need
+# threads, which node's suites do not have.
+if (NOT EMSCRIPTEN)
+    nano_add_executable(MakeASoundConvolutionTests
+            SOURCES IRPlayerTests.cpp FilesAllocationHook.cpp
+            TARGETS MakeASoundConvolution)
+    _makeasound_test_target(MakeASoundConvolutionTests)
+endif ()
 
 # Ogg Vorbis, only with MAKEASOUND_BUILD_OGG_VORBIS. Its fixture, Fixtures/Tone.ogg,
 # reaches the cases as ToneOgg.inc, its bytes written out at configure time (see
@@ -139,8 +148,11 @@ if (MAKEASOUND_BUILD_FLAC)
 
     target_sources(MakeASoundFilesTests PRIVATE
             FilesFlacReaderTests.cpp
-            FilesFlacWriterTests.cpp)
+            FilesFlacWriterTests.cpp
+            FilesAudioFileLoadingFlacTests.cpp)
     target_include_directories(MakeASoundFilesTests PRIVATE "${flac_generated}")
+else ()
+    target_sources(MakeASoundFilesTests PRIVATE FilesAudioFileLoadingFlacOffTests.cpp)
 endif ()
 
 # MSampler rendered offline, pumping eacp's message loop to see samples freed on
@@ -209,6 +221,7 @@ set(MAKEASOUND_TEST_SOURCES
         RealtimeTests.cpp
         ConvolverTests.cpp
         FFTTests.cpp
+        MultiChannelConvolverTests.cpp
         SincResamplerTests.cpp
         TestSynthTests.cpp)
 
@@ -227,6 +240,11 @@ endif ()
 if (TARGET VisualizerHeadless)
     list(APPEND MAKEASOUND_TEST_SOURCES VisualizerTests.cpp)
     list(APPEND MAKEASOUND_TEST_TARGETS VisualizerHeadless VisualizerCore)
+endif ()
+
+if (TARGET ConvolutionReverbCore)
+    list(APPEND MAKEASOUND_TEST_SOURCES ConvolutionReverbTests.cpp)
+    list(APPEND MAKEASOUND_TEST_TARGETS ConvolutionReverbCore)
 endif ()
 
 # The voice-processing backend, Apple's only, driven through its event entry point.
@@ -753,7 +771,7 @@ if (APPLE OR LINUX)
             AllocationTests.cpp
             RealtimeThreadAllocationTests.cpp)
 
-    list(APPEND MAKEASOUND_TEST_TARGETS AllocationsChecker)
+    list(APPEND MAKEASOUND_TEST_TARGETS AllocationsChecker MakeASoundConvolution)
 
     if (MAKEASOUND_BUILD_PLUGIN)
         list(APPEND MAKEASOUND_TEST_SOURCES PluginAllocationTests.cpp)

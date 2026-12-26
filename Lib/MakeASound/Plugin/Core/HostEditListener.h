@@ -23,6 +23,9 @@ public:
     // latencySamples() moved for a reason no parameter edit carries.
     virtual void latencyChanged() noexcept {}
 
+    // tailSamples() moved, and already returns the new length.
+    virtual void tailChanged() noexcept {}
+
     // A parameter's name, range or text changed: the host should re-read them.
     virtual void parameterInfoChanged() noexcept {}
 
