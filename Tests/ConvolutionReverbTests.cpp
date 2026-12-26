@@ -473,7 +473,9 @@ auto tAnnounces = test("ConvolutionReverb/tellsTheHostOfANewTail") = []
 
     auto folder = TestFiles::freshFolder("ConvolutionReverb", "Announces");
     check(plugin.selectFile(writeResponse(folder)));
-    check(host.takeTails() == Tails {plugin.tailSamples()});
+    auto fileTails = host.takeTails();
+    check(plugin.tailSamples() > 0 && plugin.tailSamples() != 19200);
+    check(fileTails == Tails {plugin.tailSamples()});
 };
 
 auto tPanel = test("ConvolutionReverb/panelShowsAndStepsTheSelection") = []
