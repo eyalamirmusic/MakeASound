@@ -1663,6 +1663,11 @@ void Adapter::latencyChanged() noexcept
     notifyHostIfLatencyChanged();
 }
 
+void Adapter::tailChanged() noexcept
+{
+    PropertyChanged(kAudioUnitProperty_TailTime, kAudioUnitScope_Global, 0);
+}
+
 void Adapter::parameterInfoChanged() noexcept
 {
     PropertyChanged(kAudioUnitProperty_ParameterList, kAudioUnitScope_Global, 0);

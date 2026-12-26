@@ -32,6 +32,11 @@ A C++20 library for platform-agnostic audio, MIDI and audio plugins.
 - PCM 8 to 32 bits and IEEE float 32 and 64 bits; AIFF writes big-endian PCM, or as AIFF-C little-endian 16-bit `sowt` and `fl32`/`fl64` floats.
 - Opt-in (`MAKEASOUND_BUILD_FLAC`): FLAC reading at 4 to 32 bits and writing at 16 or 24.
 
+**Convolution** (`MakeASoundConvolution`)
+
+- An `IRPlayer` that convolves mono or stereo audio with an impulse response, without latency, loaded from WAV, AIFF or (opt-in, `MAKEASOUND_BUILD_FLAC`) FLAC.
+- A new response is resampled on a background thread and crossfaded in while audio runs.
+
 **Sample playback** (`MSampler`)
 
 - Decoded, shareable `Sample`s, loaded from WAV, AIFF or (opt-in, `MAKEASOUND_BUILD_OGG_VORBIS` and `MAKEASOUND_BUILD_FLAC`) Ogg Vorbis and FLAC bytes in memory or any `ByteSource`, and always freed on the message thread (`makeMessageThreadPtr`).
@@ -390,7 +395,7 @@ writer.finish();
 
 `MSampler` (alias `MakeASound::MSampler`, namespace `MS::MSampler`, umbrella `<MakeASound/MSampler/MSampler.h>`) plays decoded samples for a game. It links the core and `MakeASoundFiles`, and uses the core's eacp-core for the message thread (`-DMAKEASOUND_BUILD_MSAMPLER=OFF` leaves it out). The `Mixer` is a `Processor`, so `Engine` runs it, or a device callback can call `render(buffer)` itself.
 
-`loadWav` and `loadAiff` are always there. `-DMAKEASOUND_BUILD_OGG_VORBIS=ON` (default OFF) fetches stb_vorbis (public domain) and adds `Files::OggVorbisReader` and a working `loadOggVorbis`; without it `loadOggVorbis` is still declared and loads nothing, and `canLoadOggVorbis()` says which build this is. `loadFlac` and `canLoadFlac()` work the same way with `-DMAKEASOUND_BUILD_FLAC=ON`. `loadAudioFile` takes bytes starting with an Ogg page (`OggS`) as Ogg Vorbis, bytes starting with `fLaC` as FLAC, and anything else as WAV, then AIFF.
+`loadWav` and `loadAiff` are always there. `-DMAKEASOUND_BUILD_OGG_VORBIS=ON` (default OFF) fetches stb_vorbis (public domain) and adds `Files::OggVorbisReader` and a working `loadOggVorbis`; without it `loadOggVorbis` is still declared and loads nothing, and `canLoadOggVorbis()` says which build this is. `loadFlac` and `canLoadFlac()` work the same way with `-DMAKEASOUND_BUILD_FLAC=ON`, the default when MakeASound is the top-level project and OFF when it is a dependency. `loadAudioFile` takes bytes starting with an Ogg page (`OggS`) as Ogg Vorbis, bytes starting with `fLaC` as FLAC, and anything else as WAV, then AIFF.
 
 ```cpp
 #include <MakeASound/MakeASound.h>
@@ -507,7 +512,7 @@ makeasound_add_plugin(Gain
         SOURCES GainPlugin.cpp)
 ```
 
-`Plugins/Gain` and `Plugins/Synth` are complete examples.
+`Plugins/Gain` and `Plugins/Synth` are complete examples. `Plugins/ConvolutionReverb` (built with `MAKEASOUND_BUILD_FLAC`) adds an editor of its own, embedded resources and state besides the parameters.
 
 ### Editors
 

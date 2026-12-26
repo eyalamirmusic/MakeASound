@@ -16,9 +16,13 @@ std::atomic<bool> watching {false};
 std::atomic<std::int64_t> count {0};
 std::atomic<std::size_t> largest {0};
 std::atomic<std::size_t> total {0};
+std::atomic<std::size_t> largestAllowed {std::numeric_limits<std::size_t>::max()};
 
 void* allocate(std::size_t size) noexcept
 {
+    if (size > largestAllowed.load(std::memory_order_relaxed))
+        return nullptr;
+
     if (watching.load(std::memory_order_relaxed))
     {
         count.fetch_add(1, std::memory_order_relaxed);
@@ -52,6 +56,11 @@ AllocationStats stopWatchingAllocations() noexcept
     return {FilesAllocationHook::count.load(),
             FilesAllocationHook::largest.load(),
             FilesAllocationHook::total.load()};
+}
+
+void setLargestAllocation(std::size_t numBytes) noexcept
+{
+    FilesAllocationHook::largestAllowed = numBytes;
 }
 } // namespace FilesTestHelpers
 

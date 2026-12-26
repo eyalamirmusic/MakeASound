@@ -2072,6 +2072,7 @@ auto tResetFirst = test("AU/aResetBeforeAnyRenderIsHarmless") = []
 struct PropertyLog
 {
     int latency = 0;
+    int tail = 0;
     int parameterList = 0;
     int bypass = 0;
     int classInfo = 0;
@@ -2080,13 +2081,16 @@ struct PropertyLog
 void recordProperty(void* refCon,
                     AudioUnit,
                     AudioUnitPropertyID id,
-                    AudioUnitScope,
-                    AudioUnitElement)
+                    AudioUnitScope scope,
+                    AudioUnitElement element)
 {
     auto& log = *static_cast<PropertyLog*>(refCon);
 
     if (id == kAudioUnitProperty_Latency)
         ++log.latency;
+    else if (id == kAudioUnitProperty_TailTime && scope == kAudioUnitScope_Global
+             && element == 0)
+        ++log.tail;
     else if (id == kAudioUnitProperty_ParameterList)
         ++log.parameterList;
     else if (id == kAudioUnitProperty_BypassEffect)
@@ -2177,6 +2181,34 @@ auto tLatency = test("AU/aLatencyChangeIsPostedOnceTheHostHasABaseline") = []
 
     plugin.notifyHostParameterInfoChanged();
     check(log.parameterList == 1);
+};
+
+auto tTailChange = test("AU/aTailChangeIsPostedAndReadBack") = []
+{
+    auto standIn = ScopedStandIn<LatencyPlugin>(Module::gainStandIn);
+    auto host = UnitHost<LatencyPlugin>("Gain");
+    auto& plugin = host.plugin();
+    auto log = PropertyLog {};
+
+    for (auto id: {kAudioUnitProperty_TailTime, kAudioUnitProperty_Latency})
+        check(AudioUnitAddPropertyListener(host.unit, id, &recordProperty, &log)
+              == noErr);
+
+    plugin.tail = 4800;
+    plugin.notifyHostTailChanged();
+    check(log.tail == 1);
+    check(log.latency == 0);
+
+    auto tail = Float64 {-1.0};
+    auto size = UInt32 {sizeof(tail)};
+    check(AudioUnitGetProperty(host.unit,
+                               kAudioUnitProperty_TailTime,
+                               kAudioUnitScope_Global,
+                               0,
+                               &tail,
+                               &size)
+          == noErr);
+    check(near(tail, 4800.0 / sampleRate));
 };
 
 template <typename P>

@@ -258,6 +258,11 @@ public:
     HostEditListener* hostEditListener() const noexcept { return editListener; }
 
     void notifyHostLatencyChanged() noexcept;
+
+    // Message thread, once tailSamples() returns the new length. AU, AUv3 and
+    // CLAP hosts are told; VST3 and AAX have no way to say it.
+    void notifyHostTailChanged() noexcept;
+
     void notifyHostParameterInfoChanged() noexcept;
 
     // Message thread. Many values moved at once: the host re-reads them all.

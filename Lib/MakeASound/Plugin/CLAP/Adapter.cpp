@@ -209,6 +209,7 @@ bool Adapter::init() noexcept
     hostParams = hostExtension<clap_host_params>(CLAP_EXT_PARAMS);
     hostState = hostExtension<clap_host_state>(CLAP_EXT_STATE);
     hostLatency = hostExtension<clap_host_latency>(CLAP_EXT_LATENCY);
+    hostTail = hostExtension<clap_host_tail>(CLAP_EXT_TAIL);
     threadCheck = hostExtension<clap_host_thread_check>(CLAP_EXT_THREAD_CHECK);
     hostTrackInfo = hostExtension<clap_host_track_info>(CLAP_EXT_TRACK_INFO);
 
@@ -399,6 +400,9 @@ clap_process_status Adapter::process(const clap_process& data) noexcept
 
     if (!restartRequested.load() && !knownLatency.isCurrent(plugin()))
         requestLatencyCheck();
+
+    if (tailChangePending.take())
+        hostTail->changed(host);
 
     return CLAP_PROCESS_CONTINUE;
 }
@@ -646,6 +650,18 @@ void Adapter::endParameterEdit(int index) noexcept
 void Adapter::latencyChanged() noexcept
 {
     checkLatency();
+}
+
+void Adapter::tailChanged() noexcept
+{
+    if (hostTail == nullptr)
+        return;
+
+    tailChangePending.raise();
+
+    // Wakes a sleeping plugin; an inactive one must not be activated by it.
+    if (active)
+        host->request_process(host);
 }
 
 bool Adapter::mappingsChanged() const noexcept

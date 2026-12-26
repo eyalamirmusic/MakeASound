@@ -5,6 +5,7 @@ add_library(MakeASoundDSP STATIC
         ComplexFFT.cpp
         Convolver.cpp
         FFT.cpp
+        MultiChannelConvolver.cpp
         PartitionedImpulseResponse.cpp
         SincResampler.cpp
         Spectrum.cpp

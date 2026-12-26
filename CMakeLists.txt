@@ -51,9 +51,11 @@ option(MAKEASOUND_BUILD_SPEECH
 # MSampler's loadOggVorbis() loads nothing.
 option(MAKEASOUND_BUILD_OGG_VORBIS
        "Fetch stb_vorbis (public domain) and build Ogg Vorbis reading in MakeASoundFiles and MSampler" OFF)
-# Off, nothing is fetched for it and MSampler's loadFlac() loads nothing.
+# Off, nothing is fetched for it, MSampler's loadFlac() loads nothing and the
+# ConvolutionReverb example is skipped.
 option(MAKEASOUND_BUILD_FLAC
-       "Fetch libFLAC (BSD) and build the FLAC reader and writer in MakeASoundFiles and FLAC loading in MSampler" OFF)
+       "Fetch libFLAC (BSD) and build the FLAC reader and writer in MakeASoundFiles and FLAC loading in MSampler"
+       ${PROJECT_IS_TOP_LEVEL})
 # Auto is Core MIDI, WinMM or the ALSA sequencer, and the null backend where the
 # platform has none (Android, Emscripten).
 set(MAKEASOUND_MIDI_BACKEND "Auto" CACHE STRING

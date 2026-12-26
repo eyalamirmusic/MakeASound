@@ -8,10 +8,13 @@
 #include "AllocationProbe.h"
 
 #include <MakeASound/MakeASound.h>
+#include <MakeASound/Convolution/MakeASoundConvolution.h>
 #include <MakeASound/DSP/MakeASoundDSP.h>
 #include <MakeASound/Common/Algorithms.h>
 #include <MakeASound/MIDI/MidiParser.h>
 #include <MakeASound/MiniAudio/MiniAudioDeviceManager.h>
+
+#include <eacp/Core/Utils/Time.h>
 
 #include <NanoTest/NanoTest.h>
 
@@ -1012,6 +1015,93 @@ auto tTwoStageConvolver = test("Allocations/twoStageConvolverStaysOffTheHeap") =
 
     check(count == 0);
     check(samples[0][3 * tailBlockSize] != 0.5f);
+};
+
+auto tMultiChannelConvolver =
+    test("Allocations/multiChannelConvolverStaysOffTheHeap") = []
+{
+    using MakeASound::DSP::MultiChannelConvolver;
+
+    constexpr auto blockSize = 32;
+    constexpr auto numSamples = 1000;
+
+    for (auto numResponses: {1, 2})
+        for (auto numInputs: {1, 2})
+            for (auto numOutputs: {1, 2, 3})
+            {
+                auto response = Buffer {numResponses, numSamples};
+                response.fill(0.5f);
+
+                auto convolver = MultiChannelConvolver {
+                    response, numInputs, numOutputs, blockSize};
+                auto samples = Buffer {3, numSamples};
+                samples.fill(0.5f);
+
+                auto count = allocationsIn(
+                    [&]
+                    {
+                        convolver.reset();
+
+                        for (auto length: {0, 1, blockSize, numSamples})
+                        {
+                            auto block = samples.getSubBuffer(0, length);
+                            convolver.process(block, block);
+                        }
+                    });
+
+                check(count == 0);
+                check(samples[0][numSamples - 1] != 0.5f);
+            }
+};
+
+auto tIRPlayer = test("Allocations/irPlayerSwapsResponsesOffTheHeap") = []
+{
+    using MakeASound::Convolution::IRPlayer;
+
+    constexpr auto maxBlockSize = 64;
+    constexpr auto numSamples = 1000;
+
+    auto makeResponse = [](int numChannels)
+    {
+        auto audio = Buffer {numChannels, 2 * numSamples};
+        audio.fill(0.5f);
+        return MakeASound::Files::LoadedAudio {std::move(audio), 44100.0};
+    };
+
+    auto player = IRPlayer {};
+    player.prepare(48000.0, maxBlockSize, 2, 2);
+
+    auto samples = Buffer {2, numSamples};
+    samples.fill(0.5f);
+
+    // Past the fade's end, so that it drops the outgoing convolver too.
+    auto countWhilePlaying = [&]
+    {
+        return allocationsIn(
+            [&]
+            {
+                for (auto call = 0; call < 5; ++call)
+                    player.process(samples, samples);
+            });
+    };
+
+    for (auto numChannels: {1, 2, 0})
+    {
+        if (numChannels == 0)
+            player.clear();
+        else
+            check(player.load(makeResponse(numChannels)));
+
+        for (auto wait = 0; wait < 10000 && player.isBuilding(); ++wait)
+            eacp::Time::sleepMS(1);
+
+        check(!player.isBuilding());
+        samples.fill(0.5f);
+        check(countWhilePlaying() == 0);
+        check(allocationsIn([&] { player.reset(); }) == 0);
+    }
+
+    check(samples[0][numSamples - 1] == 0.f);
 };
 
 auto tFirstSpectrumOperation =

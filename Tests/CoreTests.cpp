@@ -38,7 +38,20 @@ auto bufferCase = test("Core/Buffer") = []
     check(buffer.getChannelPointer(0)[4] == 0.0f);
 };
 
-auto clearChannelsCase = test("Core/Buffer/clearChannelsSkipsNullChannels") = []
+auto messageThreadPtrCase = test("Core/MessageThreadPtr/reapFreesOnlyUnowned") = []
+{
+    auto ptr = MakeASound::makeMessageThreadPtr<int>(3);
+    auto freed = std::weak_ptr<int>(ptr);
+
+    check(MakeASound::reapMessageThreadPtrsNow() == 0);
+
+    ptr.reset();
+    check(!freed.expired());
+    check(MakeASound::reapMessageThreadPtrsNow() == 1);
+    check(freed.expired());
+};
+
+auto clearChannelsCase =test("Core/Buffer/clearChannelsSkipsNullChannels") = []
 {
     auto left = std::array {1.0f, 1.0f, 1.0f};
     auto right = std::array {2.0f, 2.0f, 2.0f};

@@ -6,6 +6,7 @@
 #include "../Host/LatencyBaseline.h"
 #include "../Host/PluginMoveTracker.h"
 #include "../Host/PluginWrapper.h"
+#include "../../Realtime/PendingFlag.h"
 
 #include <clap/clap.h>
 
@@ -117,6 +118,7 @@ public:
     void performParameterEdit(int index, float normalized) noexcept override;
     void endParameterEdit(int index) noexcept override;
     void latencyChanged() noexcept override;
+    void tailChanged() noexcept override;
     void parameterInfoChanged() noexcept override;
     void parameterValuesChanged() noexcept override;
     void stateChanged() noexcept override;
@@ -198,6 +200,7 @@ private:
     const clap_host_params* hostParams = nullptr;
     const clap_host_state* hostState = nullptr;
     const clap_host_latency* hostLatency = nullptr;
+    const clap_host_tail* hostTail = nullptr;
     const clap_host_thread_check* threadCheck = nullptr;
     const clap_host_track_info* hostTrackInfo = nullptr;
     const clap_host_preset_load* hostPresetLoad = nullptr;
@@ -242,6 +245,8 @@ private:
     // host (host_latency.changed).
     LatencyBaseline knownLatency;
     std::atomic<bool> restartRequested {false};
+
+    PendingFlag tailChangePending;
 };
 
 } // namespace MakeASound::CLAP

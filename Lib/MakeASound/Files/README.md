@@ -81,6 +81,16 @@ One thread reads at a time.
   each time reading on fails again, reads as 0. Damaged frames read as 0 and the rest still decodes. No tags,
   pictures, cue sheet or channel mask.
 
+## Whole files
+
+`loadAudioFile()` decodes a whole file into a `LoadedAudio`, a `Buffer` and its
+sample rate, from a `ByteSource`, a `FilePath` or bytes in memory. It picks the
+format from the bytes: FLAC, else WAV, else AIFF; not Ogg Vorbis. It returns
+nullopt for anything with no audio to decode, for more samples than a `Buffer`
+holds, and when it runs out of memory. FLAC needs `MAKEASOUND_BUILD_FLAC`, which
+`canLoadFlac()` reports. An optional second argument is the most seconds to decode
+and allocate for; `LoadedAudio::numFramesInFile` is the file's full length.
+
 ## Writers
 
 `WavWriter` and `AiffWriter` write the header at `open()` (a valid file with no

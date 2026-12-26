@@ -54,6 +54,10 @@ Area-specific invariants, moved verbatim from `CLAUDE.md`. The cross-cutting one
 - Tests reach the AU v2 adapter only through the AudioUnit C API. Components are registered with `AudioComponentRegister`, never found through `AudioComponentFindNext`. The one approved exception is the hosting suites: scanning an Audio Unit *is* a registry lookup, so they scan Apple's always-present `aufx:dely:appl` and `aumu:dls :appl`, and a hosting test that loads an AU fixture registers it and takes the registered `AudioComponent` directly.
 - AAX on Windows is x64 only: the SDK does not compile for Windows ARM64, so the format is skipped there. Build an x64 tree to test it.
 - `ThirdParty/VST3_SDK` is vendored and trimmed (see `ThirdParty/README.md`).
+- A tail change (`Plugin::notifyHostTailChanged()`, message thread) reaches each host only as its SDK allows:
+  - AU v2 posts `kAudioUnitProperty_TailTime`; AUv3 sends KVO for `tailTime`.
+  - CLAP's `host_tail->changed()` is audio-thread only, so `tailChanged()` raises a flag and only `process()` takes it, never `flush()` or `on_main_thread()`. While active it also calls `request_process()`, for a sleeping plugin; while inactive it does not, since that would ask the host to activate it.
+  - VST3 and AAX have no such announcement and do nothing. Never stand in `kLatencyChanged` or another restart flag: hosts restart the plugin for it.
 
 ## AAX
 
@@ -66,8 +70,23 @@ Area-specific invariants, moved verbatim from `CLAUDE.md`. The cross-cutting one
 
 - The audio thread never drops the last reference to a sample. Every `Sample` comes from `makeSample()` through `makeMessageThreadPtr()`, whose reaper holds a reference until `use_count()` is 1. A pointer still in a voice, a queued command or the game's hands reads 2 or more; once it reads 1, no other thread can copy it, so the reaper's release on the message thread is safe.
 - `SPSCQueue::pop()` moves the command out, so a queue slot holds no sample reference once the audio thread has taken it. `Mixer::applyCommands` resets each command's `SamplePtr`, and `moveToTail` moves a voice rather than copying it, so neither touches a last reference.
+- `makeMessageThreadPtr()` and its reaper are the core's (`Realtime/MessageThreadPtr.h`); `MSampler::` only re-exports the names, so a process has one reaper.
 - The reaper destroys what it releases outside its mutex, since a destructor may track or release another pointer. It calls `callAfter` outside the mutex too, since a dropped pass ends inside the scheduler and takes the mutex.
 - Each reaper pass is a one-shot `callAfter`, scheduled only while something is tracked, so nothing repeats to keep a web runtime alive past `main()`. A pass that runs schedules the next; one that the scheduler drops unrun only clears the pending flag. The reaper is an immortal singleton, so it outlives every pointer it tracks.
+- `releaseHostMessageThread()` drains the reaper before it detaches: afterwards no pass runs, and what is still tracked would leak with the unloaded module.
+
+## Convolution
+
+- `IRPlayer` has one worker thread, one mutex for its state and every push into its `ConvolverPublisher` (`EA::GUIToRealTime` takes one writer at a time), and a second mutex that only serialises `prepare()` calls. The audio thread takes neither: `process()` only calls `pull()` and runs the `CrossfadingConvolver`.
+- Every change of source or settings bumps `generation` under the mutex. The worker resamples and constructs without the mutex, and compares its generation under it before it publishes, so a build for an old rate or an old response is dropped. A request is a flag, not a queue: at most one build runs and one waits.
+- `prepare()` builds without the mutex too, with `preparing` set, so loads meanwhile only store and request their source, which the worker builds once the flag clears. It replaces every slot of the publisher, with silence before it builds and with the result after, which is safe only because `process()` never runs during `prepare()`.
+- A build may throw `std::bad_alloc`. `UnlockedBuildScope` takes the mutex back and clears the build's flag either way; `prepare()` lets the exception through and stays silent, and the worker drops the build and keeps the convolver in use.
+- `ConvolverPublisher` pulls once when constructed and after `replaceAll()`: until a first pull `EA::Fifo` has no read position, and its writer would not see that the slots are full.
+- A full FIFO drops the value pushed, so the publisher keeps the newest convolver and the worker retries every 20 ms until it goes in. The audio thread pulls nothing during a crossfade, so this also happens while audio runs.
+- `IRPlayerOptions::onResponseChanged` only ever runs from the message loop, through a `ChangeNotifier` that posts with a `weak_ptr` to the callback, so it never runs under the mutex and the destructor never waits for it. The tail keeps its old value until `prepare()` has built, or failed: a call that runs meanwhile must not read a passing 0.
+- `ConvolutionReverb` announces its tail when the length in seconds differs from the last one announced. A new sample rate alone announces nothing: it needs a new activation, after which a host asks again.
+- Convolvers come from `makeMessageThreadPtr()`, so the audio thread may drop the outgoing one when a fade ends.
+- During a crossfade the outgoing convolver renders first, into scratch, since the incoming one may overwrite an input that the output aliases.
 
 ## Hosting
 
