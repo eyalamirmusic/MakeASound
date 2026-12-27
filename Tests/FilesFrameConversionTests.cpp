@@ -36,7 +36,10 @@ struct Case
 
     int frameBytes() const { return numChannels * bytesPerSample(encoding); }
 
-    bool isNull(int channel) const { return ((nullChannels >> channel) & 1) != 0; }
+    bool isNull(int channel) const
+    {
+        return channel < 32 && ((nullChannels >> channel) & 1) != 0;
+    }
 
     std::string describe() const
     {
@@ -51,14 +54,24 @@ struct Case
 template <typename Function>
 void forEachCase(Function&& function)
 {
-    for (auto encoding: {Encoding::int16LE, Encoding::int24LE, Encoding::float32LE})
-        for (auto numChannels: {1, 2, 3, 6})
+    constexpr auto floatBlockSize = Files::Detail::floatBlockSize;
+
+    for (auto encoding: {Encoding::int16LE,
+                         Encoding::int16BE,
+                         Encoding::int24LE,
+                         Encoding::int24BE,
+                         Encoding::int32LE,
+                         Encoding::int32BE,
+                         Encoding::float32LE})
+    {
+        for (auto numChannels: {1, 2, 3, 6, 8})
         {
-            auto block = Files::Detail::floatBlockSize / numChannels;
+            auto block = floatBlockSize / numChannels;
             auto all = (1u << numChannels) - 1;
 
-            for (auto numFrames: {0, 1, 7, 64, block - 1, block, block + 1, 5000})
-                for (auto scratchFrames: {numFrames + 1, 700})
+            for (auto numFrames:
+                 {0, 1, 7, 64, block - 1, block, block + 1, 2 * block + 3})
+                for (auto scratchFrames: {numFrames + 1, block + 2})
                     for (auto byteOffset: {0, 1, 2, 3})
                         for (auto nulls: {0u, 1u, 1u << (numChannels - 1), all})
                             function(Case {encoding,
@@ -68,6 +81,11 @@ void forEachCase(Function&& function)
                                            scratchFrames,
                                            nulls});
         }
+
+        for (auto numChannels: {floatBlockSize, floatBlockSize + 1})
+            for (auto nulls: {0u, 1u})
+                function(Case {encoding, numChannels, 5, 1, 2, nulls});
+    }
 }
 
 std::uint32_t nextRandom(std::uint32_t& state)
@@ -101,6 +119,8 @@ std::vector<float> awkwardSamples(int count, std::uint32_t seed)
                                      3.0e9f,
                                      std::nextafter(1.0f, 0.0f),
                                      std::nextafter(-1.0f, 0.0f),
+                                     0.5f,
+                                     -0.5f,
                                      1.0f / 32768.0f,
                                      -1.0f / 32768.0f,
                                      -1.0e-10f};
@@ -130,16 +150,25 @@ Channels awkwardChannels(const Case& c)
     return channels;
 }
 
+void writeTopBytes(ByteWriter& out, Encoding encoding, std::uint32_t word)
+{
+    auto width = bytesPerSample(encoding);
+    auto top = word >> (8 * (4 - width));
+
+    if (Files::Detail::isLittleEndian(encoding))
+        out.le(top, width);
+    else
+        out.be(top, width);
+}
+
 void encodeOne(ByteWriter& out, Encoding encoding, float sample)
 {
-    auto fullScale = (std::uint32_t) Files::Detail::toFullScale((double) sample);
-
-    if (encoding == Encoding::int16LE)
-        out.le(fullScale >> 16, 2);
-    else if (encoding == Encoding::int24LE)
-        out.le(fullScale >> 8, 3);
-    else
+    if (encoding == Encoding::float32LE)
         out.f32(sample);
+    else
+        writeTopBytes(out,
+                      encoding,
+                      (std::uint32_t) Files::Detail::toFullScale((double) sample));
 }
 
 float decodeOne(const std::uint8_t* in, Encoding encoding)
@@ -151,7 +180,11 @@ float decodeOne(const std::uint8_t* in, Encoding encoding)
     auto word = std::uint32_t {};
 
     for (auto i = 0; i < width; ++i)
-        word |= (std::uint32_t) in[i] << (8 * (4 - width + i));
+    {
+        auto significance =
+            Files::Detail::isLittleEndian(encoding) ? i : width - 1 - i;
+        word |= (std::uint32_t) in[i] << (8 * (4 - width + significance));
+    }
 
     return Files::Detail::fromFullScale((std::int32_t) word);
 }
@@ -172,15 +205,50 @@ Bytes encodeOneByOne(const Case& c, const Channels& channels)
     return std::move(out.bytes);
 }
 
-Bytes randomBytes(int count)
+Bytes awkwardBytes(const Case& c)
 {
+    constexpr auto min = std::numeric_limits<std::int32_t>::min();
+    constexpr auto max = std::numeric_limits<std::int32_t>::max();
+    constexpr auto tieToEvenBelow = (1 << 24) + 1;
+    constexpr auto tieToEvenAbove = (1 << 24) + 3;
+    constexpr auto largeTieBelow = (1 << 30) + 64;
+    constexpr auto largeTieAbove = (1 << 30) + 192;
+    constexpr auto tieToFullScale = max - 63;
+
+    constexpr auto special = std::array {0,
+                                         1,
+                                         -1,
+                                         min,
+                                         min + 1,
+                                         min + 64,
+                                         max,
+                                         tieToEvenBelow,
+                                         -tieToEvenBelow,
+                                         tieToEvenAbove,
+                                         -tieToEvenAbove,
+                                         largeTieBelow,
+                                         largeTieBelow - 1,
+                                         largeTieBelow + 1,
+                                         -largeTieBelow,
+                                         largeTieAbove,
+                                         -largeTieAbove,
+                                         tieToFullScale,
+                                         tieToFullScale - 1};
+
     auto seed = 99u;
-    auto bytes = Bytes((std::size_t) count);
+    auto out = ByteWriter {};
 
-    for (auto& byte: bytes)
-        byte = (std::uint8_t) nextRandom(seed);
+    for (auto i = 0; i < c.numFrames * c.numChannels; ++i)
+    {
+        auto random = nextRandom(seed);
+        auto word = random % 4 == 0
+                        ? (std::uint32_t) special[(random >> 8) % special.size()]
+                        : random;
 
-    return bytes;
+        writeTopBytes(out, c.encoding, word);
+    }
+
+    return std::move(out.bytes);
 }
 
 bool sameBits(const std::vector<float>& a, const std::vector<float>& b)
@@ -246,7 +314,7 @@ auto tReading = test("Files/FrameConversion/readsWhatOneSampleAtATimeReads") = [
                 c.encoding == Encoding::float32LE
                     ? encodeOneByOne({c.encoding, c.numChannels, c.numFrames},
                                      awkwardChannels(c))
-                    : randomBytes(c.numFrames * c.frameBytes());
+                    : awkwardBytes(c);
 
             auto expected =
                 Channels((std::size_t) c.numChannels,
