@@ -1,5 +1,3 @@
-set(CMAKE_FOLDER Lib/Files)
-
 add_library(MakeASoundFiles STATIC
         MemoryStreams.cpp
         FileStreams.cpp
