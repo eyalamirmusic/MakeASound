@@ -602,6 +602,46 @@ auto tSettingsMissing = test("Standalone/settingsMissingOrGarbageAreNullopt") = 
     check(!loadSettings(file.path).has_value());
 };
 
+auto tSettingsBackend = test("Standalone/settingsRoundTripTheAudioBackend") = []
+{
+    auto file = TempFile {};
+
+    auto settings = Settings {};
+    settings.audioBackend = Backend::DirectSound;
+    check(saveSettings(file.path, settings));
+
+    auto loaded = loadSettings(file.path);
+    check(loaded.has_value());
+    check(loaded->audioBackend == Backend::DirectSound);
+
+    settings.audioBackend.reset();
+    check(saveSettings(file.path, settings));
+
+    loaded = loadSettings(file.path);
+    check(loaded.has_value());
+    check(!loaded->audioBackend.has_value());
+};
+
+auto tSettingsNoBackend =
+    test("Standalone/settingsFromBeforeTheAudioBackendLoadAsNoPick") = []
+{
+    auto file = TempFile {};
+    auto json = Miro::Json::getParsedValue(
+        R"({"version":1,"midiOutputPort":"Synth","pluginState":"state",)"
+        R"("audio":{"output":{"device":{"name":"Speakers","backend":"WinMM"},)"
+        R"("nChannels":2},"sampleRate":48000,"maxBlockSize":128}})");
+    eacp::Files::writeFile(file.path, Miro::Json::print(json, 2));
+
+    auto loaded = loadSettings(file.path);
+
+    check(loaded.has_value());
+    check(!loaded->audioBackend.has_value());
+    check(loaded->audio.output.has_value());
+    check(loaded->audio.output->device.name == "Speakers");
+    check(loaded->audio.maxBlockSize == 128);
+    check(loaded->pluginState == "state");
+};
+
 // A file saveSettings wrote, every field set, pinned as text: what an earlier
 // build left on disk, which this one must read as that build did, and which
 // that build must read back once this one saved it.
@@ -655,6 +695,7 @@ constexpr auto everyFieldFile = std::string_view {R"json({
     },
     "sampleRate": 48000
   },
+  "audioBackend": "WASAPI",
   "audioOpenPending": true,
   "inputMuted": true,
   "midiInputPorts": [
@@ -716,6 +757,8 @@ auto tSettingsBadKey =
         {"audio", R"({"output": {"device": {"backend": "NoSuchApi"}}})"},
         {"audio", R"({"output": {"device": {"sampleRates": [{"rate": 1}]}}})"},
         {"audio", R"({"sampleRate": "fast", "maxBlockSize": {}})"},
+        {"audioBackend", R"("NoSuchApi")"},
+        {"audioBackend", R"({"name": "WASAPI"})"},
         {"midiInputPorts", R"("Keys")"},
         {"midiInputPorts", R"({"Keys": 1})"},
         {"midiOutputPort", R"({"name": "Synth"})"},
@@ -1752,6 +1795,142 @@ auto tHostRestart =
     // And the next block plays.
     host.engine().process(info);
     check(plugin.processed == 1);
+};
+
+// The audio driver. A machine may have one or none, so the switches go to Null,
+// which opens anywhere, and to an API no test platform compiles in.
+
+constexpr auto absentBackend = Backend::SndIO;
+
+Error switchTo(StandaloneHost& host, Backend backend)
+{
+    host.devices().setBackend(backend);
+    return host.applyConfig(host.devices().getDefaultOutputConfig());
+}
+
+auto tHostNoPickedBackend =
+    test("Standalone/hostPicksNoBackendTheUserNeverChose") = []
+{
+    auto file = TempFile {};
+
+    {
+        auto host = StandaloneHost {EA::makeOwned<GainPlugin>(), file.path};
+        host.start();
+        host.applyConfig(host.config());
+        check(!host.wantedBackend().has_value());
+    }
+
+    check(!savedIn(file).audioBackend.has_value());
+};
+
+auto tHostSavesBackend = test("Standalone/hostSavesTheBackendItSwitchedTo") = []
+{
+    auto file = TempFile {};
+    auto host = StandaloneHost {EA::makeOwned<GainPlugin>(), file.path};
+    host.start();
+    auto automatic = host.devices().getBackend();
+
+    check(switchTo(host, Backend::Null) == Error::NoError);
+    check(host.devices().getBackend() == Backend::Null);
+    check(host.engine().isRunning());
+    check(host.wantedBackend() == Backend::Null);
+    check(savedIn(file).audioBackend == Backend::Null);
+    check(host.fallbackConfig().output.has_value());
+    check(host.fallbackConfig().output->device.backend == Backend::Null);
+
+    host.resetAudioAndMidi();
+    check(host.devices().getBackend() == automatic);
+    check(!host.wantedBackend().has_value());
+    check(!savedIn(file).audioBackend.has_value());
+};
+
+auto tHostFailedSwitch =
+    test("Standalone/hostGoesBackWhenTheBackendItSwitchedToFails") = []
+{
+    auto file = TempFile {};
+    auto host = StandaloneHost {EA::makeOwned<GainPlugin>(), file.path};
+    host.start();
+    auto automatic = host.devices().getBackend();
+
+    // Never picked, so going back to the default pins nothing.
+    check(switchTo(host, absentBackend) != Error::NoError);
+    check(host.devices().getBackend() == automatic);
+    check(!savedIn(file).audioBackend.has_value());
+
+    check(switchTo(host, Backend::Null) == Error::NoError);
+    auto config = host.config();
+    config.maxBlockSize = 256;
+    check(host.applyConfig(config) == Error::NoError);
+
+    check(switchTo(host, absentBackend) != Error::NoError);
+    check(host.devices().getBackend() == Backend::Null);
+    check(host.engine().isRunning());
+    check(host.config().maxBlockSize == 256);
+    check(host.config().output.has_value());
+    check(host.wantedBackend() == Backend::Null);
+    check(savedIn(file).audioBackend == Backend::Null);
+};
+
+auto tHostRestoresBackend = test("Standalone/hostRestoresEachBackendItSaved") = []
+{
+    for (auto backend: MakeASound::DeviceManager {}.getAvailableBackends())
+    {
+        auto file = TempFile {};
+        auto settings = Settings {};
+        settings.audioBackend = backend;
+        check(saveSettings(file.path, settings));
+
+        auto host = StandaloneHost {EA::makeOwned<GainPlugin>(), file.path};
+        check(host.devices().getBackend() == backend);
+        check(host.wantedBackend() == backend);
+
+        // The default devices are the restored driver's.
+        const auto& output = host.fallbackConfig().output;
+        check(!output || output->device.backend == backend);
+
+        host.saveSettings();
+        check(savedIn(file).audioBackend == backend);
+    }
+};
+
+auto tHostUnavailableBackend =
+    test("Standalone/hostTakesTheDefaultForABackendThatIsNotAvailable") = []
+{
+    auto automatic = MakeASound::DeviceManager {}.getBackend();
+
+    for (auto backend: {absentBackend, Backend::Null, Backend::Unknown})
+    {
+        auto file = TempFile {};
+        auto settings = Settings {};
+        settings.audioBackend = backend;
+        check(saveSettings(file.path, settings));
+
+        auto host = StandaloneHost {EA::makeOwned<GainPlugin>(), file.path};
+        check(host.devices().getBackend() == automatic);
+        check(!host.wantedBackend().has_value());
+
+        host.saveSettings();
+        check(!savedIn(file).audioBackend.has_value());
+    }
+};
+
+auto tHostHungBackend =
+    test("Standalone/aLaunchThatHungOpeningDropsTheBackendToo") = []
+{
+    auto backends = MakeASound::DeviceManager {}.getAvailableBackends();
+
+    if (backends.empty())
+        return;
+
+    auto file = TempFile {};
+    auto settings = Settings {};
+    settings.audioBackend = backends[backends.size() - 1];
+    settings.audioOpenPending = true;
+    check(saveSettings(file.path, settings));
+
+    auto host = StandaloneHost {EA::makeOwned<GainPlugin>(), file.path};
+    check(host.droppedAHungConfig());
+    check(!host.wantedBackend().has_value());
 };
 } // namespace
 } // namespace StandaloneTests

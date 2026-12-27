@@ -237,6 +237,7 @@ private:
         options.showInput = true;
         options.showMidiInputs = true;
         options.showMidiOutput = false;
+        options.showBackend = false;
         return options;
     }
 

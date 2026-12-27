@@ -546,7 +546,7 @@ auto tPanelDefaultLayout = test("Standalone/settingsPanelLaysOutAsItAlwaysHas") 
     check(touch.captionWidth == 140.f && touch.fontSize == 17.f);
 
     // A row per control, one per MIDI input or one saying there are none.
-    auto panel = SettingsPanel {devices, midi, {}};
+    auto panel = SettingsPanel {devices, midi, {.showBackend = false}};
     auto midiRows = std::max(1, checkboxesOf(panel));
 
     check(panel.preferredWidth() == 420);
@@ -602,11 +602,61 @@ auto tPanelHidesUnusedChannels =
     check(caption != nullptr && caption->isVisible());
 };
 
+// How many drivers there are is the machine's: several on Windows, one on macOS.
+auto tPanelBackendRow =
+    test("Standalone/settingsPanelOffersADriverOnlyWhereThereIsAChoice") = []
+{
+    auto devices = MakeASound::DeviceManager {};
+    auto midi = MakeASound::MidiManager {};
+    auto backends = devices.getAvailableBackends();
+
+    auto options = SettingsPanelOptions {.showMidiInputs = false};
+    options.captions.backend = "Audio device type:";
+    auto panel = SettingsPanel {devices, midi, options};
+
+    options.showBackend = false;
+    auto without = SettingsPanel {devices, midi, options};
+    check(findLabel(without, "Audio device type:") == nullptr);
+
+    if (backends.size() < 2)
+    {
+        check(findLabel(panel, "Audio device type:") == nullptr);
+        check(panel.preferredHeight() == without.preferredHeight());
+        return;
+    }
+
+    layOut(panel);
+    check(panel.preferredHeight() == without.preferredHeight() + 32);
+
+    auto* caption = findLabel(panel, "Audio device type:");
+    check(caption != nullptr && caption->getBounds().y == 12.f + 3.f);
+
+    auto* combo = findAll<eacp::UI::ComboBox>(*panel.getRootComponent()).front();
+    check(combo->getNumItems() == backends.size());
+    check(combo->getText() == MakeASound::getBackendName(devices.getBackend()));
+
+    for (auto i = 0; i < combo->getNumItems(); ++i)
+        check(combo->getItemText(i) == MakeASound::getBackendName(backends[i]));
+
+    auto reported = std::vector<MakeASound::StreamConfig> {};
+    panel.onConfigChanged = [&](const MakeASound::StreamConfig& config)
+    { reported.push_back(config); };
+
+    auto other = backends[0] == devices.getBackend() ? 1 : 0;
+    combo->setSelectedIndex(other, true);
+
+    check(devices.getBackend() == backends[other]);
+    check(combo->getSelectedIndex() == other);
+    check(reported.size() == 1);
+    check(reported.empty() || !reported[0].output
+          || reported[0].output->device.backend == backends[other]);
+};
+
 // A desktop toolkit's dialog: right-aligned captions with colons, closer rows
 // with gaps between the sections, check lists and a test button.
 SettingsPanelOptions dialogOptions()
 {
-    auto options = SettingsPanelOptions {.showInput = false};
+    auto options = SettingsPanelOptions {.showInput = false, .showBackend = false};
 
     options.metrics =
         SettingsPanelMetrics {.width = 500.f,
@@ -928,7 +978,7 @@ auto tPanelFollowsDevices =
 {
     auto devices = MakeASound::DeviceManager {};
     auto midi = MakeASound::MidiManager {};
-    auto panel = SettingsPanel {devices, midi, {}};
+    auto panel = SettingsPanel {devices, midi, {.showBackend = false}};
     auto before = outputChoices(panel);
 
     auto window = eacp::Graphics::Window {{.isPrimary = false}};
@@ -941,7 +991,7 @@ auto tPanelFollowsDevices =
                != MakeASound::Error::NoError)
         return;
 
-    auto nullPanel = SettingsPanel {devices, midi, {}};
+    auto nullPanel = SettingsPanel {devices, midi, {.showBackend = false}};
     auto expected = outputChoices(nullPanel);
 
     if (expected == before)

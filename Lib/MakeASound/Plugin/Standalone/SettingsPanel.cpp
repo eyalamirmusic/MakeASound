@@ -318,11 +318,13 @@ struct ChannelPicker
 // The rows, laid out at their natural height inside the scroll panel.
 struct Form final : Widgets::Component
 {
-    explicit Form(SettingsPanelOptions optionsToUse)
+    Form(SettingsPanelOptions optionsToUse, bool hasBackendChoice)
         : options(std::move(optionsToUse))
         , metrics(options.resolvedMetrics())
+        , showsBackend(options.showBackend && hasBackendChoice)
     {
-        for (auto* label: {&outputCaption,
+        for (auto* label: {&backendCaption,
+                           &outputCaption,
                            &outputChannelsCaption,
                            &inputCaption,
                            &inputChannelsCaption,
@@ -339,6 +341,9 @@ struct Form final : Widgets::Component
 
         for (auto* list: {&outputChannels.list, &inputChannels.list, &midiInputList})
             list->setRowHeight(metrics.listRowHeight);
+
+        if (showsBackend)
+            addChildren({backendCaption, backend.box});
 
         addChildren({outputCaption, output.box, outputChannelsCaption});
         addChildren({outputChannels.control(), rateCaption, rate.box});
@@ -453,6 +458,9 @@ struct Form final : Widgets::Component
                 row(&caption, picker.choice.box);
         };
 
+        if (showsBackend)
+            row(&backendCaption, backend.box);
+
         row(&outputCaption, output.box);
 
         if (place && hasTestButton())
@@ -530,7 +538,9 @@ struct Form final : Widgets::Component
 
     SettingsPanelOptions options;
     SettingsPanelMetrics metrics;
+    bool showsBackend;
 
+    Widgets::Label backendCaption {options.captions.backend};
     Widgets::Label outputCaption {options.captions.output};
     Widgets::Label outputChannelsCaption {options.captions.outputChannels};
     Widgets::Label inputCaption {options.captions.input};
@@ -541,6 +551,7 @@ struct Form final : Widgets::Component
     Widgets::Label midiOutputCaption {options.captions.midiOutput};
     Widgets::Label noMidiInputs {options.captions.noMidiInputs};
 
+    Choice backend;
     Choice output;
     ChannelPicker outputChannels {options.channelStyle};
     Choice input;
@@ -592,7 +603,7 @@ struct SettingsPanel::Content final : Widgets::Component
         : owner(ownerToUse)
         , devices(devicesToUse)
         , midi(midiToUse)
-        , form(std::move(options))
+        , form(std::move(options), devices.getAvailableBackends().size() > 1)
     {
         wire();
         scroll.setContent(form);
@@ -692,6 +703,10 @@ struct SettingsPanel::Content final : Widgets::Component
         auto in = currentDevice(config.input);
         auto outId = config.output ? config.output->device.id : noneId;
         auto inId = config.input ? config.input->device.id : noneId;
+
+        if (form.showsBackend)
+            form.backend.fill(UI::makeBackendDropdown(devices.getAvailableBackends(),
+                                                      devices.getBackend()));
 
         form.output.fill(UI::makeOutputDeviceDropdown(snapshot.devices, outId));
 
@@ -846,6 +861,21 @@ struct SettingsPanel::Content final : Widgets::Component
             owner.onConfigChanged(config);
     }
 
+    // A driver that fails to come up leaves a config with no device, which the
+    // app's open then refuses.
+    void pickBackend(Backend backend)
+    {
+        if (backend == devices.getBackend())
+            return;
+
+        devices.setBackend(backend);
+        config = devices.getDefaultOutputConfig();
+        refresh();
+
+        if (owner.onConfigChanged)
+            owner.onConfigChanged(config);
+    }
+
     void pickChannels(std::optional<StreamParameters>& side, int id)
     {
         if (!side)
@@ -859,6 +889,12 @@ struct SettingsPanel::Content final : Widgets::Component
 
     void wire()
     {
+        form.backend.box.onChange = [this](int index)
+        {
+            if (auto id = form.backend.idAt(index))
+                pickBackend(static_cast<Backend>(*id));
+        };
+
         form.output.box.onChange = [this](int index)
         {
             auto id = form.output.idAt(index);
