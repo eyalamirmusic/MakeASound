@@ -51,10 +51,12 @@ public:
         auto delta = target - current;
         auto settled = std::abs(delta) <= settleTolerance * (1.f + std::abs(target));
 
+        auto exactStep = static_cast<double>(coefficient) * delta;
+
         if (--stepsLeft <= 0 || settled)
             current = target;
         else
-            current += coefficient * delta;
+            current = static_cast<float>(current + exactStep);
 
         return current;
     }
