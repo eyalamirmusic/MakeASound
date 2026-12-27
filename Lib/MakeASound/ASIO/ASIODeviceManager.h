@@ -78,7 +78,7 @@ private:
     // Its index is the device id.
     struct KnownDriver
     {
-        DriverEntry entry;
+        DriverEntry entry {};
         DeviceInfo info;
         bool installed = false;
         Vector<int> blockSizes {};
