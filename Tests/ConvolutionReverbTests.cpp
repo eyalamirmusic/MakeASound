@@ -251,6 +251,61 @@ auto tMix = test("ConvolutionReverb/mixesFromExactlyDryToWetOnly") = []
     check(getLargestDifference(play(plugin, input, 2), expected) < 1.0e-6f);
 };
 
+void checkRampedThenSettledMix(int numInputs)
+{
+    auto plugin = ConvolutionReverbPlugin {};
+    plugin.selectBuiltIn("small-room");
+    plugin.params.mix.setValue(0.2f);
+    prepare(plugin, makeLayout(numInputs, 2));
+
+    auto player = MakeASound::Convolution::IRPlayer {};
+    check(player.load(getBuiltInIRs()[findBuiltInIR("small-room")].getFlac()));
+    player.prepare(rate, blockSize, numInputs, 2);
+
+    auto mix = MakeASound::Smoother {};
+    auto gain = MakeASound::Smoother {};
+
+    for (auto* smoother: {&mix, &gain})
+    {
+        smoother->setSampleRate(rate);
+        smoother->setRampTime(0.02f);
+    }
+
+    mix.reset(plugin.params.mix.get());
+    gain.reset(plugin.params.outputGain.gain());
+    plugin.params.mix.setValue(0.8f);
+    plugin.params.outputGain.setValue(-6.f);
+    mix.setTarget(plugin.params.mix.get());
+    gain.setTarget(plugin.params.outputGain.gain());
+
+    auto input = makeSignal(numInputs, 6 * blockSize);
+    auto expected = Buffer {2, input.getNumSamples()};
+    player.process(input, expected);
+
+    for (auto n = 0; n < input.getNumSamples(); ++n)
+    {
+        auto wetLevel = mix.next();
+        auto level = gain.next();
+
+        for (auto channel = 0; channel < 2; ++channel)
+        {
+            auto dry = input[std::min(channel, numInputs - 1)][n];
+            auto& sample = expected[channel][n];
+            sample = (dry * (1.f - wetLevel) + sample * wetLevel) * level;
+        }
+    }
+
+    check(!mix.isSmoothing());
+    check(!gain.isSmoothing());
+    check(getLargestDifference(play(plugin, input, 2), expected) < 1.0e-6f);
+}
+
+auto tRampedMix = test("ConvolutionReverb/rampsMixAndOutputThenHoldsThem") = []
+{
+    checkRampedThenSettledMix(1);
+    checkRampedThenSettledMix(2);
+};
+
 auto tBypass = test("ConvolutionReverb/bypassPassesTheInputAndKeepsTheTail") = []
 {
     auto plugin = ConvolutionReverbPlugin {};

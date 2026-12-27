@@ -1,11 +1,25 @@
 #pragma once
 
+#include "SampleEncoding.h"
+
+#include <array>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <limits>
 
 namespace MakeASound::Files::Detail
 {
+constexpr auto floatBlockSize = 1024;
+using FloatBlock = std::array<float, floatBlockSize>;
+
+constexpr bool hasVectorConversion(Encoding encoding) noexcept
+{
+    return encoding == Encoding::int16LE || encoding == Encoding::int24LE
+           || (encoding == Encoding::float32LE
+               && std::endian::native == std::endian::little);
+}
+
 constexpr auto int32FullScale = 2147483647.0;
 constexpr auto int32Range = 2147483648.0;
 

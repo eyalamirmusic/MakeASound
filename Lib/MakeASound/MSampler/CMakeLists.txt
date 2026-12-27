@@ -14,7 +14,9 @@ endif ()
 
 add_library(MakeASound::MSampler ALIAS MSampler)
 
-target_link_libraries(MSampler PUBLIC MakeASoundCore MakeASoundFiles)
+target_link_libraries(MSampler
+        PUBLIC MakeASoundCore MakeASoundFiles
+        PRIVATE ESIMD)
 makeasound_library_settings(MSampler)
 
 if (TARGET MakeASound)

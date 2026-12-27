@@ -6,6 +6,7 @@ Area-specific invariants, moved verbatim from `CLAUDE.md`. The cross-cutting one
 
 - `SampleBuffer<T>` (`float` or `double`; `Buffer` is `SampleBuffer<float>`) is move-only, because a copy would have to alias or allocate, and neither is right on an audio thread. Its only allocating members are the two owning constructors, `setSize` and `copyOf`. `setSize` never releases capacity, so after one call at the largest shape every equal-or-smaller call is allocation-free.
 - `SampleBuffer`'s bulk operations live in `Buffer.cpp` and go through ESIMD's array functions (`applyGain` and `addFrom` on floats) or `memset` and `memmove` (`clear`, `copyFrom`, `clearChannels`), which are optimized in Debug builds too. A loop in their place would be fast only where the compiler optimizes it. No public header includes ESIMD. `addFrom` never fuses its multiply and add on floats, so every platform gets the same bits.
+- `Smoother::next` takes its step in double, where the product of two floats is exact, so fusing it with the add cannot change the result. A compiler that targets FMA fuses some inlined copies of a float step and not others, and then `next`, `fill` and `applyGain` disagree.
 - `ProcessContext::prepare` reserves the MIDI buffers (stand-ins included), `paramChanges` and the bus vectors; none of them grows after it.
 - `Processor::prepare` never runs on the audio thread or concurrently with `process`. `Engine` meets a re-opened device in a shape nobody prepared for with silence and a restart request instead.
 - `ProcessSpec::sampleRate` stays a double, exactly as the host gave it; a rounded rate never feeds time-to-sample maths.
@@ -74,6 +75,7 @@ Area-specific invariants, moved verbatim from `CLAUDE.md`. The cross-cutting one
 - The reaper destroys what it releases outside its mutex, since a destructor may track or release another pointer. It calls `callAfter` outside the mutex too, since a dropped pass ends inside the scheduler and takes the mutex.
 - Each reaper pass is a one-shot `callAfter`, scheduled only while something is tracked, so nothing repeats to keep a web runtime alive past `main()`. A pass that runs schedules the next; one that the scheduler drops unrun only clears the pending flag. The reaper is an immortal singleton, so it outlives every pointer it tracks.
 - `releaseHostMessageThread()` drains the reaper before it detaches: afterwards no pass runs, and what is still tracked would leak with the unloaded module.
+- `SampleVoice::addTo` renders in runs, over which the voice reads its sample in one way. `esimd::readInterpolated` reads the frame after each position, and may round a position differently from the code that counted the run, so `countSamplesBefore` keeps every position after a run's first a small margin away from the frame where the run must end. Without the margin a rounded position could read past the sample. A run always has at least one sample, and its first position is exact.
 
 ## Convolution
 
