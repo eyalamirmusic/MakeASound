@@ -15,7 +15,9 @@ using FloatBlock = std::array<float, floatBlockSize>;
 
 constexpr bool hasVectorConversion(Encoding encoding) noexcept
 {
-    return encoding == Encoding::int16LE || encoding == Encoding::int24LE
+    return encoding == Encoding::int16LE || encoding == Encoding::int16BE
+           || encoding == Encoding::int24LE || encoding == Encoding::int24BE
+           || encoding == Encoding::int32LE || encoding == Encoding::int32BE
            || (encoding == Encoding::float32LE
                && std::endian::native == std::endian::little);
 }

@@ -84,10 +84,21 @@ void decodeSamples(const std::uint8_t* in, float* out, int count) noexcept
 {
     if constexpr (encoding == Encoding::int16LE)
         esimd::int16ToFloat(in, out, count);
+    else if constexpr (encoding == Encoding::int16BE)
+        esimd::int16BEToFloat(in, out, count);
     else if constexpr (encoding == Encoding::int24LE)
         esimd::int24ToFloat(in, out, count);
+    else if constexpr (encoding == Encoding::int24BE)
+        esimd::int24BEToFloat(in, out, count);
+    else if constexpr (encoding == Encoding::int32LE)
+        esimd::int32ToFloat(in, out, count);
+    else if constexpr (encoding == Encoding::int32BE)
+        esimd::int32BEToFloat(in, out, count);
     else
+    {
+        static_assert(encoding == Encoding::float32LE);
         std::memcpy(out, in, (std::size_t) count * sizeof(float));
+    }
 }
 
 template <Encoding encoding>

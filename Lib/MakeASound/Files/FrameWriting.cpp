@@ -129,10 +129,21 @@ void encodeSamples(const float* in, std::uint8_t* out, int count) noexcept
 {
     if constexpr (encoding == Encoding::int16LE)
         esimd::floatToInt16(in, out, count);
+    else if constexpr (encoding == Encoding::int16BE)
+        esimd::floatToInt16BE(in, out, count);
     else if constexpr (encoding == Encoding::int24LE)
         esimd::floatToInt24(in, out, count);
+    else if constexpr (encoding == Encoding::int24BE)
+        esimd::floatToInt24BE(in, out, count);
+    else if constexpr (encoding == Encoding::int32LE)
+        esimd::floatToInt32(in, out, count);
+    else if constexpr (encoding == Encoding::int32BE)
+        esimd::floatToInt32BE(in, out, count);
     else
+    {
+        static_assert(encoding == Encoding::float32LE);
         std::memcpy(out, in, (std::size_t) count * sizeof(float));
+    }
 }
 
 inline bool isFullStereo(const float* const* channels, int numChannels) noexcept
