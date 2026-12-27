@@ -123,7 +123,14 @@ public:
     // a config of the new driver's. A stream that opens makes the driver the
     // pick, saved and restored by the next launch. One that does not puts the
     // previous driver and stream back, and the error is the new driver's.
+    //
+    // ASIO opens nothing by itself: name a device in the config. The driver decides
+    // the rate and block size, which devices() reports for the running stream.
     Error applyConfig(const StreamConfig& config);
+
+    // Puts the previous driver and stream back after a devices().setBackend() that
+    // no applyConfig() followed; nothing otherwise. Call it when the settings close.
+    void cancelBackendSwitch();
 
     // The driver the user picked; nullopt while it is the platform's default.
     std::optional<Backend> wantedBackend() const noexcept { return pickedBackend; }
@@ -131,6 +138,7 @@ public:
 
     // The default output device and nothing else: a default microphone into the
     // default speakers is a feedback loop, so an input is only what a user picks.
+    // On ASIO it names no device.
     const StreamConfig& fallbackConfig() const noexcept { return fallback; }
 
     // Opening a port picks its name and closing it unpicks it; the picks are
@@ -233,11 +241,26 @@ public:
     Engine& engine() noexcept { return audioEngine; }
 
 private:
+    friend struct StandaloneHostTestAccess;
+
     static OwningPointer<Plugin> createFirstPlugin(const ModuleDescription& module);
 
     void restoreSession();
     void restoreBackend();
     void settleOnBackend(Backend backend);
+    void startOnDefaultBackend();
+    void returnToSettledBackend(const StreamConfig& previous);
+    bool isSwitchingBackend() const;
+    bool isOnASIO() const;
+
+    void restoreStream(const StreamConfig& config);
+    Error startResolved(const StreamConfig& config);
+    bool canRestart() const;
+    Error restartStream();
+
+    // The engine's config, at the rate and block size an ASIO driver runs at.
+    StreamConfig runningConfig() const;
+
     void importJuceSettings();
     void restoreMidi(const Settings& settings);
     Error startEngine(const StreamConfig& config);

@@ -1,7 +1,5 @@
 #include "UIDeviceManager.h"
 
-#include "../Devices/DeviceQueries.h"
-
 namespace MakeASound
 {
 
@@ -43,7 +41,7 @@ UI::DropdownInfo UIDeviceManager::makeBlockSizeDropdown(int currentDeviceId,
 {
     for (auto& device: manager->getDevices())
         if (device.id == currentDeviceId)
-            return UI::makeBlockSizeDropdown(getSupportedBlockSizes(device),
+            return UI::makeBlockSizeDropdown(manager->getBlockSizes(device),
                                              currentSize);
 
     auto info = UI::DropdownInfo {};

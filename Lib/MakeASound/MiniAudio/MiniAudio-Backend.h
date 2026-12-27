@@ -17,6 +17,9 @@ Backend getBackend(ma_backend backend);
 // Unknown and out-of-range values map to ma_backend_null.
 ma_backend getMaBackend(Backend backend);
 
+// False for Unknown and for a backend that is another device system's.
+bool hasMaBackend(Backend backend);
+
 // Empty means miniaudio's own order; a custom backend goes ahead of it.
 Vector<ma_backend> getDefaultBackendOrder(Backend custom);
 

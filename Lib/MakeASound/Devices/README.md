@@ -1,6 +1,14 @@
 # Devices
 
-`DeviceManager`, `Engine`, the audio session and the platform device queries. The stream itself runs on a `StreamBackend`: miniaudio (`../MiniAudio/README.md`) for everything, plus a voice-processing backend on Apple. A backend that only runs streams for a special case implements `StreamBackend` alone; miniaudio also owns enumeration and the notification queue. The rules that must not break are in `Docs/Invariants.md`, under "Device library".
+`DeviceManager`, `Engine`, the audio session and the platform device queries. The stream itself runs on a `StreamBackend`: miniaudio (`../MiniAudio/README.md`) for everything, plus a voice-processing backend on Apple. A backend that only runs streams for a special case implements `StreamBackend` alone; one that also enumerates devices implements `DeviceBackend`, as miniaudio does, and is listed in `makeDeviceBackends()`. `DeviceManager` keeps every listed one alive and uses one at a time: `setBackend` picks it in `pickDeviceBackend` and stops the one it leaves. A stopped backend must hold no device. The notification queue is `DeviceManager`'s own (`DeviceNotifications`), so it outlives a switch. The rules that must not break are in `Docs/Invariants.md`, under "Device library".
+
+## Settings a UI shows
+
+`getAvailableBackends()` lists the usual systems first, then ASIO where it is built in and a driver is installed. `getBlockSizes()` asks the current backend; an ASIO driver answers only once it has opened, and its answer can change with the rate, so a UI asks again after each open.
+
+`openControlPanel()` shows the running driver's own settings window (`hasControlPanel()`, ASIO only) and returns at once: the call goes to the driver thread from a thread of the backend's. ASIO has no way to ask whether a driver has a window, so the first call on a driver without one still returns `NoError`; from the driver's answer until the next `start()`, `hasControlPanel()` is false and the call returns `NOT_SUPPORTED`. It is also false while recovery re-opens the stream.
+
+A driver that shows its window modally holds the driver thread until the user closes it. `stop()`, `start()`, `setConfig()`, `setBackend()`, recovery and the manager's destructor wait for that; audio, `getDevices()` and `getBlockSizes()` do not.
 
 ## Notifications
 

@@ -5,6 +5,7 @@
 #include <MakeASound/MakeASound.h>
 #include <MakeASound/MiniAudio/MiniAudio-Backend.h>
 #include <MakeASound/MiniAudio/CustomBackend.h>
+#include <MakeASound/MiniAudio/MiniAudioDeviceManager.h>
 
 #include <NanoTest/NanoTest.h>
 
@@ -103,6 +104,22 @@ auto tCustomBackend = test("MiniAudioDeviceInfo/namesTheCustomBackend") = []
     check(MiniAudio::getBackend(ma_backend_custom) == MiniAudio::getCustomBackend());
     check(MiniAudio::getMaBackend(Backend::AudioWorklet) == ma_backend_custom);
     check(MiniAudio::getMaBackend(Backend::WebAudio) == ma_backend_webaudio);
+};
+
+auto tForeignBackend =
+    test("MiniAudioDeviceInfo/refusesABackendThatIsNotItsOwn") = []
+{
+    using namespace MakeASound;
+
+    check(!MiniAudio::hasMaBackend(Backend::ASIO));
+    check(!MiniAudio::hasMaBackend(Backend::Unknown));
+    check(MiniAudio::hasMaBackend(Backend::Null));
+
+    auto manager = MiniAudio::DeviceManager {};
+
+    check(manager.setBackend(Backend::ASIO) == Error::NOT_SUPPORTED);
+    check(manager.getBackend() == Backend::Unknown);
+    check(manager.getDevices().empty());
 };
 
 // With no custom backend the order is miniaudio's own; with one, it goes first

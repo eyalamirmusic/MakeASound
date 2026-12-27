@@ -37,6 +37,10 @@ std::optional<StreamParameters>
     if (device == nullptr)
         return fallback;
 
+    if (device->backend == Backend::ASIO)
+        return StreamParameters(
+            *device, input, saved->nChannels, saved->firstChannel);
+
     auto available = input ? device->inputChannels : device->outputChannels;
     auto count = std::clamp(saved->nChannels, 1, available);
     auto first = std::clamp(saved->firstChannel, 0, available - count);

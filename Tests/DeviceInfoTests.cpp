@@ -55,7 +55,8 @@ auto tBackendNames = test("Backend/everyDriverHasAName") = []
                                           Backend::OpenSL,
                                           Backend::WebAudio,
                                           Backend::Null,
-                                          Backend::AudioWorklet};
+                                          Backend::AudioWorklet,
+                                          Backend::ASIO};
 
     for (auto backend: backends)
     {

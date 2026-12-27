@@ -1,14 +1,25 @@
 #include "DeviceManager.h"
+#include "DeviceBackend.h"
+#include "DeviceNotifications.h"
 #include "VoiceProcessing.h"
 #include "VoiceProcessingBackend.h"
-#include "../MiniAudio/MiniAudioDeviceManager.h"
 
 namespace MakeASound
 {
 
 DeviceManager::DeviceManager()
-    : pimpl(EA::makeOwned<MiniAudio::DeviceManager>())
+    : DeviceManager(makeDeviceBackends())
 {
+}
+
+DeviceManager::DeviceManager(EA::OwnedVector<DeviceBackend>&& backendsToUse)
+    : notifications(EA::makeOwned<DeviceNotifications>())
+    , deviceBackends(std::move(backendsToUse))
+    , activeBackend(&pickDeviceBackend(Backend::Unknown))
+{
+    for (auto& backend: deviceBackends)
+        backend->notify = [&host = *notifications](DeviceNotification notification)
+        { host.notify(notification); };
 }
 
 DeviceManager::~DeviceManager()
@@ -16,29 +27,50 @@ DeviceManager::~DeviceManager()
     stop();
 }
 
+DeviceBackend& DeviceManager::pickDeviceBackend(Backend backendToUse) const
+{
+    for (auto& backend: deviceBackends)
+        if (backend->handles(backendToUse))
+            return *backend;
+
+    return *deviceBackends.back();
+}
+
+DeviceBackend& DeviceManager::activeDevices() const
+{
+    return *activeBackend.load();
+}
+
 Vector<DeviceInfo> DeviceManager::getDevices() const
 {
-    return pimpl->getDevices();
+    return activeDevices().getDevices();
 }
 
 DeviceInfo DeviceManager::getDefaultInputDevice() const
 {
-    return pimpl->getDefaultInputDevice();
+    return activeDevices().getDefaultInputDevice();
 }
 
 DeviceInfo DeviceManager::getDefaultOutputDevice() const
 {
-    return pimpl->getDefaultOutputDevice();
+    return activeDevices().getDefaultOutputDevice();
 }
 
 Vector<Backend> DeviceManager::getAvailableBackends() const
 {
-    return pimpl->getAvailableBackends();
+    auto& usual = pickDeviceBackend(Backend::Unknown);
+    auto available = Vector<Backend> {usual.getAvailableBackends()};
+
+    for (auto& backend: deviceBackends)
+        if (backend.get() != &usual)
+            available.addFrom(backend->getAvailableBackends());
+
+    return available;
 }
 
 Backend DeviceManager::getBackend() const
 {
-    return pimpl->getBackend();
+    return activeDevices().getBackend();
 }
 
 Error DeviceManager::setBackend(Backend backendToUse)
@@ -49,7 +81,14 @@ Error DeviceManager::setBackend(Backend backendToUse)
     usingVoiceProcessing = false;
     refusal = Error::NoError;
 
-    auto error = pimpl->setBackend(backendToUse);
+    auto& picked = pickDeviceBackend(backendToUse);
+
+    if (&picked != &activeDevices())
+        activeDevices().stop();
+
+    activeBackend = &picked;
+
+    auto error = activeDevices().setBackend(backendToUse);
 
     config = {};
     prevInfo = {};
@@ -100,7 +139,8 @@ StreamConfig DeviceManager::getDefaultConfig() const
 
 void DeviceManager::setSessionConfig(const SessionConfig& sessionConfigToUse) const
 {
-    pimpl->sessionConfig = sessionConfigToUse;
+    for (auto& backend: deviceBackends)
+        backend->sessionConfig = sessionConfigToUse;
 
     if (voicePimpl != nullptr)
         voicePimpl->sessionConfig = sessionConfigToUse;
@@ -108,7 +148,7 @@ void DeviceManager::setSessionConfig(const SessionConfig& sessionConfigToUse) co
 
 SessionConfig DeviceManager::getSessionConfig() const
 {
-    return pimpl->sessionConfig;
+    return activeDevices().sessionConfig;
 }
 
 Error DeviceManager::setConfig(const StreamConfig& configToUse)
@@ -126,7 +166,7 @@ Error DeviceManager::start(const StreamConfig& configToUse, const Callback& cb)
 
 void DeviceManager::stop() const
 {
-    pimpl->stop();
+    activeDevices().stop();
 
     if (voicePimpl != nullptr)
         voicePimpl->stop();
@@ -157,7 +197,7 @@ StreamBackend& DeviceManager::activeStream() const
     if (usingVoiceProcessing && voicePimpl != nullptr)
         return *voicePimpl;
 
-    return *pimpl;
+    return activeDevices();
 }
 
 VoiceProcessingBackend* DeviceManager::ensureVoiceBackend()
@@ -169,12 +209,9 @@ VoiceProcessingBackend* DeviceManager::ensureVoiceBackend()
         if (voicePimpl == nullptr)
             return nullptr;
 
-        voicePimpl->sessionConfig = pimpl->sessionConfig;
-        voicePimpl->autoRecover = pimpl->autoRecover.load();
-
-        auto* notifications = pimpl.get();
-        voicePimpl->notify = [notifications](DeviceNotification notification)
-        { notifications->notifyHost(notification); };
+        voicePimpl->sessionConfig = activeDevices().sessionConfig;
+        voicePimpl->autoRecover = activeDevices().autoRecover.load();
+        voicePimpl->notify = activeDevices().notify;
     }
 
     return voicePimpl.get();
@@ -182,17 +219,18 @@ VoiceProcessingBackend* DeviceManager::ensureVoiceBackend()
 
 void DeviceManager::setNotificationCallback(const NotificationCallback& cb) const
 {
-    pimpl->setNotificationCallback(cb);
+    notifications->setCallback(cb);
 }
 
 Vector<DeviceNotification> DeviceManager::drainNotifications() const
 {
-    return pimpl->takeNotifications();
+    return notifications->take();
 }
 
 void DeviceManager::setAutoRecover(bool shouldRecover) const
 {
-    pimpl->autoRecover = shouldRecover;
+    for (auto& backend: deviceBackends)
+        backend->autoRecover = shouldRecover;
 
     if (voicePimpl != nullptr)
         voicePimpl->autoRecover = shouldRecover;
@@ -226,6 +264,24 @@ int DeviceManager::getStreamBlockSize() const
     return activeStream().getStreamBlockSize();
 }
 
+Vector<int> DeviceManager::getBlockSizes(const DeviceInfo& device) const
+{
+    return activeDevices().getBlockSizes(device);
+}
+
+bool DeviceManager::hasControlPanel() const
+{
+    return !usingVoiceProcessing && activeDevices().hasControlPanel();
+}
+
+Error DeviceManager::openControlPanel() const
+{
+    if (!hasControlPanel())
+        return Error::NOT_SUPPORTED;
+
+    return activeDevices().openControlPanel();
+}
+
 Error DeviceManager::openStream()
 {
     refusal = Error::NoError;
@@ -248,9 +304,9 @@ Error DeviceManager::openStream()
         return openVoiceProcessingStream(actualCallback);
 
     usingVoiceProcessing = false;
-    pimpl->callback = actualCallback;
+    activeDevices().callback = actualCallback;
 
-    return pimpl->start(config);
+    return activeDevices().start(config);
 }
 
 Error DeviceManager::openVoiceProcessingStream(const Callback& wrapped)
@@ -284,7 +340,7 @@ void DeviceManager::adoptSessionInput()
         || !isVoiceProcessingAvailable())
         return;
 
-    auto session = makeVoiceSessionConfig(pimpl->sessionConfig);
+    auto session = makeVoiceSessionConfig(activeDevices().sessionConfig);
 
     if (applySessionConfig(session, {.wantsInput = true, .mayAskUser = true})
         != Error::NoError)

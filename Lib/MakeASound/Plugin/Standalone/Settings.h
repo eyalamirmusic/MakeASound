@@ -102,7 +102,8 @@ bool saveSettings(const std::string& path, const Settings& settings);
 
 // A saved config names devices from an earlier launch. Each side is re-pointed at
 // the device of that name present now, keeping its channel span clamped to what
-// the device has; a side whose device is gone takes the fallback's side. The
+// the device has (an ASIO driver keeps the saved span, since it lists its channels
+// only once opened); a side whose device is gone takes the fallback's side. The
 // sample rate is kept when every device lists it, and otherwise chosen as
 // DeviceManager chooses a default one. The block size is kept. A config with
 // neither side is the fallback.

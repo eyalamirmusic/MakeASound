@@ -1,5 +1,6 @@
 #include "MiniAudioDeviceManager.h"
 #include "CustomBackend.h"
+#include "../Devices/CallbackTiming.h"
 #include "../Devices/DeviceQueries.h"
 #include "../Devices/SessionInterruptions.h"
 #include "../Common/Clock.h"
@@ -18,10 +19,6 @@ constexpr auto kRecoveryRetryInterval = eacp::Time::MS {250};
 
 constexpr auto kWatchdogInterval = eacp::Time::MS {250};
 constexpr auto kStarvationTimeoutUs = std::int64_t {1000000};
-
-constexpr auto kDropoutMarginUs = std::int64_t {1000};
-
-constexpr auto kMaxPendingNotifications = 64;
 
 ma_device_config makeDeviceConfig(const StreamConfig& streamConfig,
                                   const ma_device_id* playbackId,
@@ -110,8 +107,6 @@ void interleaveSlice(
 
 DeviceManager::DeviceManager()
 {
-    pendingNotifications.reserve(kMaxPendingNotifications);
-
     initContext(Backend::Unknown);
 
     interruptionWatcher =
@@ -123,6 +118,12 @@ Error DeviceManager::initContext(Backend backendToUse)
 {
     auto requested = getMaBackend(backendToUse);
     auto named = backendToUse != Backend::Unknown;
+
+    if (named && !hasMaBackend(backendToUse))
+    {
+        currentBackend = Backend::Unknown;
+        return setError(Error::NOT_SUPPORTED);
+    }
 
     auto contextConfig = ma_context_config_init();
 
@@ -149,6 +150,11 @@ Error DeviceManager::initContext(Backend backendToUse)
     currentBackend = MiniAudio::getBackend(context.backend);
 
     return setError(Error::NoError);
+}
+
+bool DeviceManager::handles(Backend) const
+{
+    return true;
 }
 
 const Vector<Backend>& DeviceManager::getAvailableBackends()
@@ -762,60 +768,18 @@ AudioCallbackStatus DeviceManager::getCallbackStatus(std::int64_t previousUs,
                                                      std::int64_t arrivedUs,
                                                      int frames) const
 {
-    auto rate = static_cast<std::int64_t>(device.sampleRate);
-
-    if (previousUs <= 0 || rate <= 0 || frames <= 0)
-        return AudioCallbackStatus::OK;
-
-    auto period = frames * std::int64_t {1000000} / rate;
-
-    if (arrivedUs - previousUs <= period * 2 + kDropoutMarginUs)
+    if (!isDropout(
+            previousUs, arrivedUs, frames, static_cast<int>(device.sampleRate)))
         return AudioCallbackStatus::OK;
 
     return playbackChannels > 0 ? AudioCallbackStatus::OutputUnderflow
                                 : AudioCallbackStatus::InputOverflow;
 }
 
-void DeviceManager::setNotificationCallback(const NotificationCallback& cb)
-{
-    auto replacement = std::shared_ptr<const NotificationCallback> {};
-
-    if (cb)
-        replacement = std::make_shared<const NotificationCallback>(cb);
-
-    {
-        auto lock = eacp::Threads::ScopedLock(notificationMutex);
-        notificationCallback.swap(replacement);
-    }
-}
-
 void DeviceManager::notifyHost(DeviceNotification notification)
 {
     notificationPending = true;
-
-    auto hostCallback = std::shared_ptr<const NotificationCallback> {};
-
-    {
-        auto lock = eacp::Threads::ScopedLock(notificationMutex);
-
-        if (pendingNotifications.size() < kMaxPendingNotifications)
-            pendingNotifications.add(notification);
-
-        hostCallback = notificationCallback;
-    }
-
-    if (hostCallback)
-        (*hostCallback)(notification);
-}
-
-Vector<DeviceNotification> DeviceManager::takeNotifications()
-{
-    auto lock = eacp::Threads::ScopedLock(notificationMutex);
-
-    auto taken = pendingNotifications;
-    pendingNotifications.clear();
-
-    return taken;
+    notify(notification);
 }
 
 void DeviceManager::onNotification(ma_device_notification_type type)

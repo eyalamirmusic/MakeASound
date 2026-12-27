@@ -31,6 +31,9 @@ public:
     SessionConfig sessionConfig;
 
     std::atomic<bool> autoRecover {true};
+
+    // Set before the first start. Called from any thread, the audio thread included.
+    NotificationCallback notify = [](DeviceNotification) {};
 };
 
 } // namespace MakeASound

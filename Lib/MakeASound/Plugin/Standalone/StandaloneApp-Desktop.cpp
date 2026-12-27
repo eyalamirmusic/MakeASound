@@ -206,6 +206,7 @@ void StandaloneApp::Shell::closeSettings()
     settingsWindow->events.input.removeListener(keys);
     settingsWindow.reset();
     panel.reset();
+    host.cancelBackendSwitch();
 }
 
 void StandaloneApp::Shell::toggleTyping()

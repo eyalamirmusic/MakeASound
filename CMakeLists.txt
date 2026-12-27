@@ -97,6 +97,8 @@ option(MAKEASOUND_BUILD_EXAMPLES
 option(MAKEASOUND_INSTALL_PLUGINS "Copy each built plug-in bundle into the user's plug-in folder" ON)
 option(MAKEASOUND_BUILD_AAX
        "Fetch Avid's AAX SDK and build the AAX format (macOS, Windows x64; needs MAKEASOUND_BUILD_PLUGIN)" OFF)
+option(MAKEASOUND_ENABLE_ASIO
+       "Fetch Steinberg's ASIO SDK headers (Windows; needs MAKEASOUND_BUILD_DEVICES)" OFF)
 option(MAKEASOUND_BUILD_CLAP
        "Fetch the CLAP headers (MIT) and build the CLAP format (desktop; needs MAKEASOUND_BUILD_PLUGIN)" OFF)
 
@@ -255,6 +257,10 @@ endif ()
 
 if (MAKEASOUND_BUILD_DEVICES)
     find_package(Miniaudio REQUIRED)
+
+    if (MAKEASOUND_ENABLE_ASIO)
+        find_package(ASIOSDK REQUIRED)
+    endif ()
 endif ()
 
 if (MAKEASOUND_BUILD_OGG_VORBIS)

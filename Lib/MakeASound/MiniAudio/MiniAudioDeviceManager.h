@@ -1,7 +1,7 @@
 #pragma once
 
 #include "MiniAudio-Backend.h"
-#include "../Devices/StreamBackend.h"
+#include "../Devices/DeviceBackend.h"
 #include "../Devices/SessionInterruptions.h"
 
 #include <eacp/Core/Threads/Mutex.h>
@@ -9,7 +9,6 @@
 
 #include <atomic>
 #include <cstdint>
-#include <memory>
 #include <string>
 
 namespace MakeASound::MiniAudio
@@ -22,21 +21,20 @@ void audioCallback(ma_device* device,
 
 void deviceNotificationCallback(const ma_device_notification* notification);
 
-struct DeviceManager final : StreamBackend
+struct DeviceManager final : DeviceBackend
 {
     DeviceManager();
     ~DeviceManager() override;
 
-    Vector<DeviceInfo> getDevices();
-    DeviceInfo getDefaultInputDevice();
-    DeviceInfo getDefaultOutputDevice();
+    bool handles(Backend backendToUse) const override;
 
-    // Probed once and cached.
-    const Vector<Backend>& getAvailableBackends();
-    Backend getBackend() const;
+    const Vector<Backend>& getAvailableBackends() override;
+    Backend getBackend() const override;
+    Error setBackend(Backend backendToUse) override;
 
-    // Stops any running stream; device ids from the old backend are invalid after.
-    Error setBackend(Backend backendToUse);
+    Vector<DeviceInfo> getDevices() override;
+    DeviceInfo getDefaultInputDevice() override;
+    DeviceInfo getDefaultOutputDevice() override;
 
     // On failure, recovery keeps retrying unless the config names no device.
     Error start(const StreamConfig& configToUse) override;
@@ -54,20 +52,12 @@ struct DeviceManager final : StreamBackend
 
     void onInterruption(bool began, bool shouldResume);
 
-    // Any thread, the callback included. It runs on the notifying OS thread, and one
-    // notification in flight may still reach the old callback after this returns.
-    void setNotificationCallback(const NotificationCallback& cb);
-
-    // Any thread.
-    Vector<DeviceNotification> takeNotifications();
-
-    // Also used by a stream backend running beside this one (voice processing).
-    void notifyHost(DeviceNotification notification);
-
     StreamConfig config;
 
 private:
     friend struct DeviceManagerTestAccess;
+
+    void notifyHost(DeviceNotification notification);
 
     DeviceInfo buildDeviceInfo(const ma_device_info& enumInfo,
                                ma_device_type type,
@@ -155,11 +145,6 @@ private:
     OwningPointer<InterruptionWatcher> interruptionWatcher;
 
     std::atomic<std::int64_t> lastCallbackUs {0};
-
-    eacp::Threads::Mutex notificationMutex;
-    Vector<DeviceNotification> pendingNotifications;
-
-    std::shared_ptr<const NotificationCallback> notificationCallback;
 
     eacp::Threads::Thread recoveryThread {
         eacp::Threads::ThreadOptions {.name = "Audio Recovery"}};
