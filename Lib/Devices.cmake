@@ -3,8 +3,10 @@
 
 add_library(MakeASound STATIC
         MakeASound/Devices/AudioSession.cpp
+        MakeASound/Devices/DeviceBackend.cpp
         MakeASound/Devices/DeviceInfo.cpp
         MakeASound/Devices/DeviceManager.cpp
+        MakeASound/Devices/DeviceNotifications.cpp
         MakeASound/Devices/VoiceProcessing.cpp
         MakeASound/Devices/Engine.cpp
         MakeASound/MiniAudio/MiniAudio-Backend.cpp
@@ -133,6 +135,35 @@ if(APPLE)
 else()
     target_sources(MakeASound PRIVATE MakeASound/VoiceIO/NullVoiceIO-Factory.cpp)
 endif()
+
+# ASIO, a device system beside miniaudio (Backend::ASIO). The SDK's headers define
+# macros as common as WINDOWS and LINUX, so its TUs stay out of the unity batches.
+if (WIN32 AND MAKEASOUND_ENABLE_ASIO)
+    # IASIO's methods are thiscall in 32-bit drivers.
+    if (CMAKE_SIZEOF_VOID_P EQUAL 4)
+        message(FATAL_ERROR "MAKEASOUND_ENABLE_ASIO needs a 64-bit build")
+    endif ()
+
+    set(makeasound_asio_sources
+            MakeASound/ASIO/ASIO-Backend.cpp
+            MakeASound/ASIO/ASIO-Factory.cpp
+            MakeASound/ASIO/ASIODeviceManager.cpp
+            MakeASound/ASIO/DriverCapabilities.cpp
+            MakeASound/ASIO/DriverHost.cpp
+            MakeASound/ASIO/DriverRegistry.cpp
+            MakeASound/ASIO/DriverStream.cpp
+            MakeASound/ASIO/DriverThread.cpp
+            MakeASound/ASIO/SampleConversion.cpp)
+
+    target_sources(MakeASound PRIVATE
+            MakeASound/ASIO/BlockSizes.cpp
+            ${makeasound_asio_sources})
+    makeasound_isolate_windows_sources(NO_DEFINES ${makeasound_asio_sources})
+    target_link_libraries(MakeASound PRIVATE asiosdk advapi32 ole32 user32)
+    target_link_libraries(MakeASound PRIVATE ESIMD)
+else ()
+    target_sources(MakeASound PRIVATE MakeASound/Devices/ExtraBackends-Default.cpp)
+endif ()
 
 # The null backend's class is built everywhere, so its tests run on every
 # platform; only its factory decides whether the façade gets it.

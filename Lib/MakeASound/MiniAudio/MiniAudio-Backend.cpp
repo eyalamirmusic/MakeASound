@@ -1,5 +1,6 @@
 #include "MiniAudio-Backend.h"
 #include "CustomBackend.h"
+#include "../Devices/StandardSampleRates.h"
 
 #include <algorithm>
 
@@ -142,6 +143,11 @@ ma_backend getMaBackend(Backend backend)
     }
 }
 
+bool hasMaBackend(Backend backend)
+{
+    return backend == Backend::Null || getMaBackend(backend) != ma_backend_null;
+}
+
 Vector<ma_backend> getDefaultBackendOrder(Backend custom)
 {
     auto order = Vector<ma_backend> {};
@@ -196,21 +202,6 @@ Vector<Backend> probeAvailableBackends()
 
 Vector<int> collectSampleRates(const ma_device_info& info)
 {
-    static constexpr int standardRates[] = {8000,
-                                            11025,
-                                            16000,
-                                            22050,
-                                            24000,
-                                            32000,
-                                            44100,
-                                            48000,
-                                            88200,
-                                            96000,
-                                            176400,
-                                            192000,
-                                            352800,
-                                            384000};
-
     auto rates = Vector<int> {};
 
     for (auto i = 0u; i < info.nativeDataFormatCount; ++i)
@@ -218,7 +209,7 @@ Vector<int> collectSampleRates(const ma_device_info& info)
         auto rate = static_cast<int>(info.nativeDataFormats[i].sampleRate);
 
         if (rate == 0)
-            for (auto standard: standardRates)
+            for (auto standard: standardSampleRates)
                 rates.addIfNotThere(standard);
         else
             rates.addIfNotThere(rate);

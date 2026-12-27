@@ -210,6 +210,7 @@ set(MAKEASOUND_TEST_SOURCES
         ProcessContextTests.cpp
         EngineTests.cpp
         DeviceInfoTests.cpp
+        DeviceBackendTests.cpp
         DeviceManagerTests.cpp
         AudioSessionTests.cpp
         VoiceProcessingTests.cpp
@@ -259,6 +260,25 @@ endif ()
 if (TARGET MakeASoundSpeech)
     list(APPEND MAKEASOUND_TEST_SOURCES SpeechTests.cpp)
     list(APPEND MAKEASOUND_TEST_TARGETS MakeASoundSpeech)
+endif ()
+
+# The ASIO driver layer over a scripted IASIO: no installed driver is loaded.
+if (TARGET asiosdk)
+    list(APPEND MAKEASOUND_TEST_SOURCES ASIOTests-Windows.cpp)
+    list(APPEND MAKEASOUND_TEST_TARGETS asiosdk)
+    makeasound_isolate_windows_sources(NO_DEFINES ASIOTests-Windows.cpp)
+    list(APPEND MAKEASOUND_TEST_SOURCES ASIOSampleConversionTests-Windows.cpp)
+    makeasound_isolate_windows_sources(NO_DEFINES ASIOSampleConversionTests-Windows.cpp)
+
+    # The backend's own executable, for FilesAllocationHook.cpp: the allocation
+    # suites below do not run on Windows.
+    nano_add_executable(MakeASoundASIOTests
+            SOURCES ASIODeviceManagerTests-Windows.cpp ASIOControlPanelTests-Windows.cpp
+                    FilesAllocationHook.cpp
+            TARGETS MakeASound MakeASoundFiles miniaudio asiosdk)
+    makeasound_isolate_windows_sources(NO_DEFINES ASIODeviceManagerTests-Windows.cpp
+            ASIOControlPanelTests-Windows.cpp)
+    _makeasound_test_target(MakeASoundASIOTests)
 endif ()
 
 # A Debug assertion on Windows otherwise opens a dialog no CI runner dismisses;

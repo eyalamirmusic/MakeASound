@@ -30,6 +30,7 @@ constexpr auto backendNames =
                 BackendName {Backend::OpenSL, "OpenSL|ES"},
                 BackendName {Backend::WebAudio, "Web Audio"},
                 BackendName {Backend::AudioWorklet, "AudioWorklet"},
+                BackendName {Backend::ASIO, "ASIO"},
                 BackendName {Backend::Null, "Null"}};
 
 std::string squash(std::string_view text)

@@ -32,7 +32,9 @@ enum class Backend
     WebAudio,
     Null,
     // Needs a THREADS build and a cross-origin isolated page.
-    AudioWorklet
+    AudioWorklet,
+    // Windows builds with MAKEASOUND_ENABLE_ASIO; NOT_SUPPORTED elsewhere.
+    ASIO
 };
 
 // Display spelling — "Core Audio", not "CoreAudio". Empty for Backend::Unknown.
@@ -196,7 +198,11 @@ enum class DeviceNotification
     Unlocked,
 
     // The system asks for playback to resume; autoRecover re-opens the stream.
-    InterruptionEndedShouldResume
+    InterruptionEndedShouldResume,
+
+    // getDevices() has more to say than before: opening an ASIO driver replaced its
+    // provisional channels and rates.
+    DevicesChanged
 };
 
 int getNumChannels(const std::optional<StreamParameters>& params);

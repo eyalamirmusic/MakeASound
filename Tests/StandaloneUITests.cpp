@@ -2,6 +2,7 @@
 // typing keyboard's mapping, the editor window's options and the settings
 // panel's look.
 
+#include "FakeDeviceBackend.h"
 #include "TestEditor.h"
 #include "TestPlugins.h"
 
@@ -998,6 +999,125 @@ auto tPanelFollowsDevices =
         return;
 
     check(pumpUntil([&] { return outputChoices(panel) == expected; }));
+};
+
+// ASIO, over scripted backends. The combo boxes, in the order they are added.
+enum PanelRow
+{
+    driverRow,
+    outputRow,
+    outputChannelsRow,
+    rateRow,
+    blockRow,
+    inputRow
+};
+
+struct ASIOPanel : FakeDevices::WithASIO
+{
+    ASIOPanel()
+    {
+        panel.onConfigChanged = [this](const MakeASound::StreamConfig& config)
+        {
+            ++numReports;
+            devices.start(config, [](auto&) {});
+            panel.setConfig(MakeASound::StreamConfig {config});
+        };
+
+        auto config = devices.getDefaultOutputConfig();
+        config.maxBlockSize = 256;
+        panel.setConfig(config);
+    }
+
+    eacp::UI::ComboBox& box(PanelRow row)
+    {
+        return *findAll<eacp::UI::ComboBox>(*panel.getRootComponent())[row];
+    }
+
+    void pick(PanelRow row, const std::string& text)
+    {
+        auto& combo = box(row);
+
+        for (auto i = 0; i < combo.getNumItems(); ++i)
+            if (combo.getItemText(i) == text)
+                return combo.setSelectedIndex(i, true);
+
+        check(false);
+    }
+
+    std::vector<eacp::UI::Button*> buttons()
+    {
+        return findAll<eacp::UI::Button>(*panel.getRootComponent());
+    }
+
+    MakeASound::DeviceManager devices =
+        MakeASound::DeviceBackendTestAccess::make(makeBackends());
+    MakeASound::MidiManager midi;
+    SettingsPanel panel {devices, midi, {.showMidiInputs = false}};
+    int numReports = 0;
+};
+
+auto tPanelASIOWaits =
+    test("Standalone/settingsPanelOpensNoASIODriverUntilOneIsPicked") = []
+{
+    auto shown = ASIOPanel {};
+    shown.pick(driverRow, "ASIO");
+
+    check(shown.box(outputRow).getText() == "Choose a device");
+    check(shown.box(outputRow).getNumItems() == 3);
+    check(shown.buttons().empty());
+
+    shown.pick(blockRow, "96");
+    check(shown.numReports == 0);
+    check(shown.asio->numStarts == 0);
+
+    // Back where it came from, with what was picked there.
+    shown.pick(driverRow, "WASAPI");
+    check(shown.numReports == 1);
+    check(shown.usual->opened.maxBlockSize == 256);
+    check(shown.usual->opened.output.has_value());
+};
+
+auto tPanelASIORuns =
+    test("Standalone/settingsPanelShowsWhatTheASIODriverRunsAt") = []
+{
+    auto shown = ASIOPanel {};
+    shown.pick(driverRow, "ASIO");
+    shown.pick(outputRow, "Interface");
+
+    check(shown.asio->opened.output->device.name == "Interface");
+    check(!shown.asio->opened.input.has_value());
+    check(shown.box(blockRow).getNumItems() == 1);
+    check(shown.box(blockRow).getText() == "96");
+    check(shown.box(rateRow).getText() == "48000 Hz");
+
+    auto buttons = shown.buttons();
+    check(buttons.size() == 1);
+
+    if (buttons.size() == 1)
+        buttons[0]->onClick();
+
+    check(shown.asio->numPanelsOpened == 1);
+
+    shown.pick(driverRow, "WASAPI");
+    check(shown.buttons().empty());
+};
+
+auto tPanelASIOSides =
+    test("Standalone/settingsPanelKeepsBothSidesOnOneASIODriver") = []
+{
+    auto shown = ASIOPanel {};
+    shown.pick(driverRow, "ASIO");
+    shown.pick(inputRow, "Interface");
+    check(shown.asio->opened.input->device.name == "Interface");
+    check(shown.asio->opened.output->device.name == "Interface");
+
+    shown.pick(outputRow, "First Driver");
+    check(shown.asio->opened.input->device.name == "First Driver");
+    check(shown.asio->opened.output->device.name == "First Driver");
+
+    shown.pick(outputRow, "Outputs Only");
+    check(!shown.asio->opened.input.has_value());
+    check(shown.box(inputRow).getText() == "None");
 };
 } // namespace
 } // namespace StandaloneUITests

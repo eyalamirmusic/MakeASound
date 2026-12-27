@@ -1,6 +1,6 @@
 # MiniAudio
 
-The stream backend behind `DeviceManager` on every platform. It also owns device enumeration and the notification queue. The rules that must not break are in `Docs/Invariants.md`, under "Device library".
+The `DeviceBackend` behind `DeviceManager` on every platform: device enumeration and the streams. The rules that must not break are in `Docs/Invariants.md`, under "Device library".
 
 ## Backends
 

@@ -5,6 +5,7 @@
 // onCallback: no device has to exist, so they run on a headless runner too.
 
 #include <MakeASound/MakeASound.h>
+#include <MakeASound/Devices/DeviceNotifications.h>
 #include <MakeASound/MiniAudio/MiniAudioDeviceManager.h>
 
 #include <NanoTest/NanoTest.h>
@@ -54,6 +55,7 @@ namespace MiniAudioNotificationTests
 {
 using namespace nano;
 using MakeASound::DeviceNotification;
+using MakeASound::DeviceNotifications;
 using MakeASound::NotificationCallback;
 using Backend = MakeASound::MiniAudio::DeviceManager;
 
@@ -64,9 +66,11 @@ namespace
 constexpr auto kBurst = 32;
 constexpr auto kBursts = 400;
 
-void install(Backend& backend, const NotificationCallback& cb)
+// Wired the way DeviceManager wires its backends.
+void connect(Backend& backend, DeviceNotifications& notifications)
 {
-    backend.setNotificationCallback(cb);
+    backend.notify = [&notifications](DeviceNotification notification)
+    { notifications.notify(notification); };
 }
 
 // Rerouted, because a Stopped would hand the recovery worker a device to re-open.
@@ -101,8 +105,10 @@ NotificationCallback makeCounter(std::atomic<int>& count)
 auto tSwapWhileNotifying =
     test("DeviceManager/swapsTheNotificationCallbackWhileOneIsDelivered") = []
 {
+    auto notifications = DeviceNotifications {};
     auto backend = Backend {};
     backend.autoRecover = false;
+    connect(backend, notifications);
 
     auto swapped = std::atomic<int> {0};
     auto finished = std::atomic<bool> {false};
@@ -113,8 +119,8 @@ auto tSwapWhileNotifying =
         {
             while (!finished)
             {
-                install(backend, makeCounter(swapped));
-                install(backend, {});
+                notifications.setCallback(makeCounter(swapped));
+                notifications.setCallback({});
             }
         });
 
@@ -125,7 +131,7 @@ auto tSwapWhileNotifying =
         for (auto i = 0; i < kBurst; ++i)
             raise(backend);
 
-        auto drained = backend.takeNotifications();
+        auto drained = notifications.take();
         allQueued = allQueued && drained.size() == kBurst && allRerouted(drained);
     }
 
@@ -138,22 +144,22 @@ auto tSwapWhileNotifying =
     // Whatever the swapper left installed, a callback set now hears every
     // notification raised after it, and the queue still gets each one too.
     auto counted = std::atomic<int> {0};
-    install(backend, makeCounter(counted));
+    notifications.setCallback(makeCounter(counted));
 
     for (auto i = 0; i < kBurst; ++i)
         raise(backend);
 
     check(counted == kBurst);
-    check(backend.takeNotifications().size() == kBurst);
+    check(notifications.take().size() == kBurst);
 
     // Cleared, it hears nothing more, and the queue is unaffected.
-    install(backend, {});
+    notifications.setCallback({});
 
     for (auto i = 0; i < kBurst; ++i)
         raise(backend);
 
     check(counted == kBurst);
-    check(backend.takeNotifications().size() == kBurst);
+    check(notifications.take().size() == kBurst);
 };
 
 auto tCallbackCanReenter =
@@ -161,26 +167,28 @@ auto tCallbackCanReenter =
 {
     // Nothing is held while the host's callback runs, so it may replace itself or
     // drain the queue from inside: neither deadlocks.
+    auto notifications = DeviceNotifications {};
     auto backend = Backend {};
     backend.autoRecover = false;
+    connect(backend, notifications);
 
     auto calls = 0;
     auto drainedInside = 0;
 
-    install(backend,
-            [&](DeviceNotification)
-            {
-                ++calls;
-                drainedInside += backend.takeNotifications().size();
-                install(backend, {});
-            });
+    notifications.setCallback(
+        [&](DeviceNotification)
+        {
+            ++calls;
+            drainedInside += notifications.take().size();
+            notifications.setCallback({});
+        });
 
     raise(backend);
     raise(backend);
 
     check(calls == 1);
     check(drainedInside == 1);
-    check(backend.takeNotifications().size() == 1);
+    check(notifications.take().size() == 1);
 };
 
 using Access = MakeASound::MiniAudio::DeviceManagerTestAccess;
@@ -206,10 +214,12 @@ struct RunningBackend
 {
     RunningBackend()
     {
+        connect(backend, notifications);
         Access::pretendRunning(backend);
-        install(backend, [this](DeviceNotification n) { heard.add(n); });
+        notifications.setCallback([this](DeviceNotification n) { heard.add(n); });
     }
 
+    DeviceNotifications notifications;
     Backend backend;
     Notifications heard;
 };
@@ -257,7 +267,7 @@ auto tResumeRecovers =
                      DeviceNotification::InterruptionEndedShouldResume};
 
     check(sameAs(running.heard, expected));
-    check(sameAs(running.backend.takeNotifications(), expected));
+    check(sameAs(running.notifications.take(), expected));
 };
 
 auto tResumeNeedsAutoRecover =
@@ -279,7 +289,7 @@ auto tResumeNeedsAutoRecover =
 
     // Nor is the host told: a voice-processing stream reports its own.
     check(stopped.heard.empty());
-    check(stopped.backend.takeNotifications().empty());
+    check(stopped.notifications.take().empty());
 };
 
 auto tEndedLeavesItToTheHost = test(
@@ -301,7 +311,7 @@ auto tEndedLeavesItToTheHost = test(
                      DeviceNotification::InterruptionEnded};
 
     check(sameAs(running.heard, expected));
-    check(sameAs(running.backend.takeNotifications(), expected));
+    check(sameAs(running.notifications.take(), expected));
 };
 
 auto tInterruptionsOnce =
@@ -319,7 +329,7 @@ auto tInterruptionsOnce =
                      DeviceNotification::InterruptionEndedShouldResume};
 
     check(sameAs(running.heard, expected));
-    check(sameAs(running.backend.takeNotifications(), expected));
+    check(sameAs(running.notifications.take(), expected));
 };
 } // namespace
 } // namespace MiniAudioNotificationTests

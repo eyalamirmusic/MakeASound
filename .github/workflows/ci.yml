@@ -111,6 +111,10 @@ jobs:
             # The AAX bundles and cases on Windows, x64 only: the SDK has no
             # Windows ARM64 build. Neither validated nor signed here either.
             aax: true
+            # Fetches the ASIO SDK headers and builds the ASIO backend and its
+            # cases over a fake driver. MSVC lanes only, so the clang-cl ones
+            # cover the build without it. Nothing built with it is published.
+            asio: true
 
           - name: Windows Clang (x64)
             os: windows-latest
@@ -130,6 +134,7 @@ jobs:
             cxx: cl
             msvc_arch: arm64
             validate: true
+            asio: true
 
           - name: Windows Clang (ARM64)
             os: windows-11-arm
@@ -232,6 +237,7 @@ jobs:
           OSX_ARCHS: ${{ matrix.osx_archs }}
           DEPLOY: ${{ matrix.deployment_target }}
           AAX: ${{ matrix.aax }}
+          ASIO: ${{ matrix.asio }}
           MSVC_ARCH: ${{ matrix.msvc_arch }}
         run: |
           set -euo pipefail
@@ -283,6 +289,10 @@ jobs:
           # format's best-effort install.
           if [ "$AAX" = "true" ]; then
             args+=( -DMAKEASOUND_BUILD_AAX=ON )
+          fi
+
+          if [ "$ASIO" = "true" ]; then
+            args+=( -DMAKEASOUND_ENABLE_ASIO=ON )
           fi
 
           # CLAP is opt-in like AAX, but MIT with nothing under NDA, so every

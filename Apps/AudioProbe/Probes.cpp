@@ -74,6 +74,8 @@ std::string toString(MS::DeviceNotification notification)
             return "InterruptionEndedShouldResume";
         case MS::DeviceNotification::Unlocked:
             return "Unlocked";
+        case MS::DeviceNotification::DevicesChanged:
+            return "DevicesChanged";
         default:
             return "Unknown";
     }

@@ -40,6 +40,11 @@ struct SettingsPanelCaptions
     std::string noMidiInputs = "None found";
 
     std::string backend = "Driver";
+
+    // ASIO only: the output until a device is picked, and the button that opens the
+    // running driver's own settings.
+    std::string chooseDevice = "Choose a device";
+    std::string controlPanel = "Control Panel";
 };
 
 // The panel's geometry, in points. A row is rowHeight tall with its control
@@ -161,7 +166,9 @@ public:
     std::optional<int> getMidiOutput() const;
 
     // Picking a driver switches the DeviceManager first, then reports the new
-    // driver's default output config here.
+    // driver's default output config here. ASIO stops the stream and reports nothing
+    // until a device is picked: call StandaloneHost::cancelBackendSwitch() when the
+    // panel closes.
     std::function<void(const StreamConfig&)> onConfigChanged;
     std::function<void(int portId, bool open)> onMidiInputToggled;
     std::function<void(std::optional<int> portId)> onMidiOutputChanged;

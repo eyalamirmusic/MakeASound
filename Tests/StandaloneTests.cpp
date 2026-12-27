@@ -2,6 +2,7 @@
 // Engine with a synthetic AudioCallbackInfo, the sender thread over a virtual-port
 // loopback, the settings file and StandaloneHost.
 
+#include "FakeDeviceBackend.h"
 #include "TestPlugins.h"
 #include "JuceFixtures.h"
 #include "MidiRequirement.h"
@@ -22,10 +23,28 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdint>
+#include <functional>
+#include <iostream>
 #include <map>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <vector>
+
+namespace MakeASound::Standalone
+{
+struct StandaloneHostTestAccess
+{
+    // Before start(): the host as it would be constructed over these backends.
+    static void replaceBackends(StandaloneHost& host,
+                                EA::OwnedVector<DeviceBackend>&& backends)
+    {
+        DeviceBackendTestAccess::replace(host.deviceManager, std::move(backends));
+        host.pickedBackend.reset();
+        host.restoreSession();
+    }
+};
+} // namespace MakeASound::Standalone
 
 namespace StandaloneTests
 {
@@ -1931,6 +1950,192 @@ auto tHostHungBackend =
     auto host = StandaloneHost {EA::makeOwned<GainPlugin>(), file.path};
     check(host.droppedAHungConfig());
     check(!host.wantedBackend().has_value());
+};
+
+// ASIO, over scripted backends: no driver is loaded.
+
+struct ASIOLaunch : FakeDevices::WithASIO
+{
+    explicit ASIOLaunch(const std::string& path)
+        : host(EA::makeOwned<GainPlugin>(), path)
+    {
+        StandaloneHostTestAccess::replaceBackends(host, makeBackends());
+    }
+
+    Error open(const std::string& driver)
+    {
+        host.devices().setBackend(Backend::ASIO);
+        auto config = StreamConfig {};
+        config.sampleRate = 48000;
+
+        for (auto& device: host.devices().getDevices())
+            if (device.name == driver)
+                config.output = StreamParameters {device, false};
+
+        return host.applyConfig(config);
+    }
+
+    bool isOnDefault() const
+    {
+        return usual->running && !asio->running
+               && host.engine().getConfig().output->device.backend
+                      == Backend::WASAPI;
+    }
+
+    mutable StandaloneHost host;
+};
+
+Settings savedOnASIO(const std::string& driver)
+{
+    auto settings = Settings {};
+    settings.audioBackend = Backend::ASIO;
+
+    auto device = deviceNamed(driver, 7, 8, 8);
+    device.backend = Backend::ASIO;
+    settings.audio.output = StreamParameters {device, false, 2, 4};
+    settings.audio.sampleRate = 48000;
+    settings.audio.maxBlockSize = 96;
+    return settings;
+}
+
+std::string errorsPrintedBy(const std::function<void()>& action)
+{
+    auto captured = std::ostringstream {};
+    auto* previous = std::cerr.rdbuf(captured.rdbuf());
+    action();
+    std::cerr.rdbuf(previous);
+    return captured.str();
+}
+
+bool mentions(const std::string& text, std::string_view wanted)
+{
+    return text.find(wanted) != std::string::npos;
+}
+
+auto tASIOCancel =test("Standalone/hostPutsTheStreamBackWhenNoASIODeviceIsPicked") =
+    []
+{
+    auto file = TempFile {};
+    auto launch = ASIOLaunch {file.path};
+    auto& host = launch.host;
+    host.start();
+
+    auto config = host.config();
+    config.maxBlockSize = 256;
+    host.applyConfig(config);
+
+    host.devices().setBackend(Backend::ASIO);
+    host.poll();
+    host.saveSettings();
+    check(!savedIn(file).audioBackend.has_value());
+    check(savedIn(file).audio.maxBlockSize == 256);
+
+    host.cancelBackendSwitch();
+    check(launch.isOnDefault());
+    check(host.config().maxBlockSize == 256);
+    check(launch.asio->numStarts == 0);
+
+    auto starts = launch.usual->numStarts;
+    host.cancelBackendSwitch();
+    check(launch.usual->numStarts == starts);
+};
+
+auto tASIOReset = test("Standalone/hostResetNeverOpensAnASIODriver") = []
+{
+    auto file = TempFile {};
+    auto launch = ASIOLaunch {file.path};
+    launch.host.start();
+
+    launch.host.devices().setBackend(Backend::ASIO);
+    launch.host.resetAudioAndMidi();
+    check(launch.isOnDefault());
+    check(launch.asio->numStarts == 0);
+
+    check(launch.open("Interface") == Error::NoError);
+    check(!launch.host.fallbackConfig().output.has_value());
+
+    auto starts = launch.asio->numStarts;
+    launch.host.resetAudioAndMidi();
+    check(launch.isOnDefault());
+    check(launch.asio->numStarts == starts);
+    check(!savedIn(file).audioBackend.has_value());
+};
+
+auto tASIORestores = test("Standalone/hostRestoresItsASIODriverByName") = []
+{
+    auto file = TempFile {};
+    check(saveSettings(file.path, savedOnASIO("Interface")));
+
+    auto launch = ASIOLaunch {file.path};
+    launch.host.start();
+
+    check(launch.asio->running);
+    check(launch.asio->opened.output->device.id == 1);
+    check(launch.asio->opened.output->firstChannel == 4);
+    check(launch.asio->opened.output->nChannels == 2);
+    check(launch.host.wantedBackend() == Backend::ASIO);
+    check(savedIn(file).audio.output->firstChannel == 4);
+};
+
+auto tASIOGone = test("Standalone/hostPlaysOnTheDefaultWithoutItsASIODriver") = []
+{
+    auto nothingPicked = savedOnASIO("Interface");
+    nothingPicked.audio = {};
+
+    for (auto& settings: {savedOnASIO("Removed"), nothingPicked})
+    {
+        auto file = TempFile {};
+        check(saveSettings(file.path, settings));
+
+        auto launch = ASIOLaunch {file.path};
+        auto errors = errorsPrintedBy([&] { launch.host.start(); });
+
+        check(launch.isOnDefault());
+        check(launch.asio->numStarts == 0);
+        check(!launch.host.wantedBackend().has_value());
+        check(!settings.audio.output || mentions(errors, "Removed"));
+    }
+};
+
+auto tASIOFails = test("Standalone/hostNamesTheASIODriverThatDoesNotOpen") = []
+{
+    auto file = TempFile {};
+    check(saveSettings(file.path, savedOnASIO("Interface")));
+
+    auto launch = ASIOLaunch {file.path};
+    launch.asio->startResult = Error::DRIVER_ERROR;
+    auto errors = errorsPrintedBy([&] { launch.host.start(); });
+    check(mentions(errors, "Could not open Interface: "));
+    check(launch.isOnDefault());
+
+    errors = errorsPrintedBy(
+        [&] { check(launch.open("First Driver") == Error::DRIVER_ERROR); });
+    check(mentions(errors, "Could not open First Driver: "));
+    check(launch.isOnDefault());
+    check(!savedIn(file).audioBackend.has_value());
+};
+
+auto tASIOSize = test("Standalone/hostKeepsTheSizeTheASIODriverRunsAt") = []
+{
+    auto file = TempFile {};
+    auto launch = ASIOLaunch {file.path};
+    auto& host = launch.host;
+    host.start();
+    check(launch.open("Interface") == Error::NoError);
+    check(savedIn(file).audio.maxBlockSize == 96);
+
+    // Set in the driver's control panel, past what the engine prepared for.
+    launch.asio->blockSize = 1024;
+    auto info = AudioCallbackInfo {};
+    info.numSamples = 1024;
+    info.maxBlockSize = 1024;
+    info.sampleRate = 48000;
+    host.engine().process(info);
+
+    check(host.poll());
+    check(launch.asio->opened.maxBlockSize == 1024);
+    host.saveSettings();
+    check(savedIn(file).audio.maxBlockSize == 1024);
 };
 } // namespace
 } // namespace StandaloneTests

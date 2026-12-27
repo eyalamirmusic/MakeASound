@@ -5,13 +5,12 @@
 #include "DeviceInfo.h"
 #include "AudioSession.h"
 
+#include <atomic>
+
 namespace MakeASound
 {
-namespace MiniAudio
-{
-struct DeviceManager;
-}
-
+class DeviceBackend;
+class DeviceNotifications;
 class StreamBackend;
 class VoiceProcessingBackend;
 
@@ -80,7 +79,26 @@ public:
     int getStreamSampleRate() const;
     int getStreamBlockSize() const;
 
+    // The block sizes to offer for a device of the current backend. An ASIO driver
+    // is only asked when it opens, so its answer can change with each open.
+    Vector<int> getBlockSizes(const DeviceInfo& device) const;
+
+    // Whether the running stream's driver may have a settings window of its own: a
+    // driver without one says so only when first asked to open it.
+    bool hasControlPanel() const;
+
+    // Host thread. Returns at once, NOT_SUPPORTED without a control panel. While a
+    // driver shows its window modally, everything that closes the stream waits for it.
+    Error openControlPanel() const;
+
 private:
+    friend struct DeviceBackendTestAccess;
+
+    explicit DeviceManager(EA::OwnedVector<DeviceBackend>&& backendsToUse);
+
+    DeviceBackend& pickDeviceBackend(Backend backendToUse) const;
+    DeviceBackend& activeDevices() const;
+
     StreamConfig makeDefaultConfig(bool wantsOutput, bool wantsInput) const;
     Error openStream();
     Error openVoiceProcessingStream(const Callback& wrapped);
@@ -95,8 +113,14 @@ private:
     Error refusal = Error::NoError;
     bool usingVoiceProcessing = false;
 
-    // Declared first: the voice backend below reports through it.
-    OwningPointer<MiniAudio::DeviceManager> pimpl;
+    // Declared first: every backend below reports through it.
+    OwningPointer<DeviceNotifications> notifications;
+
+    EA::OwnedVector<DeviceBackend> deviceBackends;
+
+    // Atomic: another thread may enumerate while the host switches.
+    std::atomic<DeviceBackend*> activeBackend;
+
     OwningPointer<VoiceProcessingBackend> voicePimpl;
 };
 
