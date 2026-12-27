@@ -38,6 +38,8 @@ struct SettingsPanelCaptions
 
     // Where the MIDI inputs would be when there are none; empty shows nothing.
     std::string noMidiInputs = "None found";
+
+    std::string backend = "Driver";
 };
 
 // The panel's geometry, in points. A row is rowHeight tall with its control
@@ -120,6 +122,10 @@ struct SettingsPanelOptions
     // no button.
     std::string testButtonLabel {};
 
+    // The audio driver's row, above the output's. It shows only where the
+    // machine has more than one driver to pick from.
+    bool showBackend = true;
+
     static SettingsPanelOptions forLayout(const BusLayout& layout);
 
     SettingsPanelMetrics resolvedMetrics() const;
@@ -154,6 +160,8 @@ public:
     void setMidiOutput(std::optional<int> portId);
     std::optional<int> getMidiOutput() const;
 
+    // Picking a driver switches the DeviceManager first, then reports the new
+    // driver's default output config here.
     std::function<void(const StreamConfig&)> onConfigChanged;
     std::function<void(int portId, bool open)> onMidiInputToggled;
     std::function<void(std::optional<int> portId)> onMidiOutputChanged;

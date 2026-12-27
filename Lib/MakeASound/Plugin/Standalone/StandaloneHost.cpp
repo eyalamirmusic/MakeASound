@@ -130,6 +130,7 @@ void StandaloneHost::restoreSession()
         if (saved->audioOpenPending)
         {
             saved->audio = {};
+            saved->audioBackend.reset();
             saved->audioOpenPending = false;
             droppedHungConfig = true;
         }
@@ -140,6 +141,31 @@ void StandaloneHost::restoreSession()
     else if (!saved)
         importJuceSettings();
 
+    restoreBackend();
+}
+
+void StandaloneHost::restoreBackend()
+{
+    auto wanted = saved ? saved->audioBackend : std::nullopt;
+    auto available =
+        wanted && deviceManager.getAvailableBackends().contains(*wanted);
+
+    settleOnBackend(available ? *wanted : deviceManager.getBackend());
+
+    if (available && settledBackend == *wanted)
+        pickedBackend = wanted;
+    else if (saved)
+        saved->audioBackend.reset();
+}
+
+// Switches to backend, or to the platform's default when it does not come up.
+void StandaloneHost::settleOnBackend(Backend backend)
+{
+    if (deviceManager.getBackend() != backend
+        && deviceManager.setBackend(backend) != Error::NoError)
+        deviceManager.setBackend(Backend::Unknown);
+
+    settledBackend = deviceManager.getBackend();
     fallback = deviceManager.getDefaultOutputConfig();
 }
 
@@ -175,7 +201,7 @@ void StandaloneHost::start()
     // A driver can hang inside the open; the mark on disk is what lets the
     // next launch tell. The fallback is not guarded: it is what a guarded
     // launch falls back to.
-    auto guarded = saved && hasSide(saved->audio);
+    auto guarded = saved && (hasSide(saved->audio) || saved->audioBackend);
 
     if (guarded)
     {
@@ -322,7 +348,21 @@ Error StandaloneHost::startEngine(const StreamConfig& config)
 
 Error StandaloneHost::applyConfig(const StreamConfig& config)
 {
+    auto previous = audioEngine.getConfig();
+    auto switched = deviceManager.getBackend() != settledBackend;
     auto error = startEngine(config);
+
+    if (switched && error == Error::NoError)
+    {
+        pickedBackend = deviceManager.getBackend();
+        settleOnBackend(*pickedBackend);
+    }
+    else if (switched)
+    {
+        settleOnBackend(settledBackend);
+        startEngine(resolveConfig(previous, deviceManager.getDevices(), fallback));
+    }
+
     saveSettings();
     return error;
 }
@@ -475,6 +515,13 @@ void StandaloneHost::resetAudioAndMidi()
     openMidiOutput(std::nullopt);
     wantedInputs.clear();
     wantedOutput.clear();
+
+    if (pickedBackend)
+    {
+        pickedBackend.reset();
+        settleOnBackend(Backend::Unknown);
+    }
+
     startEngine(fallback);
     saveSettings();
 }
@@ -516,6 +563,7 @@ Settings StandaloneHost::currentSettings() const
 {
     auto settings = Settings {};
     settings.audio = audioEngine.getConfig();
+    settings.audioBackend = pickedBackend;
     settings.midiInputPorts = wantedInputs;
     settings.midiOutputPort = wantedOutput;
     settings.midiVirtualOutput = virtualOutput;

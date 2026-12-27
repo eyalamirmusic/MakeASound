@@ -30,6 +30,9 @@ struct Settings
     int version = 1;
     StreamConfig audio;
 
+    // The audio driver the user picked; none leaves it to the platform's default.
+    std::optional<Backend> audioBackend;
+
     // Names, not ids: ids are handed out per launch. The ports the user picked,
     // whether or not they are plugged in now (StandaloneHost::poll()).
     Vector<std::string> midiInputPorts;
@@ -63,6 +66,7 @@ struct Settings
 
     MIRO_REFLECT(version,
                  audio,
+                 audioBackend,
                  midiInputPorts,
                  midiOutputPort,
                  midiVirtualOutput,

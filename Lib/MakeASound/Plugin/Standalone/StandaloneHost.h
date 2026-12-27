@@ -96,8 +96,8 @@ public:
     void start();
 
     // Whether the constructor found the last launch's open of the saved stream
-    // unfinished (audioOpenPending) and dropped that stream, so start() opens
-    // fallbackConfig(). An app may tell the user.
+    // unfinished (audioOpenPending) and dropped that stream and its driver, so
+    // start() opens fallbackConfig(). An app may tell the user.
     bool droppedAHungConfig() const noexcept { return droppedHungConfig; }
 
     // Message thread, on a timer the app keeps (a second or so): restarts the
@@ -118,7 +118,15 @@ public:
 
     // Restarts the stream on config. The engine may settle on something else
     // (a rate the device lacks), so a UI shows config() afterwards.
+    //
+    // To change the audio driver, call devices().setBackend() and then this with
+    // a config of the new driver's. A stream that opens makes the driver the
+    // pick, saved and restored by the next launch. One that does not puts the
+    // previous driver and stream back, and the error is the new driver's.
     Error applyConfig(const StreamConfig& config);
+
+    // The driver the user picked; nullopt while it is the platform's default.
+    std::optional<Backend> wantedBackend() const noexcept { return pickedBackend; }
     const StreamConfig& config() const noexcept { return audioEngine.getConfig(); }
 
     // The default output device and nothing else: a default microphone into the
@@ -197,8 +205,8 @@ public:
     // session-only parameters stay where they are.
     void resetPlugin();
 
-    // Closes every MIDI port, a virtual output included, forgets the picks and
-    // restarts the stream on fallbackConfig(). The input mute, the window and
+    // Closes every MIDI port, a virtual output included, forgets the picks, the
+    // audio driver's among them, and restarts the stream on fallbackConfig(). The input mute, the window and
     // the app's keys stay.
     void resetAudioAndMidi();
 
@@ -228,6 +236,8 @@ private:
     static OwningPointer<Plugin> createFirstPlugin(const ModuleDescription& module);
 
     void restoreSession();
+    void restoreBackend();
+    void settleOnBackend(Backend backend);
     void importJuceSettings();
     void restoreMidi(const Settings& settings);
     Error startEngine(const StreamConfig& config);
@@ -253,6 +263,11 @@ private:
     std::string juceSettingsName;
     std::string defaultState;
     StreamConfig fallback;
+
+    // The driver fallback belongs to, and the one a failed switch returns to.
+    Backend settledBackend = Backend::Unknown;
+    std::optional<Backend> pickedBackend;
+
     std::optional<int> openOutput;
     std::string virtualOutput;
     Vector<std::string> wantedInputs;
