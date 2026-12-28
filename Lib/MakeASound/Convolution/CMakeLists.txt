@@ -1,5 +1,3 @@
-set(CMAKE_FOLDER Lib/Convolution)
-
 add_library(MakeASoundConvolution STATIC
         ChangeNotifier.cpp
         ConvolverPublisher.cpp

@@ -1,5 +1,3 @@
-set(CMAKE_FOLDER Lib/Hosting)
-
 # MakeASoundHosting: scanning and loading third-party plugins (VST3, Audio Units
 # on macOS, CLAP with MAKEASOUND_BUILD_CLAP) and the cache of what a scan found.
 # Deliberately slim, so a scanner's worker process can link it: no graphics.

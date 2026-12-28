@@ -1,5 +1,3 @@
-set(CMAKE_FOLDER Lib/Plugin)
-
 # MakeASoundPlugin: the SDK-free plugin core; format adapters add their SDK on top.
 # eacp-core comes through the core. Public headers still include eacp only where
 # they need it (FilePath through Common/FilePath.h), and never a format SDK.

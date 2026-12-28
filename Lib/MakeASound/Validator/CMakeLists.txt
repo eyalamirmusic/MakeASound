@@ -1,5 +1,3 @@
-set(CMAKE_FOLDER Lib/Validator)
-
 # MakeASoundValidator: validating plugins through MakeASoundHosting, for
 # Tools/Stressor and any other validation tool.
 #

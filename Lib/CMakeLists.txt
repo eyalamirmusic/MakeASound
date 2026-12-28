@@ -1,4 +1,4 @@
-set(CMAKE_FOLDER Lib)
+set(CMAKE_FOLDER MakeASound)
 
 # MakeASoundCore: the audio and MIDI vocabulary and the processing types. No
 # device backend: it includes no Devices/ header and links only Miro, eacp-core

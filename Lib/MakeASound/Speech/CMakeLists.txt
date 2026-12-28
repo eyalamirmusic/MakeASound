@@ -1,5 +1,3 @@
-set(CMAKE_FOLDER Lib/Speech)
-
 add_library(MakeASoundSpeech STATIC
         Speech.cpp
         AudioFeed.cpp

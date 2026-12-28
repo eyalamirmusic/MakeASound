@@ -1,5 +1,3 @@
-set(CMAKE_FOLDER Lib/MSampler)
-
 add_library(MSampler STATIC
         Sample.cpp
         SampleLoading.cpp
