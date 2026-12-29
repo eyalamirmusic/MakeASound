@@ -53,7 +53,8 @@ bool isJuceState(std::string_view bytes)
 
 Adapter::Adapter(OwningPointer<Plugin> plugin,
                  ParameterIdentity identity,
-                 bool midiControllers)
+                 bool midiControllers,
+                 Category categoryToUse)
     : pluginWrapper(std::move(plugin), PluginFormat::VST3, identity)
     , moves(pluginWrapper, [this](int index) { return isRegistered(index); })
     , controllers(identity.vst3Controllers)
@@ -64,6 +65,7 @@ Adapter::Adapter(OwningPointer<Plugin> plugin,
                              ? 1
                              : maxShadowBuses)
               : 0)
+    , category(categoryToUse)
 {
     this->plugin().setHostEditListener(this);
 
@@ -150,6 +152,9 @@ void Adapter::addBuses()
 
     auto busType = [](const Bus& bus)
     { return bus.isMain ? Vst::kMain : Vst::kAux; };
+    // A host may not let the user activate an instrument's aux outputs.
+    auto outputType = [&](const Bus& bus)
+    { return category == Category::Instrument ? Vst::kMain : busType(bus); };
     auto busFlags = [](const auto& bus)
     { return bus.activeByDefault ? Vst::BusInfo::kDefaultActive : 0; };
 
@@ -164,7 +169,7 @@ void Adapter::addBuses()
     {
         copyTo(name, bus.name);
         addAudioOutput(
-            name, arrangementFor(bus.numChannels), busType(bus), busFlags(bus));
+            name, arrangementFor(bus.numChannels), outputType(bus), busFlags(bus));
     }
 
     for (const auto& bus: layout.midiInputs)

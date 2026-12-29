@@ -2263,6 +2263,42 @@ auto tInstrumentDeclinesControllers =
     test("VST3/anInstrumentCanTurnMidiControllersOff") = []
 { checkMidiControllers<SynthPlugin>(Category::Instrument, false, false); };
 
+// AbsentChannelsPlugin's buses under `category`: a main bus each way, a sidechain
+// and two extra outputs that start inactive.
+void checkAudioBusTypes(Category category, Vst::BusType extraOutputType)
+{
+    auto hosted = FactoryHosted<AbsentChannelsPlugin> {category, {}};
+    auto& adapter = hosted.adapter();
+
+    auto checkBus = [&adapter](Vst::BusDirection direction,
+                               int index,
+                               Vst::BusType type,
+                               Steinberg::uint32 flags)
+    {
+        auto info = Vst::BusInfo {};
+        check(adapter.getBusInfo(Vst::kAudio, direction, index, info)
+              == Steinberg::kResultOk);
+        check(info.busType == type);
+        check(info.flags == flags);
+    };
+
+    check(adapter.getBusCount(Vst::kAudio, Vst::kInput) == 2);
+    checkBus(Vst::kInput, 0, Vst::kMain, Vst::BusInfo::kDefaultActive);
+    checkBus(Vst::kInput, 1, Vst::kAux, 0);
+
+    check(adapter.getBusCount(Vst::kAudio, Vst::kOutput) == 3);
+    checkBus(Vst::kOutput, 0, Vst::kMain, Vst::BusInfo::kDefaultActive);
+    checkBus(Vst::kOutput, 1, extraOutputType, 0);
+    checkBus(Vst::kOutput, 2, extraOutputType, 0);
+}
+
+auto tInstrumentBusTypes =
+    test("VST3/everyOutputOfAnInstrumentIsAMainBusAndItsSidechainAux") = []
+{ checkAudioBusTypes(Category::Instrument, Vst::kMain); };
+
+auto tEffectBusTypes = test("VST3/anEffectsExtraOutputsAndSidechainAreAux") = []
+{ checkAudioBusTypes(Category::Effect, Vst::kAux); };
+
 // Off, a point on a would-be shadow id is not a parameter and is dropped, while
 // notes and a controller the host sends as an event still reach the plugin.
 auto tWithoutControllers = test("VST3/withoutMidiControllersOnlyEventsArrive") = []
