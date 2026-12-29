@@ -31,7 +31,8 @@ FUnknown* createAdapter(void* context)
         return static_cast<Vst::IAudioProcessor*>(
             new Adapter(std::move(plugin),
                         parameterIdentityFor(*description),
-                        vst3MidiControllersFor(*description)));
+                        vst3MidiControllersFor(*description),
+                        description->category));
     }
     catch (...)
     {

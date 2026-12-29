@@ -295,9 +295,10 @@ struct AdapterHost
     // factory makes one (hostFor(), below).
     AdapterHost(MakeASound::OwningPointer<MakeASound::Plugin> plugin,
                 MakeASound::ParameterIdentity identity,
-                bool midiControllers)
+                bool midiControllers,
+                MakeASound::Category category = MakeASound::Category::Effect)
         : adapter(Steinberg::owned(new MakeASound::VST3::Adapter(
-              std::move(plugin), identity, midiControllers)))
+              std::move(plugin), identity, midiControllers, category)))
         , changes(4096)
         , inputEvents(maxEvents)
         , outputEvents(maxEvents)
@@ -434,7 +435,7 @@ struct AdapterHost
 };
 
 // An adapter over a new instance of `description`'s plugin, made as the module's
-// factory makes one: the identity and MIDI controllers it reads from the
+// factory makes one: the identity, MIDI controllers and category it reads from the
 // description, created under the VST3 format.
 inline AdapterHost<MakeASound::Plugin>
     hostFor(const MakeASound::PluginDescription& description)
@@ -444,7 +445,8 @@ inline AdapterHost<MakeASound::Plugin>
     return AdapterHost<MakeASound::Plugin>(
         description.create(),
         MakeASound::parameterIdentityFor(description),
-        MakeASound::vst3MidiControllersFor(description));
+        MakeASound::vst3MidiControllersFor(description),
+        description.category);
 }
 
 // The points the plugin left for one parameter in a block's output changes, as

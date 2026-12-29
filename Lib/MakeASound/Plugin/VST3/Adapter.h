@@ -1,6 +1,7 @@
 #pragma once
 
 #include "VST3Common.h"
+#include "../Core/Description.h"
 #include "../Host/LatencyBaseline.h"
 #include "../Host/PluginMoveTracker.h"
 #include "../Host/PluginWrapper.h"
@@ -39,9 +40,12 @@ public:
     // `midiControllers` is vst3MidiControllersFor(description): whether the
     // shadow parameters exist and IMidiMapping maps onto them. Off, the
     // interface is still answered, but every assignment is kResultFalse.
+    // `category` is the description's; an instrument's audio outputs are all
+    // main buses to the host.
     explicit Adapter(OwningPointer<Plugin> plugin,
                      ParameterIdentity identity = {},
-                     bool midiControllers = false);
+                     bool midiControllers = false,
+                     Category category = Category::Effect);
     ~Adapter() override;
 
     Plugin& plugin() noexcept;
@@ -140,6 +144,7 @@ private:
     // JUCE's layout, which ignores the bus.
     Vst3Controllers controllers;
     int numShadowBuses = 0;
+    Category category;
     bool active = false;
 
     // The plugin's programs are published (registerParameters()).
