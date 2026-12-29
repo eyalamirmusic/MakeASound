@@ -19,20 +19,20 @@
 #include <NanoTest/NanoTest.h>
 
 #include <eacp/Core/Threads/EventLoop.h>
+#include <eacp/Core/Threads/Mutex.h>
+#include <eacp/Core/Threads/Thread.h>
+#include <eacp/Core/Utils/FilePath.h>
 
 #include <algorithm>
 #include <array>
 #include <atomic>
 #include <cmath>
-#include <condition_variable>
 #include <cstdio>
 #include <dlfcn.h>
-#include <filesystem>
+#include <functional>
 #include <map>
-#include <mutex>
 #include <string>
 #include <string_view>
-#include <thread>
 
 namespace HostedAUTests
 {
@@ -86,7 +86,7 @@ OwningPointer<HostedPlugin>
 
     if (registered.count(name) == 0)
     {
-        auto binary = std::filesystem::path(MAKEASOUND_HOST_FIXTURE_AU_DIR)
+        auto binary = eacp::FilePath(MAKEASOUND_HOST_FIXTURE_AU_DIR)
                       / (std::string(name) + ".component") / "Contents" / "MacOS"
                       / name;
         auto* module = dlopen(binary.c_str(), RTLD_NOW | RTLD_LOCAL);
@@ -208,27 +208,27 @@ struct Latch
     void open()
     {
         {
-            auto hold = std::scoped_lock(lock);
+            auto hold = eacp::Threads::ScopedLock(lock);
             isSet = true;
         }
 
-        opened.notify_all();
+        opened.notifyAll();
     }
 
     void wait()
     {
-        auto hold = std::unique_lock(lock);
+        auto hold = eacp::Threads::ScopedLock(lock);
         opened.wait(hold, [this] { return isSet; });
     }
 
     bool isOpen()
     {
-        auto hold = std::scoped_lock(lock);
+        auto hold = eacp::Threads::ScopedLock(lock);
         return isSet;
     }
 
-    std::mutex lock;
-    std::condition_variable opened;
+    eacp::Threads::Mutex lock;
+    eacp::Threads::ConditionVariable opened;
     bool isSet = false;
 };
 
@@ -707,7 +707,7 @@ auto tLoad = test("HostedAU/aRegisteredComponentLoads") = []
 
     check(unit->name() == "Gain");
     check(unit->description().format == PluginFormat::AU);
-    check(looksLikeAudioUnitIdentifier(unit->description().classId));
+    check(AudioUnitTriple::parse(unit->description().classId).has_value());
     check(unit->description().path == unit->description().classId);
     check(!unit->wantsHostBypass());
     check(unit->audioUnit() != nullptr);
@@ -779,6 +779,39 @@ auto tHostEdit = test("HostedAU/aHostEditReachesTheUnit") = []
     auto value = AudioUnitParameterValue {};
     AudioUnitGetParameter(unit->audioUnit(), id, kAudioUnitScope_Global, 0, &value);
     check(near(value, -6.f, 1e-3f));
+};
+
+// From a thread that is neither the message nor the audio one, as JUCE's AU
+// host allows (and Stressor's Editor Automation and Background thread state
+// do): a host edit is set on the unit right there, and the state saves and
+// loads there.
+auto tOffThread = test("HostedAU/editsAndStateWorkFromAnotherThread") = []
+{
+    auto unit = loadTestUnit("Gain");
+    auto gain = indexNamed(*unit, "Gain");
+    auto id = unit->parameters().entry(gain).hostId;
+    auto& param = unit->parameters()[gain];
+
+    auto onAnotherThread = [](const std::function<void()>& work)
+    {
+        auto thread = eacp::Threads::Thread([&work] { work(); });
+        thread.join();
+    };
+
+    onAnotherThread([&param] { param.setValue(-6.f); });
+    check(near(param.getValue(), -6.f));
+
+    auto value = AudioUnitParameterValue {};
+    AudioUnitGetParameter(unit->audioUnit(), id, kAudioUnitScope_Global, 0, &value);
+    check(near(value, -6.f, 1e-3f));
+
+    auto state = std::string();
+    onAnotherThread([&] { state = unit->saveState(StateContext::Session); });
+    check(!state.empty());
+
+    unit->parameters()[gain].setValue(-12.f);
+    onAnotherThread([&] { unit->loadState(state, StateContext::Session); });
+    check(near(param.getValue(), -6.f, 1e-3f));
 };
 
 auto tBehindTheBack = test("HostedAU/aValueTheUnitMovedSilentlyIsReRead") = []
@@ -866,6 +899,105 @@ auto tPlayhead = test("HostedAU/theFallbackPlayheadReachesTheUnit") = []
     check(near(static_cast<float>(gain->playhead.bpm), 140.f));
 };
 
+auto tOffline = test("HostedAU/anOfflinePrepareSetsOfflineRender") = []
+{
+    auto unit = loadTestUnit("Gain");
+    auto block = Block(*unit);
+    auto* gain =
+        static_cast<TestPlugins::GainPlugin*>(TestPlugins::Module::lastCreated);
+
+    block.run();
+    check(!gain->offline);
+
+    auto offline = UInt32 {};
+    auto size = UInt32 {sizeof(offline)};
+    auto layout = unit->getBusLayout();
+
+    // The test unit's AU adapter reads kAudioUnitProperty_OfflineRender.
+    unit->prepare({.sampleRate = 48000.0,
+                   .maxBlockSize = blockSize,
+                   .layout = layout,
+                   .isOffline = true});
+    block.run();
+    check(gain->offline);
+    check(AudioUnitGetProperty(unit->audioUnit(),
+                               kAudioUnitProperty_OfflineRender,
+                               kAudioUnitScope_Global,
+                               0,
+                               &offline,
+                               &size)
+              == noErr
+          && offline == 1);
+
+    unit->prepare(
+        {.sampleRate = 48000.0, .maxBlockSize = blockSize, .layout = layout});
+    block.run();
+    check(!gain->offline);
+};
+
+// The host callbacks always succeed, as JUCE's host's do: a field the playhead
+// does not supply is its safe default, and with no loop points no cycle is
+// claimed. The unit's AU adapter asks for every output at once, as JUCE's
+// wrapper does, and would ask again alone after a refusal.
+auto tCallbacks =
+    test("HostedAU/theHostCallbacksAnswerTheDefaultsForWhatThePlayheadLacks") = []
+{
+    auto unit = loadTestUnit("Gain");
+    auto block = Block(*unit);
+    auto* gain =
+        static_cast<TestPlugins::GainPlugin*>(TestPlugins::Module::lastCreated);
+    const auto& seen = gain->playhead;
+
+    // Looping with no loop points, and nothing musical: every call succeeds,
+    // with 120 BPM, 4/4, beat 0, bar 0 and no cycle.
+    auto& playhead = block.context.playhead;
+    playhead = Playhead::nothingSupplied();
+    playhead.isValid = true;
+    playhead.isPlaying = true;
+    playhead.isLooping = true;
+    playhead.sampleTime = 9600;
+    block.run();
+
+    check(seen.isValid && seen.isPlaying && !seen.isLooping);
+    check(seen.sampleTime == 9600);
+    check(seen.hasTempo && seen.bpm == 120.0);
+    check(seen.hasTimeSignature && seen.timeSignature.numerator == 4
+          && seen.timeSignature.denominator == 4);
+    check(seen.hasPpqPosition && seen.ppqPosition == 0.0);
+    check(seen.hasBarStart && seen.barStartPpq == 0.0);
+    check(seen.hasLoopPoints && seen.loopStartPpq == 0.0 && seen.loopEndPpq == 0.0);
+
+    // A tempo of 0 and a 0/0 meter marked as supplied are not: the defaults.
+    playhead.hasTempo = true;
+    playhead.bpm = 0.0;
+    playhead.hasTimeSignature = true;
+    playhead.timeSignature = {0, 0};
+    playhead.hasPpqPosition = true;
+    playhead.ppqPosition = 6.5;
+    playhead.hasBarStart = true;
+    playhead.barStartPpq = 6.0;
+    block.run();
+
+    check(seen.bpm == 120.0);
+    check(seen.timeSignature.numerator == 4 && seen.timeSignature.denominator == 4);
+    check(seen.ppqPosition == 6.5 && seen.barStartPpq == 6.0);
+    check(!seen.isLooping);
+
+    playhead.hasTempo = true;
+    playhead.bpm = 90.0;
+    playhead.hasTimeSignature = true;
+    playhead.timeSignature = {3, 4};
+    playhead.hasLoopPoints = true;
+    playhead.loopStartPpq = 4.0;
+    playhead.loopEndPpq = 8.0;
+    block.run();
+
+    check(seen.hasTempo && seen.bpm == 90.0);
+    check(seen.hasTimeSignature && seen.timeSignature.numerator == 3);
+    check(seen.hasLoopPoints && seen.loopStartPpq == 4.0 && seen.loopEndPpq == 8.0);
+    check(seen.isLooping);
+};
+
 auto tMidi = test("HostedAU/midiReachesAnInstrument") = []
 {
     auto unit = loadTestUnit("Echo");
@@ -884,6 +1016,93 @@ auto tMidi = test("HostedAU/midiReachesAnInstrument") = []
     check(synth->events[0].sampleOffset == 5);
     check(synth->events[1].asControlChange() != nullptr);
     check(near(block.context.outputs[0][0][0], 0.5f));
+};
+
+// What a bend of `value` reads as after its 14-bit trip: centre 8192, one step
+// 1/8192, top clamped to 8191, exactly as MIDI::toBytes and convertMidi agree.
+// So -1, -0.5, 0 and 0.5 arrive exactly, and 1 as 8191/8192.
+float quantisedBend(float value)
+{
+    auto steps =
+        std::clamp(static_cast<int>(std::lround(value * 8192.f)), -8192, 8191);
+    return static_cast<float>(steps) / 8192.f;
+}
+
+auto tBendRoundTrips = test("HostedAU/pitchBendAndValuesArriveAsSent") = []
+{
+    auto unit = loadTestUnit("Echo");
+    auto block = Block(*unit);
+    auto* synth =
+        static_cast<TestPlugins::SynthPlugin*>(TestPlugins::Module::lastCreated);
+
+    constexpr auto bends = std::array {-1.f, -0.5f, 0.f, 0.5f, 1.f, 0.3f, -0.123f};
+
+    for (auto i = 0; i < static_cast<int>(bends.size()); ++i)
+        block.context.midiIn[0].add(
+            MIDI::Event::pitchBend(4, bends[static_cast<std::size_t>(i)], i));
+
+    auto values = static_cast<int>(bends.size());
+    block.context.midiIn[0].add(MIDI::Event::controlChange(4, 11, 0.3f, values));
+    block.context.midiIn[0].add(MIDI::Event::channelAftertouch(4, 0.6f, values + 1));
+    block.context.midiIn[0].add(
+        MIDI::Event::polyAftertouch(4, 61, 0.9f, values + 2));
+    block.run();
+
+    check(synth->numEvents == values + 3);
+
+    if (synth->numEvents != values + 3)
+        return;
+
+    for (auto i = 0; i < values; ++i)
+    {
+        const auto& event = synth->events[static_cast<std::size_t>(i)];
+        const auto* bend = event.asPitchBend();
+        check(bend != nullptr);
+        check(event.channel == 4);
+        check(event.sampleOffset == i);
+        check(bend != nullptr
+              && bend->value == quantisedBend(bends[static_cast<std::size_t>(i)]));
+    }
+
+    const auto* cc =
+        synth->events[static_cast<std::size_t>(values)].asControlChange();
+    check(cc != nullptr && cc->controller == 11);
+    check(cc != nullptr && cc->value == 38.f / 127.f);
+
+    const auto* touch =
+        synth->events[static_cast<std::size_t>(values + 1)].asChannelAftertouch();
+    check(touch != nullptr && touch->pressure == 76.f / 127.f);
+
+    const auto* poly =
+        synth->events[static_cast<std::size_t>(values + 2)].asPolyAftertouch();
+    check(poly != nullptr && poly->pitch == 61);
+    check(poly != nullptr && poly->pressure == 114.f / 127.f);
+
+    // A program change and a whole SysEx message, in a block of their own: the
+    // unit's handlers for them carry no sample offset.
+    constexpr auto sysEx =
+        std::array<std::uint8_t, 6> {0xf0, 0x7e, 0x7f, 0x06, 0x01, 0xf7};
+
+    block.context.clearMidi();
+    block.context.midiIn[0].add(MIDI::Event::programChange(4, 17, 0));
+    block.run();
+
+    check(synth->numEvents == 1);
+    check(synth->events[0].asProgramChange() != nullptr
+          && synth->events[0].asProgramChange()->program == 17
+          && synth->events[0].channel == 4);
+
+    block.context.clearMidi();
+    block.context.midiIn[0].add(
+        MIDI::Event::sysEx(sysEx.data(), static_cast<int>(sysEx.size())));
+    block.run();
+
+    check(synth->numEvents == 1);
+
+    const auto* received = synth->events[0].asSysEx();
+    check(received != nullptr && received->size == static_cast<int>(sysEx.size()));
+    check(received != nullptr
+          && std::equal(sysEx.begin(), sysEx.end(), received->data.begin()));
 };
 
 auto tMidiOut = test("HostedAU/midiGoesInAndComesBackOut") = []
@@ -932,6 +1151,40 @@ auto tMidiOut = test("HostedAU/midiGoesInAndComesBackOut") = []
     check(block.context.midiOut[0].size() == 2
           && block.context.midiOut[0][1].isControlChange()
           && block.context.midiOut[0][1].sampleOffset == 12);
+};
+
+// A dump past MIDI::SysEx::inlineBytes goes in through MusicDeviceSysEx from the
+// input bus's arena and comes back through the MIDI output callback into the
+// output bus's arena.
+auto tLongSysEx = test("HostedAU/aLongSysExGoesInAndComesBackOut") = []
+{
+    auto plugin =
+        loadFixtureUnit("HostFixtureInstrument", kAudioUnitType_MusicDevice, "HfIn");
+
+    if (plugin == nullptr)
+        return;
+
+    auto block = Block(*plugin);
+    auto dump = std::vector<std::uint8_t>(1000);
+
+    for (auto i = 0; i < static_cast<int>(dump.size()); ++i)
+        dump[static_cast<std::size_t>(i)] = static_cast<std::uint8_t>(i & 0x7f);
+
+    dump.front() = 0xf0;
+    dump.back() = 0xf7;
+
+    auto& in = block.context.midiIn[0];
+    check(in.addSysEx(dump.data(), static_cast<int>(dump.size())));
+    block.run();
+    in.clear();
+
+    const auto& out = block.context.midiOut[0];
+    check(out.size() == 1 && out.sysExDropped() == 0);
+
+    const auto* echoed = out.size() == 1 ? out[0].asSysEx() : nullptr;
+    check(echoed != nullptr && echoed->size == static_cast<int>(dump.size()));
+    check(echoed != nullptr
+          && std::equal(dump.begin(), dump.end(), echoed->begin()));
 };
 
 auto tState = test("HostedAU/theStateRoundTripsThroughAFreshUnit") = []
@@ -1426,7 +1679,8 @@ auto tLatencyThread =
 
     // A unit may tell its property listeners from its render thread.
     loaded.unit->latencySeconds = 0.01;
-    std::thread([&] { Stub::notify(*loaded.unit, kAudioUnitProperty_Latency); })
+    eacp::Threads::Thread(
+        [&] { Stub::notify(*loaded.unit, kAudioUnitProperty_Latency); })
         .join();
 
     // Never read back on the unit's thread, from inside its notification: the
@@ -1645,7 +1899,7 @@ auto tPendingDies = test("HostedAU/whatIsPendingForTheRunLoopDiesWithTheUnit") =
         // before the main run loop turns.
         loaded.unit->latencySeconds = 0.01;
         loaded.unit->names[0] = "Renamed";
-        std::thread(
+        eacp::Threads::Thread(
             [&]
             {
                 Stub::notify(*loaded.unit, kAudioUnitProperty_Latency);
@@ -1705,7 +1959,7 @@ auto tTeardownWaits =
     loaded.unit->names[0] = "Renamed";
 
     auto* stub = loaded.unit;
-    auto told = std::thread(
+    auto told = eacp::Threads::Thread(
         [stub] { Stub::notify(*stub, kAudioUnitProperty_ParameterInfo); });
     inside->wait();
 
@@ -1764,7 +2018,7 @@ auto tLateCall =
     };
 
     auto* stub = loaded.unit;
-    auto told = std::thread(
+    auto told = eacp::Threads::Thread(
         [stub]
         {
             Stub::notify(*stub, kAudioUnitProperty_ParameterInfo);
@@ -1822,7 +2076,9 @@ auto tLatencyAcrossPrepare =
     check(plugin.latencySamples() == 441);
 
     auto* stub = loaded.unit;
-    std::thread([stub] { Stub::notify(*stub, kAudioUnitProperty_Latency); }).join();
+    eacp::Threads::Thread(
+        [stub] { Stub::notify(*stub, kAudioUnitProperty_Latency); })
+        .join();
 
     prepareAt48k(plugin);
     check(plugin.latencySamples() == 480);
@@ -1851,8 +2107,8 @@ auto tToldOnAdd = test("HostedAU/aRenameToldAsTheHostStartsListeningIsReadBack")
 
         Stub::listenerAdded = nullptr;
         unit.names[0] = "Renamed";
-        std::thread([&unit]
-                    { Stub::notify(unit, kAudioUnitProperty_ParameterInfo, 0); })
+        eacp::Threads::Thread(
+            [&unit] { Stub::notify(unit, kAudioUnitProperty_ParameterInfo, 0); })
             .join();
     };
 
@@ -1872,6 +2128,151 @@ auto tToldOnAdd = test("HostedAU/aRenameToldAsTheHostStartsListeningIsReadBack")
           "a rename told as the host added its listener was never read back");
     check(plugin.parameters().entry(0).displayName == "Renamed");
     check(plugin.takeParameterInfoChanged());
+};
+
+// ------------------------------------------------- release, reset and layouts
+
+auto tReset = test("HostedAU/aResetReachesTheUnit") = []
+{
+    auto plugin =
+        loadFixtureUnit("HostFixtureInstrument", kAudioUnitType_MusicDevice, "HfIn");
+
+    if (plugin == nullptr)
+        return;
+
+    auto block = Block(*plugin);
+    block.context.midiIn[0].add(MIDI::Event::noteOn(0, 60, 0.5f, 0));
+    block.run();
+    block.context.midiIn[0].clear();
+
+    // Held until something lets it go.
+    block.run();
+    check(near(block.context.outputs[0][0][0], 0.8f));
+
+    // AudioUnitReset, which the fixture's adapter carries out at the next render.
+    plugin->reset();
+    block.run();
+    check(block.context.outputs[0][0][0] == 0.f);
+    check(plugin->isPrepared());
+};
+
+auto tRelease = test("HostedAU/aReleasedUnitIsUninitializedUntilPrepared") = []
+{
+    auto plugin =
+        loadFixtureUnit("HostFixtureInstrument", kAudioUnitType_MusicDevice, "HfIn");
+
+    if (plugin == nullptr)
+        return;
+
+    auto* unit = dynamic_cast<HostedAudioUnit*>(plugin.get());
+    check(unit != nullptr);
+
+    if (unit == nullptr)
+        return;
+
+    plugin->release();
+    check(!plugin->isPrepared());
+
+    auto block = Block(*plugin);
+    check(plugin->isPrepared() && unit->isInitialized());
+
+    plugin->release();
+    check(!plugin->isPrepared() && !unit->isInitialized());
+    check(!plugin->setParameterFromAudioThread(0, 0.5f));
+    plugin->reset();
+
+    block.context.midiIn[0].add(MIDI::Event::noteOn(0, 60, 0.5f, 0));
+    block.run();
+    check(!near(block.context.outputs[0][0][0], 0.8f));
+
+    plugin->release();
+    plugin->prepare({48000.0, blockSize, plugin->getBusLayout()});
+    check(plugin->isPrepared() && unit->isInitialized());
+    block.run();
+    block.context.midiIn[0].clear();
+    check(near(block.context.outputs[0][0][0], 0.8f));
+};
+
+auto tLayouts = test("HostedAU/theLayoutsAUnitTakesAreItsSupportedNumChannels") = []
+{
+    auto plugin = loadFixtureEffect();
+
+    if (plugin == nullptr)
+        return;
+
+    // {1, 1} and {2, 2}, as the fixture's adapter publishes them; the sidechain
+    // element keeps its format.
+    check(plugin->supportedChannelCounts(true, 0) == Vector<int>({1, 2}));
+    check(plugin->supportedChannelCounts(false, 0) == Vector<int>({1, 2}));
+    check(plugin->supportedChannelCounts(true, 1) == Vector<int>({1}));
+    check(plugin->supportedChannelCounts(true, 2).empty());
+
+    const auto layouts = plugin->supportedLayouts();
+    check(layouts.size() == 2);
+    check(!layouts.empty() && layouts[0] == plugin->getBusLayout());
+
+    for (const auto& layout: layouts)
+        check(plugin->acceptsLayout(layout)
+              && layout.inputs[0].numChannels == layout.outputs[0].numChannels);
+
+    auto mono = plugin->getBusLayout();
+    mono.inputs[0].numChannels = 1;
+    mono.outputs[0].numChannels = 1;
+    plugin->prepare({48000.0, blockSize, mono});
+    check(plugin->isPrepared());
+    check(plugin->getBusLayout().inputs[0].numChannels == 1);
+    check(plugin->getBusLayout().outputs[0].numChannels == 1);
+
+    auto context = ProcessContext();
+    context.prepare(plugin->getBusLayout());
+    context.inputs[0].setSize(1, blockSize);
+    context.outputs[0].setSize(1, blockSize);
+
+    for (auto& sample: context.inputs[0][0])
+        sample = 0.5f;
+
+    plugin->process(context);
+    check(near(context.outputs[0][0][blockSize - 1], 0.5f));
+
+    // Not a pair it publishes: what it has stays.
+    auto lopsided = plugin->getBusLayout();
+    lopsided.outputs[0].numChannels = 2;
+    check(!plugin->acceptsLayout(lopsided));
+    plugin->prepare({48000.0, blockSize, lopsided});
+    check(plugin->getBusLayout().outputs[0].numChannels == 1);
+};
+
+auto tAppleLayouts = test("HostedAU/applesDelayListsOnlyLayoutsItTakes") = []
+{
+    const auto formats = DefaultFormats();
+    auto scan = formats.scanTarget("aufx:dely:appl").scan;
+    check(scan.classes.size() == 1);
+
+    if (scan.classes.empty())
+        return;
+
+    auto loaded = formats.load(scan.classes[0]);
+
+    if (loaded.plugin == nullptr)
+        return;
+
+    auto& plugin = *loaded.plugin;
+    const auto layouts = plugin.supportedLayouts();
+    check(!layouts.empty() && layouts[0] == plugin.getBusLayout());
+
+    for (const auto& layout: layouts)
+        check(plugin.acceptsLayout(layout));
+
+    // Released and prepared again at each, it initializes.
+    for (const auto& layout: layouts)
+    {
+        plugin.release();
+        plugin.prepare({48000.0, blockSize, layout});
+        check(plugin.isPrepared());
+    }
+
+    plugin.release();
+    check(!plugin.isPrepared());
 };
 } // namespace
 } // namespace HostedAUTests

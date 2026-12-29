@@ -12,7 +12,29 @@ int whole(double value) noexcept
 {
     return static_cast<int>(std::lround(value));
 }
+
+int whole(float value) noexcept
+{
+    return static_cast<int>(std::lround(value));
+}
 } // namespace
+
+EditorSize scaled(EditorSize size, float factor) noexcept
+{
+    return {whole(static_cast<float>(size.width) * factor),
+            whole(static_cast<float>(size.height) * factor)};
+}
+
+EditorSize unscaled(EditorSize size, float factor) noexcept
+{
+    return {whole(static_cast<float>(size.width) / factor),
+            whole(static_cast<float>(size.height) / factor)};
+}
+
+EditorSize roundedEditorSize(double width, double height) noexcept
+{
+    return {whole(width), whole(height)};
+}
 
 EditorSize EditorConstraints::constrain(EditorSize proposed) const noexcept
 {

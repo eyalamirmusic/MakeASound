@@ -1,49 +1,20 @@
 #include "FrameReading.h"
-#include "ByteOrder.h"
+#include "../Common/ByteOrder.h"
 #include "ConversionRules.h"
+
+#include <ESIMD/ESIMD.h>
 
 #include <algorithm>
 #include <bit>
+#include <cstring>
 #include <type_traits>
 
 namespace MakeASound::Files::Detail
 {
 namespace FrameDecoding
 {
-constexpr int sampleBytes(Encoding encoding) noexcept
-{
-    switch (encoding)
-    {
-        case Encoding::unsigned8:
-        case Encoding::signed8:
-            return 1;
-        case Encoding::int16LE:
-        case Encoding::int16BE:
-            return 2;
-        case Encoding::int24LE:
-        case Encoding::int24BE:
-            return 3;
-        case Encoding::int32LE:
-        case Encoding::int32BE:
-        case Encoding::float32LE:
-        case Encoding::float32BE:
-            return 4;
-        case Encoding::float64LE:
-        case Encoding::float64BE:
-            return 8;
-    }
+using namespace ByteOrder;
 
-    return 1;
-}
-
-constexpr bool isInteger(Encoding encoding) noexcept
-{
-    return encoding != Encoding::float32LE && encoding != Encoding::float32BE
-           && encoding != Encoding::float64LE && encoding != Encoding::float64BE;
-}
-
-// An integer sample left-justified in an int32: the stored bits become the top
-// bits of a uint32, which reads back as the signed full-scale value.
 template <Encoding encoding>
 std::int32_t fullScaleAt(const std::uint8_t* in) noexcept
 {
@@ -108,6 +79,49 @@ Sample decodeAt(const std::uint8_t* in) noexcept
     }
 }
 
+template <Encoding encoding>
+void decodeSamples(const std::uint8_t* in, float* out, int count) noexcept
+{
+    if constexpr (encoding == Encoding::int16LE)
+        esimd::int16ToFloat(in, out, count);
+    else if constexpr (encoding == Encoding::int16BE)
+        esimd::int16BEToFloat(in, out, count);
+    else if constexpr (encoding == Encoding::int24LE)
+        esimd::int24ToFloat(in, out, count);
+    else if constexpr (encoding == Encoding::int24BE)
+        esimd::int24BEToFloat(in, out, count);
+    else if constexpr (encoding == Encoding::int32LE)
+        esimd::int32ToFloat(in, out, count);
+    else if constexpr (encoding == Encoding::int32BE)
+        esimd::int32BEToFloat(in, out, count);
+    else
+    {
+        static_assert(encoding == Encoding::float32LE);
+        std::memcpy(out, in, (std::size_t) count * sizeof(float));
+    }
+}
+
+template <Encoding encoding>
+void decodeStereo(const std::uint8_t* bytes,
+                  int numFrames,
+                  float* left,
+                  float* right) noexcept
+{
+    constexpr auto blockFrames = floatBlockSize / 2;
+    FloatBlock block;
+
+    for (auto done = 0; done < numFrames;)
+    {
+        auto count = std::min(blockFrames, numFrames - done);
+
+        decodeSamples<encoding>(bytes, block.data(), count * 2);
+        esimd::deinterleave(block.data(), left + done, right + done, count);
+
+        bytes += count * 2 * bytesPerSample(encoding);
+        done += count;
+    }
+}
+
 template <Encoding encoding, typename Sample>
 void decodeFrames(const std::uint8_t* bytes,
                   int numFrames,
@@ -115,7 +129,17 @@ void decodeFrames(const std::uint8_t* bytes,
                   Sample* const* dest,
                   int destOffset) noexcept
 {
-    constexpr auto width = sampleBytes(encoding);
+    if constexpr (std::is_same_v<Sample, float> && hasVectorConversion(encoding))
+    {
+        if (numChannels == 1 && dest[0] != nullptr)
+            return decodeSamples<encoding>(bytes, dest[0] + destOffset, numFrames);
+
+        if (numChannels == 2 && dest[0] != nullptr && dest[1] != nullptr)
+            return decodeStereo<encoding>(
+                bytes, numFrames, dest[0] + destOffset, dest[1] + destOffset);
+    }
+
+    constexpr auto width = bytesPerSample(encoding);
     auto stride = numChannels * width;
 
     for (auto channel = 0; channel < numChannels; ++channel)
@@ -141,45 +165,12 @@ void decode(Encoding encoding,
             Sample* const* dest,
             int destOffset) noexcept
 {
-    switch (encoding)
-    {
-        case Encoding::unsigned8:
-            return decodeFrames<Encoding::unsigned8>(
-                bytes, numFrames, numChannels, dest, destOffset);
-        case Encoding::signed8:
-            return decodeFrames<Encoding::signed8>(
-                bytes, numFrames, numChannels, dest, destOffset);
-        case Encoding::int16LE:
-            return decodeFrames<Encoding::int16LE>(
-                bytes, numFrames, numChannels, dest, destOffset);
-        case Encoding::int16BE:
-            return decodeFrames<Encoding::int16BE>(
-                bytes, numFrames, numChannels, dest, destOffset);
-        case Encoding::int24LE:
-            return decodeFrames<Encoding::int24LE>(
-                bytes, numFrames, numChannels, dest, destOffset);
-        case Encoding::int24BE:
-            return decodeFrames<Encoding::int24BE>(
-                bytes, numFrames, numChannels, dest, destOffset);
-        case Encoding::int32LE:
-            return decodeFrames<Encoding::int32LE>(
-                bytes, numFrames, numChannels, dest, destOffset);
-        case Encoding::int32BE:
-            return decodeFrames<Encoding::int32BE>(
-                bytes, numFrames, numChannels, dest, destOffset);
-        case Encoding::float32LE:
-            return decodeFrames<Encoding::float32LE>(
-                bytes, numFrames, numChannels, dest, destOffset);
-        case Encoding::float32BE:
-            return decodeFrames<Encoding::float32BE>(
-                bytes, numFrames, numChannels, dest, destOffset);
-        case Encoding::float64LE:
-            return decodeFrames<Encoding::float64LE>(
-                bytes, numFrames, numChannels, dest, destOffset);
-        case Encoding::float64BE:
-            return decodeFrames<Encoding::float64BE>(
-                bytes, numFrames, numChannels, dest, destOffset);
-    }
+    dispatchEncoding(encoding,
+                     [&](auto tag) noexcept
+                     {
+                         decodeFrames<decltype(tag)::value>(
+                             bytes, numFrames, numChannels, dest, destOffset);
+                     });
 }
 
 template <typename Sample>
@@ -202,7 +193,6 @@ void read(const FrameLayout& layout,
 {
     auto channels = layout.numChannels;
 
-    // [0, before) precedes frame 0; [before, before + inside) is in the file.
     auto before = 0;
 
     if (startFrame < 0)
@@ -219,7 +209,7 @@ void read(const FrameLayout& layout,
     clear(channels, dest, 0, before);
     clear(channels, dest, before + inside, numFrames);
 
-    auto frameBytes = channels * sampleBytes(layout.encoding);
+    auto frameBytes = channels * bytesPerSample(layout.encoding);
     auto chunkFrames = (int) (scratch.getSize() / (std::size_t) frameBytes);
 
     for (auto done = 0; done < inside;)
@@ -237,8 +227,9 @@ void read(const FrameLayout& layout,
                dest,
                before + done);
 
-        // A source that shrank since open(): what it no longer holds reads as 0.
-        if (framesGot < count)
+        auto sourceShrankSinceOpen = framesGot < count;
+
+        if (sourceShrankSinceOpen)
         {
             clear(channels, dest, before + done + framesGot, before + inside);
             return;
@@ -252,8 +243,6 @@ void read(const FrameLayout& layout,
 std::vector<std::uint8_t>
     readChunkBytes(ByteSource& source, std::int64_t offset, std::int64_t count)
 {
-    // Grown a block at a time as the bytes arrive, so a size field that promises
-    // more than the source holds costs only what is really there.
     constexpr auto blockBytes = std::int64_t {1} << 16;
     auto bytes = std::vector<std::uint8_t>();
 
@@ -280,11 +269,6 @@ std::int64_t walkLimit(std::uint64_t formSize, std::int64_t sourceSize) noexcept
         return sourceSize;
 
     return 8 + (std::int64_t) formSize;
-}
-
-int bytesPerSample(Encoding encoding) noexcept
-{
-    return FrameDecoding::sampleBytes(encoding);
 }
 
 std::vector<std::uint8_t> makeReadScratch(int numChannels, Encoding encoding)

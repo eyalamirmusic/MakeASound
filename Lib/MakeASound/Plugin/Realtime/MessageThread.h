@@ -6,11 +6,6 @@
 namespace MakeASound
 {
 
-bool isMessageThread();
-
-// Safe from any thread but the audio one: queuing the call allocates.
-void callOnMessageThread(std::function<void()> function);
-
 // Marks the calling thread as the message thread when this code lives in a
 // dynamic library a foreign host loaded; a no-op in an executable. Idempotent.
 // Host's UI thread only.
@@ -29,6 +24,36 @@ void releaseHostMessageThread();
 // both, everywhere else the descriptor is -1 and the pass a no-op.
 int messageLoopFd();
 void pumpMessageLoop();
+
+// Pumps the message loop on the message thread until a condition holds, waking
+// the moment another thread says it may: a plugin keeps its main thread while
+// the waiter waits, and the waiter sees the work end at once rather than at the
+// loop's next look at the condition. eacp's runEventLoopUntil alone only looks
+// once a slice (20 ms), since a nested pump returns at its deadline or a stop,
+// never because a callback ran; wake() posts that stop.
+class MessageThreadWait
+{
+public:
+    MessageThreadWait();
+    ~MessageThreadWait();
+
+    MessageThreadWait(const MessageThreadWait&) = delete;
+    MessageThreadWait& operator=(const MessageThreadWait&) = delete;
+
+    // Message thread, never re-entered on one object: pumps until `ready()` or
+    // `timeoutMs`, and returns `ready()`. A ready() nothing wakes for is still
+    // seen within a slice, so a missed wake costs latency, never the wait.
+    bool until(const std::function<bool()>& ready, int timeoutMs);
+
+    // Any thread but the audio one (it queues a call, which allocates), after
+    // making ready() true. A wake that lands outside until(), before it or after
+    // it, does nothing but end one slice early.
+    void wake();
+
+private:
+    struct State;
+    std::shared_ptr<State> state;
+};
 
 // An object of any type, owned, destroyed wherever the owner lets go of it.
 using ErasedOwner = std::unique_ptr<void, void (*)(void*)>;

@@ -7,19 +7,24 @@
 // Everything here needs the platform to actually give us something - a playback
 // device, a virtual MIDI port - and returns without asserting when it doesn't, so a
 // headless runner reports the same as a machine with no soundcard: nothing measured.
+// For the MIDI cases MAKEASOUND_REQUIRE_MIDI=1 makes each of those returns a
+// failure instead (see MidiRequirement.h).
 
 #include "AllocationProbe.h"
+#include "MidiRequirement.h"
 
 #include <MakeASound/MakeASound.h>
 
 #include <NanoTest/NanoTest.h>
+
+#include <eacp/Core/Threads/Thread.h>
+#include <eacp/Core/Utils/Time.h>
 
 #include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <optional>
 #include <string>
-#include <thread>
 #include <vector>
 
 namespace RealtimeThreadAllocationTests
@@ -37,10 +42,16 @@ using MakeASound::MidiMessage;
 using MakeASound::MidiNotification;
 using MakeASound::MIDI::Event;
 using MakeASound::MIDI::SysEx;
+using MidiRequirement::measured;
+using MidiRequirement::unavailable;
 
 namespace
 {
 using Clock = std::chrono::steady_clock;
+
+constexpr auto noMidi = "no MIDI system";
+constexpr auto noLoopback = "no virtual-port MIDI loopback";
+constexpr auto neverRan = "the MIDI thread never delivered to the probe";
 
 // Spins until the foreign thread has run `wanted` times, or gives up.
 bool waitForVisits(Probe::ThreadProbe& probe, int wanted, Clock::duration timeout)
@@ -52,7 +63,7 @@ bool waitForVisits(Probe::ThreadProbe& probe, int wanted, Clock::duration timeou
         if (Clock::now() > deadline)
             return false;
 
-        std::this_thread::sleep_for(2ms);
+        eacp::Time::sleepMS(2);
     }
 
     return true;
@@ -165,13 +176,63 @@ auto tAudioThread = test("Allocations/theAudioCallbackThreadStaysOffTheHeap") = 
     check(violations == 0);
 };
 
+// The voice-processing backend's render path, measured the same way: its FIFO read,
+// the block split and the copy out, plus the input callback that renders the
+// microphone into the FIFO between two blocks. Where there is no voice processing,
+// no microphone or no output, nothing is measured.
+auto tVoiceThread =
+    test("Allocations/theVoiceProcessingCallbackThreadStaysOffTheHeap") = []
+{
+    if (!MakeASound::isVoiceProcessingAvailable())
+        return;
+
+    auto probe = Probe::ThreadProbe {};
+    auto manager = DeviceManager {};
+
+    auto config = manager.getDefaultDuplexConfig();
+
+    if (!config.output.has_value() || !config.input.has_value())
+        return;
+
+    config.sampleRate = 16000;
+    config.maxBlockSize = 128;
+    config.voiceProcessing.enabled = true;
+    config.voiceProcessing.ducking = MakeASound::OtherAudioDucking::Minimum;
+
+    auto error = manager.start(config,
+                               [&probe](AudioCallbackInfo& info)
+                               {
+                                   for (auto channel: info.getOutput())
+                                       channel.fill(0.f);
+
+                                   probe.mark();
+                               });
+
+    if (error != Error::NoError)
+        return;
+
+    auto ran = waitForVisits(probe, 64, 5s);
+
+    releaseTheWatchedThread(probe);
+
+    auto violations = probe.violations.load();
+    auto blocks = probe.visits.load();
+
+    manager.stop();
+
+    if (!ran && blocks < 2)
+        return;
+
+    check(violations == 0);
+};
+
 auto tMidiInputThread = test("Allocations/theMidiInputThreadStaysOffTheHeap") = []
 {
     auto probe = Probe::ThreadProbe {};
     auto midi = MidiManager {};
 
     if (!midi.isAvailable())
-        return;
+        return unavailable(noMidi);
 
     // Callback mode: the platform hands the message straight to us on its MIDI
     // thread, which is the thread this test is about.
@@ -179,12 +240,12 @@ auto tMidiInputThread = test("Allocations/theMidiInputThreadStaysOffTheHeap") = 
         probePortName, [&probe](const MidiMessage&) { probe.mark(); });
 
     if (!portId.has_value())
-        return;
+        return unavailable(noLoopback);
 
     if (!openLoopbackOutput(midi))
     {
         midi.closeAllInputs();
-        return;
+        return unavailable(noLoopback);
     }
 
     sendNotes(midi, 128);
@@ -206,7 +267,9 @@ auto tMidiInputThread = test("Allocations/theMidiInputThreadStaysOffTheHeap") = 
     midi.closeAllInputs();
 
     if (!ran && messages < 2)
-        return;
+        return unavailable(neverRan);
+
+    measured();
 
     check(violations == 0);
 };
@@ -217,7 +280,7 @@ auto tMidiSysEx = test("Allocations/aLongSysExOnTheMidiThreadStaysOffTheHeap") =
     auto midi = MidiManager {};
 
     if (!midi.isAvailable())
-        return;
+        return unavailable(noMidi);
 
     // The assembly buffer is allocated when the port opens, so the size the
     // dumps need is asked for before that and never again.
@@ -227,12 +290,12 @@ auto tMidiSysEx = test("Allocations/aLongSysExOnTheMidiThreadStaysOffTheHeap") =
         probePortName, [&probe](const MidiMessage&) { probe.mark(); });
 
     if (!portId.has_value())
-        return;
+        return unavailable(noLoopback);
 
     if (!openLoopbackOutput(midi))
     {
         midi.closeAllInputs();
-        return;
+        return unavailable(noLoopback);
     }
 
     // A kilobyte arrives as a run of packets, so this measures the assembly the
@@ -255,7 +318,9 @@ auto tMidiSysEx = test("Allocations/aLongSysExOnTheMidiThreadStaysOffTheHeap") =
     midi.closeAllInputs();
 
     if (!ran && messages < 2)
-        return;
+        return unavailable(neverRan);
+
+    measured();
 
     check(violations == 0);
 };
@@ -266,7 +331,7 @@ auto tQueuedSysEx = test("Allocations/theOversizeSysExDropTouchesNothing") = []
     auto midi = MidiManager {};
 
     if (!midi.isAvailable())
-        return;
+        return unavailable(noMidi);
 
     midi.setMaxSysExBytes(8192);
 
@@ -280,14 +345,14 @@ auto tQueuedSysEx = test("Allocations/theOversizeSysExDropTouchesNothing") = []
         probePortName, [&probe](const MidiMessage&) { probe.mark(); });
 
     if (!queuePort.has_value() || !markPort.has_value())
-        return;
+        return unavailable(noLoopback);
 
     auto sender = MidiManager {};
 
     if (!openOutputNamed(sender, queuePortName) || !openLoopbackOutput(midi))
     {
         midi.closeAllInputs();
-        return;
+        return unavailable(noLoopback);
     }
 
     // Longer than an Event can carry and shorter than the port's assembly
@@ -295,14 +360,14 @@ auto tQueuedSysEx = test("Allocations/theOversizeSysExDropTouchesNothing") = []
     auto dump = makeSysEx(SysEx::maxBytes * 8);
     auto sending = std::atomic<bool> {true};
 
-    auto pump = std::thread(
+    auto pump = eacp::Threads::Thread(
         [&]
         {
             while (sending.load())
             {
                 sendSysEx(sender, dump, 2);
                 sendNotes(sender, 8);
-                std::this_thread::sleep_for(1ms);
+                eacp::Time::sleepMS(1);
             }
         });
 
@@ -329,7 +394,7 @@ auto tQueuedSysEx = test("Allocations/theOversizeSysExDropTouchesNothing") = []
     // thread, so it takes a moment to turn up.
     for (auto i = 0; i < 20 && dropped == 0; ++i)
     {
-        std::this_thread::sleep_for(20ms);
+        eacp::Time::sleepMS(20);
 
         for (auto notification: midi.drainNotifications())
             if (notification == MidiNotification::SysExDropped)
@@ -344,7 +409,9 @@ auto tQueuedSysEx = test("Allocations/theOversizeSysExDropTouchesNothing") = []
     midi.closeAllInputs();
 
     if (!ran && messages < 2)
-        return;
+        return unavailable(neverRan);
+
+    measured();
 
     check(violations == 0);
 
@@ -364,17 +431,17 @@ auto tQueuedDrain = test("Allocations/drainingRealQueuedMidiTouchesNothing") = [
     auto midi = MidiManager {};
 
     if (!midi.isAvailable())
-        return;
+        return unavailable(noMidi);
 
     auto portId = midi.openVirtualInput(probePortName);
 
     if (!portId.has_value())
-        return;
+        return unavailable(noLoopback);
 
     if (!openLoopbackOutput(midi))
     {
         midi.closeAllInputs();
-        return;
+        return unavailable(noLoopback);
     }
 
     constexpr auto sent = 64;
@@ -387,7 +454,7 @@ auto tQueuedDrain = test("Allocations/drainingRealQueuedMidiTouchesNothing") = [
     // drain itself; the measured one below runs on a second batch.
     while (events.size() < sent && Clock::now() < deadline)
     {
-        std::this_thread::sleep_for(5ms);
+        eacp::Time::sleepMS(5);
         midi.drainMessages(events);
     }
 
@@ -397,11 +464,11 @@ auto tQueuedDrain = test("Allocations/drainingRealQueuedMidiTouchesNothing") = [
     {
         midi.closeOutput();
         midi.closeAllInputs();
-        return;
+        return unavailable("the loopback opened but nothing arrived");
     }
 
     sendNotes(midi, sent);
-    std::this_thread::sleep_for(200ms);
+    eacp::Time::sleepMS(200);
 
     auto drained = 0;
 
@@ -415,6 +482,8 @@ auto tQueuedDrain = test("Allocations/drainingRealQueuedMidiTouchesNothing") = [
 
     midi.closeOutput();
     midi.closeAllInputs();
+
+    measured();
 
     check(count == 0);
     check(drained > 0);

@@ -1,13 +1,14 @@
 #include "MessageThread.h"
+#include "MessageThreadPlatform.h"
 
 #include "../../Common/Common.h"
+#include "../../Realtime/MessageThreadPtr.h"
 
 #include <eacp/Core/Platform/Platform.h>
 #include <eacp/Core/Threads/EventLoop.h>
+#include <eacp/Core/Threads/Mutex.h>
 #include <eacp/Core/Threads/ThreadUtils.h>
 #include <eacp/Core/Utils/Singleton.h>
-
-#include <mutex>
 
 namespace MakeASound
 {
@@ -20,7 +21,7 @@ public:
     void add(Reclaimable& reclaimable)
     {
         {
-            auto lock = std::lock_guard(mutex);
+            auto lock = eacp::Threads::ScopedLock(mutex);
             registered.add(&reclaimable);
 
             if (ticking)
@@ -34,7 +35,7 @@ public:
 
     void remove(Reclaimable& reclaimable)
     {
-        auto lock = std::lock_guard(mutex);
+        auto lock = eacp::Threads::ScopedLock(mutex);
         registered.removeAllMatches(&reclaimable);
     }
 
@@ -50,7 +51,7 @@ private:
     Vector<ErasedOwner> takeRetired()
     {
         auto garbage = Vector<ErasedOwner>();
-        auto lock = std::lock_guard(mutex);
+        auto lock = eacp::Threads::ScopedLock(mutex);
 
         for (auto* reclaimable: registered)
             if (auto retired = reclaimable->takeRetired())
@@ -64,7 +65,7 @@ private:
         sweep();
 
         {
-            auto lock = std::lock_guard(mutex);
+            auto lock = eacp::Threads::ScopedLock(mutex);
             ticking = !registered.empty();
 
             if (!ticking)
@@ -83,7 +84,7 @@ private:
 
     static constexpr int tickIntervalMs = 250;
 
-    std::mutex mutex;
+    eacp::Threads::Mutex mutex;
     Vector<Reclaimable*> registered;
     bool ticking = false;
 };
@@ -94,16 +95,6 @@ Reclaimer& getReclaimer()
 }
 } // namespace
 
-bool isMessageThread()
-{
-    return eacp::Threads::isMainThread();
-}
-
-void callOnMessageThread(std::function<void()> function)
-{
-    eacp::Threads::callAsync(std::move(function));
-}
-
 void adoptHostMessageThread()
 {
     if (eacp::Platform::isDLL())
@@ -112,8 +103,14 @@ void adoptHostMessageThread()
 
 void releaseHostMessageThread()
 {
-    if (eacp::Platform::isDLL())
-        eacp::Threads::detachCurrentThreadAsMain();
+    if (!eacp::Platform::isDLL())
+        return;
+
+    while (reapMessageThreadPtrsNow() > 0)
+    {
+    }
+
+    eacp::Threads::detachCurrentThreadAsMain();
 }
 
 void startReclaiming(Reclaimable& reclaimable)
@@ -129,6 +126,54 @@ void stopReclaiming(Reclaimable& reclaimable)
 int reclaimNow()
 {
     return getReclaimer().sweep();
+}
+
+// Message thread only, both of them: until() writes them and the call wake()
+// queues reads them, on the same thread, so neither needs to be atomic.
+struct MessageThreadWait::State
+{
+    bool waiting = false;
+    bool canStop = false;
+};
+
+MessageThreadWait::MessageThreadWait()
+    : state(std::make_shared<State>())
+{
+}
+
+MessageThreadWait::~MessageThreadWait() = default;
+
+bool MessageThreadWait::until(const std::function<bool()>& ready, int timeoutMs)
+{
+    struct Waiting
+    {
+        explicit Waiting(State& stateToUse)
+            : current(stateToUse)
+        {
+            current.canStop = Detail::canStopNestedPump();
+            current.waiting = true;
+        }
+
+        ~Waiting() { current.waiting = false; }
+
+        State& current;
+    };
+
+    auto scope = Waiting {*state};
+    return eacp::Threads::runEventLoopUntil(ready, eacp::Time::MS {timeoutMs});
+}
+
+void MessageThreadWait::wake()
+{
+    // Runs inside until()'s pump when it lands while waiting, so the stop ends
+    // that pump; runEventLoopUntil then looks at ready() and returns or pumps
+    // again. The shared state keeps a late call safe after the waiter is gone.
+    eacp::Threads::callAsync(
+        [current = state]
+        {
+            if (current->waiting && current->canStop)
+                eacp::Threads::stopEventLoop();
+        });
 }
 
 } // namespace MakeASound

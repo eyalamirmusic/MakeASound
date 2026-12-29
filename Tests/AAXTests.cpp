@@ -15,6 +15,8 @@
 
 #include <eacp/Core/Threads/EventLoop.h>
 #include <eacp/Core/Utils/Format.h>
+#include <eacp/Core/Threads/Thread.h>
+#include <eacp/Core/Threads/ThreadUtils.h>
 
 #include <algorithm>
 #include <array>
@@ -23,9 +25,8 @@
 #include <chrono>
 #include <cmath>
 #include <set>
-#include <thread>
 
-// The test binary's bundle id, as EntryPoint.cpp defines a module's. Outside the
+// The test binary's bundle id, as ModuleId.cpp defines a module's. Outside the
 // file's namespace, which does not enclose MakeASound::AAX.
 std::string_view MakeASound::AAX::moduleBundleId() noexcept
 {
@@ -189,10 +190,14 @@ auto tStems = test("AAX/describesOnlyTheStemPairsThePluginAccepts") = []
     check(stemIndicesOf(*collection.effect("com.makeasound.tests.Echo"), "Echo")
           == std::set<int> {4});
 
-    for (auto* component: collection.effect("com.makeasound.tests.Gain")->components)
+    for (auto* id: {"com.makeasound.tests.Gain", "com.makeasound.tests.Echo"})
     {
-        auto input = component->property(AAX_eProperty_InputStemFormat);
-        check(input == component->property(AAX_eProperty_OutputStemFormat));
+        for (auto* component: collection.effect(id)->components)
+        {
+            auto input = component->property(AAX_eProperty_InputStemFormat);
+            check(input == component->property(AAX_eProperty_OutputStemFormat));
+            check(input != AAX_eStemFormat_None);
+        }
     }
 };
 
@@ -252,6 +257,11 @@ auto tFields = test("AAX/theContextFieldsAreDescribed") = []
             check(transport.kind == FieldKind::MidiNode);
             check(transport.nodeType == AAX_eMIDINodeType_Transport);
             check(component->property(AAX_eProperty_UsesTransport) == 1);
+
+            auto state = field(*component, AAX_FIELD_INDEX(Context, parameterState));
+            check(state.kind == FieldKind::DataIn);
+            check(state.size == static_cast<int32_t>(sizeof(int64_t)));
+            check(state.portType == AAX_eDataInPortType_Buffered);
         }
     }
 
@@ -295,6 +305,28 @@ auto tCategory = test("AAX/theCategoryDefaultsByKindUnlessNamed") = []
     plugin.category = Category::Instrument;
     plugin.aaxCategory = AAXCategory::MidiEffect;
     check(Format::categoryFor(plugin) == AAX_EPlugInCategory_MIDIEffect);
+};
+
+auto tChunkCalls = test("AAX/chunkCallsAreOnTheMainThreadUnlessTurnedOff") = []
+{
+    auto chunkCalls = [](const FakeCollection& collection, const char* effect)
+    {
+        return collection.effect(effect)->property(
+            AAX_eProperty_RequiresChunkCallsOnMainThread);
+    };
+
+    auto defaults = describeTestModule();
+    check(chunkCalls(defaults, "com.makeasound.tests.Gain") == 1);
+    check(chunkCalls(defaults, "com.makeasound.tests.Echo") == 1);
+
+    auto module = describeModule();
+    module.plugins[0].aaxChunkCallsOnMainThread = false;
+
+    auto collection = FakeCollection {};
+    check(Format::describeEffects(collection, module, bundleId, "Test Package")
+          == AAX_SUCCESS);
+    check(chunkCalls(collection, "com.makeasound.tests.Gain") == 0);
+    check(chunkCalls(collection, "com.makeasound.tests.Echo") == 1);
 };
 
 auto tPrepare = test("AAX/initializePreparesThePluginAtTheControllersRate") = []
@@ -382,10 +414,25 @@ auto tInstrument = test("AAX/anInstrumentRendersWithNoInput") = []
     check(near(host.output(1, blockSize - 1), 0.5f));
 };
 
+auto tInstrumentInputStem =
+    test("AAX/anInstrumentIgnoresTheInputStemTheHostReports") = []
+{
+    auto host = AdapterHost<SynthPlugin>(
+        "Echo", AAX_eStemFormat_Stereo, AAX_eStemFormat_Stereo);
+    check(host.context.inputs != nullptr);
+    check(host.wrapper().busLayout().getMainInputChannels() == 0);
+    check(host.wrapper().busLayout().getMainOutputChannels() == 2);
+
+    host.fillInputs(9.f);
+    host.render(blockSize);
+    check(near(host.output(0, 0), 0.5f));
+    check(near(host.output(1, blockSize - 1), 0.5f));
+};
+
 auto tLongBlock = test("AAX/aBlockPastTheMaximumIsRenderedInSlices") = []
 {
     auto host = AdapterHost<SynthPlugin>(
-        "Echo", AAX_eStemFormat_None, AAX_eStemFormat_Stereo);
+        "Echo", AAX_eStemFormat_Stereo, AAX_eStemFormat_Stereo);
 
     host.fillOutputs(9.f);
     host.midiIn.add(1500, {0x90, 60, 100});
@@ -502,6 +549,7 @@ auto tHostWrite = test("AAX/aHostWriteLandsInTheNextBlock") = []
     check(host.hostWrites(gain, gain.toNormalized(-6.0206f)) == AAX_SUCCESS);
     check(near(gain.getValue(), -6.0206f, 1e-3));
     check(near(host.hostValue(gain), gain.toNormalized(-6.0206f)));
+    check(host.controller.numPackets == 0);
 
     host.fillInputs(1.f);
     host.render(blockSize);
@@ -560,7 +608,7 @@ auto tBypass = test("AAX/theMasterBypassIsTheBypassParameter") = []
     }
 
     auto host = AdapterHost<SynthPlugin>(
-        "Echo", AAX_eStemFormat_None, AAX_eStemFormat_Stereo);
+        "Echo", AAX_eStemFormat_Stereo, AAX_eStemFormat_Stereo);
     auto id = AAX_CString("x");
     check(host.adapter->GetMasterBypassParameter(&id) == AAX_SUCCESS);
     check(id.StdString().empty());
@@ -589,7 +637,6 @@ Chunk saveChunk(AdapterHost<P>& host)
 
     auto chunk = Chunk {};
     chunk.storage.resize(sizeof(AAX_SPlugInChunk) + size);
-    chunk.get().fSize = static_cast<int32_t>(size);
     check(host.adapter->GetChunk(id, &chunk.get()) == AAX_SUCCESS);
     check(chunk.get().fSize == static_cast<int32_t>(size));
     check(chunk.get().fChunkID == Format::chunkId);
@@ -630,6 +677,32 @@ auto tState = test("AAX/theChunkRoundTripsTheState") = []
           == AAX_ERROR_INVALID_CHUNK_ID);
 };
 
+auto tStateZeroSize = test("AAX/aChunkWhoseSizeTheHostLeftZeroIsFilledAndSized") = []
+{
+    auto source = AdapterHost<GainPlugin>("Gain");
+    moveEveryParameter(source.plugin().params);
+
+    auto size = uint32_t {};
+    check(source.adapter->GetChunkSize(Format::chunkId, &size) == AAX_SUCCESS);
+    check(size > 0);
+
+    auto chunk = Chunk {};
+    chunk.storage.resize(sizeof(AAX_SPlugInChunk) + size);
+    chunk.get().fSize = 0;
+    check(source.adapter->GetChunk(Format::chunkId, &chunk.get()) == AAX_SUCCESS);
+    check(chunk.get().fSize == static_cast<int32_t>(size));
+    check(chunk.get().fChunkID == Format::chunkId);
+    check(chunk.get().fVersion == 1);
+
+    auto target = AdapterHost<GainPlugin>("Gain");
+    check(target.adapter->SetChunk(Format::chunkId, &chunk.get()) == AAX_SUCCESS);
+
+    const auto& params = target.plugin().params;
+    check(near(params.gain.getValue(), -12.f));
+    check(params.mode.getIndex() == 2);
+    check(params.bypass.isOn());
+};
+
 auto tStateInserted = test("AAX/aParameterInsertedMidListKeepsTheOthers") = []
 {
     auto source = AdapterHost<GainPlugin>("Gain");
@@ -657,7 +730,7 @@ auto tSaveOffThread = test("AAX/aSaveFromAWorkerReturnsWhileTheMainThreadSpins")
     auto result = AAX_Result {AAX_ERROR_UNIMPLEMENTED};
     auto done = std::atomic<bool> {false};
 
-    auto saver = std::thread(
+    auto saver = eacp::Threads::Thread(
         [&]
         {
             auto size = uint32_t {};
@@ -676,7 +749,7 @@ auto tSaveOffThread = test("AAX/aSaveFromAWorkerReturnsWhileTheMainThreadSpins")
     auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
 
     while (!done && std::chrono::steady_clock::now() < deadline)
-        std::this_thread::yield();
+        eacp::Threads::yieldCurrentThread();
 
     check(done.load());
     saver.join();
@@ -722,8 +795,7 @@ Chunk chunkOf(AAX_CTypeID id, std::string_view bytes)
 {
     auto chunk = Chunk {};
     chunk.storage.resize(sizeof(AAX_SPlugInChunk) + bytes.size());
-    chunk.get().fSize = static_cast<int32_t>(bytes.size());
-    check(Format::writeChunk(chunk.get(), bytes));
+    Format::writeChunk(chunk.get(), bytes);
     chunk.get().fChunkID = id;
     return chunk;
 }
@@ -818,7 +890,7 @@ auto tJuceOffThread = test("AAX/aJuceChunkFromAWorkerLoadsOnTheMessageThread") =
     auto chunk = chunkOf(Format::juceChunkId, JuceFixtures::blob());
 
     auto result = AAX_Result {AAX_ERROR_UNIMPLEMENTED};
-    auto loader = std::thread(
+    auto loader = eacp::Threads::Thread(
         [&]
         { result = target.adapter->SetChunk(Format::juceChunkId, &chunk.get()); });
     loader.join();
@@ -834,7 +906,7 @@ auto tJuceOffThread = test("AAX/aJuceChunkFromAWorkerLoadsOnTheMessageThread") =
 auto tMidiIn = test("AAX/notesArriveAtTheirTimestamps") = []
 {
     auto host = AdapterHost<SynthPlugin>(
-        "Echo", AAX_eStemFormat_None, AAX_eStemFormat_Stereo);
+        "Echo", AAX_eStemFormat_Stereo, AAX_eStemFormat_Stereo);
 
     host.midiIn.add(40, {0x80, 60, 0});
     host.midiIn.add(10, {0x91, 60, 127});
@@ -858,7 +930,7 @@ auto tMidiIn = test("AAX/notesArriveAtTheirTimestamps") = []
 auto tSysEx = test("AAX/aSysExSplitAcrossPacketsIsAssembled") = []
 {
     auto host = AdapterHost<SynthPlugin>(
-        "Echo", AAX_eStemFormat_None, AAX_eStemFormat_Stereo);
+        "Echo", AAX_eStemFormat_Stereo, AAX_eStemFormat_Stereo);
 
     host.midiIn.add(5, {0xf0, 0x7e, 0x7f, 0x09});
     host.midiIn.add(5, {0x01, 0xf7});
@@ -879,7 +951,7 @@ auto tSysEx = test("AAX/aSysExSplitAcrossPacketsIsAssembled") = []
 auto tMidiOut = test("AAX/theEchoLeavesThroughTheOutputNode") = []
 {
     auto host = AdapterHost<SynthPlugin>(
-        "Echo", AAX_eStemFormat_None, AAX_eStemFormat_Stereo);
+        "Echo", AAX_eStemFormat_Stereo, AAX_eStemFormat_Stereo);
 
     host.midiIn.add(3, {0x90, 64, 90});
     host.midiIn.add(30, {0xe0, 0, 0x50});
@@ -998,6 +1070,42 @@ auto tOffline = test("AAX/theOfflineModeNotificationsReachTheBlock") = []
         AAX_eNotificationEvent_ExitingOfflineMode, nullptr, 0);
     host.render(blockSize);
     check(!host.plugin().offline);
+};
+
+// As the other formats: entering or leaving offline mode prepares again at
+// once, as EffectInit did, and the next block agrees; a notification that
+// changes nothing prepares nothing.
+auto tOfflineAgain = test("AAX/theOfflineModeNotificationsPrepareAgain") = []
+{
+    auto host = AdapterHost<GainPlugin>("Gain");
+    auto& plugin = host.plugin();
+    auto prepares = plugin.prepares;
+    auto spec = plugin.spec;
+    check(!spec.isOffline);
+
+    host.adapter->NotificationReceived(
+        AAX_eNotificationEvent_EnteringOfflineMode, nullptr, 0);
+    check(plugin.prepares == prepares + 1);
+    check(plugin.spec.isOffline);
+    check(plugin.spec.sampleRate == spec.sampleRate);
+    check(plugin.spec.maxBlockSize == spec.maxBlockSize);
+    host.render(blockSize);
+    check(plugin.offline);
+
+    host.adapter->NotificationReceived(
+        AAX_eNotificationEvent_EnteringOfflineMode, nullptr, 0);
+    check(plugin.prepares == prepares + 1);
+
+    host.adapter->NotificationReceived(
+        AAX_eNotificationEvent_ExitingOfflineMode, nullptr, 0);
+    check(plugin.prepares == prepares + 2);
+    check(!plugin.spec.isOffline);
+    host.render(blockSize);
+    check(!plugin.offline);
+
+    host.adapter->NotificationReceived(
+        AAX_eNotificationEvent_ExitingOfflineMode, nullptr, 0);
+    check(plugin.prepares == prepares + 2);
 };
 
 // FakeController::GetHostName answers "MakeASound Tests".
@@ -1135,8 +1243,10 @@ std::string masterBypassOf(Format::Adapter& adapter)
 
 AAX_Result hostWritesId(Format::Adapter& adapter, AAX_CParamID id, double value)
 {
-    return adapter.UpdateParameterNormalizedValue(
+    auto result = adapter.UpdateParameterNormalizedValue(
         id, value, AAX_eUpdateSource_Unspecified);
+    adapter.GenerateCoefficients();
+    return result;
 }
 
 bool isAutomatable(Format::Adapter& adapter, AAX_CParamID id)
@@ -1254,7 +1364,7 @@ auto tJuceInstrumentBypass =
         check(component->property(AAX_eProperty_CanBypass) == 0);
 
     auto host = AdapterHost<SynthPlugin>(JuceEffect {"com.juce.tests.echo"},
-                                         AAX_eStemFormat_None,
+                                         AAX_eStemFormat_Stereo,
                                          AAX_eStemFormat_Stereo);
     const auto& list = host.plugin().parameters();
     auto ids = registeredIds(*host.adapter);
@@ -1530,6 +1640,1165 @@ auto tControlsUnderJuce =
     check(native.adapter->SetChunk(Format::controlsChunkId, &chunk.get())
           == AAX_SUCCESS);
     check(JuceFixtures::holdsDefaults(native.plugin().params));
+};
+
+// Buffer-aligned automation: a value GenerateCoefficients stamps with an
+// automation timestamp waits in the queue for the buffer its state number is
+// delivered in, and lands there at offset 0.
+
+using AutomationHost = AdapterHost<AutomationPlugin>;
+
+// What each process() of a block saw: its changes and the amount.
+struct SliceRecorder : AutomationPlugin
+{
+    struct Slice
+    {
+        int changes = 0;
+        float amount = 0.f;
+    };
+
+    void process(ProcessContext& context) noexcept override
+    {
+        AutomationPlugin::process(context);
+
+        if (numSlices < static_cast<int>(slices.size()))
+            slices[static_cast<size_t>(numSlices++)] = {numChanges, amountSeen};
+    }
+
+    std::array<Slice, 8> slices {};
+    int numSlices = 0;
+};
+
+void renderBoth(AutomationHost& a, AutomationHost& b, int frames)
+{
+    a.numSamples = frames;
+    b.numSamples = frames;
+    Format::AlgorithmContext* instances[] = {&a.context, &b.context};
+    Format::processProc(instances, instances + 2);
+}
+
+auto tAligned = test("AAX/anAutomatedWriteWaitsForTheBufferItWasStampedFor") = []
+{
+    auto standIn = ScopedStandIn<AutomationPlugin>(Module::gainStandIn);
+    auto host = AutomationHost("Gain");
+    auto& plugin = host.plugin();
+    auto& amount = plugin.params.amount;
+
+    check(host.automate(amount, 0.8) == AAX_SUCCESS);
+    check(amount.getNormalized() == 0.f);
+    check(near(host.hostValue(amount), 0.8));
+    check(host.controller.numPackets == 1);
+    check(host.controller.lastPacket.field
+          == AAX_FIELD_INDEX(Format::AlgorithmContext, parameterState));
+
+    host.render(blockSize);
+    check(plugin.amountSeen == 0.f && plugin.numChanges == 0);
+
+    host.deliverLatest();
+    host.render(blockSize);
+    check(near(plugin.amountSeen, 0.8));
+    check(plugin.numChanges == 1);
+
+    const auto& change = plugin.changes[0];
+    check(change.index == amount.index() && change.sampleOffset == 0);
+    check(near(change.value, 0.8) && change.previousValue == 0.f);
+    check(change.rampSamples == 0);
+
+    host.render(blockSize);
+    check(plugin.numChanges == 0);
+};
+
+auto tBundles = test("AAX/bundlesApplyInOrderUpToTheDeliveredState") = []
+{
+    auto standIn = ScopedStandIn<AutomationPlugin>(Module::gainStandIn);
+    auto host = AutomationHost("Gain");
+    auto& plugin = host.plugin();
+    auto& amount = plugin.params.amount;
+
+    host.automate(amount, 0.2, 1000);
+    auto first = host.lastPosted();
+    host.automate(amount, 0.4, 1100);
+    auto second = host.lastPosted();
+    host.automate(amount, 0.6, 1200);
+    check(first < second && second < host.lastPosted());
+
+    host.deliveredState = second;
+    host.render(blockSize);
+    check(near(plugin.amountSeen, 0.4));
+    check(plugin.numChanges == 2);
+    check(near(plugin.changes[0].value, 0.2) && near(plugin.changes[1].value, 0.4));
+    check(near(plugin.changes[1].previousValue, 0.2));
+
+    host.deliverLatest();
+    host.render(blockSize);
+    check(near(plugin.amountSeen, 0.6) && plugin.numChanges == 1);
+};
+
+auto tStuck = test("AAX/aLateOrStuckDeliveryMovesOnlyAlignment") = []
+{
+    auto standIn = ScopedStandIn<AutomationPlugin>(Module::gainStandIn);
+    auto host = AutomationHost("Gain");
+    auto& plugin = host.plugin();
+    auto& amount = plugin.params.amount;
+
+    host.automate(amount, 0.3);
+    host.deliveredState = host.lastPosted() + 100;
+    host.render(blockSize);
+    check(near(plugin.amountSeen, 0.3));
+
+    // Never delivered: the timer lands it once nothing has been taken for long
+    // enough, and the host's value is never pushed back meanwhile.
+    host.automate(amount, 0.7);
+    host.deliveredState = 0;
+    host.render(blockSize);
+    check(near(plugin.amountSeen, 0.3));
+
+    // Within the default second, nothing lands.
+    host.adapter->TimerWakeup();
+    host.adapter->TimerWakeup();
+    check(near(amount.getNormalized(), 0.3));
+    check(near(host.hostValue(amount), 0.7));
+
+    host.adapter->setStallThreshold({});
+    host.adapter->TimerWakeup();
+    check(near(amount.getNormalized(), 0.7));
+    check(near(host.hostValue(amount), 0.7));
+
+    host.deliverLatest();
+    host.render(blockSize);
+    check(near(plugin.amountSeen, 0.7) && plugin.numChanges == 0);
+};
+
+auto tNullPort = test("AAX/aNullStatePortAppliesAtTheNextBlock") = []
+{
+    auto standIn = ScopedStandIn<AutomationPlugin>(Module::gainStandIn);
+    auto host = AutomationHost("Gain");
+    host.context.parameterState = nullptr;
+
+    host.automate(host.plugin().params.amount, 0.5);
+    check(host.plugin().params.amount.getNormalized() == 0.f);
+    host.render(blockSize);
+    check(near(host.plugin().amountSeen, 0.5) && host.plugin().numChanges == 1);
+};
+
+auto tNoTimestamp = test("AAX/anUnimplementedTimestampWritesImmediately") = []
+{
+    auto standIn = ScopedStandIn<AutomationPlugin>(Module::gainStandIn);
+    auto host = AutomationHost("Gain");
+    host.controller.timestampImplemented = false;
+
+    host.automate(host.plugin().params.amount, 0.5);
+    check(near(host.plugin().params.amount.getNormalized(), 0.5));
+    check(host.controller.numPackets == 0);
+};
+
+auto tSuperseded = test("AAX/anImmediateWriteSupersedesQueuedAutomation") = []
+{
+    auto standIn = ScopedStandIn<AutomationPlugin>(Module::gainStandIn);
+    auto host = AutomationHost("Gain");
+    auto& plugin = host.plugin();
+    auto& amount = plugin.params.amount;
+
+    host.automate(amount, 0.2);
+    host.hostWrites(amount, 0.9);
+    check(near(amount.getNormalized(), 0.9));
+
+    host.deliverLatest();
+    host.render(blockSize);
+    check(near(plugin.amountSeen, 0.9) && plugin.numChanges == 0);
+};
+
+auto tLoadDrops = test("AAX/aChunkLoadDropsQueuedAutomation") = []
+{
+    auto standIn = ScopedStandIn<AutomationPlugin>(Module::gainStandIn);
+    auto source = AutomationHost("Gain");
+    source.plugin().params.amount.setValue(0.6f);
+    auto chunk = saveChunk(source);
+
+    auto host = AutomationHost("Gain");
+    auto& amount = host.plugin().params.amount;
+    host.automate(amount, 0.2);
+    check(host.adapter->SetChunk(Format::chunkId, &chunk.get()) == AAX_SUCCESS);
+    check(near(amount.getNormalized(), 0.6));
+    check(near(host.hostValue(amount), 0.6));
+
+    host.deliverLatest();
+    host.render(blockSize);
+    check(near(host.plugin().amountSeen, 0.6) && host.plugin().numChanges == 0);
+};
+
+// What playback trades: a save before the buffer keeps the value applied.
+auto tSaveApplied = test("AAX/aSaveBeforeItsBufferSavesTheAppliedValue") = []
+{
+    auto standIn = ScopedStandIn<AutomationPlugin>(Module::gainStandIn);
+    auto host = AutomationHost("Gain");
+    auto& amount = host.plugin().params.amount;
+    host.automate(amount, 0.8);
+
+    auto early = saveChunk(host);
+    host.deliverLatest();
+    host.render(blockSize);
+    auto late = saveChunk(host);
+
+    auto target = AutomationHost("Gain");
+    auto& loaded = target.plugin().params.amount;
+    check(target.adapter->SetChunk(Format::chunkId, &early.get()) == AAX_SUCCESS);
+    check(loaded.getNormalized() == 0.f);
+    check(target.adapter->SetChunk(Format::chunkId, &late.get()) == AAX_SUCCESS);
+    check(near(loaded.getNormalized(), 0.8));
+};
+
+auto tNoEcho = test("AAX/hostAutomationIsNeverMirroredBack") = []
+{
+    auto standIn = ScopedStandIn<AutomationPlugin>(Module::gainStandIn);
+    auto host = AutomationHost("Gain");
+    auto& plugin = host.plugin();
+    auto& amount = plugin.params.amount;
+
+    host.automate(amount, 0.4);
+    host.deliverLatest();
+    host.render(blockSize);
+
+    auto values = host.controller.currentValues;
+    host.adapter->TimerWakeup();
+    check(host.controller.currentValues == values);
+    check(near(host.hostValue(amount), 0.4));
+
+    // The host is ahead of the buffer: nothing stale goes back to it.
+    host.automate(amount, 0.5);
+    auto applied = host.lastPosted();
+    host.automate(amount, 0.9);
+    host.deliveredState = applied;
+    host.render(blockSize);
+    check(near(plugin.amountSeen, 0.5));
+
+    host.adapter->TimerWakeup();
+    plugin.notifyHostParameterValuesChanged();
+    check(near(host.hostValue(amount), 0.9));
+
+    // Nor a value the host wrote that no GenerateCoefficients has landed yet.
+    auto& level = plugin.params.level;
+    host.controller.generates = false;
+    host.hostWrites(level, 0.1);
+    plugin.notifyHostParameterValuesChanged();
+    check(near(level.getNormalized(), 0.5));
+    check(near(host.hostValue(level), 0.1));
+};
+
+auto tPluginMove = test("AAX/aPluginMoveIsStillMirroredWhileOthersAreQueued") = []
+{
+    auto standIn = ScopedStandIn<AutomationPlugin>(Module::gainStandIn);
+    auto host = AutomationHost("Gain");
+    auto& params = host.plugin().params;
+
+    host.automate(params.amount, 0.4);
+    params.level.setValue(0.25f);
+    host.adapter->TimerWakeup();
+    check(near(host.hostValue(params.level), 0.25));
+    check(near(host.hostValue(params.amount), 0.4));
+    check(params.amount.getNormalized() == 0.f);
+};
+
+auto tHeldQueue = test("AAX/aHeldParameterDropsDeliveredAutomation") = []
+{
+    auto standIn = ScopedStandIn<AutomationPlugin>(Module::gainStandIn);
+    auto host = AutomationHost("Gain");
+    auto& plugin = host.plugin();
+    auto& amount = plugin.params.amount;
+    auto& listener = *plugin.hostEditListener();
+
+    listener.beginParameterEdit(amount.index());
+    host.automate(amount, 0.7);
+    host.deliverLatest();
+    host.render(blockSize);
+    check(amount.getNormalized() == 0.f && plugin.numChanges == 0);
+
+    listener.endParameterEdit(amount.index());
+    host.render(blockSize);
+    check(plugin.amountSeen == 0.f);
+};
+
+auto tSliced = test("AAX/aSlicedBlockTakesItsChangesInTheFirstSlice") = []
+{
+    auto standIn = ScopedStandIn<SliceRecorder>(Module::gainStandIn);
+    auto host = AdapterHost<SliceRecorder>("Gain");
+    auto& plugin = host.plugin();
+
+    host.automate(plugin.params.amount, 0.6);
+    host.deliverLatest();
+    host.render(2500);
+
+    check(plugin.numSlices == 3);
+    check(plugin.slices[0].changes == 1 && near(plugin.slices[0].amount, 0.6));
+    check(plugin.slices[1].changes == 0 && near(plugin.slices[1].amount, 0.6));
+    check(plugin.slices[2].changes == 0 && near(plugin.slices[2].amount, 0.6));
+};
+
+auto tOverflow = test("AAX/aFullQueueLandsTheValueEarlyNotNever") = []
+{
+    auto standIn = ScopedStandIn<AutomationPlugin>(Module::gainStandIn);
+    auto host = AutomationHost("Gain");
+    auto& plugin = host.plugin();
+    auto& amount = plugin.params.amount;
+
+    for (auto i = 0; i < Format::Adapter::queueCapacity; ++i)
+        host.automate(amount, i % 2 == 0 ? 0.75 : 0.25);
+
+    check(host.adapter->queueOverflows() == 0);
+    check(amount.getNormalized() == 0.f);
+
+    host.automate(amount, 0.5);
+    check(host.adapter->queueOverflows() == 1);
+    check(near(amount.getNormalized(), 0.5));
+
+    host.deliverLatest();
+    host.render(blockSize);
+    check(near(plugin.amountSeen, 0.5) && plugin.numChanges == 0);
+
+    // A refused packet lands its values too.
+    host.controller.failPackets = true;
+    host.automate(plugin.params.level, 0.9);
+    check(host.adapter->queueOverflows() == 2);
+    check(near(plugin.params.level.getNormalized(), 0.9));
+};
+
+auto tTwoInstances = test("AAX/twoInstancesKeepTheirOwnQueues") = []
+{
+    auto standIn = ScopedStandIn<AutomationPlugin>(Module::gainStandIn);
+    auto a = AutomationHost("Gain");
+    auto b = AutomationHost("Gain");
+
+    a.automate(a.plugin().params.amount, 0.3);
+    b.automate(b.plugin().params.amount, 0.6);
+    a.deliverLatest();
+
+    renderBoth(a, b, blockSize);
+    check(near(a.plugin().amountSeen, 0.3) && b.plugin().amountSeen == 0.f);
+
+    b.deliverLatest();
+    renderBoth(a, b, blockSize);
+    check(near(b.plugin().amountSeen, 0.6) && a.plugin().numChanges == 0);
+};
+
+auto tLatencyQueued = test("AAX/anAutomatedLatencyParameterNotifiesOnTheTimer") = []
+{
+    auto standIn = ScopedStandIn<LatencyPlugin>(Module::gainStandIn);
+    auto host = AdapterHost<LatencyPlugin>("Gain");
+    auto& latency = host.plugin().params.latency;
+    auto calls = host.controller.latencyCalls;
+
+    host.automate(latency, latency.toNormalized(128.f));
+    host.deliverLatest();
+    host.render(blockSize);
+    check(near(latency.getValue(), 128.f, 1e-2));
+    check(host.controller.latencyCalls == calls);
+
+    host.adapter->TimerWakeup();
+    check(host.controller.latency == 128);
+    check(host.controller.latencyCalls == calls + 1);
+};
+
+auto tBypassQueued = test("AAX/automatedBypassWaitsForItsBuffer") = []
+{
+    auto host = AdapterHost<GainPlugin>("Gain");
+    auto& bypass = host.plugin().params.bypass;
+
+    host.automate(bypass, 1.0);
+    check(!bypass.isOn());
+    host.deliverLatest();
+    host.render(blockSize);
+    check(bypass.isOn());
+};
+
+auto tSettleDirty = test("AAX/aDirtyValueWithNoGenerateCoefficientsIsSettled") = []
+{
+    auto standIn = ScopedStandIn<AutomationPlugin>(Module::gainStandIn);
+    auto host = AutomationHost("Gain");
+    auto& level = host.plugin().params.level;
+
+    host.controller.generates = false;
+    host.hostWrites(level, 0.1);
+    check(near(level.getNormalized(), 0.5));
+
+    host.adapter->setStallThreshold({});
+    host.adapter->TimerWakeup();
+    host.adapter->TimerWakeup();
+    check(near(level.getNormalized(), 0.1));
+    check(near(host.hostValue(level), 0.1));
+};
+
+auto tNoSettleWhileTaking = test("AAX/theWatchdogWaitsWhileBuffersTakeValues") = []
+{
+    auto standIn = ScopedStandIn<AutomationPlugin>(Module::gainStandIn);
+    auto host = AutomationHost("Gain");
+    auto& plugin = host.plugin();
+    auto& amount = plugin.params.amount;
+    host.adapter->setStallThreshold({});
+
+    host.automate(amount, 0.2);
+    auto first = host.lastPosted();
+    host.automate(amount, 0.4);
+    auto second = host.lastPosted();
+    host.automate(amount, 0.6);
+
+    host.deliveredState = first;
+    host.render(blockSize);
+    host.adapter->TimerWakeup();
+    check(near(amount.getNormalized(), 0.2));
+
+    host.deliveredState = second;
+    host.render(blockSize);
+    host.adapter->TimerWakeup();
+    check(near(amount.getNormalized(), 0.4));
+
+    host.deliverLatest();
+    host.render(blockSize);
+    check(near(plugin.amountSeen, 0.6) && plugin.numChanges == 1);
+};
+
+auto tJuceDrops = test("AAX/aJuceChunkLoadSupersedesQueuedAutomation") = []
+{
+    auto standIn = ScopedStandIn<FixturePlugin>(Module::gainStandIn);
+    auto host = AdapterHost<FixturePlugin>("Gain");
+    auto& cutoff = host.plugin().params.cutoff;
+    auto chunk = chunkOf(Format::juceChunkId, JuceFixtures::blob());
+
+    host.automate(cutoff, 0.9);
+    check(host.adapter->SetChunk(Format::juceChunkId, &chunk.get()) == AAX_SUCCESS);
+    check(JuceFixtures::holdsFixtureValues(host.plugin().params));
+
+    host.deliverLatest();
+    host.render(blockSize);
+    check(JuceFixtures::holdsFixtureValues(host.plugin().params));
+    check(near(host.hostValue(cutoff), cutoff.getNormalized()));
+};
+
+// The controls chunk's values come back as host writes of their own: the load
+// itself drops nothing the host queued.
+auto tControlsKeep = test("AAX/aControlsChunkLoadKeepsQueuedAutomation") = []
+{
+    auto source = AdapterHost<GainPlugin>("Gain");
+    auto size = uint32_t {};
+    check(source.adapter->AAX_CEffectParameters::GetChunkSize(
+              Format::controlsChunkId, &size)
+          == AAX_SUCCESS);
+
+    auto chunk = Chunk {};
+    chunk.storage.resize(sizeof(AAX_SPlugInChunk) + size);
+    chunk.get().fSize = static_cast<int32_t>(size);
+    check(source.adapter->AAX_CEffectParameters::GetChunk(Format::controlsChunkId,
+                                                          &chunk.get())
+          == AAX_SUCCESS);
+
+    auto host = AdapterHost<GainPlugin>("Gain");
+    auto& gain = host.plugin().params.gain;
+    host.automate(gain, 0.4);
+    host.controller.echo = false;
+    check(host.adapter->SetChunk(Format::controlsChunkId, &chunk.get())
+          == AAX_SUCCESS);
+
+    host.deliverLatest();
+    host.render(blockSize);
+    check(near(gain.getNormalized(), 0.4));
+};
+
+auto tPartialOverflow = test("AAX/aBundleThatOverflowsLandsOnlyWhatDidNotFit") = []
+{
+    auto standIn = ScopedStandIn<AutomationPlugin>(Module::gainStandIn);
+    auto host = AutomationHost("Gain");
+    auto& plugin = host.plugin();
+    auto& params = plugin.params;
+
+    for (auto i = 0; i < Format::Adapter::queueCapacity - 1; ++i)
+        host.automate(params.amount, i % 2 == 0 ? 0.75 : 0.25);
+
+    // One bundle of three, one place left: the first fits, the others land.
+    host.controller.automationTimestamp = 5000;
+    host.controller.generates = false;
+    host.hostWrites(params.amount, 0.1);
+    host.hostWrites(params.level, 0.9);
+    host.hostWrites(params.mode, 1.0);
+    host.adapter->GenerateCoefficients();
+    host.controller.automationTimestamp = 0;
+
+    check(host.adapter->queueOverflows() == 2);
+    check(params.amount.getNormalized() == 0.f);
+    check(near(params.level.getNormalized(), 0.9));
+    check(params.mode.getIndex() == 4);
+
+    host.deliverLatest();
+    host.render(blockSize);
+    check(near(plugin.amountSeen, 0.1));
+    check(near(params.level.getNormalized(), 0.9) && params.mode.getIndex() == 4);
+};
+
+auto tHeldNoEcho = test("AAX/aHeldParametersDroppedAutomationIsNotEchoed") = []
+{
+    auto standIn = ScopedStandIn<AutomationPlugin>(Module::gainStandIn);
+    auto host = AutomationHost("Gain");
+    auto& amount = host.plugin().params.amount;
+    auto& listener = *host.plugin().hostEditListener();
+
+    listener.beginParameterEdit(amount.index());
+    host.automate(amount, 0.7);
+    host.deliverLatest();
+    host.render(blockSize);
+
+    auto values = host.controller.currentValues;
+    host.adapter->TimerWakeup();
+    listener.endParameterEdit(amount.index());
+    host.adapter->TimerWakeup();
+    check(host.controller.currentValues == values);
+    check(amount.getNormalized() == 0.f);
+    check(near(host.hostValue(amount), 0.7));
+};
+
+auto tSteppedNoEcho = test("AAX/aSteppedParametersAutomationLandsSnapped") = []
+{
+    auto standIn = ScopedStandIn<AutomationPlugin>(Module::gainStandIn);
+    auto host = AutomationHost("Gain");
+    auto& plugin = host.plugin();
+    auto& mode = plugin.params.mode;
+
+    host.automate(mode, 0.3);
+    host.deliverLatest();
+    host.render(blockSize);
+    check(plugin.numChanges == 1 && near(plugin.changes[0].value, 0.25));
+    check(mode.getIndex() == 1);
+
+    auto values = host.controller.currentValues;
+    host.adapter->TimerWakeup();
+    check(host.controller.currentValues == values);
+    check(near(host.hostValue(mode), 0.3));
+};
+
+auto tFailedLoad = test("AAX/aChunkThatLoadsNothingKeepsTheHostsValues") = []
+{
+    auto standIn = ScopedStandIn<AutomationPlugin>(Module::gainStandIn);
+    auto host = AutomationHost("Gain");
+    auto& params = host.plugin().params;
+
+    host.automate(params.amount, 0.7);
+    host.controller.generates = false;
+    host.hostWrites(params.level, 0.2);
+
+    auto garbage = chunkOf(Format::chunkId, "not a document");
+    host.adapter->SetChunk(Format::chunkId, &garbage.get());
+
+    check(near(params.amount.getNormalized(), 0.7));
+    check(near(params.level.getNormalized(), 0.2));
+    check(near(host.hostValue(params.amount), 0.7));
+    check(near(host.hostValue(params.level), 0.2));
+};
+
+auto tSaveDirty = test("AAX/aSaveOrCompareRightAfterAWriteSeesIt") = []
+{
+    auto standIn = ScopedStandIn<AutomationPlugin>(Module::gainStandIn);
+    auto host = AutomationHost("Gain");
+    auto& amount = host.plugin().params.amount;
+    auto before = saveChunk(host);
+
+    host.controller.generates = false;
+    host.hostWrites(amount, 0.6);
+
+    auto equal = AAX_CBoolean {true};
+    check(host.adapter->CompareActiveChunk(&before.get(), &equal) == AAX_SUCCESS);
+    check(!equal);
+    check(near(amount.getNormalized(), 0.6));
+
+    host.hostWrites(amount, 0.8);
+    auto saved = saveChunk(host);
+    auto target = AutomationHost("Gain");
+    check(target.adapter->SetChunk(Format::chunkId, &saved.get()) == AAX_SUCCESS);
+    check(near(target.plugin().params.amount.getNormalized(), 0.8));
+};
+
+// Aux bus b holds 10 * b; the main output keeps the input.
+struct MultiOutPlugin : Plugin
+{
+    static constexpr int numOutputs = 6;
+
+    std::string_view name() const override { return "MultiOut"; }
+
+    BusLayout getBusLayout() const override
+    {
+        auto layout = BusLayout::stereoInOut();
+        layout.outputs.add({"Kick", 2, false});
+        layout.outputs.add({"Snare", 1, false});
+        layout.outputs.add({"Surround", 4, false});
+        layout.outputs.add({"Toms", 2, false, false});
+        layout.outputs.add({"", 1, false});
+        return layout;
+    }
+
+    bool acceptsLayout(const BusLayout& proposed) const override
+    {
+        return proposed.outputs.size() == numOutputs
+               && proposed.getMainInputChannels()
+                      == proposed.getMainOutputChannels();
+    }
+
+    void prepare(const ProcessSpec&) override {}
+
+    void process(ProcessContext& context) noexcept override
+    {
+        for (auto bus = 0; bus < context.outputs.size() && bus < numOutputs; ++bus)
+        {
+            auto& buffer = context.outputs[bus];
+            widths[bus] = buffer.getNumChannels();
+
+            for (auto ch = 0; ch < buffer.getNumChannels(); ++ch)
+                if (buffer.getChannelPointers()[ch] == nullptr)
+                    ++nullChannels;
+
+            if (bus > 0)
+                buffer.fill(10.f * static_cast<float>(bus));
+        }
+    }
+
+    std::array<int, numOutputs> widths {};
+    int nullChannels = 0;
+};
+
+BusLayout withOutputs(std::initializer_list<int> widths)
+{
+    auto layout = BusLayout::stereoInOut();
+    layout.outputs.clear();
+
+    for (auto width: widths)
+        layout.outputs.add({"Out", width, layout.outputs.empty(), false});
+
+    return layout;
+}
+
+auto tAuxStemsMainOnly = test("AAX/aMainOnlyLayoutHasNoAuxStemsAndIsUnchanged") = []
+{
+    auto declared = BusLayout::stereoInOut();
+    check(Format::auxOutputStems(declared).empty());
+
+    auto layout = Format::layoutFor(
+        declared, {AAX_eStemFormat_Mono, AAX_eStemFormat_Mono});
+    check(layout.has_value());
+    check(layout->outputs.size() == 1);
+    check(layout->getMainInputChannels() == 1);
+    check(layout->getMainOutputChannels() == 1);
+};
+
+auto tAuxStemsStereo = test("AAX/eachMonoOrStereoAuxBusIsAStemInOrder") = []
+{
+    using Stem = Format::AuxStem;
+
+    check(Format::auxOutputStems(withOutputs({2, 2, 2}))
+          == Vector<Stem> {{1, AAX_eStemFormat_Stereo}, {2, AAX_eStemFormat_Stereo}});
+
+    // Pro Tools carries only mono and stereo aux stems; the rest are skipped.
+    check(Format::auxOutputStems(withOutputs({1, 4, 1, 0, 2, 6}))
+          == Vector<Stem> {{2, AAX_eStemFormat_Mono}, {4, AAX_eStemFormat_Stereo}});
+};
+
+auto tAuxStemsLimit = test("AAX/auxStemsStopAtProTools256ChannelLimit") = []
+{
+    auto layout = withOutputs({2});
+
+    for (auto bus = 0; bus < 200; ++bus)
+        layout.outputs.add({"Aux", 2, false});
+
+    layout.outputs.add({"Last", 1, false});
+
+    auto stems = Format::auxOutputStems(layout);
+    auto total = 2;
+
+    for (const auto& stem: stems)
+        total += Format::channelCount(stem.format);
+
+    // 127 stereo stems fill it to 256; the mono one no longer fits either.
+    check(stems.size() == 127);
+    check(total == 256);
+};
+
+auto tAuxStemsActive = test("AAX/layoutForMarksTheStemBusesActive") = []
+{
+    auto declared = withOutputs({2, 2, 4, 1});
+    auto layout = Format::layoutFor(
+        declared, {AAX_eStemFormat_Stereo, AAX_eStemFormat_Stereo});
+
+    check(layout.has_value());
+    check(layout->outputs.size() == 4);
+    check(layout->outputs[1].activeByDefault);
+    check(!layout->outputs[2].activeByDefault);
+    check(layout->outputs[2].numChannels == 4);
+    check(layout->outputs[3].activeByDefault);
+    check(layout->outputs[3].numChannels == 1);
+
+    // A bus no stem carries is off even when declared on: the host feeds none.
+    declared.outputs[2].activeByDefault = true;
+    layout = Format::layoutFor(
+        declared, {AAX_eStemFormat_Stereo, AAX_eStemFormat_Stereo});
+    check(layout.has_value() && !layout->outputs[2].activeByDefault);
+};
+
+auto tAuxStemsDescribed = test("AAX/eachComponentDescribesTheAuxStems") = []
+{
+    // A main-only plugin describes none. Held: the components live in it.
+    {
+        auto mainOnly = describeTestModule();
+
+        for (auto* component:
+             mainOnly.effect("com.makeasound.tests.Gain")->components)
+            check(component->auxStems.empty());
+    }
+
+    auto standIn = ScopedStandIn<MultiOutPlugin>(Module::gainStandIn);
+    auto collection = describeTestModule();
+    auto& components = collection.effect("com.makeasound.tests.Gain")->components;
+
+    check(stemIndicesOf(*collection.effect("com.makeasound.tests.Gain"), "Gain")
+          == std::set<int> {0, 2});
+
+    for (auto* component: components)
+    {
+        auto& stems = component->auxStems;
+        check(stems.size() == 4);
+
+        if (stems.size() != 4)
+            continue;
+
+        check(stems[0].format == AAX_eStemFormat_Stereo && stems[0].name == "Kick");
+        check(stems[1].format == AAX_eStemFormat_Mono && stems[1].name == "Snare");
+        check(stems[2].format == AAX_eStemFormat_Stereo && stems[2].name == "Toms");
+        check(stems[3].format == AAX_eStemFormat_Mono
+              && stems[3].name == "Aux 5");
+    }
+
+    // Each component's record: bus, width and first channel after the main's.
+    using Accepted = Format::AcceptedAuxStem;
+    auto id = std::string(effectIdFor("Gain"));
+    auto multiOut = MultiOutPlugin {};
+
+    for (auto format: {AAX_eStemFormat_Mono, AAX_eStemFormat_Stereo})
+    {
+        auto main = Format::channelCount(format);
+        check(Format::acceptedAuxStems(id, multiOut, format, format)
+              == Vector<Accepted> {{1, 2, main + 0},
+                                   {2, 1, main + 2},
+                                   {4, 2, main + 3},
+                                   {5, 1, main + 5}});
+    }
+
+    check(Format::acceptedAuxStems(
+              id, multiOut, AAX_eStemFormat_Mono, AAX_eStemFormat_Stereo)
+              .empty());
+
+    // Nor do they apply to another class under the same effect id.
+    check(Format::acceptedAuxStems(
+              id, GainPlugin {}, AAX_eStemFormat_Stereo, AAX_eStemFormat_Stereo)
+              .empty());
+};
+
+// Host channels: main, then Kick L/R, Snare, Toms L/R and the unnamed mono one.
+void checkAuxChannels(AdapterHost<MultiOutPlugin>& host, int main, int sample)
+{
+    check(near(host.output(main + 0, sample), 10.f));
+    check(near(host.output(main + 1, sample), 10.f));
+    check(near(host.output(main + 2, sample), 20.f));
+    check(near(host.output(main + 3, sample), 40.f));
+    check(near(host.output(main + 4, sample), 40.f));
+    check(near(host.output(main + 5, sample), 50.f));
+}
+
+auto tAuxStemsRender = test("AAX/auxBusesRenderIntoTheChannelsAfterTheMainStem") = []
+{
+    auto standIn = ScopedStandIn<MultiOutPlugin>(Module::gainStandIn);
+    describeTestModule();
+
+    for (auto format: {AAX_eStemFormat_Stereo, AAX_eStemFormat_Mono})
+    {
+        auto host = AdapterHost<MultiOutPlugin>("Gain", format, format);
+        auto main = Format::channelCount(format);
+
+        host.addAuxChannels(6);
+        host.fillInputs(0.5f);
+        host.fillOutputs(9.f);
+        host.render(blockSize);
+
+        auto& plugin = host.plugin();
+        check(plugin.widths == std::array<int, 6> {main, 2, 1, 4, 2, 1});
+        check(plugin.nullChannels == 0);
+
+        for (auto ch = 0; ch < main; ++ch)
+            check(near(host.output(ch, blockSize - 1), 0.5f));
+
+        checkAuxChannels(host, main, 0);
+        checkAuxChannels(host, main, blockSize - 1);
+
+        // Past the maximum block, each slice writes at its own offset.
+        host.fillOutputs(9.f);
+        host.render(2500);
+        checkAuxChannels(host, main, 2499);
+        check(near(host.output(0, 2499), 0.5f));
+    }
+};
+
+auto tAuxStemsRefused = test("AAX/aHostWithNoAuxOutputsGetsNoAuxWrites") = []
+{
+    auto standIn = ScopedStandIn<MultiOutPlugin>(Module::gainStandIn);
+    auto refusing = FakeCollection {};
+    refusing.refuseAuxStems = true;
+
+    check(Format::describeEffects(refusing, describeModule(), bundleId, "Test")
+          == AAX_SUCCESS);
+
+    auto id = effectIdFor("Gain");
+    auto multiOut = MultiOutPlugin {};
+    check(Format::acceptedAuxStems(
+              id, multiOut, AAX_eStemFormat_Stereo, AAX_eStemFormat_Stereo)
+              .empty());
+
+    {
+        auto host = AdapterHost<MultiOutPlugin>("Gain");
+        host.addAuxChannels(6);
+        host.fillInputs(0.5f);
+        host.fillOutputs(9.f);
+        host.render(blockSize);
+
+        // The plugin still sees every bus at its width, over scratch.
+        check(host.plugin().widths == std::array<int, 6> {2, 2, 1, 4, 2, 1});
+        check(host.plugin().nullChannels == 0);
+        check(near(host.output(1, 0), 0.5f));
+
+        for (auto ch = 2; ch < 8; ++ch)
+            check(near(host.output(ch, 0), 9.f));
+
+        // The layout the plugin approved at describe, flags and all.
+        auto approved = Format::layoutFor(
+            MultiOutPlugin {}.getBusLayout(),
+            {AAX_eStemFormat_Stereo, AAX_eStemFormat_Stereo});
+        const auto& live = host.wrapper().busLayout();
+
+        check(approved.has_value()
+              && live.outputs.size() == approved->outputs.size());
+
+        for (auto bus = 0; approved && bus < live.outputs.size(); ++bus)
+        {
+            check(live.outputs[bus].activeByDefault
+                  == approved->outputs[bus].activeByDefault);
+            check(live.outputs[bus].numChannels
+                  == approved->outputs[bus].numChannels);
+        }
+
+        check(live.outputs[1].activeByDefault && live.outputs[4].activeByDefault);
+    }
+
+    // A later description asks the host again.
+    describeTestModule();
+    check(!Format::acceptedAuxStems(
+               id, multiOut, AAX_eStemFormat_Stereo, AAX_eStemFormat_Stereo)
+               .empty());
+};
+
+auto tAuxStemsPartial = test("AAX/stemsAcceptedBeforeARefusalStillRender") = []
+{
+    auto standIn = ScopedStandIn<MultiOutPlugin>(Module::gainStandIn);
+    auto partial = FakeCollection {};
+    partial.auxStemLimits.assign(64, 2);
+
+    check(Format::describeEffects(partial, describeModule(), bundleId, "Test")
+          == AAX_SUCCESS);
+
+    // Kick and Snare were accepted; Toms was refused and the last never offered.
+    for (auto* component: partial.effect("com.makeasound.tests.Gain")->components)
+    {
+        check(component->auxStems.size() == 2);
+        check(component->auxStemsOffered == 3);
+    }
+
+    auto host = AdapterHost<MultiOutPlugin>("Gain");
+    host.addAuxChannels(6);
+    host.fillInputs(0.5f);
+    host.fillOutputs(9.f);
+    host.render(blockSize);
+
+    check(host.plugin().widths == std::array<int, 6> {2, 2, 1, 4, 2, 1});
+    check(near(host.output(2, 0), 10.f));
+    check(near(host.output(3, blockSize - 1), 10.f));
+    check(near(host.output(4, 0), 20.f));
+
+    // The host supplies nothing past the accepted stems; nothing is written there.
+    for (auto ch = 5; ch < 8; ++ch)
+        check(near(host.output(ch, 0), 9.f));
+
+    check(host.wrapper().busLayout().outputs[4].activeByDefault);
+};
+
+// Each component's position among every one the collection creates.
+int componentOrdinal(const FakeCollection& collection, const FakeComponent* wanted)
+{
+    auto ordinal = 0;
+
+    for (const auto& effect: collection.created)
+        for (const auto& component: effect->created)
+        {
+            if (component.get() == wanted)
+                return ordinal;
+
+            ++ordinal;
+        }
+
+    return -1;
+}
+
+auto tAuxStemsPerComponent = test("AAX/aRefusalOnOneComponentLeavesTheOthers") = []
+{
+    auto standIn = ScopedStandIn<MultiOutPlugin>(Module::gainStandIn);
+    auto first = describeTestModule();
+    auto* mono = first.effect("com.makeasound.tests.Gain")->components.front();
+    auto monoOrdinal = componentOrdinal(first, mono);
+    check(monoOrdinal >= 0);
+
+    auto mixed = FakeCollection {};
+    mixed.auxStemLimits.assign(64, -1);
+    mixed.auxStemLimits[static_cast<size_t>(monoOrdinal)] = 0;
+
+    check(Format::describeEffects(mixed, describeModule(), bundleId, "Test")
+          == AAX_SUCCESS);
+
+    auto& components = mixed.effect("com.makeasound.tests.Gain")->components;
+    check(components.size() == 2 && components[0]->auxStems.empty()
+          && components[1]->auxStems.size() == 4);
+
+    {
+        auto host =
+            AdapterHost<MultiOutPlugin>("Gain", AAX_eStemFormat_Mono, AAX_eStemFormat_Mono);
+        host.addAuxChannels(6);
+        host.fillOutputs(9.f);
+        host.render(blockSize);
+
+        for (auto ch = 1; ch < 7; ++ch)
+            check(near(host.output(ch, 0), 9.f));
+    }
+
+    auto host = AdapterHost<MultiOutPlugin>("Gain");
+    host.addAuxChannels(6);
+    host.fillInputs(0.5f);
+    host.fillOutputs(9.f);
+    host.render(blockSize);
+    checkAuxChannels(host, 2, blockSize - 1);
+};
+
+auto tAuxStemsMonoLimit = test("AAX/aMonoMainLeaves255ChannelsForAuxStems") = []
+{
+    auto layout = withOutputs({1});
+
+    for (auto bus = 0; bus < 200; ++bus)
+        layout.outputs.add({"Aux", 2, false});
+
+    layout.outputs.add({"Last", 1, false});
+
+    auto stems = Format::auxOutputStems(layout);
+    auto total = 1;
+
+    for (const auto& stem: stems)
+        total += Format::channelCount(stem.format);
+
+    // 127 stereo stems leave one channel, which the mono bus takes.
+    check(stems.size() == 128);
+    check(total == 256);
+    check(!stems.empty() && stems.back().bus == 201
+          && stems.back().format == AAX_eStemFormat_Mono);
+};
+
+auto tAuxStemsNull = test("AAX/nullAuxHostChannelsRenderIntoScratch") = []
+{
+    auto standIn = ScopedStandIn<MultiOutPlugin>(Module::gainStandIn);
+    describeTestModule();
+
+    auto host = AdapterHost<MultiOutPlugin>("Gain");
+    host.addAuxChannels(6);
+    host.fillInputs(0.5f);
+    host.fillOutputs(9.f);
+    host.outputPointers[3] = nullptr;
+    host.outputPointers[4] = nullptr;
+    host.render(blockSize);
+    host.render(2500);
+
+    check(host.plugin().nullChannels == 0);
+    check(host.plugin().widths == std::array<int, 6> {2, 2, 1, 4, 2, 1});
+    check(near(host.output(2, 2499), 10.f));
+    check(near(host.output(5, 2499), 40.f));
+    check(near(host.output(7, 2499), 50.f));
+};
+
+// MultiOutPlugin that turns down every layout while `refuse` is set.
+struct PickyMultiOut : MultiOutPlugin
+{
+    static inline auto refuse = false;
+
+    bool acceptsLayout(const BusLayout& proposed) const override
+    {
+        return !refuse && MultiOutPlugin::acceptsLayout(proposed);
+    }
+};
+
+auto tAuxStemsNotReady = test("AAX/auxChannelsAreClearedBeforeReady") = []
+{
+    auto standIn = ScopedStandIn<PickyMultiOut>(Module::gainStandIn);
+    PickyMultiOut::refuse = false;
+    describeTestModule();
+
+    PickyMultiOut::refuse = true;
+    auto host = AdapterHost<PickyMultiOut>(nullptr,
+                                           {},
+                                           effectIdFor("Gain"),
+                                           AAX_eStemFormat_Stereo,
+                                           AAX_eStemFormat_Stereo,
+                                           sampleRate,
+                                           false);
+    PickyMultiOut::refuse = false;
+
+    check(host.initResult != AAX_SUCCESS);
+    host.addAuxChannels(6);
+    host.fillOutputs(9.f);
+    host.render(blockSize);
+
+    for (auto ch = 0; ch < 8; ++ch)
+        check(near(host.output(ch, blockSize - 1), 0.f));
+};
+
+auto tAuxStemsBypassed = test("AAX/auxChannelsAreClearedUnderBypass") = []
+{
+    auto standIn = ScopedStandIn<MultiOutPlugin>(Module::gainStandIn);
+    describeTestModule();
+
+    auto host = AdapterHost<MultiOutPlugin>("Gain");
+    host.addAuxChannels(6);
+    host.fillInputs(0.5f);
+
+    const auto& list = host.plugin().parameters();
+    check(list.bypassIndex() >= 0);
+
+    if (list.bypassIndex() < 0)
+        return;
+
+    check(host.hostWrites(list[list.bypassIndex()], 1.0) == AAX_SUCCESS);
+
+    // Past the crossfade, then a block the bypass renders alone.
+    for (auto b = 0; b < 10; ++b)
+        host.render(blockSize);
+
+    host.fillOutputs(9.f);
+    host.render(blockSize);
+
+    check(near(host.output(0, 0), 0.5f));
+
+    for (auto ch = 2; ch < 8; ++ch)
+        check(near(host.output(ch, blockSize - 1), 0.f));
+};
+
+// Aux bus b holds 10 * b.
+struct ShiftingMultiOut : Plugin
+{
+    enum class Shape
+    {
+        described,
+        reshaped,
+        trimmed
+    };
+
+    static inline auto shape = Shape::described;
+
+    std::string_view name() const override { return "ShiftingMultiOut"; }
+
+    BusLayout getBusLayout() const override
+    {
+        auto layout = BusLayout::stereoInOut();
+
+        if (shape == Shape::described)
+        {
+            layout.outputs.add({"A", 2, false});
+            layout.outputs.add({"B", 1, false});
+        }
+        else if (shape == Shape::reshaped)
+        {
+            layout.outputs.add({"A", 1, false});
+            layout.outputs.add({"B", 1, false});
+            layout.outputs.add({"C", 2, false});
+        }
+
+        return layout;
+    }
+
+    bool acceptsLayout(const BusLayout& proposed) const override
+    {
+        return proposed.getMainInputChannels() == proposed.getMainOutputChannels();
+    }
+
+    void prepare(const ProcessSpec&) override {}
+
+    void process(ProcessContext& context) noexcept override
+    {
+        for (auto bus = 1; bus < context.outputs.size(); ++bus)
+            context.outputs[bus].fill(10.f * static_cast<float>(bus));
+    }
+};
+
+auto tAuxStemsMismatch = test("AAX/aLayoutChangedSinceDescribeBindsNothingOutOfRange") =
+    []
+{
+    auto standIn = ScopedStandIn<ShiftingMultiOut>(Module::gainStandIn);
+    ShiftingMultiOut::shape = ShiftingMultiOut::Shape::described;
+    describeTestModule();
+
+    // Main pair, then A's two channels and B's one, as the host supplies them.
+    {
+        ShiftingMultiOut::shape = ShiftingMultiOut::Shape::reshaped;
+        auto host = AdapterHost<ShiftingMultiOut>("Gain");
+        host.addAuxChannels(3);
+        host.fillInputs(0.5f);
+        host.fillOutputs(9.f);
+        host.render(2500);
+
+        // A changed width, so its stem is cleared; B still matches and renders.
+        check(near(host.output(2, 2499), 0.f));
+        check(near(host.output(3, 2499), 0.f));
+        check(near(host.output(4, 0), 20.f));
+        check(near(host.output(4, 2499), 20.f));
+        check(host.wrapper().busLayout().outputs.size() == 4);
+    }
+
+    {
+        ShiftingMultiOut::shape = ShiftingMultiOut::Shape::trimmed;
+        auto host = AdapterHost<ShiftingMultiOut>("Gain");
+        host.addAuxChannels(3);
+        host.fillInputs(0.5f);
+        host.fillOutputs(9.f);
+        host.render(blockSize);
+
+        check(near(host.output(1, 0), 0.5f));
+
+        for (auto ch = 2; ch < 5; ++ch)
+            check(near(host.output(ch, blockSize - 1), 0.f));
+    }
+
+    ShiftingMultiOut::shape = ShiftingMultiOut::Shape::described;
+};
+
+// Under ASan, a stale record indexes past the host's outputs array here.
+auto tAuxStemsOtherPlugin = test("AAX/anotherPluginsRecordReachesNoAuxChannel") = []
+{
+    {
+        auto standIn = ScopedStandIn<MultiOutPlugin>(Module::gainStandIn);
+        describeTestModule();
+
+        auto host = AdapterHost<MultiOutPlugin>("Gain");
+        host.addAuxChannels(6);
+        host.render(blockSize);
+    }
+
+    auto host = AdapterHost<GainPlugin>("Gain");
+    host.fillInputs(0.5f);
+    host.render(blockSize);
+    check(host.plugin().processed > 0);
+    check(host.wrapper().busLayout().outputs.size() == 1);
 };
 } // namespace
 } // namespace AAXTests

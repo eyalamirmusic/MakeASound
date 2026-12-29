@@ -3,6 +3,7 @@
 #include "ParameterGroup.h"
 #include "ParameterIdentity.h"
 #include "../../Common/Common.h"
+#include "../../Common/Hash.h"
 
 #include <cstdint>
 #include <string>
@@ -15,15 +16,7 @@ namespace MakeASound
 // from the id alone so inserting a parameter never moves another one's automation.
 constexpr uint32_t hostIdFor(std::string_view id) noexcept
 {
-    auto hash = uint32_t {2166136261u};
-
-    for (auto c: id)
-    {
-        hash ^= static_cast<uint8_t>(c);
-        hash *= 16777619u;
-    }
-
-    return hash & 0x7fffffffu;
+    return fnv1a32(id) & 0x7fffffffu;
 }
 
 // The flat registry of a parameter group, depth-first in registration order.
@@ -66,7 +59,7 @@ public:
         // juceKeyGroupSeparator the enclosing groups' own ids and its own
         // joined by it ("DriveFilter-EQ"). The AUv3 group identifier and what
         // JUCE's duplicate group id check compares.
-        std::string identifier;
+        std::string identifier {};
 
         // The enclosing group's index in groups(), -1 at the root.
         int parent = -1;
@@ -79,7 +72,7 @@ public:
         // The AU kAudioUnitProperty_ParameterClumpName, by GroupIdRule: the
         // names from the outermost group down, joined by spaces, or by JUCE's
         // separator ("DriveFilter-EQ"). Its clump id is its index + 1.
-        std::string clumpName;
+        std::string clumpName {};
     };
 
     struct Entry
@@ -139,6 +132,14 @@ public:
         // False only for the bypass entry whose placement (addedBypassInAU or
         // declaredBypassInAU) is BypassPlacement::Unlisted.
         bool listedInAU = true;
+
+        // The CLAP clap_id, by ClapIdRule: the host id, or String::hashCode of
+        // the hostKey, unmasked.
+        uint32_t clapId = 0;
+
+        // False only for the added bypass under addedBypassInCLAP Unlisted. A
+        // CLAP host sees an entry that is registered (isRegistered) and listed.
+        bool listedInCLAP = true;
 
         // Under ParamIdRule::Index, an entry added after the port: its
         // versionHint is past ParameterIdentity::indexedThroughVersion. It takes
@@ -210,6 +211,10 @@ public:
     // one as not automatable, as JUCE's wrappers do). Bounds-tolerant.
     bool isRegistered(int index) const noexcept;
 
+    // Whether the CLAP adapter lists the entry: registered, and listedInCLAP.
+    // Bounds-tolerant.
+    bool isListedInCLAP(int index) const noexcept;
+
     // The first host-exposed entry whose parameter isBypass(), -1 when none.
     int bypassIndex() const noexcept { return bypass; }
 
@@ -244,6 +249,7 @@ private:
     void indexHostIds();
     void findBypass();
     void findDuplicateHostIds(Vector<std::string>& problems) const;
+    void findDuplicateClapIds(Vector<std::string>& problems) const;
     Vector<std::string> problemsWith(bool controllerClashes) const;
 
     // Among the VST3 MIDI controller parameters' ids, where there are any.

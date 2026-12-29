@@ -70,8 +70,12 @@ std::string toString(MS::DeviceNotification notification)
             return "InterruptionBegan";
         case MS::DeviceNotification::InterruptionEnded:
             return "InterruptionEnded";
+        case MS::DeviceNotification::InterruptionEndedShouldResume:
+            return "InterruptionEndedShouldResume";
         case MS::DeviceNotification::Unlocked:
             return "Unlocked";
+        case MS::DeviceNotification::DevicesChanged:
+            return "DevicesChanged";
         default:
             return "Unknown";
     }
@@ -187,7 +191,7 @@ void ProbeSet::refreshSession()
     }
 
     auto name = [](const MS::SessionState& state)
-    { return MS::getSessionCategoryName(state.category); };
+    { return std::string(Miro::enumToString(state.category)); };
 
     auto touched = before.category != after.category;
 

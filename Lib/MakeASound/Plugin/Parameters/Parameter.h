@@ -8,6 +8,8 @@
 namespace MakeASound
 {
 
+class Plugin;
+
 // What a parameter is beyond its range: every concrete parameter takes one of
 // these last, so `{.sessionOnly = true}` or `{.hostId = 7}` reads at the
 // declaration.
@@ -134,6 +136,10 @@ public:
     // Empty when none was given.
     const std::string& explicitAAXId() const noexcept { return paramAAXId; }
 
+    // Its index in its plugin's parameters(), which ParameterChange::index
+    // names; -1 until a plugin registers it.
+    int index() const noexcept { return listIndex; }
+
     virtual float minValue() const noexcept = 0;
     virtual float maxValue() const noexcept = 0;
     virtual float defaultValue() const noexcept = 0;
@@ -202,12 +208,10 @@ protected:
     // run time: a bad pattern comes back as error text, never a throw.
     static std::string formatNumber(std::string_view pattern, float value);
     static std::string shortestText(float value);
-    static std::string_view trim(std::string_view text) noexcept;
-    static bool equalsIgnoringCase(std::string_view a, std::string_view b) noexcept;
-    static bool containsIgnoringCase(std::string_view text,
-                                     std::string_view part) noexcept;
 
 private:
+    friend class Plugin;
+
     std::string paramName;
     std::string paramId;
     std::string paramShortName;
@@ -221,6 +225,7 @@ private:
     int hint;
     std::string paramHostKey;
     std::string paramAAXId;
+    int listIndex = -1;
 };
 
 } // namespace MakeASound

@@ -21,9 +21,10 @@ namespace AUv3Allocation
 using namespace AUv3Host;
 using Probe::allocationsIn;
 
-// Everything a busy host slice carries: an event for every exposed parameter,
-// then a note, a controller and a bend at their frames where the plugin takes
-// MIDI, built before the ban.
+// Everything a busy host slice carries: for every exposed parameter an event at
+// the start, one partway and a ramp that outlives the slice, then a note, a
+// controller and a bend at their frames where the plugin takes MIDI, built
+// before the ban.
 template <typename P>
 void busyEvents(UnitHost<P>& host, EventList& events, int block, UInt32 frames)
 {
@@ -35,9 +36,17 @@ void busyEvents(UnitHost<P>& host, EventList& events, int block, UInt32 frames)
     events.clear();
 
     for (auto i = 0; i < list.size(); ++i)
-        if (list.isHostExposed(i))
-            events.parameter(
-                list.entry(i).address, list[i].toPlain(normalized), start);
+    {
+        if (!list.isHostExposed(i))
+            continue;
+
+        auto address = list.entry(i).address;
+        events.parameter(address, list[i].toPlain(normalized), start);
+        events.parameter(
+            address, list[i].toPlain(1.f - normalized), start + last / 4);
+        events.ramp(
+            address, list[i].toPlain(normalized), start + last / 2, frames * 2 + 1);
+    }
 
     if (!host.plugin().getBusLayout().midiInputs.empty())
     {
@@ -77,7 +86,8 @@ int allocationsOverBlocks(UnitHost<P>& host,
     return count;
 }
 
-// Busy slices at 48 kHz, then re-allocated at 44.1 kHz for slices of 32.
+// Busy slices at 48 kHz, then re-allocated at 44.1 kHz for slices of 32, then
+// rendering offline, which prepares the plugin again while allocated.
 template <typename P>
 void checkRenderIsOffTheHeap(UnitHost<P>& host, std::string_view what = {})
 {
@@ -85,6 +95,10 @@ void checkRenderIsOffTheHeap(UnitHost<P>& host, std::string_view what = {})
 
     nano::check(host.allocate(44100.0, 32), what);
     nano::check(allocationsOverBlocks(host, 32, what) == 0, what);
+
+    host.unit.renderingOffline = YES;
+    nano::check(allocationsOverBlocks(host, 32, what) == 0, what);
+    host.unit.renderingOffline = NO;
 }
 
 // The gesture is the editor's, on the message thread, and goes through the

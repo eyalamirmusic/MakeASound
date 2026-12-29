@@ -1,25 +1,10 @@
 #include "EditorWindow.h"
 #include "../UI/GenericEditor.h"
-
-#include <cmath>
+#include "../UI/EditorGeometry.h"
 
 namespace MakeASound::Standalone
 {
 namespace Graphics = eacp::Graphics;
-
-namespace
-{
-EditorSize toEditorSize(Graphics::Point point) noexcept
-{
-    return {static_cast<int>(std::lround(point.x)),
-            static_cast<int>(std::lround(point.y))};
-}
-
-Graphics::Point toPoint(EditorSize size) noexcept
-{
-    return {static_cast<float>(size.width), static_cast<float>(size.height)};
-}
-} // namespace
 
 OwningPointer<Editor> createWindowEditor(Plugin& plugin)
 {

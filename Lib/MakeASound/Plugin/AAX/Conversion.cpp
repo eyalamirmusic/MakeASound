@@ -8,22 +8,16 @@ namespace MakeASound::AAX
 
 Playhead readPlayhead(const AAX_ITransport& transport) noexcept
 {
-    auto playhead = Playhead {};
+    auto playhead = Playhead::nothingSupplied();
 
     if (auto tempo = 0.0;
         transport.GetCurrentTempo(&tempo) == AAX_SUCCESS && tempo > 0.0)
-    {
-        playhead.isValid = true;
-        playhead.bpm = tempo;
-    }
+        playhead.setTempo(tempo);
 
     if (auto numerator = int32_t {}, denominator = int32_t {};
         transport.GetCurrentMeter(&numerator, &denominator) == AAX_SUCCESS
         && numerator > 0 && denominator > 0)
-    {
-        playhead.isValid = true;
-        playhead.timeSignature = {numerator, denominator};
-    }
+        playhead.setTimeSignature(numerator, denominator);
 
     if (auto playing = false; transport.IsTransportPlaying(&playing) == AAX_SUCCESS)
     {
@@ -40,10 +34,7 @@ Playhead readPlayhead(const AAX_ITransport& transport) noexcept
 
     if (auto ticks = int64_t {};
         transport.GetCurrentTickPosition(&ticks) == AAX_SUCCESS)
-    {
-        playhead.isValid = true;
-        playhead.ppqPosition = static_cast<double>(ticks) / ticksPerQuarter;
-    }
+        playhead.setPpqPosition(static_cast<double>(ticks) / ticksPerQuarter);
 
     auto looping = false;
     auto loopStart = int64_t {};
@@ -52,13 +43,12 @@ Playhead readPlayhead(const AAX_ITransport& transport) noexcept
     if (transport.GetCurrentLoopPosition(&looping, &loopStart, &loopEnd)
         == AAX_SUCCESS)
     {
-        playhead.isValid = true;
         playhead.isLooping = looping;
-        playhead.loopStartPpq = static_cast<double>(loopStart) / ticksPerQuarter;
-        playhead.loopEndPpq = static_cast<double>(loopEnd) / ticksPerQuarter;
+        playhead.setLoopPoints(static_cast<double>(loopStart) / ticksPerQuarter,
+                               static_cast<double>(loopEnd) / ticksPerQuarter);
     }
 
-    return playhead;
+    return playhead.withSafeDefaults();
 }
 
 Playhead advance(Playhead playhead, int samples, double sampleRate) noexcept
@@ -66,7 +56,8 @@ Playhead advance(Playhead playhead, int samples, double sampleRate) noexcept
     playhead.sampleTime += samples;
 
     if (playhead.isPlaying && sampleRate > 0.0)
-        playhead.ppqPosition += samples / sampleRate * playhead.bpm / 60.0;
+        playhead.ppqPosition +=
+            secondsToQuarters(samples / sampleRate, playhead.bpm);
 
     return playhead;
 }
@@ -117,19 +108,15 @@ void readMidi(const AAX_CMidiStream& stream,
 std::optional<AAX_CMidiPacket> packetFor(const MIDI::Event& event,
                                          int sampleOffset) noexcept
 {
-    if (event.isSysEx())
-        return std::nullopt;
+    auto bytes = MIDI::channelMessageBytes(event);
 
-    auto bytes = MIDI::toBytes(event);
-
-    if (bytes.size <= 0 || bytes.size > 3 || (bytes.data[0] & 0x80) == 0
-        || bytes.data[0] >= 0xf0)
+    if (!bytes)
         return std::nullopt;
 
     auto packet = AAX_CMidiPacket {};
     packet.mTimestamp = static_cast<uint32_t>(std::max(0, sampleOffset));
-    packet.mLength = static_cast<uint32_t>(bytes.size);
-    std::memcpy(packet.mData, bytes.data.data(), static_cast<size_t>(bytes.size));
+    packet.mLength = static_cast<uint32_t>(bytes->size);
+    std::memcpy(packet.mData, bytes->data.data(), static_cast<size_t>(bytes->size));
     packet.mIsImmediate = false;
     return packet;
 }

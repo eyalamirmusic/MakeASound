@@ -1,11 +1,13 @@
 #include "TestSynth.h"
+#include "../Common/Math.h"
 
 #include <algorithm>
 #include <cmath>
-#include <numbers>
 
 namespace MakeASound::DSP
 {
+
+constexpr auto midiPitchCount = 128;
 
 float TestSynth::noteToFrequency(int note) noexcept
 {
@@ -16,8 +18,7 @@ void TestSynth::prepare(const ProcessSpec& spec)
 {
     sampleRate = spec.sampleRate;
 
-    // A pitch is held at most once, so 128 entries cover every stack.
-    heldNotes.reserve(128);
+    heldNotes.reserve(midiPitchCount);
 
     level.setSampleRate(sampleRate);
     level.setRampTime(0.02f);
@@ -98,7 +99,7 @@ float TestSynth::oscillator() noexcept
             value = phase < 0.5f ? 1.f : -1.f;
             break;
         case Waveform::Sine:
-            value = std::sin(2.f * std::numbers::pi_v<float> * phase);
+            value = std::sin(Math::twoPi<float> * phase);
             break;
     }
 

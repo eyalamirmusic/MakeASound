@@ -1,6 +1,7 @@
-// The ids a host stores for a plugin and its parameters (WP10.19, WP10.20,
-// WP10.17): MakeASound's scheme kept as it was, and the JUCE schemes against
-// values JUCE 8.0.12 computed. The expected numbers were printed by a throwaway
+// The ids a host stores for a plugin and its parameters (parameter ids, the
+// wrapper's own parameters, class ids and the AAX native-id hook): MakeASound's
+// scheme kept as it was, and the JUCE schemes against values JUCE 8.0.12
+// computed. The expected numbers were printed by a throwaway
 // JUCE console program calling VST3ClientExtensions::convertJuceParameterId,
 // String::hashCode64, VST3Interface::jucePluginId and vst2PluginId,
 // AAXClientExtensions::getPluginIDForMainBusConfig, and AudioParameterFloat,
@@ -341,7 +342,7 @@ auto tAAXOverride = test("JuceCompat/anAAXIdOverridesTheKey") = []
     check(native.entry(1).identifier == "drv");
 };
 
-// The wrapper's own parameters (WP10.20).
+// The wrapper's own parameters: the added bypass and the reserved program id.
 auto tAddedBypass = test("JuceCompat/theAddedBypassTakesJucesIds") = []
 {
     using TestPlugins::UnbypassedGainPlugin;
@@ -468,7 +469,8 @@ auto tRebuilt = test("JuceCompat/aListSetAgainKeepsTheIdentity") = []
     check(list.entry(list.bypassIndex()).hostId == juceVst3BypassId);
 };
 
-// The class ids (WP10.20). JUCE's macOS bytes, as jucePluginId and vst2PluginId
+// The class ids: the VST3 component, the VST2 replacement and the AAX native
+// ids. JUCE's macOS bytes, as jucePluginId and vst2PluginId
 // returned them.
 // clang-format off
 constexpr std::array<uint8_t, 16> juceComponentMaSoJcmp = {

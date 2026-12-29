@@ -1,6 +1,9 @@
 #include "HostParameters.h"
 #include "../Compat/JuceIdentity.h"
 #include "../Core/IdentityPolicy.h"
+#include "../../Common/Math.h"
+
+#include <eacp/Core/Apple/CFStrings.h>
 
 #include <algorithm>
 #include <cmath>
@@ -42,68 +45,16 @@ AudioUnitParameterOptions displayFlag(Parameter::Curve curve) noexcept
 }
 } // namespace
 
-CFStringRef makeCFString(std::string_view text)
+CFStringRef copyCFString(std::string_view text)
 {
-    return CFStringCreateWithBytes(kCFAllocatorDefault,
-                                   reinterpret_cast<const UInt8*>(text.data()),
-                                   static_cast<CFIndex>(text.size()),
-                                   kCFStringEncodingUTF8,
-                                   false);
+    auto string = eacp::Strings::toCFString(text);
+    CFRetain(string.get());
+    return string.get();
 }
 
 std::string toUtf8(CFStringRef text)
 {
-    if (text == nullptr)
-        return {};
-
-    auto range = CFRangeMake(0, CFStringGetLength(text));
-    auto size = CFIndex {};
-    CFStringGetBytes(
-        text, range, kCFStringEncodingUTF8, '?', false, nullptr, 0, &size);
-
-    auto result = std::string(static_cast<size_t>(size), '\0');
-    CFStringGetBytes(text,
-                     range,
-                     kCFStringEncodingUTF8,
-                     '?',
-                     false,
-                     reinterpret_cast<UInt8*>(result.data()),
-                     size,
-                     nullptr);
-    return result;
-}
-
-void fillParameterInfo(const ParameterList::Entry& entry,
-                       AudioUnitParameterInfo& info)
-{
-    const auto& param = *entry.param;
-
-    info = AudioUnitParameterInfo {};
-    info.cfNameString = makeCFString(entry.displayName);
-    CFStringGetCString(
-        info.cfNameString, info.name, sizeof(info.name), kCFStringEncodingUTF8);
-
-    auto normalized = publishesNormalized(param);
-
-    info.minValue = normalized ? 0.f : param.minValue();
-    info.maxValue = normalized ? 1.f : param.maxValue();
-    info.defaultValue = toHostValue(param, param.defaultValue());
-
-    if (param.stateFormat() == Parameter::StateFormat::Bool)
-        info.unit = kAudioUnitParameterUnit_Boolean;
-    else if (isIndexed(param) && !normalized)
-        info.unit = kAudioUnitParameterUnit_Indexed;
-    else
-        info.unit = kAudioUnitParameterUnit_Generic;
-
-    info.flags =
-        kAudioUnitParameterFlag_IsReadable | kAudioUnitParameterFlag_IsWritable
-        | kAudioUnitParameterFlag_HasCFNameString
-        | kAudioUnitParameterFlag_CFNameRelease
-        | kAudioUnitParameterFlag_IsHighResolution | displayFlag(param.curve());
-
-    if (hasValueStrings(param))
-        info.flags |= kAudioUnitParameterFlag_ValuesHaveStrings;
+    return eacp::Strings::toStdString(text);
 }
 
 bool publishesNormalized(const Parameter& param) noexcept
@@ -152,9 +103,8 @@ CFArrayRef copyValueStrings(const Parameter& param)
     {
         auto plain =
             param.toPlain(static_cast<float>(step) / static_cast<float>(steps));
-        auto* text = copyTextForValue(param, plain);
-        CFArrayAppendValue(array, text);
-        CFRelease(text);
+        auto text = eacp::Strings::toCFString(param.valueToText(plain));
+        CFArrayAppendValue(array, text.get());
     }
 
     return array;
@@ -162,7 +112,7 @@ CFArrayRef copyValueStrings(const Parameter& param)
 
 CFStringRef copyTextForValue(const Parameter& param, float plain)
 {
-    return makeCFString(param.valueToText(plain));
+    return copyCFString(param.valueToText(plain));
 }
 
 float valueForText(const Parameter& param, CFStringRef text)
@@ -275,7 +225,7 @@ void ParameterSpace::fillInfo(const ParameterList::Entry& entry,
     const auto& param = *entry.param;
 
     info = AudioUnitParameterInfo {};
-    info.cfNameString = makeCFString(entry.displayName);
+    info.cfNameString = copyCFString(entry.displayName);
     CFStringGetCString(
         info.cfNameString, info.name, sizeof(info.name), kCFStringEncodingUTF8);
 
@@ -323,12 +273,10 @@ void ParameterSpace::fillInfo(const ParameterList::Entry& entry,
             else
                 info.unit = kAudioUnitParameterUnit_Generic;
 
+            // Strings for every one: Logic asks for text only where flagged.
             info.flags = always | kAudioUnitParameterFlag_IsHighResolution
+                         | kAudioUnitParameterFlag_ValuesHaveStrings
                          | displayFlag(param.curve());
-
-            if (AU::hasValueStrings(param))
-                info.flags |= kAudioUnitParameterFlag_ValuesHaveStrings;
-
             break;
 
         case AUUnits::Juce:
@@ -395,7 +343,7 @@ float ParameterSpace::fromHost(const ParameterList::Entry& entry,
         return hostValue;
 
     auto juce = juceInfo(entry);
-    return param.toPlain(std::clamp(juce.toNormalized(hostValue), 0.f, 1.f));
+    return param.toPlain(Math::clampUnit(juce.toNormalized(hostValue)));
 }
 
 bool ParameterSpace::hasValueStrings(const ParameterList::Entry& entry,
@@ -433,9 +381,9 @@ CFArrayRef ParameterSpace::copyValueStrings(const ParameterList::Entry& entry,
     for (auto step = 0; step < count; ++step)
     {
         auto normalized = std::min(static_cast<float>(step) / juce.maxValue, 1.f);
-        auto* text = copyTextForValue(param, param.toPlain(normalized));
-        CFArrayAppendValue(array, text);
-        CFRelease(text);
+        auto text =
+            eacp::Strings::toCFString(param.valueToText(param.toPlain(normalized)));
+        CFArrayAppendValue(array, text.get());
     }
 
     return array;
@@ -468,7 +416,7 @@ CFStringRef ParameterSpace::copyClumpName(const ParameterList& list,
         || clumpId > static_cast<UInt32>(groups.size()))
         return nullptr;
 
-    return makeCFString(groups[static_cast<int>(clumpId) - 1].clumpName);
+    return copyCFString(groups[static_cast<int>(clumpId) - 1].clumpName);
 }
 
 } // namespace MakeASound::AU

@@ -1,5 +1,8 @@
 #include "CoreMIDI-Backend.h"
 
+#include <eacp/Core/Apple/CFStrings.h>
+#include <eacp/Core/Utils/Strings.h>
+
 #include <mach/mach_time.h>
 
 #include <algorithm>
@@ -10,8 +13,6 @@ namespace MakeASound::CoreMIDI
 {
 namespace
 {
-// What one list carries once its own header and the packet's timestamp and
-// length are paid for. Exactly what MIDIPacketListAdd accepts: 4082 bytes here.
 constexpr auto listOverhead =
     static_cast<int>(offsetof(MIDIPacketList, packet) + offsetof(MIDIPacket, data));
 
@@ -29,8 +30,6 @@ const mach_timebase_info_data_t& getTimebase()
     return info;
 }
 
-// Divide before multiplying: the raw counter is wide enough that ticks * numer
-// is a live overflow question on arm64.
 std::int64_t machToNanos(std::int64_t ticks)
 {
     const auto& info = getTimebase();
@@ -41,25 +40,6 @@ std::int64_t machToNanos(std::int64_t ticks)
     return (ticks / denom) * numer + (ticks % denom) * numer / denom;
 }
 
-std::string toStdString(CFStringRef value)
-{
-    if (value == nullptr)
-        return {};
-
-    auto length = CFStringGetLength(value);
-    auto capacity =
-        CFStringGetMaximumSizeForEncoding(length, kCFStringEncodingUTF8) + 1;
-
-    auto buffer = std::string(static_cast<std::size_t>(capacity), '\0');
-
-    if (!CFStringGetCString(value, buffer.data(), capacity, kCFStringEncodingUTF8))
-        return {};
-
-    buffer.resize(std::strlen(buffer.c_str()));
-    return buffer;
-}
-
-// MIDIObjectGetStringProperty hands back a +1 reference, so every read owns one.
 std::string getStringProperty(MIDIObjectRef object, CFStringRef property)
 {
     if (object == 0)
@@ -70,33 +50,21 @@ std::string getStringProperty(MIDIObjectRef object, CFStringRef property)
     if (MIDIObjectGetStringProperty(object, property, &value) != noErr)
         return {};
 
-    auto result = toStdString(value);
-
-    if (value != nullptr)
-        CFRelease(value);
-
-    return result;
+    auto owned = eacp::CFRef<CFStringRef> {value};
+    return eacp::Strings::toStdString(owned);
 }
 
-std::string trim(std::string text)
+std::string trim(const std::string& text)
 {
-    auto first = text.find_first_not_of(' ');
-
-    if (first == std::string::npos)
-        return {};
-
-    return text.substr(first, text.find_last_not_of(' ') - first + 1);
+    return std::string {eacp::Strings::trimmedView(text, " ")};
 }
 
-// How a port has always been named here: the endpoint's own name with the
-// device's prepended, unless the driver already did that.
 std::string composeName(MIDIEndpointRef endpoint)
 {
     auto name = trim(getStringProperty(endpoint, kMIDIPropertyName));
 
     auto entity = MIDIEntityRef {};
 
-    // No entity means a virtual endpoint: its own name is all there is.
     if (MIDIEndpointGetEntity(endpoint, &entity) != noErr || entity == 0)
         return name;
 
@@ -116,8 +84,9 @@ std::string composeName(MIDIEndpointRef endpoint)
     if (name.empty())
         return deviceName;
 
-    // Some drivers put the device name in the endpoint's already.
-    if (name.rfind(deviceName, 0) == 0)
+    auto driverAlreadyPrefixed = name.rfind(deviceName, 0) == 0;
+
+    if (driverAlreadyPrefixed)
         return name;
 
     return deviceName + " " + name;
@@ -144,8 +113,6 @@ Error getError(OSStatus status)
         case kMIDIIDNotUnique:
             return Error::INVALID_PARAMETER;
 
-        // The simulator and a sandbox without the entitlement both refuse
-        // virtual endpoints this way; the client itself is fine.
         case kMIDINotPermitted:
             return Error::INVALID_USE;
 
@@ -176,8 +143,6 @@ MidiTimePoint ClockAnchor::toTimePoint(MIDITimeStamp stamp) const
     if (stamp == 0)
         return steady;
 
-    // A signed distance from the anchor, so a stamp scheduled ahead of it works
-    // as well as one already past.
     auto ticks = static_cast<std::int64_t>(stamp) - static_cast<std::int64_t>(mach);
     auto nanos = std::chrono::nanoseconds {machToNanos(ticks)};
 
@@ -204,7 +169,6 @@ std::string getPortIdentity(MIDIEndpointRef endpoint)
         == noErr)
         return std::to_string(unique);
 
-    // Nothing stable to key on, so the name is the identity.
     return getPortName(endpoint);
 }
 
@@ -251,8 +215,6 @@ void forEachPacket(const MIDIPacketList* list, const PacketSink& sink)
     if (list == nullptr)
         return;
 
-    // One anchor for the whole list: the two clocks drift apart across a sleep,
-    // so an offset is only good for about as long as this callback.
     auto anchor = ClockAnchor {};
     const auto* packet = &list->packet[0];
 
@@ -274,9 +236,6 @@ int buildPacketList(PacketListBuffer& buffer,
     auto* list = buffer.get();
     auto* packet = MIDIPacketListInit(list);
 
-    // MIDIPacketListAdd coalesces adds that share a timestamp into one packet,
-    // so splitting the payload up before handing it over builds exactly what a
-    // single add does. The list's own size is the only real limit.
     auto chunk = std::min(size, maxListPayload);
 
     if (MIDIPacketListAdd(list,

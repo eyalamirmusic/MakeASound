@@ -1,8 +1,4 @@
-#including CPM.cmake, a package manager:
-#https://github.com/TheLartians/CPM.cmake
 include(CPM)
 
-#Fetching Miro from git
-#IF you want to instead point it to a local version, you can invoke CMake with
-#-D CPM_Miro_SOURCE="Path_To_Miro"
+# -DCPM_Miro_SOURCE=<path> uses a local checkout.
 CPMAddPackage("gh:eyalamirmusic/Miro#main")

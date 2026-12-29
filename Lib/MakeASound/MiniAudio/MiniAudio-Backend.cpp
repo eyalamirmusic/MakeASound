@@ -1,4 +1,8 @@
 #include "MiniAudio-Backend.h"
+#include "CustomBackend.h"
+#include "../Devices/StandardSampleRates.h"
+
+#include <algorithm>
 
 namespace MakeASound::MiniAudio
 {
@@ -34,6 +38,8 @@ Error getError(ma_result result)
         case MA_FAILED_TO_START_BACKEND_DEVICE:
         case MA_FAILED_TO_STOP_BACKEND_DEVICE:
             return Error::THREAD_ERROR;
+        case MA_ACCESS_DENIED:
+            return Error::PERMISSION_DENIED;
         default:
             return Error::UNKNOWN_ERROR;
     }
@@ -92,6 +98,7 @@ Backend getBackend(ma_backend backend)
         case ma_backend_null:
             return Backend::Null;
         case ma_backend_custom:
+            return getCustomBackend();
         default:
             return Backend::Unknown;
     }
@@ -127,11 +134,38 @@ ma_backend getMaBackend(Backend backend)
             return ma_backend_opensl;
         case Backend::WebAudio:
             return ma_backend_webaudio;
+        case Backend::AudioWorklet:
+            return ma_backend_custom;
         case Backend::Null:
         case Backend::Unknown:
         default:
             return ma_backend_null;
     }
+}
+
+bool hasMaBackend(Backend backend)
+{
+    return backend == Backend::Null || getMaBackend(backend) != ma_backend_null;
+}
+
+Vector<ma_backend> getDefaultBackendOrder(Backend custom)
+{
+    auto order = Vector<ma_backend> {};
+
+    if (custom == Backend::Unknown)
+        return order;
+
+    order.add(ma_backend_custom);
+
+    for (auto i = 0; i < MA_BACKEND_COUNT; ++i)
+    {
+        auto candidate = static_cast<ma_backend>(i);
+
+        if (candidate != ma_backend_custom && ma_is_backend_enabled(candidate))
+            order.add(candidate);
+    }
+
+    return order;
 }
 
 Vector<Backend> probeAvailableBackends()
@@ -142,15 +176,21 @@ Vector<Backend> probeAvailableBackends()
     {
         auto candidate = static_cast<ma_backend>(i);
 
-        if (candidate == ma_backend_null || candidate == ma_backend_custom)
+        if (candidate == ma_backend_null)
+            continue;
+
+        if (candidate == ma_backend_custom && getCustomBackend() == Backend::Unknown)
             continue;
 
         if (!ma_is_backend_enabled(candidate))
             continue;
 
+        auto config = ma_context_config_init();
+        setCustomBackend(config);
+
         auto probe = ma_context {};
 
-        if (ma_context_init(&candidate, 1, nullptr, &probe) != MA_SUCCESS)
+        if (ma_context_init(&candidate, 1, &config, &probe) != MA_SUCCESS)
             continue;
 
         ma_context_uninit(&probe);
@@ -162,21 +202,6 @@ Vector<Backend> probeAvailableBackends()
 
 Vector<int> collectSampleRates(const ma_device_info& info)
 {
-    static constexpr int standardRates[] = {8000,
-                                            11025,
-                                            16000,
-                                            22050,
-                                            24000,
-                                            32000,
-                                            44100,
-                                            48000,
-                                            88200,
-                                            96000,
-                                            176400,
-                                            192000,
-                                            352800,
-                                            384000};
-
     auto rates = Vector<int> {};
 
     for (auto i = 0u; i < info.nativeDataFormatCount; ++i)
@@ -184,7 +209,7 @@ Vector<int> collectSampleRates(const ma_device_info& info)
         auto rate = static_cast<int>(info.nativeDataFormats[i].sampleRate);
 
         if (rate == 0)
-            for (auto standard: standardRates)
+            for (auto standard: standardSampleRates)
                 rates.addIfNotThere(standard);
         else
             rates.addIfNotThere(rate);
@@ -192,6 +217,21 @@ Vector<int> collectSampleRates(const ma_device_info& info)
 
     rates.sort();
     return rates;
+}
+
+int collectChannelCount(const ma_device_info& info)
+{
+    constexpr auto anyChannelCount = 2;
+
+    auto channels = 0;
+
+    for (auto i = 0u; i < info.nativeDataFormatCount; ++i)
+    {
+        auto entry = static_cast<int>(info.nativeDataFormats[i].channels);
+        channels = std::max(channels, entry == 0 ? anyChannelCount : entry);
+    }
+
+    return channels;
 }
 
 int pickPreferredSampleRate(const Vector<int>& rates)

@@ -4,7 +4,7 @@
 #         [OUTPUT_NAME <display name>]
 #         [BUNDLE_ID <reverse.dns.id>]
 #         [VST3_BUNDLE_ID <id>] [AU_BUNDLE_ID <id>] [AUV3_BUNDLE_ID <id>]
-#         [AAX_BUNDLE_ID <id>]
+#         [AAX_BUNDLE_ID <id>] [CLAP_BUNDLE_ID <id>]
 #         [COMPANY <vendor>]
 #         [VERSION <x.y.z>]
 #         [AAX_WCGUID <PACE wrap configuration guid>]
@@ -13,6 +13,7 @@
 #         [NO_AUDIO_INPUT]
 #         [NO_INSTALL]
 #         [HOSTS_PLUGINS]
+#         [WEB_THREADS]
 #         [AUV3_APP <Name of another plugin>]
 #         [ORIENTATION <portrait|landscape>]
 #         [DEVICE_FAMILY <iphone|ipad>...]
@@ -24,13 +25,26 @@
 # built into <build>/AU/<OUTPUT_NAME>.component, whose Info.plist <Name>-AUPlistGen
 # writes from describeModule() after every link; and with MAKEASOUND_BUILD_AAX on
 # macOS or Windows x64 <Name>-AAX, a module built into
-# <build>/AAX/<OUTPUT_NAME>.aaxplugin. The company and display name go into eacp's embedded app info; the app's settings are filed under the module's
-# vendor and the plugin's name. VERSION (default 1.0.0) is the app's and the
+# <build>/AAX/<OUTPUT_NAME>.aaxplugin; and with MAKEASOUND_BUILD_CLAP on the
+# desktop <Name>-CLAP, a module built as
+# <build>/CLAP/<OUTPUT_NAME>.clap: on macOS a bundle laid out by hand, its plist
+# configured here, elsewhere the shared library itself, named .clap, exporting
+# clap_entry alone, its plugin ids "<BUNDLE_ID>.<plugin code>" unless the
+# description names a clapId. The company and display name go into eacp's
+# embedded app info; the app's settings are filed under the module's vendor and
+# the plugin's name. VERSION (default 1.0.0) is the app's and the
 # VST3 bundle's version string; a VST3 host reads the version from the factory
-# instead, and the AU bundle takes ModuleDescription::version. Every target
+# instead, and the AU bundle takes ModuleDescription::version. On Windows every
+# plug-in binary (the VST3's .vst3, the AAX's .aaxplugin, the .clap) also carries
+# a VERSIONINFO resource, so an installer can read the version from the file:
+# FileVersion and ProductVersion are VERSION as given, the numeric FILEVERSION
+# its leading numbers (1 to 4 of them, the rest 0; see
+# _makeasound_windows_version_fields), ProductName, FileDescription and
+# InternalName OUTPUT_NAME, CompanyName COMPANY (default MakeASound). The
+# standalone's comes from eacp_embed_app_info. Every target
 # goes in the IDE folder <Name>, nested under CMAKE_FOLDER when the caller set
 # one, unless FOLDER names another. A format whose library was not built is
-# skipped with a status line; targets are global, so this works from a CPM
+# skipped silently; targets are global, so this works from a CPM
 # consumer's directory too. With MAKEASOUND_INSTALL_PLUGINS on, each plug-in
 # bundle is also copied into the user's plug-in folder after every build, unless
 # NO_INSTALL keeps this plugin's bundles in the build tree whatever the option
@@ -40,17 +54,27 @@
 # folders must not see).
 # AAX_WCGUID, with MAKEASOUND_PACE_SIGN_ID set and wraptool at
 # MAKEASOUND_PACE_WRAPTOOL, has PACE sign the AAX bundle after the build, as
-# MAKEASOUND_PACE_ACCOUNT or wraptool's default account; on macOS only so far.
+# MAKEASOUND_PACE_ACCOUNT or wraptool's default account. On Windows wraptool runs
+# MAKEASOUND_PACE_SIGNTOOL, through Artifact Signing when
+# MAKEASOUND_PACE_SIGNING_DLIB and MAKEASOUND_PACE_SIGNING_METADATA are set (no
+# MAKEASOUND_PACE_SIGN_ID needed; either one set but a file missing leaves the
+# bundle unsigned), else with the certificate whose thumbprint is
+# MAKEASOUND_PACE_SIGN_ID, then verifies the signed DLL. Each wraptool run is
+# stopped after MAKEASOUND_PACE_TIMEOUT seconds. MAKEASOUND_PACE_REQUIRED makes an
+# unsigned bundle a FATAL_ERROR at configure and a failed or stopped signing a
+# failed build.
 #
 # BUNDLE_ID (default com.makeasound.<name>, lowercased) is the app's identifier,
 # and each plug-in bundle's is it plus the format's suffix: <BUNDLE_ID>.vst3,
-# .component, .auv3 and .aaxplugin, one per format, since the macOS Installer
-# resolves a package's components by bundle id. VST3_BUNDLE_ID, AU_BUNDLE_ID,
-# AUV3_BUNDLE_ID and AAX_BUNDLE_ID replace one format's whole identifier, for a
+# .component, .auv3, .aaxplugin and .clap, one per format, since the macOS
+# Installer resolves a package's components by bundle id. VST3_BUNDLE_ID,
+# AU_BUNDLE_ID, AUV3_BUNDLE_ID, AAX_BUNDLE_ID and CLAP_BUNDLE_ID replace one
+# format's whole identifier, for a
 # plugin ported from another framework whose installed bundles must keep the id
 # they shipped with. They set only the bundle's CFBundleIdentifier, and so its
-# code signature's identifier: the Objective-C class suffixes and the AAX effect
-# ids still derive from BUNDLE_ID, which is identity a host stores. An extension's
+# code signature's identifier: the Objective-C class suffixes, the AAX effect
+# ids and the CLAP plugin ids still derive from BUNDLE_ID, which is identity a
+# host stores. An extension's
 # identifier must extend its app's, so AUV3_BUNDLE_ID must begin with
 # <BUNDLE_ID>. (FATAL_ERROR otherwise).
 #
@@ -61,7 +85,18 @@
 # time, so the flag is the caller's to keep true. On iOS the plist also gains
 # UIBackgroundModes audio, so the plugin keeps playing behind another app.
 #
-# ORIENTATION and DEVICE_FAMILY shape the iOS app and are ignored elsewhere.
+# On Android the standalone is the only format: <Name>-Standalone is an eacp app
+# (eacp_add_app), the shared library NativeActivity loads, with a module of its
+# own in <build>/AndroidStudio, named OUTPUT_NAME, its package BUNDLE_ID, and
+# its manifest asking for RECORD_AUDIO unless NO_AUDIO_INPUT.
+#
+# On the web it is eacp's app too. WEB_THREADS makes it an eacp THREADS
+# executable, which also plays through an AudioWorklet (falling back to the
+# ScriptProcessor) and loads only from a cross-origin isolated page; ignored
+# elsewhere.
+#
+# ORIENTATION and DEVICE_FAMILY shape the iOS app and are ignored elsewhere, bar
+# ORIENTATION, which locks the Android app too.
 # ORIENTATION locks the app to one orientation (UISupportedInterfaceOrientations),
 # landscape being either way up, as eacp_add_app's does; unset, the device rotates
 # it. DEVICE_FAMILY names the devices the app and its AUv3 install on, iphone,
@@ -87,9 +122,9 @@
 #
 # AUv3 is iOS's AU: <Name>-AUv3, an app extension inside the standalone app at
 # <OUTPUT_NAME>.app/PlugIns/<OUTPUT_NAME>.appex, identifier AUV3_BUNDLE_ID, so it
-# needs Standalone in the same call (a custom app included) and is skipped with a
-# status line off iOS. The appex is an executable of its own over NSExtensionMain
-# linking the static core again. Its Info.plist comes from describeModule(), which
+# needs Standalone in the same call (a custom app included) and is skipped off
+# iOS. The appex is an executable of its own over NSExtensionMain linking the
+# static core again. Its Info.plist comes from describeModule(), which
 # an iOS binary cannot run on the build machine to read: the first plugin with
 # AUv3 adds MakeASoundDescribeBuild, an ExternalProject that configures this same
 # top-level project for macOS with MAKEASOUND_DESCRIBE_BUILD on, CPM pointed at the
@@ -111,7 +146,10 @@
 # ORIENTATION, which shape the app (FATAL_ERROR otherwise). The extension's code
 # and class names are still this plugin's own.
 
-# The Apple development team an iOS tree signs with under the Xcode generator.
+# The Apple development team an iOS tree signs with under the Xcode generator. A
+# consumer must set it for a signed device build or an archive to export: empty,
+# a device build is not signed, whatever CMAKE_XCODE_ATTRIBUTE_DEVELOPMENT_TEAM
+# says, since the targets' own signing settings override the project's.
 set(MAKEASOUND_IOS_TEAM "" CACHE STRING
         "Apple development team id for signing iOS apps and their AUv3 under Xcode")
 set(MAKEASOUND_DESCRIBE_CMAKE_ARGS "" CACHE STRING
@@ -119,9 +157,10 @@ set(MAKEASOUND_DESCRIBE_CMAKE_ARGS "" CACHE STRING
 
 function(makeasound_add_plugin name)
     set(one_value OUTPUT_NAME BUNDLE_ID VST3_BUNDLE_ID AU_BUNDLE_ID AUV3_BUNDLE_ID
-            AAX_BUNDLE_ID COMPANY VERSION AAX_WCGUID FOLDER BUNDLE_DIRECTORY
-            AUV3_APP ORIENTATION)
-    cmake_parse_arguments(PARSE_ARGV 1 ARG "NO_AUDIO_INPUT;NO_INSTALL;HOSTS_PLUGINS"
+            AAX_BUNDLE_ID CLAP_BUNDLE_ID COMPANY VERSION AAX_WCGUID FOLDER
+            BUNDLE_DIRECTORY AUV3_APP ORIENTATION)
+    cmake_parse_arguments(PARSE_ARGV 1 ARG
+            "NO_AUDIO_INPUT;NO_INSTALL;HOSTS_PLUGINS;WEB_THREADS"
             "${one_value}"
             "FORMATS;SOURCES;STANDALONE_SOURCES;STANDALONE_LIBRARIES;DEVICE_FAMILY")
 
@@ -201,31 +240,18 @@ function(makeasound_add_plugin name)
 
     add_library(${name} STATIC ${ARG_SOURCES})
     target_link_libraries(${name} PUBLIC MakeASoundPlugin)
-    # Position independent because the VST3 module links it on Linux; a consumer's
-    # own tree needs CMAKE_POSITION_INDEPENDENT_CODE on for whatever else it links.
+    # Position independent because the VST3 module links it on Linux.
     # MAKEASOUND_FORMATS: the formats asked for, built here or not, which
     # makeasound_add_allocation_tests reads (an AUv3 is measured on macOS too).
-    # MAKEASOUND_BUNDLE_ID: the app's identifier, which another plugin's AUV3_APP
-    # extends; MAKEASOUND_IOS_DEVICE_FAMILY: the app's device families, which that
-    # plugin's extension installs on too.
+    # MAKEASOUND_BUNDLE_ID and MAKEASOUND_IOS_DEVICE_FAMILY: what another
+    # plugin's AUV3_APP extension extends and installs on.
     set_target_properties(${name} PROPERTIES
             FOLDER "${ARG_FOLDER}"
             POSITION_INDEPENDENT_CODE ON
             MAKEASOUND_FORMATS "${ARG_FORMATS}"
             MAKEASOUND_BUNDLE_ID "${ARG_BUNDLE_ID}"
             MAKEASOUND_IOS_DEVICE_FAMILY "${ARG_IOS_DEVICE_FAMILY}")
-
-    if (MAKEASOUND_UNITY_BUILD)
-        set_target_properties(${name} PROPERTIES UNITY_BUILD ON)
-    endif ()
-
-    if (COMMAND set_makeasound_target_settings)
-        set_makeasound_target_settings(${name})
-    endif ()
-
-    # Release LTO whatever tree this runs in: eacp's Release archives are LTO
-    # bitcode under Clang, and so is everything linked into a format target.
-    set_target_properties(${name} PROPERTIES INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE)
+    makeasound_library_settings(${name})
 
     # An iOS tree's host sub-build: the core and, for an AUv3, its plist tool.
     if (MAKEASOUND_DESCRIBE_BUILD)
@@ -239,8 +265,6 @@ function(makeasound_add_plugin name)
     foreach (format IN LISTS ARG_FORMATS)
         if (format STREQUAL "Standalone")
             if (NOT TARGET MakeASoundStandalone)
-                message(STATUS "${name}: Standalone format skipped "
-                        "(MakeASoundStandalone not built)")
                 continue()
             endif ()
 
@@ -252,19 +276,62 @@ function(makeasound_add_plugin name)
             endif ()
 
             set(target ${name}-Standalone)
-            add_executable(${target} ${standalone_sources})
+
+            # On Android the shared library NativeActivity loads, with its module
+            # in eacp's Android Studio project. On the web eacp's app has the web
+            # link options and a page of its own.
+            if (EMSCRIPTEN)
+                set(threads)
+
+                if (ARG_WEB_THREADS)
+                    set(threads THREADS)
+                endif ()
+
+                eacp_add_app(${target} ${standalone_sources}
+                        BUNDLE_ID "${ARG_BUNDLE_ID}"
+                        DISPLAY_NAME "${ARG_OUTPUT_NAME}"
+                        VERSION "${ARG_VERSION}"
+                        ${threads})
+            elseif (ANDROID)
+                if (ARG_NO_AUDIO_INPUT)
+                    set(permissions)
+                else ()
+                    set(permissions PERMISSIONS RECORD_AUDIO)
+                endif ()
+
+                eacp_add_app(${target} ${standalone_sources}
+                        BUNDLE_ID "${ARG_BUNDLE_ID}"
+                        DISPLAY_NAME "${ARG_OUTPUT_NAME}"
+                        VERSION "${ARG_VERSION}"
+                        ORIENTATION "${ARG_ORIENTATION}"
+                        ${permissions})
+            else ()
+                add_executable(${target} ${standalone_sources})
+            endif ()
             # The format before the core: the core defines describeModule(), which the
             # format references, and a single-pass linker resolves left to right.
+            # MakeASoundStandaloneCore by name, since the reference is there and a
+            # transitive dependency would land after the core.
             target_link_libraries(${target} PRIVATE
-                    MakeASoundStandalone ${ARG_STANDALONE_LIBRARIES} ${name})
+                    MakeASoundStandalone MakeASoundStandaloneCore
+                    ${ARG_STANDALONE_LIBRARIES} ${name})
 
-            # Set before eacp_set_gui_subsystem, which reads both into AppInfo.
+            # Set before eacp_set_gui_subsystem, which reads the EACP_* into
+            # AppInfo. The .pdb and .lib are named apart from the core's, which
+            # share the folder and, when OUTPUT_NAME is <name>, the name (LNK1149).
             set_target_properties(${target} PROPERTIES
                     FOLDER "${ARG_FOLDER}"
                     OUTPUT_NAME "${ARG_OUTPUT_NAME}"
+                    ARCHIVE_OUTPUT_NAME "${ARG_OUTPUT_NAME}-Standalone"
+                    PDB_NAME "${ARG_OUTPUT_NAME}-Standalone"
                     MACOSX_BUNDLE_BUNDLE_NAME "${ARG_OUTPUT_NAME}"
                     EACP_COMPANY_NAME "${ARG_COMPANY}"
                     EACP_APP_VERSION "${ARG_VERSION}")
+
+            # NativeActivity loads lib<target>.so, the name eacp's manifest gives.
+            if (ANDROID)
+                set_target_properties(${target} PROPERTIES OUTPUT_NAME ${target})
+            endif ()
 
             if (APPLE)
                 set_target_properties(${target} PROPERTIES
@@ -272,7 +339,15 @@ function(makeasound_add_plugin name)
                         MACOSX_BUNDLE_GUI_IDENTIFIER "${ARG_BUNDLE_ID}"
                         MACOSX_BUNDLE_BUNDLE_VERSION "${ARG_VERSION}"
                         MACOSX_BUNDLE_SHORT_VERSION_STRING "${ARG_VERSION}"
-                        XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER "${ARG_BUNDLE_ID}")
+                        XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER "${ARG_BUNDLE_ID}"
+                        # Installed, so that `xcodebuild archive` keeps it: the
+                        # archive holds only installed products, and CMake leaves
+                        # an app's INSTALL_PATH empty, which Xcode reads as
+                        # SKIP_INSTALL, archiving nothing it could export. On
+                        # macOS too, for a Developer ID or App Store archive. The
+                        # extensions an iOS app embeds stay SKIP_INSTALL.
+                        XCODE_ATTRIBUTE_INSTALL_PATH "$(LOCAL_APPS_DIR)"
+                        XCODE_ATTRIBUTE_SKIP_INSTALL NO)
             endif ()
 
             eacp_set_gui_subsystem(${target})
@@ -295,6 +370,20 @@ function(makeasound_add_plugin name)
                 set(key UISupportedInterfaceOrientations)
                 eacp_append_plist_xml(${target}
                         "\t<key>${key}</key>\n\t${orientations}\n")
+            elseif (IOS)
+                # Unlocked, named as Xcode's templates do: iPad multitasking
+                # needs every orientation, and Xcode warns on an app without.
+                eacp_plist_array(phone UIInterfaceOrientationPortrait
+                        UIInterfaceOrientationLandscapeLeft
+                        UIInterfaceOrientationLandscapeRight)
+                eacp_plist_array(pad UIInterfaceOrientationPortrait
+                        UIInterfaceOrientationPortraitUpsideDown
+                        UIInterfaceOrientationLandscapeLeft
+                        UIInterfaceOrientationLandscapeRight)
+                set(key UISupportedInterfaceOrientations)
+                eacp_append_plist_xml(${target} "\t<key>${key}</key>\n\t${phone}\n")
+                eacp_append_plist_xml(${target}
+                        "\t<key>${key}~ipad</key>\n\t${pad}\n")
             endif ()
 
             if (IOS)
@@ -309,25 +398,28 @@ function(makeasound_add_plugin name)
             continue()
         elseif (format STREQUAL "VST3")
             if (NOT TARGET MakeASoundVST3)
-                message(STATUS "${name}: VST3 format skipped (MakeASoundVST3 not built)")
                 continue()
             endif ()
 
             _makeasound_add_vst3(${name})
         elseif (format STREQUAL "AU")
             if (NOT TARGET MakeASoundAU)
-                message(STATUS "${name}: AU format skipped (MakeASoundAU not built)")
                 continue()
             endif ()
 
             _makeasound_add_au(${name})
         elseif (format STREQUAL "AAX")
             if (NOT TARGET MakeASoundAAX)
-                message(STATUS "${name}: AAX format skipped (MakeASoundAAX not built)")
                 continue()
             endif ()
 
             _makeasound_add_aax(${name})
+        elseif (format STREQUAL "CLAP")
+            if (NOT TARGET MakeASoundCLAP)
+                continue()
+            endif ()
+
+            _makeasound_add_clap(${name})
         else ()
             message(FATAL_ERROR
                     "makeasound_add_plugin(${name}): unknown format '${format}'")
@@ -341,13 +433,7 @@ function(makeasound_add_plugin name)
             set(app ${name}-Standalone)
         endif ()
 
-        if (NOT IOS)
-            message(STATUS "${name}: AUv3 format skipped (iOS only; macOS ships AU)")
-        elseif (NOT TARGET MakeASoundAUv3)
-            message(STATUS "${name}: AUv3 format skipped (MakeASoundAUv3 not built)")
-        elseif (NOT TARGET ${app})
-            message(STATUS "${name}: AUv3 format skipped (no standalone app to carry it)")
-        else ()
+        if (IOS AND TARGET MakeASoundAUv3 AND TARGET ${app})
             _makeasound_add_auv3(${name} ${app})
         endif ()
     endif ()
@@ -374,7 +460,7 @@ function(_makeasound_bundle_ids name)
         set(app_id "${ARG_BUNDLE_ID}")
     endif ()
 
-    foreach (pair VST3:vst3 AU:component AUV3:auv3 AAX:aaxplugin)
+    foreach (pair VST3:vst3 AU:component AUV3:auv3 AAX:aaxplugin CLAP:clap)
         string(REPLACE ":" ";" pair "${pair}")
         list(GET pair 0 format)
         list(GET pair 1 suffix)
@@ -457,39 +543,322 @@ function(_makeasound_ios_shape name)
     set(ARG_IOS_DEVICE_FAMILY "${families}" PARENT_SCOPE)
 endfunction()
 
-# <Name>-VST3: the module, the SDK's platform entry and our GetPluginFactory, laid
-# out as the VST3 bundle every host scans for. Reads the caller's ARG_* variables.
-function(_makeasound_add_vst3 name)
-    get_target_property(vst3_entry MakeASoundVST3 MAKEASOUND_VST3_ENTRY)
-    get_target_property(vst3_main vst3sdk MAKEASOUND_VST3_SDK_MAIN)
+# Copies <bundle> into <dest_dir> after every build of <target>, through
+# InstallPluginBundle.cmake, when the caller's install_bundles is on: off under
+# NO_INSTALL or with MAKEASOUND_INSTALL_PLUGINS off. Every format installs through
+# this, last, after its signing. The tests reach it in script mode
+# (Tests/InstallBundles/Install.cmake).
+function(_makeasound_install_bundle target bundle dest_dir)
+    if (NOT install_bundles)
+        return()
+    endif ()
 
-    set(target ${name}-VST3)
-    add_library(${target} MODULE "${vst3_entry}" "${vst3_main}")
-    # The format first, as for the Standalone: the core defines describeModule().
-    target_link_libraries(${target} PRIVATE MakeASoundVST3 ${name})
-    set_target_properties(${target} PROPERTIES INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE)
+    add_custom_command(TARGET ${target} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -D "SOURCE=${bundle}" -D "DEST_DIR=${dest_dir}"
+                    -P "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/InstallPluginBundle.cmake"
+            VERBATIM)
+endfunction()
 
-    # Every bundle in one folder, to hand PluginValidator as a whole.
-    set(bundle_dir "${ARG_BUNDLE_DIRECTORY}/VST3")
-    set(bundle "${bundle_dir}/${ARG_OUTPUT_NAME}.vst3")
+# <Name>-<format>: a module linking MakeASound<format>Entry's objects, then the
+# format, then the core, which defines the describeModule() the format references
+# (a single-pass linker resolves left to right), then LIBRARIES. Reads the
+# caller's ARG_* variables. $<1:...> keeps a multi-config generator from
+# appending a per-config folder. On Windows the import library, .exp and .pdb
+# stay out of the bundle, each named apart from the other formats' and the
+# standalone's, which share the output name and folder: two links writing one
+# .pdb fail (LNK1201), link.exe will not write over an input such as the core
+# archive <OUTPUT_NAME>.lib (LNK1149), and another module's .exp is held open
+# (LNK1104).
+function(_makeasound_add_format_module name format bundle)
+    cmake_parse_arguments(PARSE_ARGV 3 MODULE "" "" "SOURCES;LIBRARIES")
+    set(target ${name}-${format})
 
-    # $<1:...> keeps a multi-config generator from appending a per-config folder;
-    # the import library, .exp and .pdb stay out of the bundle, and the .pdb is
-    # named apart from the standalone's, which shares the output name and the
-    # folder: two links writing one program database fail (LNK1201). The import
-    # library is named apart too: when OUTPUT_NAME is the plugin's own name (the
-    # host fixtures), <OUTPUT_NAME>.lib in this folder is the core archive the
-    # module links, and link.exe refuses to write over an input (LNK1149).
+    add_library(${target} MODULE ${MODULE_SOURCES})
+    target_link_libraries(${target} PRIVATE
+            MakeASound${format}Entry MakeASound${format} ${name} ${MODULE_LIBRARIES})
     set_target_properties(${target} PROPERTIES
             FOLDER "${ARG_FOLDER}"
             OUTPUT_NAME "${ARG_OUTPUT_NAME}"
             PREFIX ""
+            INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE
             ARCHIVE_OUTPUT_DIRECTORY "$<1:${CMAKE_CURRENT_BINARY_DIR}>"
-            ARCHIVE_OUTPUT_NAME "${ARG_OUTPUT_NAME}-VST3"
+            ARCHIVE_OUTPUT_NAME "${ARG_OUTPUT_NAME}-${format}"
             PDB_OUTPUT_DIRECTORY "$<1:${CMAKE_CURRENT_BINARY_DIR}>"
-            PDB_NAME "${ARG_OUTPUT_NAME}-VST3"
-            COMPILE_PDB_NAME "${ARG_OUTPUT_NAME}-VST3"
-            MAKEASOUND_VST3_BUNDLE "${bundle}")
+            PDB_NAME "${ARG_OUTPUT_NAME}-${format}"
+            COMPILE_PDB_NAME "${ARG_OUTPUT_NAME}-${format}"
+            MAKEASOUND_${format}_BUNDLE "${bundle}")
+endfunction()
+
+# <target>-Info.plist, configured from a hand-laid bundle's template, whose
+# @<prefix>_*@ variables are the caller's ARG_* identity.
+function(_makeasound_configure_bundle_plist target template prefix bundle_id out_var)
+    set(${prefix}_EXECUTABLE "${ARG_OUTPUT_NAME}")
+    set(${prefix}_BUNDLE_ID "${bundle_id}")
+    set(${prefix}_BUNDLE_NAME "${ARG_OUTPUT_NAME}")
+    set(${prefix}_VERSION "${ARG_VERSION}")
+    set(${prefix}_COPYRIGHT "${ARG_COMPANY}")
+    set(plist "${CMAKE_CURRENT_BINARY_DIR}/${target}-Info.plist")
+    configure_file("${template}" "${plist}" @ONLY)
+    set(${out_var} "${plist}" PARENT_SCOPE)
+endfunction()
+
+# The FILEVERSION and PRODUCTVERSION of a Windows VERSIONINFO, four 16-bit fields
+# joined by commas, from VERSION's leading dotted numbers after an optional v or
+# V: 1 to 4 of them, the missing ones 0, anything after them ("-beta2") ignored,
+# since the strings keep VERSION whole. Leading zeros are dropped, as rc reads 010
+# as octal. A VERSION the resource cannot carry is a WARNING, never an error, so a
+# configure that passes elsewhere passes on Windows too: past four numbers only
+# the first four are kept; with no leading number, or one over 65535 (a date such
+# as 20261218), the fields are 0,0,0,0. Needs no target, so the tests run it in
+# script mode (Tests/VersionInfo/Resource.cmake).
+function(_makeasound_windows_version_fields version out_var)
+    string(REGEX MATCH "^[vV]?([0-9]+(\\.[0-9]+)*)" numeric "${version}")
+    set(numeric "${CMAKE_MATCH_1}")
+
+    if (numeric STREQUAL "")
+        message(WARNING "VERSION '${version}' does not begin with a number, so "
+                "the Windows version resource's numeric version is 0.0.0.0")
+        set(${out_var} "0,0,0,0" PARENT_SCOPE)
+        return()
+    endif ()
+
+    string(REPLACE "." ";" fields "${numeric}")
+    list(LENGTH fields count)
+
+    if (count GREATER 4)
+        message(WARNING "VERSION '${version}' has more than the 4 numbers a "
+                "Windows version resource holds; it keeps the first 4")
+        list(SUBLIST fields 0 4 fields)
+    endif ()
+
+    set(result)
+
+    foreach (field IN LISTS fields)
+        string(REGEX REPLACE "^0+([0-9])" "\\1" field "${field}")
+        string(LENGTH "${field}" digits)
+
+        if (digits GREATER 5 OR field GREATER 65535)
+            message(WARNING "VERSION '${version}': ${field} is over 65535, the "
+                    "largest number a Windows version resource holds, so its "
+                    "numeric version is 0.0.0.0")
+            set(${out_var} "0,0,0,0" PARENT_SCOPE)
+            return()
+        endif ()
+
+        list(APPEND result "${field}")
+    endforeach ()
+
+    list(APPEND result 0 0 0)
+    list(SUBLIST result 0 4 result)
+    list(JOIN result "," result)
+    set(${out_var} "${result}" PARENT_SCOPE)
+endfunction()
+
+# VALUE, UTF-8, as the body of a wide .rc string literal (L"...") in ASCII alone:
+# a backslash doubled, a quote doubled (rc's own escape), a line break or tab made
+# a space, and every character past ASCII a \xHHHH UTF-16 escape, two (a
+# surrogate pair) past U+FFFF, U+FFFD for a malformed byte. Always four digits,
+# so a hex digit after one is never read into it. ASCII because UTF-8 bytes do
+# not reach every RC compiler intact: llvm-rc ignores #pragma code_page, and
+# CMake's llvm-rc rule (cmake_llvm_rc) passes the file through the C compiler's
+# preprocessor and rewrites its output, so even llvm-rc's -c65001 still finds
+# bytes it rejects. rc.exe, llvm-rc and windres all read the escapes.
+function(_makeasound_rc_string value out_var)
+    string(REPLACE "\\" "\\\\" value "${value}")
+    string(REPLACE "\"" "\"\"" value "${value}")
+    string(REGEX REPLACE "[\r\n\t]" " " value "${value}")
+    _makeasound_utf8_code_points("${value}" codes)
+    set(result "")
+
+    foreach (code IN LISTS codes)
+        if (code LESS 128)
+            string(ASCII ${code} char)
+            string(APPEND result "${char}")
+            continue()
+        endif ()
+
+        if (code GREATER 65535)
+            math(EXPR code "${code} - 65536")
+            math(EXPR high "55296 + (${code} >> 10)")
+            math(EXPR low "56320 + (${code} & 1023)")
+            set(units ${high} ${low})
+        else ()
+            set(units ${code})
+        endif ()
+
+        foreach (unit IN LISTS units)
+            _makeasound_hex("${unit}" 4 unit)
+            string(APPEND result "\\x${unit}")
+        endforeach ()
+    endforeach ()
+
+    set(${out_var} "${result}" PARENT_SCOPE)
+endfunction()
+
+# NUMBER in upper-case hex, zero-padded to DIGITS.
+function(_makeasound_hex number digits out_var)
+    math(EXPR hex "${number}" OUTPUT_FORMAT HEXADECIMAL)
+    string(SUBSTRING "${hex}" 2 -1 hex)
+    string(TOUPPER "${hex}" hex)
+    string(LENGTH "${hex}" length)
+
+    while (length LESS digits)
+        string(PREPEND hex "0")
+        math(EXPR length "${length} + 1")
+    endwhile ()
+
+    set(${out_var} "${hex}" PARENT_SCOPE)
+endfunction()
+
+# VALUE's code points, in decimal, decoded from its UTF-8: U+FFFD for a malformed
+# byte, a truncated sequence, a surrogate or anything past U+10FFFF, so every one
+# is a character a UTF-16 or C++ escape can name. What _makeasound_rc_string and
+# the tests' C++ literals (Tests/VersionInfo/CppLiteral.cmake) escape.
+function(_makeasound_utf8_code_points value out_var)
+    string(HEX "${value}" hex)
+    string(LENGTH "${hex}" length)
+    set(result "")
+    set(at 0)
+
+    while (at LESS length)
+        string(SUBSTRING "${hex}" ${at} 2 byte)
+        math(EXPR byte "0x${byte}")
+        math(EXPR at "${at} + 2")
+
+        if (byte LESS 128)
+            list(APPEND result ${byte})
+            continue()
+        endif ()
+
+        # The lead byte: how many continuation bytes follow, and its payload.
+        if (byte GREATER_EQUAL 248 OR byte LESS 192)
+            set(more 0)
+            set(code 65533)
+        elseif (byte GREATER_EQUAL 240)
+            set(more 3)
+            math(EXPR code "${byte} & 7")
+        elseif (byte GREATER_EQUAL 224)
+            set(more 2)
+            math(EXPR code "${byte} & 15")
+        else ()
+            set(more 1)
+            math(EXPR code "${byte} & 31")
+        endif ()
+
+        while (more GREATER 0)
+            set(next 0)
+
+            if (at LESS length)
+                string(SUBSTRING "${hex}" ${at} 2 next)
+                math(EXPR next "0x${next}")
+            endif ()
+
+            # Truncated, or not a continuation byte: left for the next character.
+            if (next LESS 128 OR next GREATER_EQUAL 192)
+                set(code 65533)
+                break()
+            endif ()
+
+            math(EXPR code "(${code} << 6) | (${next} & 63)")
+            math(EXPR at "${at} + 2")
+            math(EXPR more "${more} - 1")
+        endwhile ()
+
+        if (code GREATER 1114111 OR (code GREATER_EQUAL 55296 AND code LESS 57344))
+            set(code 65533)
+        endif ()
+
+        list(APPEND result ${code})
+    endwhile ()
+
+    set(${out_var} "${result}" PARENT_SCOPE)
+endfunction()
+
+# Writes PATH, an .rc holding a DLL's VERSIONINFO (id 1; ids are per type), all
+# ASCII, its strings wide (_makeasound_rc_string), so no RC compiler needs to be
+# told a code page. Rewritten only when its content changes, so a reconfigure
+# relinks nothing. Needs no target, so the tests run it in script mode too.
+function(_makeasound_write_version_rc path)
+    cmake_parse_arguments(PARSE_ARGV 1 RC "" "VERSION;COMPANY;NAME;FILENAME" "")
+    _makeasound_windows_version_fields("${RC_VERSION}" numeric_version)
+
+    foreach (field IN ITEMS VERSION COMPANY NAME FILENAME)
+        _makeasound_rc_string("${RC_${field}}" rc_${field})
+    endforeach ()
+
+    file(CONFIGURE OUTPUT "${path}" @ONLY CONTENT [==[
+1 VERSIONINFO
+FILEVERSION @numeric_version@
+PRODUCTVERSION @numeric_version@
+FILEFLAGSMASK 0x3fL
+FILEFLAGS 0x0L
+FILEOS 0x40004L
+FILETYPE 0x2L
+FILESUBTYPE 0x0L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904b0"
+        BEGIN
+            VALUE "CompanyName", L"@rc_COMPANY@"
+            VALUE "FileDescription", L"@rc_NAME@"
+            VALUE "FileVersion", L"@rc_VERSION@"
+            VALUE "InternalName", L"@rc_NAME@"
+            VALUE "OriginalFilename", L"@rc_FILENAME@"
+            VALUE "ProductName", L"@rc_NAME@"
+            VALUE "ProductVersion", L"@rc_VERSION@"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END
+]==])
+endfunction()
+
+# Gives TARGET, a plug-in binary on Windows named <OUTPUT_NAME><SUFFIX>, the
+# VERSIONINFO resource an installer reads its version from, from the caller's
+# ARG_VERSION, ARG_COMPANY and ARG_OUTPUT_NAME. Windows only; the format helpers
+# call it from their Windows branch.
+function(_makeasound_add_version_resource target suffix)
+    set(rc "${CMAKE_CURRENT_BINARY_DIR}/${target}-version.rc")
+    _makeasound_write_version_rc("${rc}"
+            VERSION "${ARG_VERSION}"
+            COMPANY "${ARG_COMPANY}"
+            NAME "${ARG_OUTPUT_NAME}"
+            FILENAME "${ARG_OUTPUT_NAME}${suffix}")
+    target_sources(${target} PRIVATE "${rc}")
+endfunction()
+
+# The last steps of a macOS plug-in bundle's build: the COMMANDS (which may write
+# its Info.plist), the PLIST copied in, PkgInfo, then an ad-hoc signature over
+# all of them.
+function(_makeasound_seal_mac_bundle target bundle pkginfo)
+    cmake_parse_arguments(PARSE_ARGV 3 SEAL "" "PLIST" "COMMANDS")
+    set(commands ${SEAL_COMMANDS})
+
+    if (SEAL_PLIST)
+        list(APPEND commands COMMAND ${CMAKE_COMMAND} -E copy "${SEAL_PLIST}"
+                "${bundle}/Contents/Info.plist")
+    endif ()
+
+    add_custom_command(TARGET ${target} POST_BUILD
+            ${commands}
+            COMMAND ${CMAKE_COMMAND} -E copy "${pkginfo}" "${bundle}/Contents/PkgInfo"
+            COMMAND codesign --force --sign - "${bundle}"
+            VERBATIM)
+endfunction()
+
+# <Name>-VST3: the module, the SDK's platform entry and our GetPluginFactory, laid
+# out as the VST3 bundle every host scans for. Reads the caller's ARG_* variables.
+function(_makeasound_add_vst3 name)
+    # Every bundle in one folder, to hand a validator such as Stressor as a whole.
+    set(bundle_dir "${ARG_BUNDLE_DIRECTORY}/VST3")
+    set(bundle "${bundle_dir}/${ARG_OUTPUT_NAME}.vst3")
+
+    set(target ${name}-VST3)
+    _makeasound_add_format_module(${name} VST3 "${bundle}")
 
     if (APPLE)
         get_target_property(plist MakeASoundVST3 MAKEASOUND_VST3_PLIST)
@@ -511,40 +880,23 @@ function(_makeasound_add_vst3 name)
 
         # The SDK's list is exactly GetPluginFactory, bundleEntry and bundleExit,
         # so nothing else can coalesce with a host's or a sibling plugin's copy.
-        target_link_options(${target} PRIVATE "LINKER:-exported_symbols_list,${exports}")
-        set_property(TARGET ${target} APPEND PROPERTY LINK_DEPENDS "${exports}")
-
-        # PkgInfo first, so the signature covers it.
-        add_custom_command(TARGET ${target} POST_BUILD
-                COMMAND ${CMAKE_COMMAND} -E copy "${pkginfo}"
-                        "$<TARGET_BUNDLE_CONTENT_DIR:${target}>/PkgInfo"
-                COMMAND codesign --force --sign - "$<TARGET_BUNDLE_DIR:${target}>"
-                VERBATIM)
+        _makeasound_export_list(${target} "${exports}")
+        _makeasound_seal_mac_bundle(${target} "${bundle}" "${pkginfo}")
 
         set(install_dir "$ENV{HOME}/Library/Audio/Plug-Ins/VST3")
     elseif (WIN32)
-        set(arch_id "${CMAKE_CXX_COMPILER_ARCHITECTURE_ID}")
+        _makeasound_windows_arch(arch)
 
-        if (NOT arch_id)
-            set(arch_id "${CMAKE_SYSTEM_PROCESSOR}")
-        endif ()
-
-        string(TOUPPER "${arch_id}" arch_id)
-
-        if (arch_id MATCHES "^(X64|AMD64|X86_64)$")
-            set(arch x86_64)
-        elseif (arch_id MATCHES "^(ARM64|AARCH64)$")
-            set(arch arm64)
-        elseif (arch_id MATCHES "^(X86|I[3-6]86)$")
-            set(arch x86)
-        else ()
-            message(FATAL_ERROR "${target}: unknown Windows architecture '${arch_id}'")
+        if (NOT arch)
+            message(FATAL_ERROR "${target}: unknown Windows architecture "
+                    "'${CMAKE_CXX_COMPILER_ARCHITECTURE_ID}' ('${CMAKE_SYSTEM_PROCESSOR}')")
         endif ()
 
         # Only SMTG_EXPORT_SYMBOL functions leave a DLL, so there is no export list.
         set_target_properties(${target} PROPERTIES
                 SUFFIX .vst3
                 LIBRARY_OUTPUT_DIRECTORY "$<1:${bundle}/Contents/${arch}-win>")
+        _makeasound_add_version_resource(${target} .vst3)
 
         file(TO_CMAKE_PATH "$ENV{LOCALAPPDATA}/Programs/Common/VST3" install_dir)
     else ()
@@ -556,18 +908,74 @@ function(_makeasound_add_vst3 name)
                 "$<1:${bundle}/Contents/${CMAKE_SYSTEM_PROCESSOR}-linux>")
 
         # local: * binds the module's own MakeASound, eacp and Miro internally.
-        target_link_options(${target} PRIVATE "LINKER:--version-script=${exports}")
-        set_property(TARGET ${target} APPEND PROPERTY LINK_DEPENDS "${exports}")
+        _makeasound_export_list(${target} "${exports}")
 
         set(install_dir "$ENV{HOME}/.vst3")
     endif ()
 
-    if (install_bundles)
-        add_custom_command(TARGET ${target} POST_BUILD
-                COMMAND ${CMAKE_COMMAND} -D "SOURCE=${bundle}" -D "DEST_DIR=${install_dir}"
-                        -P "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/InstallPluginBundle.cmake"
-                VERBATIM)
+    _makeasound_install_bundle(${target} "${bundle}" "${install_dir}")
+endfunction()
+
+# <Name>-CLAP: the module and our clap_entry, exported alone. On macOS a .clap
+# bundle laid out by hand, as the .component is, with its plist configured here
+# (a CLAP host reads identity from the factory, never the plist), PkgInfo and an
+# ad-hoc signature over both; on Windows and Linux the shared library itself,
+# named <OUTPUT_NAME>.clap. Reads the caller's ARG_* variables.
+function(_makeasound_add_clap name)
+    get_target_property(clap_module_id MakeASoundCLAP MAKEASOUND_CLAP_MODULE_ID)
+
+    set(bundle_dir "${ARG_BUNDLE_DIRECTORY}/CLAP")
+    set(bundle "${bundle_dir}/${ARG_OUTPUT_NAME}.clap")
+
+    set(target ${name}-CLAP)
+    _makeasound_add_format_module(${name} CLAP "${bundle}" SOURCES "${clap_module_id}")
+
+    # The plugin ids' base, which ModuleId.cpp returns: identity a host stores, so
+    # BUNDLE_ID's whatever CLAP_BUNDLE_ID makes the bundle's identifier.
+    target_compile_definitions(${target} PRIVATE
+            MAKEASOUND_CLAP_BUNDLE_ID="${ARG_BUNDLE_ID}")
+
+    if (APPLE)
+        get_target_property(clap_exports MakeASoundCLAP MAKEASOUND_CLAP_MAC_EXPORTS)
+        get_target_property(clap_plist MakeASoundCLAP MAKEASOUND_CLAP_PLIST)
+        get_target_property(clap_pkginfo MakeASoundCLAP MAKEASOUND_CLAP_PKGINFO)
+
+        set_target_properties(${target} PROPERTIES
+                SUFFIX ""
+                LIBRARY_OUTPUT_DIRECTORY "$<1:${bundle}/Contents/MacOS>")
+
+        # clap_entry alone leaves the image, so nothing else can coalesce with
+        # the copy another plugin in the same host process carries.
+        _makeasound_export_list(${target} "${clap_exports}")
+
+        _makeasound_configure_bundle_plist(${target} "${clap_plist}" CLAP
+                "${ARG_CLAP_BUNDLE_ID}" plist)
+        _makeasound_seal_mac_bundle(${target} "${bundle}" "${clap_pkginfo}"
+                PLIST "${plist}")
+
+        set(install_dir "$ENV{HOME}/Library/Audio/Plug-Ins/CLAP")
+    elseif (WIN32)
+        # Only CLAP_EXPORT symbols leave a DLL, so there is no export list.
+        set_target_properties(${target} PROPERTIES
+                SUFFIX .clap
+                LIBRARY_OUTPUT_DIRECTORY "$<1:${bundle_dir}>")
+        _makeasound_add_version_resource(${target} .clap)
+
+        file(TO_CMAKE_PATH "$ENV{LOCALAPPDATA}/Programs/Common/CLAP" install_dir)
+    else ()
+        get_target_property(clap_exports MakeASoundCLAP MAKEASOUND_CLAP_LINUX_EXPORTS)
+
+        set_target_properties(${target} PROPERTIES
+                SUFFIX .clap
+                LIBRARY_OUTPUT_DIRECTORY "$<1:${bundle_dir}>")
+
+        # local: * binds the module's own MakeASound, eacp and Miro internally.
+        _makeasound_export_list(${target} "${clap_exports}")
+
+        set(install_dir "$ENV{HOME}/.clap")
     endif ()
+
+    _makeasound_install_bundle(${target} "${bundle}" "${install_dir}")
 endfunction()
 
 # <Name>-AU: the module, our MakeASoundAUFactory and MakeASoundAUWritePlist and the
@@ -575,16 +983,17 @@ endfunction()
 # scans. After the link MakeASoundAUPlistGen loads the module and has it write the
 # Info.plist its AudioComponents come from. Reads the caller's ARG_* variables.
 function(_makeasound_add_au name)
-    get_target_property(au_entry MakeASoundAU MAKEASOUND_AU_ENTRY)
     get_target_property(au_exports MakeASoundAU MAKEASOUND_AU_EXPORTS)
     get_target_property(au_pkginfo MakeASoundAU MAKEASOUND_AU_PKGINFO)
     get_target_property(au_view_source MakeASoundAU MAKEASOUND_AU_VIEW_SOURCE)
     get_target_property(au_view_libraries MakeASoundAU MAKEASOUND_AU_VIEW_LIBRARIES)
 
+    set(bundle_dir "${ARG_BUNDLE_DIRECTORY}/AU")
+    set(bundle "${bundle_dir}/${ARG_OUTPUT_NAME}.component")
+
     set(target ${name}-AU)
-    add_library(${target} MODULE "${au_entry}" "${au_view_source}")
-    # The format first, as for the others: the core defines describeModule().
-    target_link_libraries(${target} PRIVATE MakeASoundAU ${name} ${au_view_libraries})
+    _makeasound_add_format_module(${name} AU "${bundle}"
+            SOURCES "${au_view_source}" LIBRARIES ${au_view_libraries})
 
     # The Objective-C runtime is one per process, so two components defining one
     # class name would share whichever loaded first.
@@ -594,28 +1003,18 @@ function(_makeasound_add_au name)
 
     target_compile_options(${target} PRIVATE $<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>)
 
-    set(bundle_dir "${ARG_BUNDLE_DIRECTORY}/AU")
-    set(bundle "${bundle_dir}/${ARG_OUTPUT_NAME}.component")
-
     # Laid out by hand rather than as a BUNDLE target: CMake rewrites a bundle's
     # Info.plist on every configure, which would undo the generated one below
-    # until the next relink. $<1:...> keeps a multi-config generator from
-    # appending a per-config folder.
+    # until the next relink.
     set_target_properties(${target} PROPERTIES
-            FOLDER "${ARG_FOLDER}"
-            OUTPUT_NAME "${ARG_OUTPUT_NAME}"
-            PREFIX ""
             SUFFIX ""
             # The SDK's headers include <expected>, in the view's Objective-C++ too.
             OBJCXX_STANDARD 23
-            LIBRARY_OUTPUT_DIRECTORY "$<1:${bundle}/Contents/MacOS>"
-            INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE
-            MAKEASOUND_AU_BUNDLE "${bundle}")
+            LIBRARY_OUTPUT_DIRECTORY "$<1:${bundle}/Contents/MacOS>")
 
     # Only the factory and the plist writer leave the image, so nothing else can
     # coalesce with the copy another component in the same host process carries.
-    target_link_options(${target} PRIVATE "LINKER:-exported_symbols_list,${au_exports}")
-    set_property(TARGET ${target} APPEND PROPERTY LINK_DEPENDS "${au_exports}")
+    _makeasound_export_list(${target} "${au_exports}")
 
     add_dependencies(${target} MakeASoundAUPlistGen)
 
@@ -625,24 +1024,14 @@ function(_makeasound_add_au name)
         set(plist_options --hosts-plugins)
     endif ()
 
-    # The plist, then PkgInfo, then the signature over both. One identifier per
-    # format: the macOS Installer resolves a package's components by bundle id.
-    add_custom_command(TARGET ${target} POST_BUILD
+    _makeasound_seal_mac_bundle(${target} "${bundle}" "${au_pkginfo}" COMMANDS
             COMMAND $<TARGET_FILE:MakeASoundAUPlistGen> "$<TARGET_FILE:${target}>"
                     "${ARG_OUTPUT_NAME}" "${ARG_AU_BUNDLE_ID}"
                     "${ARG_OUTPUT_NAME}" "${bundle}/Contents/Info.plist"
-                    ${plist_options}
-            COMMAND ${CMAKE_COMMAND} -E copy "${au_pkginfo}" "${bundle}/Contents/PkgInfo"
-            COMMAND codesign --force --sign - "${bundle}"
-            VERBATIM)
+                    ${plist_options})
 
-    if (install_bundles)
-        add_custom_command(TARGET ${target} POST_BUILD
-                COMMAND ${CMAKE_COMMAND} -D "SOURCE=${bundle}"
-                        -D "DEST_DIR=$ENV{HOME}/Library/Audio/Plug-Ins/Components"
-                        -P "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/InstallPluginBundle.cmake"
-                VERBATIM)
-    endif ()
+    _makeasound_install_bundle(${target} "${bundle}"
+            "$ENV{HOME}/Library/Audio/Plug-Ins/Components")
 endfunction()
 
 # The simulator or a device, from the sysroot the iOS tree was configured with:
@@ -915,8 +1304,8 @@ function(_makeasound_add_describe_build)
 
     # The compiler launchers too, so a tree compiled through ccache compiles its
     # host build through it as well.
-    foreach (option MAKEASOUND_BUILD_EXAMPLES MAKEASOUND_UNITY_BUILD
-            MAKEASOUND_UNITY_BUILD_TESTS MAKEASOUND_CI_BUILD
+    foreach (option MAKEASOUND_BUILD_EXAMPLES MAKEASOUND_BUILD_FLAC
+            MAKEASOUND_UNITY_BUILD MAKEASOUND_UNITY_BUILD_TESTS MAKEASOUND_CI_BUILD
             CMAKE_C_COMPILER_LAUNCHER CMAKE_CXX_COMPILER_LAUNCHER
             CMAKE_OBJCXX_COMPILER_LAUNCHER)
         if (DEFINED ${option})
@@ -927,6 +1316,10 @@ function(_makeasound_add_describe_build)
     if (CPM_SOURCE_CACHE)
         list(APPEND args "-DCPM_SOURCE_CACHE=${CPM_SOURCE_CACHE}")
     endif ()
+
+    # Every package this tree has, the ones only its tests fetch included, so
+    # those go unused there.
+    list(APPEND args --no-warn-unused-cli)
 
     foreach (package IN LISTS CPM_PACKAGES)
         set(source "${CPM_PACKAGE_${package}_SOURCE_DIR}")
@@ -980,30 +1373,19 @@ endfunction()
 # hosts read identity from GetEffectDescriptions, so the plist is configured here
 # rather than generated after the link. Reads the caller's ARG_* variables.
 function(_makeasound_add_aax name)
-    get_target_property(aax_entry MakeASoundAAX MAKEASOUND_AAX_ENTRY)
-    get_target_property(aax_sdk_exports aaxsdk MAKEASOUND_AAX_SDK_EXPORTS)
+    get_target_property(aax_module_id MakeASoundAAX MAKEASOUND_AAX_MODULE_ID)
 
+    set(bundle "${ARG_BUNDLE_DIRECTORY}/AAX/${ARG_OUTPUT_NAME}.aaxplugin")
+
+    # Laid out by hand, as the .component is.
     set(target ${name}-AAX)
-    add_library(${target} MODULE "${aax_entry}" "${aax_sdk_exports}")
-    # The format first, as for the others: the core defines describeModule().
-    target_link_libraries(${target} PRIVATE MakeASoundAAX ${name})
-    # The effect ids' base: identity Pro Tools stores, so BUNDLE_ID's whatever
-    # AAX_BUNDLE_ID makes the bundle's identifier.
+    _makeasound_add_format_module(${name} AAX "${bundle}" SOURCES "${aax_module_id}")
+
+    # The effect ids' base, which ModuleId.cpp returns: identity Pro Tools stores,
+    # so BUNDLE_ID's whatever AAX_BUNDLE_ID makes the bundle's identifier.
     target_compile_definitions(${target} PRIVATE
             MAKEASOUND_AAX_BUNDLE_ID="${ARG_BUNDLE_ID}"
             MAKEASOUND_AAX_PACKAGE_NAME="${ARG_OUTPUT_NAME}")
-
-    set(bundle_dir "${ARG_BUNDLE_DIRECTORY}/AAX")
-    set(bundle "${bundle_dir}/${ARG_OUTPUT_NAME}.aaxplugin")
-
-    # Laid out by hand, as the .component is; $<1:...> keeps a multi-config
-    # generator from appending a per-config folder.
-    set_target_properties(${target} PROPERTIES
-            FOLDER "${ARG_FOLDER}"
-            OUTPUT_NAME "${ARG_OUTPUT_NAME}"
-            PREFIX ""
-            INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE
-            MAKEASOUND_AAX_BUNDLE "${bundle}")
 
     if (APPLE)
         _makeasound_add_aax_macos(${name} ${target} "${bundle}")
@@ -1023,30 +1405,15 @@ function(_makeasound_add_aax_macos name target bundle)
             SUFFIX ""
             LIBRARY_OUTPUT_DIRECTORY "$<1:${bundle}/Contents/MacOS>")
 
-    # Exactly the seven ACF entry points leave the image.
-    target_link_options(${target} PRIVATE "LINKER:-exported_symbols_list,${aax_exports}")
-    set_property(TARGET ${target} APPEND PROPERTY LINK_DEPENDS "${aax_exports}")
+    _makeasound_export_list(${target} "${aax_exports}")
 
-    # One identifier per format: the macOS Installer resolves a package's
-    # components by bundle id.
-    set(AAX_EXECUTABLE "${ARG_OUTPUT_NAME}")
-    set(AAX_BUNDLE_ID "${ARG_AAX_BUNDLE_ID}")
-    set(AAX_BUNDLE_NAME "${ARG_OUTPUT_NAME}")
-    set(AAX_VERSION "${ARG_VERSION}")
-    set(AAX_COPYRIGHT "${ARG_COMPANY}")
-    set(plist "${CMAKE_CURRENT_BINARY_DIR}/${target}-Info.plist")
-    configure_file("${aax_plist}" "${plist}" @ONLY)
-
-    # The plist and PkgInfo, then the signature over both. Pro Tools Developer
-    # loads an ad-hoc signed bundle; PACE signing, when it comes, re-signs.
-    add_custom_command(TARGET ${target} POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy "${plist}" "${bundle}/Contents/Info.plist"
-            COMMAND ${CMAKE_COMMAND} -E copy "${aax_pkginfo}" "${bundle}/Contents/PkgInfo"
-            COMMAND codesign --force --sign - "${bundle}"
-            VERBATIM)
+    # Pro Tools Developer loads an ad-hoc signed bundle; PACE signing re-signs.
+    _makeasound_configure_bundle_plist(${target} "${aax_plist}" AAX
+            "${ARG_AAX_BUNDLE_ID}" plist)
+    _makeasound_seal_mac_bundle(${target} "${bundle}" "${aax_pkginfo}"
+            PLIST "${plist}")
 
     if (ARG_AAX_WCGUID AND MAKEASOUND_PACE_SIGN_ID AND EXISTS "${MAKEASOUND_PACE_WRAPTOOL}")
-        message(STATUS "${name}: AAX bundle signed by PACE's wraptool")
         add_custom_command(TARGET ${target} POST_BUILD
                 COMMAND ${CMAKE_COMMAND}
                         -D "WRAPTOOL=${MAKEASOUND_PACE_WRAPTOOL}"
@@ -1054,57 +1421,103 @@ function(_makeasound_add_aax_macos name target bundle)
                         -D "SIGN_ID=${MAKEASOUND_PACE_SIGN_ID}"
                         -D "WCGUID=${ARG_AAX_WCGUID}"
                         -D "BUNDLE=${bundle}"
+                        -D "TIMEOUT=${MAKEASOUND_PACE_TIMEOUT}"
+                        -D "REQUIRED=${MAKEASOUND_PACE_REQUIRED}"
                         -P "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/SignAAXBundle.cmake"
                 VERBATIM)
     elseif (ARG_AAX_WCGUID)
-        message(STATUS "${name}: AAX bundle not PACE signed "
-                "(needs wraptool and MAKEASOUND_PACE_SIGN_ID)")
+        _makeasound_aax_not_pace_signed(${name} "needs wraptool and MAKEASOUND_PACE_SIGN_ID")
     endif ()
 
-    if (install_bundles)
-        add_custom_command(TARGET ${target} POST_BUILD
-                COMMAND ${CMAKE_COMMAND} -D "SOURCE=${bundle}"
-                        -D "DEST_DIR=/Library/Application Support/Avid/Audio/Plug-Ins"
-                        -P "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/InstallPluginBundle.cmake"
-                VERBATIM)
+    _makeasound_install_bundle(${target} "${bundle}"
+            "/Library/Application Support/Avid/Audio/Plug-Ins")
+endfunction()
+
+# A plugin with an AAX_WCGUID whose bundle cannot be PACE signed: a status line
+# saying why, or under MAKEASOUND_PACE_REQUIRED a FATAL_ERROR.
+function(_makeasound_aax_not_pace_signed name)
+    string(CONCAT reason ${ARGN})
+
+    if (MAKEASOUND_PACE_REQUIRED)
+        message(FATAL_ERROR "${name}: AAX bundle cannot be PACE signed (${reason}), "
+                "and MAKEASOUND_PACE_REQUIRED is on")
     endif ()
+
+    message(STATUS "${name}: AAX bundle not PACE signed (${reason})")
 endfunction()
 
 # The Windows half of <Name>-AAX: the DLL, itself named <OUTPUT_NAME>.aaxplugin,
-# in Contents/x64, with no plist, PkgInfo or signature. AAX_Exports.cpp marks the
-# seven ACF entry points __declspec(dllexport) wherever __GNUC__ is undefined,
-# which is cl and clang-cl alike, so no export list is needed.
+# in Contents/x64, with no plist or PkgInfo, and no signature but the one PACE's
+# wraptool gives it. AAX_Exports.cpp marks the seven ACF entry points
+# __declspec(dllexport) wherever __GNUC__ is undefined, which is cl and clang-cl
+# alike, so no export list is needed.
 function(_makeasound_add_aax_windows name target bundle)
-    # The import library, .exp and .pdb stay out of the bundle, each named apart
-    # from the standalone's and the VST3's, which share the output name and the
-    # folder: two links writing one program database fail (LNK1201), and the
-    # VST3's .exp is held open while this one would replace it (LNK1104).
     set_target_properties(${target} PROPERTIES
             SUFFIX .aaxplugin
-            LIBRARY_OUTPUT_DIRECTORY "$<1:${bundle}/Contents/x64>"
-            ARCHIVE_OUTPUT_DIRECTORY "$<1:${CMAKE_CURRENT_BINARY_DIR}>"
-            ARCHIVE_OUTPUT_NAME "${ARG_OUTPUT_NAME}-AAX"
-            PDB_OUTPUT_DIRECTORY "$<1:${CMAKE_CURRENT_BINARY_DIR}>"
-            PDB_NAME "${ARG_OUTPUT_NAME}-AAX"
-            COMPILE_PDB_NAME "${ARG_OUTPUT_NAME}-AAX")
+            LIBRARY_OUTPUT_DIRECTORY "$<1:${bundle}/Contents/x64>")
+    _makeasound_add_version_resource(${target} .aaxplugin)
 
-    if (ARG_AAX_WCGUID)
-        message(STATUS "${name}: AAX bundle not PACE signed "
-                "(PACE signing is not wired up on Windows yet)")
+    # Either Artifact Signing file named picks Artifact Signing, which then needs
+    # both to exist: a missing one never falls back to the thumbprint.
+    set(artifact_signing OFF)
+    set(artifact_missing)
+
+    if (MAKEASOUND_PACE_SIGNING_DLIB OR MAKEASOUND_PACE_SIGNING_METADATA)
+        set(artifact_signing ON)
+
+        foreach (file IN ITEMS DLIB METADATA)
+            set(path "${MAKEASOUND_PACE_SIGNING_${file}}")
+
+            if (NOT path)
+                list(APPEND artifact_missing "MAKEASOUND_PACE_SIGNING_${file} is not set")
+            elseif (NOT EXISTS "${path}")
+                list(APPEND artifact_missing "MAKEASOUND_PACE_SIGNING_${file} ${path} does not exist")
+            endif ()
+        endforeach ()
     endif ()
 
-    if (MAKEASOUND_INSTALL_PLUGINS)
-        set(common_files "$ENV{CommonProgramFiles}")
+    if (NOT ARG_AAX_WCGUID)
+    elseif (artifact_missing)
+        list(JOIN artifact_missing "; " missing)
+        _makeasound_aax_not_pace_signed(${name} "Artifact Signing: ${missing}")
+    elseif (EXISTS "${MAKEASOUND_PACE_WRAPTOOL}" AND EXISTS "${MAKEASOUND_PACE_SIGNTOOL}"
+            AND (artifact_signing OR MAKEASOUND_PACE_SIGN_ID))
+        set(signing_args)
 
-        if (NOT common_files)
-            set(common_files "C:/Program Files/Common Files")
+        if (artifact_signing)
+            list(APPEND signing_args
+                    -D "SIGNING_DLIB=${MAKEASOUND_PACE_SIGNING_DLIB}"
+                    -D "SIGNING_METADATA=${MAKEASOUND_PACE_SIGNING_METADATA}")
+        else ()
+            list(APPEND signing_args -D "SIGN_ID=${MAKEASOUND_PACE_SIGN_ID}")
         endif ()
 
-        file(TO_CMAKE_PATH "${common_files}/Avid/Audio/Plug-Ins" install_dir)
-
         add_custom_command(TARGET ${target} POST_BUILD
-                COMMAND ${CMAKE_COMMAND} -D "SOURCE=${bundle}" -D "DEST_DIR=${install_dir}"
-                        -P "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/InstallPluginBundle.cmake"
+                COMMAND ${CMAKE_COMMAND}
+                        -D "WRAPTOOL=${MAKEASOUND_PACE_WRAPTOOL}"
+                        -D "ACCOUNT=${MAKEASOUND_PACE_ACCOUNT}"
+                        -D "SIGNTOOL=${MAKEASOUND_PACE_SIGNTOOL}"
+                        ${signing_args}
+                        -D "WCGUID=${ARG_AAX_WCGUID}"
+                        -D "BUNDLE=${bundle}"
+                        -D "VERIFY=${bundle}/Contents/x64/${ARG_OUTPUT_NAME}.aaxplugin"
+                        -D "TIMEOUT=${MAKEASOUND_PACE_TIMEOUT}"
+                        -D "REQUIRED=${MAKEASOUND_PACE_REQUIRED}"
+                        -P "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/SignAAXBundle.cmake"
                 VERBATIM)
+    else ()
+        _makeasound_aax_not_pace_signed(${name} "needs wraptool, signtool, and either "
+                "MAKEASOUND_PACE_SIGN_ID or both MAKEASOUND_PACE_SIGNING_DLIB and "
+                "MAKEASOUND_PACE_SIGNING_METADATA")
     endif ()
+
+    set(common_files "$ENV{CommonProgramFiles}")
+
+    if (NOT common_files)
+        set(common_files "C:/Program Files/Common Files")
+    endif ()
+
+    file(TO_CMAKE_PATH "${common_files}/Avid/Audio/Plug-Ins" install_dir)
+
+    _makeasound_install_bundle(${target} "${bundle}" "${install_dir}")
 endfunction()

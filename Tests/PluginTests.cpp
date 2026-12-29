@@ -10,14 +10,13 @@
 #include <NanoTest/NanoTest.h>
 
 #include <eacp/Core/Threads/EventLoop.h>
+#include <eacp/Core/Threads/TaskSemaphore.h>
+#include <eacp/Core/Threads/Thread.h>
 
 #include <atomic>
-#include <chrono>
 #include <cmath>
-#include <future>
 #include <stdexcept>
 #include <string>
-#include <thread>
 #include <vector>
 
 namespace MakeASound
@@ -93,9 +92,11 @@ struct RecordingListener : HostEditListener
     void performParameterEdit(int, float) noexcept override {}
     void endParameterEdit(int) noexcept override {}
     void latencyChanged() noexcept override { ++latency; }
+    void tailChanged() noexcept override { ++tail; }
     void parameterInfoChanged() noexcept override { ++info; }
 
     int latency = 0;
+    int tail = 0;
     int info = 0;
 };
 
@@ -162,8 +163,8 @@ std::string sessionDocument(float gain, const std::string& preset)
 
 void loadOffMessageThread(PluginWrapper& wrapper, const std::string& document)
 {
-    auto host =
-        std::thread([&] { wrapper.loadState(document, StateContext::Session); });
+    auto host = eacp::Threads::Thread(
+        [&] { wrapper.loadState(document, StateContext::Session); });
     host.join();
 }
 
@@ -178,6 +179,52 @@ auto tDescribeModule = test("Plugin/theModuleCreatesItsPlugins") = []
     auto echo = PluginWrapper(module.plugins[1].create());
     check(echo.plugin().name() == "Synth");
     check(Module::lastCreated == &echo.plugin());
+};
+
+using MakeASound::FourCC;
+
+static_assert(FourCC("aumu").toUint32() == 0x61756d75u);
+
+auto tFourCCText = test("Plugin/aFourCCIsFourPrintableCharacters") = []
+{
+    check(FourCC::fromUint32(0x61756d75u) == FourCC("aumu"));
+    check(FourCC::fromString("dls ") == FourCC("dls "));
+    check(FourCC::fromString("Gain") == FourCC("Gain"));
+    check(FourCC::fromString("    ") == FourCC("    "));
+    check(FourCC::fromString("~!:/") == FourCC("~!:/"));
+
+    check(!FourCC::fromString(""));
+    check(!FourCC::fromString("Gai"));
+    check(!FourCC::fromString("Gains"));
+    check(!FourCC::fromString("Ga\x01n"));
+    check(!FourCC::fromString("Gai\x7f"));
+    check(!FourCC::fromString(std::string_view {"Ga\0n", 4}));
+    check(!FourCC::fromString("G\xc3\xa9n"));
+    check(!FourCC::fromString("\xa9Gai"));
+};
+
+auto tFourCCRoundTrip = test("Plugin/aFourCCRoundTripsThroughTextAndItsWord") = []
+{
+    for (auto text: {"Gain", "aufx", "dls ", "MaSo", "~!:/"})
+    {
+        auto code = FourCC::fromString(text);
+
+        check(code.has_value());
+        check(code->toString() == text);
+        check(FourCC::fromUint32(code->toUint32()) == *code);
+    }
+
+    for (auto word: {0u, 0x01020304u, 0x7f8090ffu, 0xffffffffu})
+    {
+        auto code = FourCC::fromUint32(word);
+
+        check(code.toUint32() == word);
+        check(code.toString().size() == 4);
+        check(!code.isPrintable());
+    }
+
+    check(FourCC::fromUint32(0x4d61536fu).toString() == "MaSo");
+    check(FourCC().toString() == std::string(4, '\0'));
 };
 
 auto tAcceptsDeclared = test("Plugin/theDefaultAcceptsOnlyTheDeclaredLayout") = []
@@ -226,6 +273,23 @@ auto tFractionalRate = test("Plugin/prepareHandsThePluginTheRateUnrounded") = []
     wrapper.prepare(44055.94, blockSize);
     check(plugin.spec.sampleRate == 44055.94);
     check(plugin.spec.roundedSampleRate() == 44056);
+};
+
+auto tOfflinePrepare =
+    test("Plugin/prepareHandsThePluginOfflineAndTheBlocksAgree") = []
+{
+    auto wrapper = makeWrapper();
+    auto& plugin = pluginOf<GainPlugin>(wrapper);
+
+    wrapper.prepare(48000, blockSize, true);
+    check(plugin.spec.isOffline);
+    wrapper.process();
+    check(plugin.offline);
+
+    wrapper.prepare(48000, blockSize);
+    check(!plugin.spec.isOffline);
+    wrapper.process();
+    check(!plugin.offline);
 };
 
 auto tHostName = test("Plugin/theWrapperHandsThePluginTheHostName") = []
@@ -502,8 +566,8 @@ auto tDeferredLoad = test("Plugin/loadStateAppliesParametersNowAndTheRestLater")
     auto wrapper = makeWrapper();
     auto& plugin = pluginOf<GainPlugin>(wrapper);
 
-    auto host =
-        std::thread([&] { wrapper.loadState(document, StateContext::Session); });
+    auto host = eacp::Threads::Thread(
+        [&] { wrapper.loadState(document, StateContext::Session); });
     host.join();
 
     check(near(plugin.params.gain.get(), 6.f));
@@ -518,8 +582,8 @@ auto tLoadPastTeardown = test("Plugin/aLoadQueuedPastTeardownDrops") = []
 
     {
         auto wrapper = makeWrapper<CountingGainPlugin>();
-        auto host =
-            std::thread([&] { wrapper.loadState(document, StateContext::Session); });
+        auto host = eacp::Threads::Thread(
+            [&] { wrapper.loadState(document, StateContext::Session); });
         host.join();
     }
 
@@ -527,8 +591,8 @@ auto tLoadPastTeardown = test("Plugin/aLoadQueuedPastTeardownDrops") = []
     check(deferredLoads == 0);
 
     auto alive = makeWrapper<CountingGainPlugin>();
-    auto host =
-        std::thread([&] { alive.loadState(document, StateContext::Session); });
+    auto host = eacp::Threads::Thread(
+        [&] { alive.loadState(document, StateContext::Session); });
     host.join();
 
     check(pumpUntil([] { return deferredLoads == 1; }));
@@ -548,7 +612,7 @@ auto tTrackInfo = test("Plugin/trackInfoReachesThePluginOnTheMessageThread") = [
     check(plugin.trackInfoHeard == plugin.trackInfo());
 
     // Off the message thread it is queued there.
-    auto host = std::thread(
+    auto host = eacp::Threads::Thread(
         [&] { wrapper.setTrackInfo({.isValid = true, .name = "Bass"}); });
     host.join();
     check(plugin.trackInfo().name == "Lead Vocal");
@@ -562,7 +626,7 @@ auto tTrackInfoPastTeardown = test("Plugin/trackInfoQueuedPastTeardownDrops") = 
 {
     {
         auto wrapper = makeWrapper();
-        auto host = std::thread(
+        auto host = eacp::Threads::Thread(
             [&] { wrapper.setTrackInfo({.isValid = true, .name = "Gone"}); });
         host.join();
     }
@@ -632,14 +696,20 @@ auto tSaveOffMessageThread =
     wrapper.setParameter(0, 3.f);
 
     // Nothing pumps the message thread here, so a save that marshalled would hang.
-    auto saving =
-        std::async(std::launch::async,
-                   [&] { return wrapper.saveState(StateContext::Session); });
+    auto saved = std::string();
+    auto done = eacp::Threads::BinarySemaphore();
+    auto saving = eacp::Threads::Thread(
+        [&]
+        {
+            saved = wrapper.saveState(StateContext::Session);
+            done.release();
+        });
 
-    check(saving.wait_for(std::chrono::seconds(5)) == std::future_status::ready);
+    check(done.tryAcquireFor(eacp::Time::MS {5000}));
+    saving.join();
 
     auto loaded = makeWrapper();
-    loaded.loadState(saving.get(), StateContext::Session);
+    loaded.loadState(saved, StateContext::Session);
     check(near(pluginOf<GainPlugin>(loaded).params.gain.get(), 3.f));
     check(pluginOf<GainPlugin>(loaded).state.preset == "Snapshot");
 };
@@ -653,17 +723,19 @@ auto tPresetOffMessageThread =
     plugin.state.markChanged();
     wrapper.setParameter(4, 0.9f);
 
-    auto saving =
-        std::async(std::launch::async,
-                   [&]
-                   {
-                       return std::pair {wrapper.saveState(StateContext::Preset),
-                                         wrapper.saveState(StateContext::Session)};
-                   });
+    auto preset = std::string();
+    auto session = std::string();
+    auto done = eacp::Threads::BinarySemaphore();
+    auto saving = eacp::Threads::Thread(
+        [&]
+        {
+            preset = wrapper.saveState(StateContext::Preset);
+            session = wrapper.saveState(StateContext::Session);
+            done.release();
+        });
 
-    check(saving.wait_for(std::chrono::seconds(5)) == std::future_status::ready);
-
-    auto [preset, session] = saving.get();
+    check(done.tryAcquireFor(eacp::Time::MS {5000}));
+    saving.join();
     check(!contains(preset, "Width"));
     check(contains(preset, R"("preset":"Shared")"));
     check(contains(session, R"("Width":0.9)"));
@@ -673,28 +745,26 @@ auto tThrowingSave = test("Plugin/aThrowingMarshalledSaveReachesTheCaller") = []
 {
     auto wrapper = makeWrapper<ThrowingPlugin>();
 
-    auto saving = std::async(std::launch::async,
-                             [&]
-                             {
-                                 try
-                                 {
-                                     wrapper.saveState(StateContext::Session);
-                                 }
-                                 catch (const std::runtime_error&)
-                                 {
-                                     return true;
-                                 }
-
-                                 return false;
-                             });
-
-    check(pumpUntil(
+    auto caught = false;
+    auto done = std::atomic<bool> {false};
+    auto saving = eacp::Threads::Thread(
         [&]
         {
-            return saving.wait_for(std::chrono::seconds(0))
-                   == std::future_status::ready;
-        }));
-    check(saving.get());
+            try
+            {
+                wrapper.saveState(StateContext::Session);
+            }
+            catch (const std::runtime_error&)
+            {
+                caught = true;
+            }
+
+            done = true;
+        });
+
+    check(pumpUntil([&] { return done.load(); }));
+    saving.join();
+    check(caught);
 };
 
 auto tDetached = test("Plugin/busesAreDetachedAfterEveryBlock") = []
@@ -856,6 +926,390 @@ auto tMidiCapacity = test("Plugin/pushMidiInDropsPastCapacity") = []
     check(accepted == ProcessContext::defaultMidiCapacity);
 };
 
+bool sameChange(const ParameterChange& change,
+                int index,
+                int offset,
+                int ramp,
+                float value,
+                float previous)
+{
+    return change.index == index && change.sampleOffset == offset
+           && change.rampSamples == ramp && near(change.value, value)
+           && near(change.previousValue, previous);
+}
+
+// One block as an adapter drives one, after its pushes.
+void runAutomatedBlock(PluginWrapper& wrapper, int numSamples = blockSize)
+{
+    wrapper.applyParameterChanges(numSamples);
+    wrapper.process();
+}
+
+auto tParamIndex = test("Plugin/aParameterKnowsItsIndex") = []
+{
+    auto wrapper = makeWrapper<AutomationPlugin>();
+    const auto& list = wrapper.plugin().parameters();
+    auto& params = pluginOf<AutomationPlugin>(wrapper).params;
+
+    for (auto i = 0; i < list.size(); ++i)
+        check(list[i].index() == i);
+
+    check(params.level.index() == 2);
+    check(list[list.bypassIndex()].index() == 3);
+    check(FloatParam("Loose", 0.f, 1.f, 0.f).index() == -1);
+};
+
+auto tChangesSorted = test("Plugin/parameterChangesArriveSortedWithTheirStart") = []
+{
+    auto wrapper = makeWrapper<AutomationPlugin>();
+    auto& plugin = pluginOf<AutomationPlugin>(wrapper);
+
+    check(wrapper.pushParameterChange(0, 40, 0.8f));
+    check(wrapper.pushParameterChange(0, 10, 0.4f));
+    check(wrapper.pushParameterChange(2, 10, 1.f));
+    check(wrapper.pushParameterChange(0, 10, 0.6f));
+    check(!wrapper.pushParameterChange(-1, 0, 0.5f));
+    check(!wrapper.pushParameterChange(99, 0, 0.5f));
+
+    runAutomatedBlock(wrapper);
+
+    check(plugin.numChanges == 4);
+    check(sameChange(plugin.changes[0], 0, 10, 0, 0.4f, 0.f));
+    check(sameChange(plugin.changes[1], 2, 10, 0, 1.f, 0.5f));
+    check(sameChange(plugin.changes[2], 0, 10, 0, 0.6f, 0.4f));
+    check(sameChange(plugin.changes[3], 0, 40, 0, 0.8f, 0.6f));
+    check(near(plugin.amountSeen, 0.8f));
+    check(near(plugin.params.level.get(), 1.f));
+
+    runAutomatedBlock(wrapper);
+    check(plugin.numChanges == 0);
+    check(near(plugin.params.amount.get(), 0.8f));
+};
+
+auto tChangesClamped =
+    test("Plugin/parameterChangeOffsetsAreClampedIntoTheBlock") = []
+{
+    auto wrapper = makeWrapper<AutomationPlugin>();
+    auto& plugin = pluginOf<AutomationPlugin>(wrapper);
+
+    wrapper.pushParameterChange(0, 500, 0.4f);
+    wrapper.pushParameterChange(0, -5, 0.2f);
+    runAutomatedBlock(wrapper);
+
+    // A step before the block is already in effect at sample 0.
+    check(plugin.numChanges == 2);
+    check(sameChange(plugin.changes[0], 0, 0, 0, 0.2f, 0.2f));
+    check(sameChange(plugin.changes[1], 0, blockSize - 1, 0, 0.4f, 0.2f));
+};
+
+auto tRampTrimmed = test("Plugin/aRampThatBeganBeforeTheBlockIsTrimmed") = []
+{
+    auto wrapper = makeWrapper<AutomationPlugin>();
+    auto& plugin = pluginOf<AutomationPlugin>(wrapper);
+
+    wrapper.pushParameterChange(0, -10, 1.f, 20);
+    wrapper.pushParameterChange(2, -30, 0.8f, 20);
+    runAutomatedBlock(wrapper);
+
+    check(plugin.numChanges == 2);
+    check(sameChange(plugin.changes[0], 0, 0, 10, 1.f, 0.5f));
+    check(near(plugin.changes[0].valueAt(10), 1.f));
+    check(sameChange(plugin.changes[1], 2, 0, 0, 0.8f, 0.8f));
+    check(near(plugin.amountSeen, 1.f));
+};
+
+auto tRampPastBlock = test("Plugin/aRampStartingPastTheBlockStartsAtItsEnd") = []
+{
+    auto wrapper = makeWrapper<AutomationPlugin>();
+    auto& plugin = pluginOf<AutomationPlugin>(wrapper);
+
+    wrapper.pushParameterChange(0, 100, 1.f, 50);
+    runAutomatedBlock(wrapper);
+
+    check(plugin.numChanges == 1);
+    check(sameChange(plugin.changes[0], 0, blockSize - 1, 50, 1.f, 0.f));
+    check(near(plugin.amountSeen, 0.02f));
+
+    runAutomatedBlock(wrapper);
+    check(plugin.numChanges == 1);
+    check(sameChange(plugin.changes[0], 0, 0, 49, 1.f, 0.02f));
+};
+
+auto tSteppedSnapped = test("Plugin/aSteppedParameterChangeIsSnapped") = []
+{
+    auto wrapper = makeWrapper<AutomationPlugin>();
+    auto& plugin = pluginOf<AutomationPlugin>(wrapper);
+
+    wrapper.pushParameterChange(1, 4, 0.3f);
+    runAutomatedBlock(wrapper);
+
+    check(plugin.numChanges == 1);
+    check(sameChange(plugin.changes[0], 1, 4, 0, 0.25f, 0.f));
+    check(plugin.params.mode.getIndex() == 1);
+};
+
+auto tRampCarried = test("Plugin/aRampPastTheBlockIsCarriedIntoTheNext") = []
+{
+    auto wrapper = makeWrapper<AutomationPlugin>();
+    auto& plugin = pluginOf<AutomationPlugin>(wrapper);
+
+    check(wrapper.pushParameterChange(0, 32, 1.f, 64));
+    runAutomatedBlock(wrapper);
+
+    check(plugin.numChanges == 1);
+    check(sameChange(plugin.changes[0], 0, 32, 64, 1.f, 0.f));
+    check(near(plugin.amountSeen, 0.5f));
+
+    wrapper.applyParameterChanges(blockSize);
+    check(wrapper.appliedParameters().size() == 1);
+    check(wrapper.appliedParameters()[0] == 0);
+    wrapper.process();
+
+    check(plugin.numChanges == 1);
+    check(sameChange(plugin.changes[0], 0, 0, 32, 1.f, 0.5f));
+    check(near(plugin.amountSeen, 1.f));
+
+    runAutomatedBlock(wrapper);
+    check(plugin.numChanges == 0);
+};
+
+auto tRampSuperseded = test("Plugin/aLaterChangeSupersedesACarriedRamp") = []
+{
+    auto wrapper = makeWrapper<AutomationPlugin>();
+    auto& plugin = pluginOf<AutomationPlugin>(wrapper);
+
+    wrapper.pushParameterChange(0, 0, 1.f, 2 * blockSize);
+    runAutomatedBlock(wrapper);
+    check(near(plugin.amountSeen, 0.5f));
+
+    wrapper.pushParameterChange(0, 16, 0.2f);
+    runAutomatedBlock(wrapper);
+
+    check(plugin.numChanges == 2);
+    check(sameChange(plugin.changes[0], 0, 0, blockSize, 1.f, 0.5f));
+    check(sameChange(plugin.changes[1], 0, 16, 0, 0.2f, 0.625f));
+    check(near(plugin.amountSeen, 0.2f));
+
+    runAutomatedBlock(wrapper);
+    check(plugin.numChanges == 0);
+};
+
+auto tRampHeld = test("Plugin/aHeldParameterDropsPushesAndCarriedRamps") = []
+{
+    auto wrapper = makeWrapper<AutomationPlugin>();
+    auto& plugin = pluginOf<AutomationPlugin>(wrapper);
+
+    wrapper.pushParameterChange(0, 0, 1.f, 2 * blockSize);
+    runAutomatedBlock(wrapper);
+
+    wrapper.holdParameter(0);
+    check(!wrapper.pushParameterChange(0, 8, 0.9f));
+    runAutomatedBlock(wrapper);
+
+    check(plugin.numChanges == 0);
+    check(near(plugin.amountSeen, 0.5f));
+
+    wrapper.releaseParameter(0);
+    runAutomatedBlock(wrapper);
+    check(plugin.numChanges == 0);
+    check(near(plugin.amountSeen, 0.5f));
+};
+
+auto tChangesOverflow = test("Plugin/aFullChangeListStillLandsTheLastValue") = []
+{
+    auto wrapper = makeWrapper<AutomationPlugin>();
+    auto& plugin = pluginOf<AutomationPlugin>(wrapper);
+    auto capacity = ProcessContext::defaultParameterChangeCapacity;
+    auto accepted = 0;
+
+    // The amount's ramp would carry, but the dropped push's value wins.
+    check(wrapper.pushParameterChange(0, 0, 1.f, 10 * blockSize));
+
+    for (auto i = 1; i < capacity; ++i)
+        accepted += wrapper.pushParameterChange(2, i % blockSize, 0.1f) ? 1 : 0;
+
+    check(accepted == capacity - 1);
+    check(!wrapper.pushParameterChange(0, 5, 0.75f));
+    check(!wrapper.pushParameterChange(2, 5, 0.3f));
+
+    runAutomatedBlock(wrapper);
+
+    check(plugin.totalChanges == capacity);
+    check(near(plugin.amountSeen, 0.75f));
+    check(near(plugin.params.level.get(), 0.3f));
+
+    runAutomatedBlock(wrapper);
+    check(plugin.numChanges == 0);
+    check(near(plugin.amountSeen, 0.75f));
+};
+
+auto tChangesFlushed = test("Plugin/aZeroLengthApplyCompletesEveryChange") = []
+{
+    auto wrapper = makeWrapper<AutomationPlugin>();
+    auto& plugin = pluginOf<AutomationPlugin>(wrapper);
+
+    wrapper.pushParameterChange(0, 10, 1.f, 1000);
+    wrapper.pushParameterChange(2, 3, 0.1f);
+    wrapper.applyParameterChanges(0);
+
+    check(near(plugin.params.amount.get(), 1.f));
+    check(near(plugin.params.level.get(), 0.1f));
+
+    runAutomatedBlock(wrapper);
+    check(plugin.processed == 1);
+    check(plugin.numChanges == 0);
+};
+
+auto tNoPushes = test("Plugin/aBlockWithoutPushesLeavesTheValues") = []
+{
+    auto wrapper = makeWrapper<AutomationPlugin>();
+    auto& plugin = pluginOf<AutomationPlugin>(wrapper);
+
+    wrapper.setNormalizedParameter(0, 0.3f);
+    wrapper.process();
+
+    check(plugin.numChanges == 0);
+    check(near(plugin.amountSeen, 0.3f));
+
+    runAutomatedBlock(wrapper);
+    check(plugin.numChanges == 0);
+    check(wrapper.appliedParameters().empty());
+    check(near(plugin.amountSeen, 0.3f));
+};
+
+// A block whose amount ramp from 0 to 1 runs two blocks: half way at its end.
+void carryAmountRamp(PluginWrapper& wrapper)
+{
+    wrapper.pushParameterChange(0, 0, 1.f, 2 * blockSize);
+    runAutomatedBlock(wrapper);
+    check(near(wrapper.getNormalizedParameter(0), 0.5f));
+}
+
+auto tCarryAfterWrite = test("Plugin/aWriteBetweenBlocksEndsACarriedRamp") = []
+{
+    auto wrapper = makeWrapper<AutomationPlugin>();
+    auto& plugin = pluginOf<AutomationPlugin>(wrapper);
+
+    carryAmountRamp(wrapper);
+    wrapper.setNormalizedParameter(0, 0.2f);
+    runAutomatedBlock(wrapper);
+
+    check(plugin.numChanges == 0);
+    check(near(plugin.amountSeen, 0.2f));
+};
+
+auto tCarryAfterLoad = test("Plugin/aLoadBetweenBlocksEndsACarriedRamp") = []
+{
+    auto source = makeWrapper<AutomationPlugin>();
+    pluginOf<AutomationPlugin>(source).params.amount.setValue(0.3f);
+    auto document = source.saveState(StateContext::Session);
+
+    auto wrapper = makeWrapper<AutomationPlugin>();
+    auto& plugin = pluginOf<AutomationPlugin>(wrapper);
+
+    carryAmountRamp(wrapper);
+    wrapper.loadState(document, StateContext::Session);
+    runAutomatedBlock(wrapper);
+
+    check(plugin.numChanges == 0);
+    check(near(plugin.amountSeen, 0.3f));
+};
+
+auto tCarryAcrossLayout = test("Plugin/aNewLayoutLandsACarriedRampOnItsTarget") = []
+{
+    auto wrapper = makeWrapper<AutomationPlugin>();
+    auto& plugin = pluginOf<AutomationPlugin>(wrapper);
+
+    carryAmountRamp(wrapper);
+    check(wrapper.setLayout(wrapper.busLayout()));
+    check(near(plugin.params.amount.get(), 1.f));
+
+    runAutomatedBlock(wrapper);
+    check(plugin.numChanges == 0);
+    check(near(plugin.amountSeen, 1.f));
+};
+
+auto tCarryAcrossReset = test("Plugin/aResetLandsACarriedRampOnItsTarget") = []
+{
+    auto wrapper = makeWrapper<AutomationPlugin>();
+    auto& plugin = pluginOf<AutomationPlugin>(wrapper);
+
+    carryAmountRamp(wrapper);
+    wrapper.reset();
+    check(near(plugin.params.amount.get(), 1.f));
+
+    runAutomatedBlock(wrapper);
+    check(plugin.numChanges == 0);
+};
+
+auto tHoldBeforeApply = test("Plugin/aHoldBetweenPushAndApplyDropsThePush") = []
+{
+    auto wrapper = makeWrapper<AutomationPlugin>();
+    auto& plugin = pluginOf<AutomationPlugin>(wrapper);
+
+    check(wrapper.pushParameterChange(0, 5, 0.9f));
+    wrapper.holdParameter(0);
+    runAutomatedBlock(wrapper);
+    wrapper.releaseParameter(0);
+
+    check(plugin.numChanges == 0);
+    check(near(plugin.amountSeen, 0.f));
+    check(wrapper.appliedParameters().empty());
+};
+
+auto tTwoCarries = test("Plugin/twoParametersCarryTogether") = []
+{
+    auto wrapper = makeWrapper<AutomationPlugin>();
+    auto& plugin = pluginOf<AutomationPlugin>(wrapper);
+
+    wrapper.pushParameterChange(0, 0, 1.f, 2 * blockSize);
+    wrapper.pushParameterChange(2, 0, 0.f, 2 * blockSize);
+    runAutomatedBlock(wrapper);
+    runAutomatedBlock(wrapper);
+
+    check(plugin.numChanges == 2);
+    check(sameChange(plugin.changes[0], 0, 0, blockSize, 1.f, 0.5f));
+    check(sameChange(plugin.changes[1], 2, 0, blockSize, 0.f, 0.25f));
+    check(near(plugin.amountSeen, 1.f));
+    check(near(plugin.params.level.get(), 0.f));
+};
+
+auto tCarryEndsOnBoundary = test("Plugin/aCarryEndingOnTheBlockBoundaryStops") = []
+{
+    auto wrapper = makeWrapper<AutomationPlugin>();
+    auto& plugin = pluginOf<AutomationPlugin>(wrapper);
+
+    carryAmountRamp(wrapper);
+    runAutomatedBlock(wrapper);
+    check(plugin.numChanges == 1);
+    check(near(plugin.amountSeen, 1.f));
+
+    runAutomatedBlock(wrapper);
+    check(plugin.numChanges == 0);
+};
+
+auto tApplyTwice = test("Plugin/aSecondApplyInABlockDoesNothing") = []
+{
+    auto wrapper = makeWrapper<AutomationPlugin>();
+    auto& plugin = pluginOf<AutomationPlugin>(wrapper);
+
+    check(wrapper.pushParameterChange(0, 0, 1.f, 2 * blockSize));
+    check(wrapper.pushParameterChange(2, 10, 0.4f));
+    wrapper.applyParameterChanges(blockSize);
+    check(!wrapper.pushParameterChange(2, 20, 0.9f));
+    wrapper.applyParameterChanges(blockSize);
+    wrapper.process();
+
+    check(plugin.numChanges == 2);
+    check(sameChange(plugin.changes[1], 2, 10, 0, 0.4f, 0.5f));
+    check(near(plugin.amountSeen, 0.5f));
+    check(near(plugin.params.level.get(), 0.4f));
+
+    runAutomatedBlock(wrapper);
+    check(plugin.numChanges == 1);
+    check(near(plugin.amountSeen, 1.f));
+};
+
 auto tMidiOut = test("Plugin/midiOutIsClearedEveryBlockAndReadable") = []
 {
     auto wrapper = makeWrapper<SynthPlugin>();
@@ -931,15 +1385,19 @@ auto tListener = test("Plugin/hostNotificationsReachTheListener") = []
     auto& plugin = wrapper.plugin();
 
     plugin.notifyHostLatencyChanged();
+    plugin.notifyHostTailChanged();
 
     auto listener = RecordingListener {};
     plugin.setHostEditListener(&listener);
     plugin.notifyHostLatencyChanged();
+    check(listener.tail == 0);
+    plugin.notifyHostTailChanged();
     plugin.notifyHostParameterInfoChanged();
     plugin.notifyHostParameterInfoChanged();
 
     check(plugin.hostEditListener() == &listener);
     check(listener.latency == 1);
+    check(listener.tail == 1);
     check(listener.info == 2);
 };
 
@@ -1750,7 +2208,7 @@ auto tForeignDeferred = test("Plugin/aForeignStateFromAnotherThreadLoadsLater") 
     {
         // The bytes go before the load runs: the wrapper keeps its own copy.
         auto bytes = std::string {legacyBlob};
-        auto host = std::thread(
+        auto host = eacp::Threads::Thread(
             [&] { taken = wrapper.loadForeignState(foreignState(bytes, true)); });
         host.join();
     }
@@ -1776,8 +2234,8 @@ auto tForeignThenNative =
     auto wrapper = makeWrapper<LegacyEffect>();
     auto& plugin = pluginOf<LegacyEffect>(wrapper);
 
-    auto host =
-        std::thread([&] { wrapper.loadForeignState(foreignState(legacyBlob)); });
+    auto host = eacp::Threads::Thread(
+        [&] { wrapper.loadForeignState(foreignState(legacyBlob)); });
     host.join();
 
     wrapper.loadState(document, StateContext::Session);
@@ -1794,8 +2252,8 @@ auto tNativeThenForeign = test("Plugin/aForeignStateDropsAQueuedNativeLoad") = [
     auto wrapper = makeWrapper<LegacyEffect>();
     auto& plugin = pluginOf<LegacyEffect>(wrapper);
 
-    auto host =
-        std::thread([&] { wrapper.loadState(document, StateContext::Session); });
+    auto host = eacp::Threads::Thread(
+        [&] { wrapper.loadState(document, StateContext::Session); });
     host.join();
     check(near(plugin.params.cutoff.get(), 100.f));
 
@@ -1815,8 +2273,8 @@ auto tForeignTwice = test("Plugin/onlyTheLatestQueuedForeignStateRuns") = []
 
     for (const auto* bytes: {&legacyBlob, &second})
     {
-        auto host =
-            std::thread([&] { wrapper.loadForeignState(foreignState(*bytes)); });
+        auto host = eacp::Threads::Thread(
+            [&] { wrapper.loadForeignState(foreignState(*bytes)); });
         host.join();
     }
 
@@ -1833,8 +2291,8 @@ auto tForeignTeardown = test("Plugin/aForeignStateQueuedPastTeardownDrops") = []
 
     {
         auto wrapper = makeWrapper<LegacyEffect>();
-        auto host =
-            std::thread([&] { wrapper.loadForeignState(foreignState(legacyBlob)); });
+        auto host = eacp::Threads::Thread(
+            [&] { wrapper.loadForeignState(foreignState(legacyBlob)); });
         host.join();
     }
 
@@ -1989,8 +2447,8 @@ auto tQuietLoad = test("Plugin/aLoadAndItsRestagingNeverDirtyTheHost") = []
 
     // A load from the host's own thread, whose rest runs here later.
     auto document = restagingDocument("Lead");
-    auto host =
-        std::thread([&] { wrapper.loadState(document, StateContext::Session); });
+    auto host = eacp::Threads::Thread(
+        [&] { wrapper.loadState(document, StateContext::Session); });
     host.join();
 
     check(pumpUntil([&] { return plugin.state.preset == "Lead"; }));
@@ -2020,8 +2478,8 @@ auto tQuietSave = test("Plugin/aSaveThatCapturesStateNeverDirtiesTheHost") = []
 
     // Off the message thread the host reads the snapshot, which holds it too.
     auto offThread = std::string();
-    auto host =
-        std::thread([&] { offThread = wrapper.saveState(StateContext::Session); });
+    auto host = eacp::Threads::Thread(
+        [&] { offThread = wrapper.saveState(StateContext::Session); });
     host.join();
     check(contains(offThread, R"("captured":"Capture 2")"));
 

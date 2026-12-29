@@ -8,10 +8,13 @@
 #include "AllocationProbe.h"
 
 #include <MakeASound/MakeASound.h>
+#include <MakeASound/Convolution/MakeASoundConvolution.h>
 #include <MakeASound/DSP/MakeASoundDSP.h>
 #include <MakeASound/Common/Algorithms.h>
 #include <MakeASound/MIDI/MidiParser.h>
 #include <MakeASound/MiniAudio/MiniAudioDeviceManager.h>
+
+#include <eacp/Core/Utils/Time.h>
 
 #include <NanoTest/NanoTest.h>
 
@@ -20,6 +23,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <new>
 #include <optional>
 #include <string>
@@ -45,6 +49,7 @@ using MakeASound::MidiTimePoint;
 using MakeASound::ProcessContext;
 using MakeASound::Processor;
 using MakeASound::ProcessSpec;
+using MakeASound::SampleFifo;
 using MakeASound::Span;
 using MakeASound::SPSCQueue;
 using MakeASound::MIDI::Event;
@@ -217,6 +222,52 @@ auto tAddFromRoom = test("Allocations/midiBufferMergesIntoRoomItAlreadyHas") = [
 
     check(count == 0);
     check(destination.size() == 96);
+};
+
+auto tLongSysExArena =
+    test("Allocations/aLongSysExGoesThroughTheArenaOffTheHeap") = []
+{
+    // Past the inline size a dump is copied into the arena reserved up front;
+    // adding, referring, merging, sorting, encoding, overflowing and clearing all
+    // stay off the heap, the drop included.
+    auto dump = std::vector<std::uint8_t>(4000, 0x11);
+    dump.front() = 0xF0;
+    dump.back() = 0xF7;
+
+    auto source = MakeASound::MIDI::Buffer {};
+    source.reserve(16);
+    source.reserveSysEx(10000);
+
+    auto destination = MakeASound::MIDI::Buffer {};
+    destination.reserve(16);
+    destination.reserveSysEx(10000);
+
+    auto accepted = 0;
+    auto wireSize = 0;
+
+    auto count = allocationsIn(
+        [&]
+        {
+            source.clear();
+            destination.clear();
+            accepted += source.addSysEx(dump.data(), 4000, 8) ? 1 : 0;
+            accepted +=
+                source.add(Event::sysExReferring(dump.data(), 4000, 2)) ? 1 : 0;
+            source.add(Event::noteOn(0, 60, 1.f, 4));
+            source.sortByOffset();
+
+            destination.addFrom(source);
+            accepted += destination.addSysEx(dump.data(), 4000) ? 1 : 0;
+
+            auto scratch = MakeASound::MIDI::RawBytes {};
+            for (const auto& event: destination)
+                wireSize += MakeASound::MIDI::wireBytes(event, scratch).size();
+        });
+
+    check(count == 0);
+    check(accepted == 2 && destination.size() == 3);
+    check(destination.sysExDropped() == 1);
+    check(wireSize == 8000 + 3);
 };
 
 auto tAddFromGrowsOnce =
@@ -539,6 +590,23 @@ auto tBufferSetSizeReuses = test("Allocations/bufferSetSizeReusesItsCapacity") =
     check(buffer.getNumSamples() == 512);
 };
 
+auto tDoubleBufferSetSizeReuses =
+    test("Allocations/doubleBufferSetSizeReusesItsCapacity") = []
+{
+    auto buffer = MakeASound::SampleBuffer<double> {2, 512};
+
+    auto count = allocationsIn(
+        [&]
+        {
+            buffer.setSize(2, 256);
+            buffer.setSize(1, 512);
+            buffer.setSize(2, 512);
+        });
+
+    check(count == 0);
+    check(buffer.getNumSamples() == 512);
+};
+
 auto tInsertionSort = test("Allocations/theBlockSortIsInPlace") = []
 {
     auto values = MakeASound::Vector<int> {};
@@ -577,6 +645,35 @@ auto tSpscQueue = test("Allocations/theSpscQueueNeverGrows") = []
 
     check(count == 0);
     check(moved == 200);
+};
+
+auto tSampleFifo = test("Allocations/theSampleFifoNeverGrows") = []
+{
+    auto fifo = SampleFifo {512};
+    auto block = Buffer {2, 100};
+    auto popped = std::array<float, 100> {};
+    auto numConsumed = 0;
+
+    auto count = allocationsIn(
+        [&]
+        {
+            for (auto i = 0; i < 20; ++i)
+            {
+                fifo.pushMono(block);
+                fifo.push(block.getChannel(0));
+                fifo.pop({popped.data(), 100});
+                fifo.popAll([&](MakeASound::ConstChannel part)
+                            { numConsumed += part.size(); });
+            }
+
+            for (auto i = 0; i < 20; ++i)
+                fifo.pushMono(block);
+
+            fifo.discard();
+        });
+
+    check(count == 0);
+    check(numConsumed == 2000);
 };
 
 auto tProcessContext =
@@ -756,6 +853,22 @@ auto tSmootherSteps = test("Allocations/smootherStepsOffTheHeap") = []
     check(smoother.isSmoothing());
 };
 
+auto tSmootherSettles = test("Allocations/smootherSettlesMidBlockOffTheHeap") = []
+{
+    auto smoother = MakeASound::Smoother();
+    smoother.setSampleRate(48000);
+    smoother.setRampTime(0.005f);
+    smoother.setTarget(1.f);
+
+    auto buffer = Buffer(2, 512);
+    buffer.fill(1.f);
+
+    auto count = allocationsIn([&] { smoother.applyGain(buffer); });
+
+    check(count == 0);
+    check(!smoother.isSmoothing());
+};
+
 auto tTestSynthBlock = test("Allocations/testSynthBlockStaysOffTheHeap") = []
 {
     auto synth = MakeASound::DSP::TestSynth();
@@ -786,6 +899,236 @@ auto tTestSynthBlock = test("Allocations/testSynthBlockStaysOffTheHeap") = []
         });
 
     check(count == 0);
+};
+
+int allocationsWhenResampling(double targetRate, int numSourceFrames)
+{
+    constexpr auto sourceRate = 44100.0;
+
+    auto resampler = MakeASound::DSP::SincResampler {sourceRate, targetRate};
+    auto source = Buffer {2, numSourceFrames};
+    auto target = Buffer {2, resampler.getNumOutputFrames(numSourceFrames)};
+    source.fill(0.5f);
+
+    auto count = allocationsIn([&] { resampler.resample(source, target); });
+
+    check(target[1][0] != 0.f);
+    return static_cast<int>(count);
+}
+
+auto tSincResampler = test("Allocations/sincResamplerStaysOffTheHeap") = []
+{
+    constexpr auto exactRate = 48000.0;
+    constexpr auto interpolatedRate = 48001.0;
+    constexpr auto shorterThanTheKernel = 10;
+
+    for (auto targetRate: {exactRate, interpolatedRate})
+    {
+        check(allocationsWhenResampling(targetRate, 4096) == 0);
+        check(allocationsWhenResampling(targetRate, shorterThanTheKernel) == 0);
+    }
+};
+
+auto tFFT = test("Allocations/fftStaysOffTheHeap") = []
+{
+    for (auto size: {2, 1024, 2048})
+    {
+        auto fft = MakeASound::DSP::FFT {size};
+        auto spectrum = fft.makeSpectrum();
+        auto sum = fft.makeSpectrum();
+        auto signals = Buffer {2, size};
+        auto magnitudes = Buffer {1, fft.getNumBins()};
+        signals[0].fill(0.5f);
+
+        auto count = allocationsIn(
+            [&]
+            {
+                fft.forward(signals[0], spectrum);
+                multiplyAdd(spectrum, spectrum, sum);
+                getMagnitudes(sum, magnitudes[0]);
+                fft.inverse(sum, signals[1]);
+            });
+
+        check(count == 0);
+        check(magnitudes[0][0] != 0.f);
+        check(signals[1][0] != 0.f);
+    }
+};
+
+void checkConvolverStaysOffTheHeap(
+    MakeASound::DSP::ConvolverLatency latency,
+    MakeASound::DSP::Detail::PartitionLength partitionLength)
+{
+    using namespace MakeASound::DSP;
+
+    constexpr auto blockSize = 128;
+    constexpr auto numSamples = 1000;
+
+    auto impulseResponse = Buffer {1, numSamples};
+    impulseResponse.fill(0.5f);
+
+    auto convolver = Convolver {std::make_shared<const PartitionedImpulseResponse>(
+                                    impulseResponse[0], blockSize, partitionLength),
+                                latency};
+    auto samples = Buffer {1, numSamples};
+    samples.fill(0.5f);
+
+    auto count = allocationsIn(
+        [&]
+        {
+            convolver.reset();
+
+            for (auto length: {0, 1, 33, blockSize, 3 * blockSize + 1})
+            {
+                auto block = samples[0].first(length);
+                convolver.process(block, block);
+            }
+        });
+
+    check(count == 0);
+    check(samples[0][3 * blockSize] != 0.5f);
+}
+
+auto tConvolver = test("Allocations/convolverStaysOffTheHeap") = []
+{
+    using MakeASound::DSP::ConvolverLatency;
+    using MakeASound::DSP::Detail::PartitionLength;
+
+    for (auto latency: {ConvolverLatency::Zero, ConvolverLatency::OneBlock})
+        for (auto partitionLength:
+             {PartitionLength::OneBlock, PartitionLength::ThreeBlocks})
+            checkConvolverStaysOffTheHeap(latency, partitionLength);
+};
+
+auto tTwoStageConvolver = test("Allocations/twoStageConvolverStaysOffTheHeap") = []
+{
+    using namespace MakeASound::DSP;
+
+    constexpr auto blockSize = 32;
+    constexpr auto tailBlockSize = 128;
+    constexpr auto numSamples = 1000;
+
+    auto impulseResponse = Buffer {1, numSamples};
+    impulseResponse.fill(0.5f);
+
+    auto convolver =
+        TwoStageConvolver {std::make_shared<const TwoStageImpulseResponse>(
+            impulseResponse[0], blockSize, tailBlockSize)};
+    auto samples = Buffer {1, numSamples};
+    samples.fill(0.5f);
+
+    auto count = allocationsIn(
+        [&]
+        {
+            convolver.reset();
+
+            for (auto length: {0, 1, 33, tailBlockSize, 3 * tailBlockSize + 1})
+            {
+                auto block = samples[0].first(length);
+                convolver.process(block, block);
+            }
+        });
+
+    check(count == 0);
+    check(samples[0][3 * tailBlockSize] != 0.5f);
+};
+
+auto tMultiChannelConvolver =
+    test("Allocations/multiChannelConvolverStaysOffTheHeap") = []
+{
+    using MakeASound::DSP::MultiChannelConvolver;
+
+    constexpr auto blockSize = 32;
+    constexpr auto numSamples = 1000;
+
+    for (auto numResponses: {1, 2})
+        for (auto numInputs: {1, 2})
+            for (auto numOutputs: {1, 2, 3})
+            {
+                auto response = Buffer {numResponses, numSamples};
+                response.fill(0.5f);
+
+                auto convolver = MultiChannelConvolver {
+                    response, numInputs, numOutputs, blockSize};
+                auto samples = Buffer {3, numSamples};
+                samples.fill(0.5f);
+
+                auto count = allocationsIn(
+                    [&]
+                    {
+                        convolver.reset();
+
+                        for (auto length: {0, 1, blockSize, numSamples})
+                        {
+                            auto block = samples.getSubBuffer(0, length);
+                            convolver.process(block, block);
+                        }
+                    });
+
+                check(count == 0);
+                check(samples[0][numSamples - 1] != 0.5f);
+            }
+};
+
+auto tIRPlayer = test("Allocations/irPlayerSwapsResponsesOffTheHeap") = []
+{
+    using MakeASound::Convolution::IRPlayer;
+
+    constexpr auto maxBlockSize = 64;
+    constexpr auto numSamples = 1000;
+
+    auto makeResponse = [](int numChannels)
+    {
+        auto audio = Buffer {numChannels, 2 * numSamples};
+        audio.fill(0.5f);
+        return MakeASound::Files::LoadedAudio {std::move(audio), 44100.0};
+    };
+
+    auto player = IRPlayer {};
+    player.prepare(48000.0, maxBlockSize, 2, 2);
+
+    auto samples = Buffer {2, numSamples};
+    samples.fill(0.5f);
+
+    // Past the fade's end, so that it drops the outgoing convolver too.
+    auto countWhilePlaying = [&]
+    {
+        return allocationsIn(
+            [&]
+            {
+                for (auto call = 0; call < 5; ++call)
+                    player.process(samples, samples);
+            });
+    };
+
+    for (auto numChannels: {1, 2, 0})
+    {
+        if (numChannels == 0)
+            player.clear();
+        else
+            check(player.load(makeResponse(numChannels)));
+
+        for (auto wait = 0; wait < 10000 && player.isBuilding(); ++wait)
+            eacp::Time::sleepMS(1);
+
+        check(!player.isBuilding());
+        samples.fill(0.5f);
+        check(countWhilePlaying() == 0);
+        check(allocationsIn([&] { player.reset(); }) == 0);
+    }
+
+    check(samples[0][numSamples - 1] == 0.f);
+};
+
+auto tFirstSpectrumOperation =
+    test("Allocations/firstSpectrumOperationStaysOffTheHeap") = []
+{
+    auto spectrum = MakeASound::DSP::Spectrum {17};
+    auto sum = MakeASound::DSP::Spectrum {17};
+    spectrum.getReal().fill(1.f);
+
+    check(allocationsIn([&] { multiplyAdd(spectrum, spectrum, sum); }) == 0);
+    check(sum.getReal()[0] == 1.f);
 };
 
 // The miniaudio backend's own callback, reached by opening a duplex stream on

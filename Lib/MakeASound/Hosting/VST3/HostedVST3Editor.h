@@ -41,11 +41,8 @@ private:
 // What differs per platform (VST3EditorPlatform-<os>.cpp).
 namespace VST3EditorPlatform
 {
-// kPlatformTypeNSView or kPlatformTypeHWND.
+// kPlatformTypeNSView, kPlatformTypeHWND or kPlatformTypeX11EmbedWindowID.
 Steinberg::FIDString viewType() noexcept;
-
-// Physical pixels per point for the native window, 1 on macOS.
-float scaleFor(void* nativeParent) noexcept;
 
 // What the plugin is told of the scale: nothing on macOS but a 1 before
 // attaching (some plugins otherwise double their own size), the scale on

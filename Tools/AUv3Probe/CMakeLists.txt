@@ -2,6 +2,7 @@
 # `xcrun simctl spawn`. iOS only, where the extensions ship.
 add_executable(AUv3Probe AUv3Probe.mm)
 target_link_libraries(AUv3Probe PRIVATE
+        eacp-core
         "-framework AudioToolbox"
         "-framework AVFoundation"
         "-framework CoreAudioKit"

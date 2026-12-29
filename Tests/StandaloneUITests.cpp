@@ -2,20 +2,27 @@
 // typing keyboard's mapping, the editor window's options and the settings
 // panel's look.
 
+#include "FakeDeviceBackend.h"
 #include "TestEditor.h"
 #include "TestPlugins.h"
 
 #include <MakeASound/Plugin/Standalone/TypingKeyboard.h>
 #include <MakeASound/Plugin/Standalone/EditorWindow.h>
 #include <MakeASound/Plugin/Standalone/SettingsPanel.h>
+#include <MakeASound/Plugin/Standalone/DeviceScanner.h>
 #include <MakeASound/Plugin/UI/GenericEditor.h>
 
 #include <NanoTest/NanoTest.h>
 
+#include <eacp/Core/Core.h>
+#include <eacp/Core/Threads/TaskSemaphore.h>
 #include <eacp/Graphics/Graphics/Keyboard.h>
+#include <eacp/Graphics/Window/Window.h>
 #include <eacp/UI/UI.h>
+#include <eacp/GPU/Device/Device.h>
 
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <utility>
@@ -447,6 +454,10 @@ auto tPanelGivenLook = test("Standalone/settingsPanelWearsTheThemeItIsGiven") = 
     panel.setBounds({0.f, 0.f, (float) width, (float) height});
     panel.resized();
 
+    // The pixels need a GPU device, which a runner with no driver lacks.
+    if (!eacp::GPU::Device::shared().isValid())
+        return;
+
     auto image = panel.renderToImage(1.f);
 
     check(image.width() == width && image.height() == height);
@@ -483,6 +494,15 @@ eacp::UI::Label* findLabel(SettingsPanel& panel, const std::string& text)
             return label;
 
     return nullptr;
+}
+
+// The panel's checkboxes, read from its own tree: what it laid out from its own
+// snapshot of the MIDI ports, which another process's virtual port can change
+// between that snapshot and any read of the manager here. In a standard-style
+// panel they are a checkbox per MIDI input and nothing else.
+int checkboxesOf(SettingsPanel& panel)
+{
+    return (int) findAll<eacp::UI::Checkbox>(*panel.getRootComponent()).size();
 }
 
 void layOut(SettingsPanel& panel)
@@ -527,8 +547,8 @@ auto tPanelDefaultLayout = test("Standalone/settingsPanelLaysOutAsItAlwaysHas") 
     check(touch.captionWidth == 140.f && touch.fontSize == 17.f);
 
     // A row per control, one per MIDI input or one saying there are none.
-    auto panel = SettingsPanel {devices, midi, {}};
-    auto midiRows = std::max(1, (int) midi.getInputPorts().size());
+    auto panel = SettingsPanel {devices, midi, {.showBackend = false}};
+    auto midiRows = std::max(1, checkboxesOf(panel));
 
     check(panel.preferredWidth() == 420);
     check(panel.preferredHeight() == (6 + midiRows) * 32 + 24);
@@ -558,10 +578,16 @@ auto tPanelHidesUnusedChannels =
     auto shown = SettingsPanel {devices, midi, {}};
     auto hidden = SettingsPanel {devices, midi, {.hideChannelsWithoutDevice = true}};
 
+    // Each panel's MIDI rows are its own snapshot's, so a port that came or went
+    // between the two is told apart from the row the option takes away.
+    auto midiRowsOf = [](SettingsPanel& panel)
+    { return std::max(1, checkboxesOf(panel)); };
+
     // No input picked: one row fewer, the caption hidden.
     shown.setConfig(fourChannelConfig());
     hidden.setConfig(fourChannelConfig());
-    check(hidden.preferredHeight() == shown.preferredHeight() - 32);
+    auto midiDifference = (midiRowsOf(hidden) - midiRowsOf(shown)) * 32;
+    check(hidden.preferredHeight() == shown.preferredHeight() - 32 + midiDifference);
 
     auto* caption = findLabel(hidden, "Input channels");
     check(caption != nullptr && !caption->isVisible());
@@ -572,15 +598,66 @@ auto tPanelHidesUnusedChannels =
     config.input->device.inputChannels = 2;
     hidden.setConfig(config);
 
-    check(hidden.preferredHeight() == shown.preferredHeight());
+    midiDifference = (midiRowsOf(hidden) - midiRowsOf(shown)) * 32;
+    check(hidden.preferredHeight() == shown.preferredHeight() + midiDifference);
     check(caption != nullptr && caption->isVisible());
+};
+
+// How many drivers there are is the machine's: several on Windows, one on macOS.
+auto tPanelBackendRow =
+    test("Standalone/settingsPanelOffersADriverOnlyWhereThereIsAChoice") = []
+{
+    auto devices = MakeASound::DeviceManager {};
+    auto midi = MakeASound::MidiManager {};
+    auto backends = devices.getAvailableBackends();
+
+    auto options = SettingsPanelOptions {.showMidiInputs = false};
+    options.captions.backend = "Audio device type:";
+    auto panel = SettingsPanel {devices, midi, options};
+
+    options.showBackend = false;
+    auto without = SettingsPanel {devices, midi, options};
+    check(findLabel(without, "Audio device type:") == nullptr);
+
+    if (backends.size() < 2)
+    {
+        check(findLabel(panel, "Audio device type:") == nullptr);
+        check(panel.preferredHeight() == without.preferredHeight());
+        return;
+    }
+
+    layOut(panel);
+    check(panel.preferredHeight() == without.preferredHeight() + 32);
+
+    auto* caption = findLabel(panel, "Audio device type:");
+    check(caption != nullptr && caption->getBounds().y == 12.f + 3.f);
+
+    auto* combo = findAll<eacp::UI::ComboBox>(*panel.getRootComponent()).front();
+    check(combo->getNumItems() == backends.size());
+    check(combo->getText() == MakeASound::getBackendName(devices.getBackend()));
+
+    for (auto i = 0; i < combo->getNumItems(); ++i)
+        check(combo->getItemText(i) == MakeASound::getBackendName(backends[i]));
+
+    auto reported = std::vector<MakeASound::StreamConfig> {};
+    panel.onConfigChanged = [&](const MakeASound::StreamConfig& config)
+    { reported.push_back(config); };
+
+    auto other = backends[0] == devices.getBackend() ? 1 : 0;
+    combo->setSelectedIndex(other, true);
+
+    check(devices.getBackend() == backends[other]);
+    check(combo->getSelectedIndex() == other);
+    check(reported.size() == 1);
+    check(reported.empty() || !reported[0].output
+          || reported[0].output->device.backend == backends[other]);
 };
 
 // A desktop toolkit's dialog: right-aligned captions with colons, closer rows
 // with gaps between the sections, check lists and a test button.
 SettingsPanelOptions dialogOptions()
 {
-    auto options = SettingsPanelOptions {.showInput = false};
+    auto options = SettingsPanelOptions {.showInput = false, .showBackend = false};
 
     options.metrics =
         SettingsPanelMetrics {.width = 500.f,
@@ -628,7 +705,14 @@ auto tPanelDialogLayout = test("Standalone/settingsPanelTakesItsWordsAndSizes") 
 
     // Rows of 30, two sections apart, and two lists at least two rows of 22
     // tall inside a one-point frame.
-    auto midiRows = std::max(2, (int) midi.getInputPorts().size());
+    // The MIDI list's boxes are the panel's own snapshot's, the channel pairs'
+    // the ones labelled "a + b".
+    auto midiBoxes = 0;
+
+    for (auto* box: findAll<eacp::UI::Checkbox>(*panel.getRootComponent()))
+        midiBoxes += box->getText().find(" + ") == std::string::npos ? 1 : 0;
+
+    auto midiRows = std::max(2, midiBoxes);
     auto channelList = 2 * 22 + 2;
     auto midiList = midiRows * 22 + 2;
     check(panel.preferredHeight()
@@ -738,6 +822,302 @@ auto tPanelUnlistedBlockSize =
         check(shown[0]->getItemText(0) == "16");
         check(shown[0]->getSelectedIndex() == 0);
     }
+};
+
+using DeviceList = MakeASound::Vector<MakeASound::DeviceInfo>;
+
+DeviceList oneDevice(const std::string& name)
+{
+    auto list = DeviceList {};
+    list.create().name = name;
+    return list;
+}
+
+bool pumpUntil(const std::function<bool()>& ready)
+{
+    return eacp::Threads::runEventLoopUntil(ready, eacp::Time::MS {5000});
+}
+
+auto tScannerDelivers = test("Standalone/deviceScannerListsOffTheMessageThread") = []
+{
+    auto scannedOnMain = std::atomic<bool> {true};
+    auto deliveredOnMain = false;
+    auto delivered = std::string {};
+
+    auto scanner = DeviceScanner {[&]
+                                  {
+                                      scannedOnMain = eacp::Threads::isMainThread();
+                                      return oneDevice("Scanned");
+                                  },
+                                  [&](DeviceList list)
+                                  {
+                                      deliveredOnMain =
+                                          eacp::Threads::isMainThread();
+                                      delivered = list[0].name;
+                                  }};
+
+    scanner.request();
+    check(pumpUntil([&] { return !delivered.empty(); }));
+    check(delivered == "Scanned");
+    check(deliveredOnMain);
+    check(scannedOnMain == eacp::Platform::isWeb());
+};
+
+auto tScannerOneAtATime =
+    test("Standalone/deviceScannerRunsOneScanAtATimeAndRestsAfterIt") = []
+{
+    if (eacp::Platform::isWeb())
+        return;
+
+    auto scans = std::atomic<int> {0};
+    auto deliveries = 0;
+
+    auto scanner = DeviceScanner {[&]
+                                  {
+                                      ++scans;
+                                      eacp::Time::sleepMS(250);
+                                      return DeviceList {};
+                                  },
+                                  [&](DeviceList) { ++deliveries; }};
+
+    scanner.request();
+    scanner.request();
+    check(pumpUntil([&] { return deliveries == 1; }));
+
+    scanner.request();
+    eacp::Threads::runEventLoopFor(eacp::Time::MS {100});
+    check(scans == 1 && deliveries == 1);
+
+    check(pumpUntil(
+        [&]
+        {
+            scanner.request();
+            return deliveries == 2;
+        }));
+    check(scans == 2);
+};
+
+auto tScannerDropsStale =
+    test("Standalone/deviceScannerDropsAResultOlderThanARefresh") = []
+{
+    if (eacp::Platform::isWeb())
+        return;
+
+    auto scans = std::atomic<int> {0};
+    auto started = eacp::Threads::TaskSemaphore {};
+    auto release = eacp::Threads::TaskSemaphore {};
+    auto delivered = std::vector<std::string> {};
+
+    auto scanner =
+        DeviceScanner {[&]
+                       {
+                           if (++scans > 1)
+                               return oneDevice("Fresh");
+
+                           started.signal();
+                           release.waitFor(eacp::Time::MS {5000});
+                           return oneDevice("Stale");
+                       },
+                       [&](DeviceList list) { delivered.push_back(list[0].name); }};
+
+    scanner.request();
+    check(started.waitFor(eacp::Time::MS {5000}));
+    scanner.dropPending();
+    release.signal();
+
+    check(pumpUntil(
+        [&]
+        {
+            scanner.request();
+            return !delivered.empty();
+        }));
+    check(delivered == std::vector<std::string> {"Fresh"});
+};
+
+auto tScannerDestroyedMidScan =
+    test("Standalone/deviceScannerWaitsForItsScanWhenDestroyed") = []
+{
+    if (eacp::Platform::isWeb())
+        return;
+
+    auto started = eacp::Threads::TaskSemaphore {};
+    auto finished = std::atomic<bool> {false};
+    auto delivered = false;
+
+    {
+        auto scanner = DeviceScanner {[&]
+                                      {
+                                          started.signal();
+                                          eacp::Time::sleepMS(100);
+                                          finished = true;
+                                          return DeviceList {};
+                                      },
+                                      [&](DeviceList) { delivered = true; }};
+
+        scanner.request();
+        check(started.waitFor(eacp::Time::MS {5000}));
+    }
+
+    check(finished);
+    eacp::Threads::runEventLoopFor(eacp::Time::MS {50});
+    check(!delivered);
+};
+
+std::vector<std::string> outputChoices(SettingsPanel& panel)
+{
+    auto* output = findAll<eacp::UI::ComboBox>(*panel.getRootComponent()).front();
+    auto names = std::vector<std::string> {};
+
+    for (auto i = 0; i < output->getNumItems(); ++i)
+        names.push_back(output->getItemText(i));
+
+    return names;
+}
+
+auto tPanelFollowsDevices =
+    test("Standalone/settingsPanelFollowsADeviceListThatChanged") = []
+{
+    auto devices = MakeASound::DeviceManager {};
+    auto midi = MakeASound::MidiManager {};
+    auto panel = SettingsPanel {devices, midi, {.showBackend = false}};
+    auto before = outputChoices(panel);
+
+    auto window = eacp::Graphics::Window {{.isPrimary = false}};
+    window.setContentView(panel);
+    window.setVisible(true);
+
+    // A runner without a display shows no window, and the panel asks nothing.
+    if (!window.isVisible()
+        || devices.setBackend(MakeASound::Backend::Null)
+               != MakeASound::Error::NoError)
+        return;
+
+    auto nullPanel = SettingsPanel {devices, midi, {.showBackend = false}};
+    auto expected = outputChoices(nullPanel);
+
+    if (expected == before)
+        return;
+
+    check(pumpUntil([&] { return outputChoices(panel) == expected; }));
+};
+
+// ASIO, over scripted backends. The combo boxes, in the order they are added.
+enum PanelRow
+{
+    driverRow,
+    outputRow,
+    outputChannelsRow,
+    rateRow,
+    blockRow,
+    inputRow
+};
+
+struct ASIOPanel : FakeDevices::WithASIO
+{
+    ASIOPanel()
+    {
+        panel.onConfigChanged = [this](const MakeASound::StreamConfig& config)
+        {
+            ++numReports;
+            devices.start(config, [](auto&) {});
+            panel.setConfig(MakeASound::StreamConfig {config});
+        };
+
+        auto config = devices.getDefaultOutputConfig();
+        config.maxBlockSize = 256;
+        panel.setConfig(config);
+    }
+
+    eacp::UI::ComboBox& box(PanelRow row)
+    {
+        return *findAll<eacp::UI::ComboBox>(*panel.getRootComponent())[row];
+    }
+
+    void pick(PanelRow row, const std::string& text)
+    {
+        auto& combo = box(row);
+
+        for (auto i = 0; i < combo.getNumItems(); ++i)
+            if (combo.getItemText(i) == text)
+                return combo.setSelectedIndex(i, true);
+
+        check(false);
+    }
+
+    std::vector<eacp::UI::Button*> buttons()
+    {
+        return findAll<eacp::UI::Button>(*panel.getRootComponent());
+    }
+
+    MakeASound::DeviceManager devices =
+        MakeASound::DeviceBackendTestAccess::make(makeBackends());
+    MakeASound::MidiManager midi;
+    SettingsPanel panel {devices, midi, {.showMidiInputs = false}};
+    int numReports = 0;
+};
+
+auto tPanelASIOWaits =
+    test("Standalone/settingsPanelOpensNoASIODriverUntilOneIsPicked") = []
+{
+    auto shown = ASIOPanel {};
+    shown.pick(driverRow, "ASIO");
+
+    check(shown.box(outputRow).getText() == "Choose a device");
+    check(shown.box(outputRow).getNumItems() == 3);
+    check(shown.buttons().empty());
+
+    shown.pick(blockRow, "96");
+    check(shown.numReports == 0);
+    check(shown.asio->numStarts == 0);
+
+    // Back where it came from, with what was picked there.
+    shown.pick(driverRow, "WASAPI");
+    check(shown.numReports == 1);
+    check(shown.usual->opened.maxBlockSize == 256);
+    check(shown.usual->opened.output.has_value());
+};
+
+auto tPanelASIORuns =
+    test("Standalone/settingsPanelShowsWhatTheASIODriverRunsAt") = []
+{
+    auto shown = ASIOPanel {};
+    shown.pick(driverRow, "ASIO");
+    shown.pick(outputRow, "Interface");
+
+    check(shown.asio->opened.output->device.name == "Interface");
+    check(!shown.asio->opened.input.has_value());
+    check(shown.box(blockRow).getNumItems() == 1);
+    check(shown.box(blockRow).getText() == "96");
+    check(shown.box(rateRow).getText() == "48000 Hz");
+
+    auto buttons = shown.buttons();
+    check(buttons.size() == 1);
+
+    if (buttons.size() == 1)
+        buttons[0]->onClick();
+
+    check(shown.asio->numPanelsOpened == 1);
+
+    shown.pick(driverRow, "WASAPI");
+    check(shown.buttons().empty());
+};
+
+auto tPanelASIOSides =
+    test("Standalone/settingsPanelKeepsBothSidesOnOneASIODriver") = []
+{
+    auto shown = ASIOPanel {};
+    shown.pick(driverRow, "ASIO");
+    shown.pick(inputRow, "Interface");
+    check(shown.asio->opened.input->device.name == "Interface");
+    check(shown.asio->opened.output->device.name == "Interface");
+
+    shown.pick(outputRow, "First Driver");
+    check(shown.asio->opened.input->device.name == "First Driver");
+    check(shown.asio->opened.output->device.name == "First Driver");
+
+    shown.pick(outputRow, "Outputs Only");
+    check(!shown.asio->opened.input.has_value());
+    check(shown.box(inputRow).getText() == "None");
 };
 } // namespace
 } // namespace StandaloneUITests

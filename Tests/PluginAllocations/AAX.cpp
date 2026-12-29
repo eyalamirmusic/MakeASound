@@ -7,7 +7,7 @@
 
 #include <NanoTest/NanoTest.h>
 
-// The binary's bundle id, as EntryPoint.cpp defines a module's; every effect id
+// The binary's bundle id, as ModuleId.cpp defines a module's; every effect id
 // hostFor() names derives from it.
 std::string_view MakeASound::AAX::moduleBundleId() noexcept
 {

@@ -1,106 +1,79 @@
 # CLAUDE.md
 
-Guidance for Claude Code in this repository. It is deliberately short: it lists what you need every session and the traps the code doesn't make obvious. For detail, read the code, `README.md`, `plan.md` (plugin stages) and `gaps.md`. Comments in the headers are the reference.
+Guidance for Claude Code in this repository. It is deliberately short: it lists what you need every session and the traps the code doesn't make obvious. For detail, read the code and `README.md`. The reference is the code itself, plus `Docs/` and the module READMEs. The index at the end says which `Docs/` file to read when.
 
-## Project
+## Layout
 
-MakeASound is a C++20 library for platform-agnostic audio, MIDI and audio plugins.
+MakeASound is a C++20 library for platform-agnostic audio, MIDI and audio plugins. Each library is described in full in `Docs/Architecture.md`.
 
-- **`MakeASoundCore`** (alias `MakeASound::Core`; `Audio/`, `Common/`, `Realtime/`, and `MIDI.h`, `MidiFile.h`, `MidiInfo.h`, `MidiParser.h` from `MIDI/`; umbrella `MakeASoundCore.h`): the audio and MIDI vocabulary and the processing types. It links only Miro. It includes no `Devices/` header and links no miniaudio and no platform audio or MIDI framework; `MakeASoundCoreTests` links it alone and `Tests/CMakeLists.txt` fails the configure if its link closure names a backend.
-- **`MakeASound`** (`Lib/Devices.cmake`; `Devices/`, the backends, the rest of `MIDI/`, `UI/`): `DeviceManager` (audio, backed by miniaudio), `MidiManager` (Core MIDI, WinMM or ALSA sequencer, chosen per platform) and `Engine`, over the core, which it links `PUBLIC`. Each façade hides its backend behind a pimpl, and no backend type reaches a public header. Built only with `MAKEASOUND_BUILD_DEVICES` (default on); off, miniaudio is not fetched and the apps, the standalone format and `MakeASoundTests` are skipped.
-- **`MakeASoundDSP`** (`DSP/`): an optional DSP library over the core. Today it holds `TestSynth`.
-- **`MakeASoundPlugin`** (`Plugin/`): the SDK-free plugin core, over the core rather than the device library: `Plugin`, `StatePlugin`, parameters, state, `PluginWrapper` (the per-block pipeline every format shares) and `Compat/` (readers for state that JUCE builds saved). Of the formats only `MakeASoundStandaloneCore` links `MakeASound`.
-- **Formats on top:** Standalone (`StandaloneCore` with no window, plus `Standalone` with windows), VST3 (vendored SDK), AU v2 (macOS, fetched AudioUnitSDK), AUv3 (Apple, no SDK), AAX (macOS and Windows x64, opt-in through `MAKEASOUND_BUILD_AAX`). Each one is a static target that exists only where its dependency target exists. A format whose target is missing is skipped with a status line.
-- **UI:** `MakeASoundPluginUI` (eacp-ui: `GenericEditor`, `ResizeGrip`). There is no web-editor layer: a plugin that wants a web page as its editor builds one with eacp's `WebView` itself.
-- **Hosting:** `MakeASoundHosting` (`Hosting/`, beside `Plugin/` since `Plugin/Host` is the plugin's view of a host): third-party plugin scanning through a `FormatManager` (VST3; AU on macOS), out of process, into a `PluginCache`, plus `Apps/PluginScanner`; and loading VST3 plugins and Audio Units as `HostedPlugin`s (a `Plugin`, never in a `PluginWrapper`). Their editors are `MakeASoundHostedEditor`'s, handed to a load as `HostInfo::editors`, so the hosting library itself never links graphics. `Apps/PluginHost` is the example host (`PluginHost.h` is the headless part the tests drive). See `Docs/Hosting.md` and `Docs/PluginScanning.md`.
-- **Tools:** `PluginValidator` (pluginval, auval and the user's own aaxval) and `AUv3Probe` (iOS simulator).
+- `MakeASoundCore` (`Audio/`, `Common/`, `Realtime/`, the MIDI vocabulary): no device backend, links only Miro, eacp-core and (privately) ESIMD.
+- `MakeASound` (`Devices/`, `MIDI/`, `UI/`): `DeviceManager`, `MidiManager`, `Engine`, over the core.
+- `MakeASoundFiles` (`Files/`), `MakeASoundDSP` (`DSP/`), `MSampler` (`MSampler/`): on the core, device-free.
+- `MakeASoundGPU` (`GPU/`): the FFT and a spectrum analyzer in compute shaders, over `MakeASoundDSP` and eacp-gpu; skipped without eacp-gpu.
+- `MakeASoundSpeech` (`Speech/`): speech to text, over the device library.
+- `MakeASoundPlugin` (`Plugin/`): the SDK-free plugin core; formats on top (Standalone, VST3, AU v2, AUv3, AAX, CLAP); `MakeASoundPluginUI`.
+- `MakeASoundHosting` (`Hosting/`), `MakeASoundValidator` (`Validator/`), tools `Stressor` and `AUv3Probe` (`Tools/`).
 
 Public umbrellas: `<MakeASound/MakeASoundCore.h>`, `<MakeASound/MakeASound.h>` (the core plus devices) and `<MakeASound/Plugin/MakeASoundPlugin.h>`. The include root is `Lib/`.
 
 ## Build
 
-CPM fetches every dependency at configure time. Linux also needs `libasound2-dev`, plus the eacp graphics and libcurl dev packages; see the apt step in `.github/workflows/ci.yml`.
+CPM fetches every dependency at configure time. Linux also needs `libasound2-dev`, plus the eacp graphics and libcurl dev packages; see the apt step in `.github/workflows/ci.yml`. A core-only build still fetches eacp: with `-DEACP_BUILD_GRAPHICS=OFF` it needs only libcurl (the `core` job).
 
 ```bash
 cmake -S . -B build -G Ninja
 cmake --build build
 ctest --test-dir build
-./build/Tools/PluginValidator/PluginValidator build/VST3   # also build/AU
+./build/Tools/Stressor/Stressor build/VST3   # also build/CLAP, or AU type:subtype:manufacturer
+./build/Tools/Stressor/Stressor.app/Contents/MacOS/Stressor build/VST3   # on macOS
 ```
 
 Each plug-in build copies its bundle into the user's plug-in folder (`MAKEASOUND_INSTALL_PLUGINS` defaults ON); pass `-DMAKEASOUND_INSTALL_PLUGINS=OFF` to leave installed plug-ins alone.
 
 On Windows ARM64, build from a VS dev shell (see memory).
 
-- Options: `MAKEASOUND_BUILD_DEVICES`, `_BUILD_ALL` (apps, examples, tools, tests, and the defaults of `_BUILD_PLUGIN` and `_BUILD_HOSTING`; ON only as the top-level project, so a workspace adding this tree as a subdirectory sets it), `_BUILD_PLUGIN`, `_BUILD_HOSTING` (needs `_BUILD_PLUGIN`; macOS and Windows for now), `_BUILD_APPS`, `_BUILD_EXAMPLES`, `_BUILD_AAX`, `_UNITY_BUILD`, `_UNITY_BUILD_TESTS` (forced on with the rest by `_CI_BUILD`; a unity batch is one TU, so each test source keeps its `using`s and helpers inside a namespace named after the file), `_CI_BUILD`, `_INSTALL_PLUGINS`, `_IOS_TEAM`.
 - `CMAKE_CXX_SCAN_FOR_MODULES` is OFF on purpose. A scanned source falls out of its unity chunk, which silently un-unities MSVC and clang-cl builds.
 - `-DCPM_<Name>_SOURCE=/path` points a dependency at a local checkout.
-- As the top-level project, `CMake/Findeacp.cmake` defaults `EACP_BUILD_WEBVIEW` OFF (nothing here has a web UI, so no Node); `-DEACP_BUILD_WEBVIEW=ON` brings it back. As a dependency, eacp's options are the consumer's.
 - Plugins are declared with `makeasound_add_plugin(<Name> FORMATS ... SOURCES ...)` (`CMake/MakeASoundPlugin.cmake`). Read that file before changing packaging, bundle layout or signing.
-- Examples live in `Plugins/Gain`, `Plugins/GainApp` and `Plugins/Synth`, and demo apps in `Apps/`.
 
 ## Conventions
 
 - C++20, namespace `MakeASound` (backends and formats in sub-namespaces). Anything that links `ausdk` is the one exception: it is C++23.
 - Always use `auto` for variables. Use RAII. Everything that does not allocate is `noexcept`. Sizes and indices are `int`.
 - Platform-specific code goes in per-platform TUs (`Name-macOS.cpp`, `-iOS.mm`, `-Windows.cpp`, `-Linux.cpp`, `-Default.cpp`) selected in CMake. Never use `#if` in a shared TU or header.
+- Comments are the exception: name things instead. Read `Docs/Comments.md` before writing or editing comments.
 - `.clang-format`: Allman, 4 spaces, 85 columns. **Never reorder includes**, since the order is intentional.
 - To add a library file, create `Lib/MakeASound/<Folder>/<Name>.{h,cpp}` and list it in that target's `CMakeLists.txt` (`Lib/CMakeLists.txt` for the core, `Lib/Devices.cmake` for `MakeASound`). A core file must not include a `Devices/` header or anything that does. Sources are listed individually. Siblings are included as `"Name.h"`, other folders as `"../Folder/Name.h"`.
 - IDE folders are set with `CMAKE_FOLDER`. `CMake/ExternalFolders.cmake` files every dependency target under `External/`.
 - **Git:** never commit or push without explicit confirmation in the conversation. Feature branches come off `develop` and their PRs go into `develop`. Only `develop` goes into `main`.
 
-## Invariants: don't break these
+## Commit authorship
 
-**Device library**
+- Claude must never be the author, committer or co-author of a commit. Commits are attributed only to the human developer.
+- Never add a `Co-Authored-By: Claude` trailer, or any other Claude or Anthropic attribution (such as a "Generated with Claude Code" line), to a commit message.
+
+## Hard rules
+
+Always on. The area-specific invariants are in `Docs/Invariants.md`: read its section before changing that area.
+
 - Neither the audio path nor the MIDI path throws. Errors come back as `Error`, and backends map native codes through `getError`. Recovery runs on its own thread, where an exception has nowhere to go.
-- Every notification takes two paths: `notificationCallback` (immediate) and the queue drained by `drainNotifications()`. Keep both fed from `notifyHost`.
-- `DeviceManager::openStream` wraps the user callback to set `AudioCallbackInfo::dirty`, because the raw backend never sets it.
-- `lastCallbackUs` stays in microseconds.
-- Device and MIDI port ids are registry slots keyed by stable identity, not enumeration positions.
-- miniaudio is initialised with `ma_ios_session_category_none` and `noAudioSessionActivate`. The iOS session is ours, and preserving this matters when editing `initContext`.
-- Defaults are direction-explicit (`getDefaultOutputConfig()`, `...InputConfig()`, `...DuplexConfig()`), because an unwanted capture side costs a microphone permission. `getDefaultConfig()` is only a legacy alias for the duplex one, kept for old callers: don't use it in new code, examples or docs.
-- Core MIDI clients live on the process-wide `NotifyLoop` thread. ALSA sends use `snd_seq_event_output` and drain, never `_direct`, which allocates. In WinMM, `drainMessages()` is the audio thread's, so nothing that notifies runs there.
-
-**Plugin core**
-- No public `MakeASoundPlugin` header includes eacp or a format SDK. Its `.cpp` files may use eacp Core utilities (today `Realtime/MessageThread*.cpp`, and `Parameters/Parameter.cpp` for `Strings::format`), and `Editor.h` only forward-declares the view.
-- Adapters drive `PluginWrapper` in its documented order and never call the plugin's `process` themselves. The wrapper is destroyed on the message thread.
 - Audio-thread code is allocation-free. A new realtime path gets a case in the allocation suites: `AllocationTests.cpp` (device library only; it must build without the plugin core), `PluginAllocationTests.cpp`, or the per-format `*AllocationTests`.
 - Parameter state keys and host ids derive from the id *path*. Pin `id`/`hostId` before regrouping, or every session and automation lane breaks. A `/` inside one id is doubled in the path (`Parameters/IdPath.h`); build and split paths only through `appendIdSegment` and `splitIdPath`, never by hand.
-- Identity is an `IdScheme` profile resolved into an `IdentityPolicy` (`Core/IdentityPolicy.h`). Adapters and `ParameterList` read only the policy's rules, never the profile: a new behaviour is a new rule, not another `isJuceScheme()` check. Index profiles (`JUCELegacyIndex`, `TamberPlug`) count every leaf, hidden ones included; a parameter with a hint past `indexedThroughVersion` is post-port and must move no index.
-- `Tests/Identity/*.txt` are golden manifests of every id a host stores for each test plugin. A diff there is a change to a shipped identity: make it on purpose, regenerate with `MAKEASOUND_UPDATE_IDENTITY=1 ./build/Tests/MakeASoundTests --test Identity/<case>`, and review it. `identityProblems()` must stay empty for every test plugin (CI builds RelWithDebInfo, still NDEBUG, where nothing asserts).
 - Shipped identities never change: the VST3 class id derivation, AU codes, the AAX ids and the stem-pair order (`stemPairs()` is append-only).
-- `ScopedMemoryAllocations` / `AllocationsChecker` is test-only. It must never reach `Lib/` or `Apps/`.
-
-**Formats**
 - Every VST3 TU includes `VST3Common.h` first, because of the `setState`/`getState` rename in `vstsinglecomponenteffect.h`.
-- Objective-C classes are named per module (`MAKEASOUND_AU_VIEW_CLASS`, `MAKEASOUND_AUV3_CLASS`), because the ObjC runtime is shared by the whole process.
-- AU and AAX bundles are laid out by hand, not as CMake `BUNDLE` targets, because CMake rewrites the plist on every configure.
-- The AU `CFBundleVersion` comes from `ModuleDescription::version`, because macOS keys its component cache on it.
-- Don't release the host message thread from an `__attribute__((destructor))`: auval aborts at exit.
-- AUv3 on iOS configures the tree a second time for macOS (`MakeASoundDescribeBuild`) to write plists, so plugin sources must also build for macOS.
-- Tests reach the AU v2 adapter only through the AudioUnit C API. Components are registered with `AudioComponentRegister`, never found through `AudioComponentFindNext`. The one approved exception is the hosting suites: scanning an Audio Unit *is* a registry lookup, so they scan Apple's always-present `aufx:dely:appl` and `aumu:dls :appl`, and a hosting test that loads an AU fixture registers it and takes the registered `AudioComponent` directly.
 - AAX: the SDK is GPLv3/Avid-licensed and fetched only under the flag. The AAX Validator, DigiShell and Avid tools are under NDA. Run them only from a path the user names; never fetch, commit or run them in CI. Only one `dsh` may run at a time, since it uses a fixed port.
-- AAX on Windows is x64 only: the SDK does not compile for Windows ARM64, so the format is skipped there. Build an x64 tree to test it.
-- `ThirdParty/VST3_SDK` is vendored and trimmed (see `ThirdParty/README.md`).
-
-**Hosting**
 - The plugin database's schema (`PluginDescription`, `ModuleScan`, `PluginCacheDocument`) is Tamber Plug's and is append-only: never rename or repurpose a field. `Tests/HostingFixtures.h` pins a file Plug wrote, byte for byte.
-- `MakeASoundHosting` has no worker protocol: a `WorkerCommand` carries the argv prefix and the `decode` that reads a worker's stdout, and a consumer assembles its own scanner from `FormatManager::scanTarget` and `prepareWorkerProcess`. The example apps' protocol lives in `Apps/ScanProtocol` (`MakeASoundScanProtocol`): `--makeasound-scan <target>` in, one `MAKEASOUND_SCAN:` line out (`scanResultPrefix`), the `ScanWorkerExit` codes. Nothing in `Lib/` may depend on it. Stdout outside worker mode stays empty.
-- No process-wide format registries: what a host scans and stamps is what its `FormatManager` holds. An Audio Unit stamps as its component version, so a cache holding them stamps through the formats (`useFormatStamps`).
-- Hosting tests load only `Tests/HostFixtures` and Apple's built-in AUs. A fixture that crashes or hangs is scanned only through a worker.
 
 ## Tests
 
-NanoTest, one executable (`MakeASoundTests`), plus `MakeASoundCoreTests`, which links only the core. Suites are gated on which targets exist (see `Tests/CMakeLists.txt`). Allocation suites run only on Apple and Linux, because they need `dlsym(RTLD_NEXT)`. Shared fixtures:
+NanoTest, one executable (`MakeASoundTests`), plus `MakeASoundCoreTests`, which links only the core. Cases that write files use their own temp folder, because ctest runs cases in parallel processes. Fixtures and the allocation drivers: `Docs/Tests.md`.
 
-- `Tests/TestPlugins.h`
-- `Tests/JuceFixtures.h` (bytes written by JUCE 8.0.12)
-- `Tests/TamberPlugFixtures.h` (ClassInfo written by Tamber Plug's AU, what Plug's AU and VST3 published, the ports)
-- `Tests/JucePort.h` (with what JUCE 8.0.12's own builds of its twin published)
-- `Tests/IdentityManifest.h` (`describeIdentity`, against `Tests/Identity/`)
-- `Tests/*TestHost.h`, one per format
-- `Tests/HostingFixtures.h` (a plugin database written by Tamber Plug's scanner), `Tests/HostingTestFormats.h` (stub formats), `Tests/FakeScanWorker.cpp` (a worker that misbehaves on request) and `Tests/HostFixtures/` (VST3 fixture plugins, never installed, built into `<build>/HostFixtures`). Hosting tests use these and Apple's built-in AUs only, never a third-party plugin.
+## Index
 
-The per-format allocation suites' format-generic half lives in `Tests/*AllocationDriver.h` (VST3, AU, AUv3, AAX, Standalone, Hosting): the fixture suites call it, and so does `makeasound_add_allocation_tests(<plugin> [TEST_PREFIX <p>])` (`CMake/MakeASoundAllocationTests.cmake`, defined with `MakeASoundPlugin`, so a CPM consumer has it too), which builds `<plugin>-MakeASoundAllocationTests` from `Tests/PluginAllocations/` over every class of that plugin's `describeModule()`; `Tests/PluginAllocations/CMakeLists.txt` runs it over Gain and SynthPlugin. The AU, AUv3 and AAX test hosts get the plugin from the adapter, never from `TestPlugins::Module::lastCreated`.
-
-`PluginTests.cpp` defines the tests' `describeModule()`. Cases that write files use their own temp folder, because ctest runs cases in parallel processes.
+- Library internals, MSampler, Speech, formats, hosting, validator, Stressor → `Docs/Architecture.md`
+- Android or Web builds, the full `MAKEASOUND_*` option list, eacp WebView default, example locations → `Docs/Build.md`
+- Device library, plugin core, format adapters or hosting changes → `Docs/Invariants.md` (the section for that area)
+- Writing or changing tests, fixtures, identity manifests, allocation suites → `Docs/Tests.md`
+- Plugin hosting and loading → `Docs/Hosting.md`
+- Plugin scanning and the cache → `Docs/PluginScanning.md`
+- Writing or editing comments, or moving them into docs → `Docs/Comments.md`

@@ -16,10 +16,13 @@ namespace MakeASound::VST3
 
 Playhead toPlayhead(const Vst::ProcessContext& context) noexcept;
 
-// False for an event with no MIDI 1.0 meaning here.
+// False for an event with no MIDI 1.0 meaning here. A SysEx longer than
+// MIDI::SysEx::inlineBytes refers to `in`'s bytes, which must outlive `out` (a
+// Buffer's add() copies them).
 bool fromVst3(const Vst::Event& in, MIDI::Event& out) noexcept;
 
-// A SysEx's bytes point into `in`, which must outlive `out`.
+// A SysEx's bytes point into `in` (or its buffer's arena), which must outlive
+// `out`.
 bool toVst3(const MIDI::Event& in, int bus, Vst::Event& out) noexcept;
 
 MIDI::Event

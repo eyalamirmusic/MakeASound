@@ -4,7 +4,7 @@
 //
 // The one place the tests find a component through the registry rather than
 // registering their own: a scan IS a registry lookup, and Apple's units are on
-// every Mac (see CLAUDE.md's test rules).
+// every Mac (see Docs/Invariants.md, "Formats").
 
 #include "HostingFixtures.h"
 
@@ -17,9 +17,11 @@
 
 #include <NanoTest/NanoTest.h>
 
+#include <eacp/Core/Utils/FilePath.h>
+#include <eacp/Core/Utils/Files.h>
+#include <eacp/Core/Utils/Time.h>
+
 #include <chrono>
-#include <filesystem>
-#include <thread>
 
 namespace HostingAUScanTests
 {
@@ -30,8 +32,6 @@ using namespace MakeASound::ScanProtocol;
 
 namespace
 {
-namespace fs = std::filesystem;
-
 constexpr auto appleDelay = "aufx:dely:appl";
 constexpr auto appleSynth = "aumu:dls :appl";
 
@@ -62,34 +62,19 @@ ModuleScan scanThroughWorker(const FormatManager& formats, const std::string& ta
            && std::chrono::steady_clock::now() - start < std::chrono::seconds(60))
     {
         coordinator.poll();
-        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        eacp::Time::sleepMS(2);
     }
 
     check(scans.size() == 1);
     return scans.size() == 1 ? scans[0] : ModuleScan();
 }
 
-auto tSpelling = test("HostingAUScan/anIdentifierIsThreeFourCharacterCodes") = []
-{
-    check(looksLikeAudioUnitIdentifier("aufx:dely:appl"));
-    check(looksLikeAudioUnitIdentifier("aumu:dls :appl"));
-    check(looksLikeAudioUnitIdentifier("    :    :    "));
-
-    check(!looksLikeAudioUnitIdentifier(""));
-    check(!looksLikeAudioUnitIdentifier("aufx:dely"));
-    check(!looksLikeAudioUnitIdentifier("aufx:dely:appl:"));
-    check(!looksLikeAudioUnitIdentifier("aufx-dely-appl"));
-    check(!looksLikeAudioUnitIdentifier("aufx:de:y:appl"));
-    check(!looksLikeAudioUnitIdentifier("/Library/Audio/x.component"));
-    check(!looksLikeAudioUnitIdentifier("au\x01x:dely:appl"));
-    check(!looksLikeAudioUnitIdentifier("aufx:d\xc3\xa9y:appl"));
-};
-
 auto tDefaults = test("HostingAUScan/theDefaultFormatsAreVST3ThenAU") = []
 {
     const auto formats = DefaultFormats();
 
-    check(formats.size() == 2);
+    // CLAP after them, in a build that hosts it.
+    check(formats.size() == (formats.find(PluginFormat::CLAP) != nullptr ? 3 : 2));
     check(formats[0].format() == PluginFormat::VST3);
     check(formats[1].format() == PluginFormat::AU);
     check(formats.findForTarget(appleDelay) == &formats[1]);
@@ -107,7 +92,7 @@ auto tRegistry = test("HostingAUScan/theRegistrySweepFindsApplesUnits") = []
 
     for (const auto& target: targets)
     {
-        check(looksLikeAudioUnitIdentifier(target));
+        check(AudioUnitTriple::parse(target).has_value());
         check(target.starts_with("aufx") || target.starts_with("aumu")
               || target.starts_with("aumf") || target.starts_with("aumi"));
     }
@@ -194,10 +179,10 @@ auto tBlacklist = test("HostingAUScan/aCrashedAudioUnitStaysBlacklisted") = []
     auto crashed = crashedScan(
         appleDelay, "killed", formats.stampTarget(appleDelay), PluginFormat::AU);
 
-    const auto folder = fs::temp_directory_path() / "MakeASoundHostingAUTests";
-    fs::remove_all(folder);
+    const auto folder = eacp::FilePath::tempDirectory() / "MakeASoundHostingAUTests";
+    eacp::Files::removeAll(folder);
 
-    auto cache = PluginCache((folder / "blacklist" / "Plugins.json").string());
+    auto cache = PluginCache((folder / "blacklist" / "Plugins.json").str());
     useFormatStamps(cache, formats);
     cache.apply(crashed);
 

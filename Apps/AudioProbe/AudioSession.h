@@ -19,7 +19,7 @@ inline std::string describe(const MS::SessionState& state)
     if (!state.available)
         return "no audio session on this platform";
 
-    return MS::getSessionCategoryName(state.category) + ", out "
+    return std::string(Miro::enumToString(state.category)) + ", out "
            + std::to_string(state.outputChannels) + "ch, in "
            + std::to_string(state.inputChannels) + "ch, "
            + std::to_string(state.sampleRate) + " Hz, block "

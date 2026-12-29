@@ -27,9 +27,6 @@ int MidiPortRegistry::idFor(const std::string& identity, int portNumber)
         return i;
     }
 
-    // Either the first time this identity has been seen, or a second port wearing
-    // it: both get a slot of their own, and keep it for as long as the registry
-    // lives.
     entries.add(Entry {identity, portNumber, true});
 
     return entries.getLastElementIndex();

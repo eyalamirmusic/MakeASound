@@ -54,7 +54,9 @@ auto tBackendNames = test("Backend/everyDriverHasAName") = []
                                           Backend::AAudio,
                                           Backend::OpenSL,
                                           Backend::WebAudio,
-                                          Backend::Null};
+                                          Backend::Null,
+                                          Backend::AudioWorklet,
+                                          Backend::ASIO};
 
     for (auto backend: backends)
     {
@@ -80,6 +82,14 @@ auto tBackendFromName = test("Backend/parsesADriverNameAsAUserWouldWriteIt") = [
 
     check(!MakeASound::getBackendFromName("").has_value());
     check(!MakeASound::getBackendFromName("not a driver").has_value());
+};
+
+auto tBackendFromNameAscii = test("Backend/ignoresNonAsciiBytesInAName") = []
+{
+    // Bytes past ASCII never count, whatever the C locale says about them.
+    check(MakeASound::getBackendFromName("wasapi\xC2\xA0") == Backend::WASAPI);
+    check(MakeASound::getBackendFromName("\xE9OSS") == Backend::OSS);
+    check(!MakeASound::getBackendFromName("\xC3\xA9\xC3\xA8").has_value());
 };
 
 // ---------------------------------------------------------------------------

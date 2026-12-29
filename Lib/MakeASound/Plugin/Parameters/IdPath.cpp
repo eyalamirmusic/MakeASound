@@ -5,7 +5,7 @@ namespace MakeASound
 
 namespace
 {
-constexpr auto separator = '/';
+constexpr auto idSeparator = '/';
 }
 
 std::string escapeIdSegment(std::string_view id)
@@ -17,8 +17,8 @@ std::string escapeIdSegment(std::string_view id)
     {
         segment += c;
 
-        if (c == separator)
-            segment += separator;
+        if (c == idSeparator)
+            segment += idSeparator;
     }
 
     return segment;
@@ -27,7 +27,7 @@ std::string escapeIdSegment(std::string_view id)
 void appendIdSegment(std::string& path, std::string_view id)
 {
     if (!path.empty() && !id.empty())
-        path += separator;
+        path += idSeparator;
 
     path += escapeIdSegment(id);
 }
@@ -44,7 +44,7 @@ Vector<std::string> splitIdPath(std::string_view path)
 
     while (i < path.size())
     {
-        if (path[i] != separator)
+        if (path[i] != idSeparator)
         {
             current += path[i++];
             continue;
@@ -52,7 +52,7 @@ Vector<std::string> splitIdPath(std::string_view path)
 
         auto run = size_t {0};
 
-        while (i < path.size() && path[i] == separator)
+        while (i < path.size() && path[i] == idSeparator)
         {
             ++run;
             ++i;
@@ -66,7 +66,7 @@ Vector<std::string> splitIdPath(std::string_view path)
             current.clear();
         }
 
-        current.append(run / 2, separator);
+        current.append(run / 2, idSeparator);
     }
 
     ids.add(std::move(current));
@@ -75,7 +75,7 @@ Vector<std::string> splitIdPath(std::string_view path)
 
 bool isDelimitableId(std::string_view id) noexcept
 {
-    return id.empty() || (id.front() != separator && id.back() != separator);
+    return id.empty() || (id.front() != idSeparator && id.back() != idSeparator);
 }
 
 } // namespace MakeASound

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../../Common/Math.h"
+
 #include <cmath>
 
 namespace MakeASound
@@ -52,7 +54,7 @@ struct FloatRange
         if (max <= min)
             return 0.f;
 
-        auto proportion = clampUnit((plain - min) / (max - min));
+        auto proportion = Math::clampUnit((plain - min) / (max - min));
 
         if (skew == 1.f)
             return proportion;
@@ -70,7 +72,7 @@ struct FloatRange
 
     float toPlain(float normalized) const noexcept
     {
-        auto proportion = clampUnit(normalized);
+        auto proportion = Math::clampUnit(normalized);
 
         if (!symmetricSkew)
         {
@@ -97,13 +99,6 @@ struct FloatRange
             plain = min + interval * std::floor((plain - min) / interval + 0.5f);
 
         return (plain <= min || max <= min) ? min : (plain >= max ? max : plain);
-    }
-
-private:
-    // A NaN passes through, so the parameter's own check drops it.
-    static float clampUnit(float value) noexcept
-    {
-        return value < 0.f ? 0.f : (value > 1.f ? 1.f : value);
     }
 };
 

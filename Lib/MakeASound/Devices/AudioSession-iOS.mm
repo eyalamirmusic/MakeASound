@@ -39,15 +39,46 @@ SessionCategory fromCategory(AVAudioSessionCategory category)
     return SessionCategory::Playback;
 }
 
-bool capturesAudio(SessionCategory category)
+AVAudioSessionMode toMode(SessionMode mode)
 {
-    return category == SessionCategory::Record
-           || category == SessionCategory::PlayAndRecord;
+    switch (mode)
+    {
+        case SessionMode::VoiceChat:
+            return AVAudioSessionModeVoiceChat;
+        case SessionMode::VideoChat:
+            return AVAudioSessionModeVideoChat;
+        case SessionMode::SpokenAudio:
+            return AVAudioSessionModeSpokenAudio;
+        case SessionMode::Measurement:
+            return AVAudioSessionModeMeasurement;
+        case SessionMode::Default:
+            break;
+    }
+
+    return AVAudioSessionModeDefault;
 }
 
-AVAudioSessionCategoryOptions toOptions(const SessionOptions& options,
+SessionMode fromMode(AVAudioSessionMode mode)
+{
+    if ([mode isEqualToString:AVAudioSessionModeVoiceChat])
+        return SessionMode::VoiceChat;
+
+    if ([mode isEqualToString:AVAudioSessionModeVideoChat])
+        return SessionMode::VideoChat;
+
+    if ([mode isEqualToString:AVAudioSessionModeSpokenAudio])
+        return SessionMode::SpokenAudio;
+
+    if ([mode isEqualToString:AVAudioSessionModeMeasurement])
+        return SessionMode::Measurement;
+
+    return SessionMode::Default;
+}
+
+AVAudioSessionCategoryOptions toOptions(const SessionOptions& requested,
                                         SessionCategory category)
 {
+    auto options = getOptionsForCategory(requested, category);
     auto flags = AVAudioSessionCategoryOptions {};
 
     if (options.mixWithOthers)
@@ -63,20 +94,16 @@ AVAudioSessionCategoryOptions toOptions(const SessionOptions& options,
 #else
         flags |= AVAudioSessionCategoryOptionAllowBluetooth;
 #endif
-        flags |= AVAudioSessionCategoryOptionAllowBluetoothA2DP;
+
+        if (category == SessionCategory::PlayAndRecord)
+            flags |= AVAudioSessionCategoryOptionAllowBluetoothA2DP;
     }
 
     if (options.allowAirPlay)
         flags |= AVAudioSessionCategoryOptionAllowAirPlay;
 
-    // iOS rejects the whole setCategory call for a category that cannot honour the
-    // option, so these two are filtered rather than passed through.
-    if (options.defaultToSpeaker && category == SessionCategory::PlayAndRecord)
+    if (options.defaultToSpeaker)
         flags |= AVAudioSessionCategoryOptionDefaultToSpeaker;
-
-    if (category == SessionCategory::Ambient)
-        flags &= ~AVAudioSessionCategoryOptions(
-            AVAudioSessionCategoryOptionDuckOthers);
 
     return flags;
 }
@@ -110,29 +137,36 @@ bool hasAudioSession()
     return true;
 }
 
-Error applySessionConfig(const SessionConfig& config, bool wantsInput)
+// iOS prompts on the first capturing activation, whatever mayAskUser says.
+Error applySessionConfig(const SessionConfig& config, const SessionRequest& request)
 {
     @autoreleasepool
     {
         auto* session = [AVAudioSession sharedInstance];
 
-        auto category = config.category.value_or(
-            wantsInput ? SessionCategory::PlayAndRecord : SessionCategory::Playback);
+        auto category = config.category.value_or(request.wantsInput
+                                                     ? SessionCategory::PlayAndRecord
+                                                     : SessionCategory::Playback);
 
-        // Asking for a capture side the category cannot carry opens a stream that
-        // reads silence, which is harder to diagnose than a refusal.
-        if (wantsInput && !capturesAudio(category))
+        if (request.wantsInput && !canRecord(category))
             return Error::INVALID_PARAMETER;
 
         NSError* error = nil;
 
-        if (![session setCategory:toCategory(category)
-                      withOptions:toOptions(config.options, category)
-                            error:&error])
+        auto options = toOptions(config.options, category);
+
+        auto applied = config.mode.has_value()
+                           ? [session setCategory:toCategory(category)
+                                             mode:toMode(*config.mode)
+                                          options:options
+                                            error:&error]
+                           : [session setCategory:toCategory(category)
+                                      withOptions:options
+                                            error:&error];
+
+        if (!applied)
             return Error::INVALID_PARAMETER;
 
-        // Preferences, not settings: the route grants what it can and getSessionState
-        // reports the result, so a refusal here is not worth failing the open over.
         if (config.preferredSampleRate > 0)
             [session setPreferredSampleRate:config.preferredSampleRate error:nil];
 
@@ -156,7 +190,6 @@ Error deactivateSession()
     {
         auto* session = [AVAudioSession sharedInstance];
 
-        // Other apps stay ducked until they are told the session let go.
         auto options =
             AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation;
 
@@ -176,6 +209,7 @@ SessionState getSessionState()
         state.available = true;
         state.category = fromCategory(session.category);
         state.options = fromOptions(session.categoryOptions);
+        state.mode = fromMode(session.mode);
         state.outputChannels = static_cast<int>(session.outputNumberOfChannels);
         state.inputChannels = static_cast<int>(session.inputNumberOfChannels);
         state.sampleRate = roundSampleRate(session.sampleRate);

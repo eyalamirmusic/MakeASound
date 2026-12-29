@@ -176,7 +176,8 @@ auto tFormatFields = test("Files/WavWriter/formatChunkFieldsPerDepth") = []
                   Case {BitDepth::pcm16, 1, 16, 2},
                   Case {BitDepth::pcm24, 1, 24, 3},
                   Case {BitDepth::pcm32, 1, 32, 4},
-                  Case {BitDepth::float32, 3, 32, 4}})
+                  Case {BitDepth::float32, 3, 32, 4},
+                  Case {BitDepth::float64, 3, 64, 8}})
     {
         auto file = writeToMemory(makeOptions(2, 96000.0, c.depth),
                                   Channels {{0.f, 0.f, 0.f}, {0.f, 0.f, 0.f}});
@@ -303,6 +304,29 @@ auto tEncodeFloat = test("Files/WavWriter/floatSamplesStoredBitForBit") = []
         expected.f32(v);
 
     check(data == expected.bytes);
+};
+
+auto tEncodeDouble = test("Files/WavWriter/float64StoresTheFloatsWidened") = []
+{
+    auto values = std::vector<float> {
+        1.5f, -1.5f, -0.0f, std::numeric_limits<float>::infinity(), 1e-40f, 0.1f};
+    auto data = encodeMono(BitDepth::float64, values);
+    auto expected = ByteWriter {};
+
+    for (auto v: values)
+        expected.f64((double) v);
+
+    check(data == expected.bytes);
+
+    auto ints = std::vector<std::int32_t> {
+        0, 1, -1, std::numeric_limits<std::int32_t>::min(), 0x40000000};
+    auto fromInts = encodeMonoInt32(BitDepth::float64, ints);
+    auto expectedInts = ByteWriter {};
+
+    for (auto v: ints)
+        expectedInts.f64((double) v / 2147483648.0);
+
+    check(fromInts == expectedInts.bytes);
 };
 
 auto tEncodeInt32 = test("Files/WavWriter/writeInt32ShiftsToTheDepth") = []
@@ -1002,6 +1026,41 @@ auto tSinkFailure = test("Files/WavWriter/aRefusingSinkFailsTheWriter") = []
         check(!writer.write(channels, 1));
         check(!writer.finish());
         check(!writer.isOpen());
+    }
+};
+
+auto tNoAllocations = test("Files/WavWriter/writingNeverAllocates") = []
+{
+    auto input = synthetic(2, 5000, 3);
+    auto pointers = pointersTo(input);
+    auto ints = std::vector<std::int32_t>(5000, 0x12345678);
+    const std::int32_t* intPointers[] = {ints.data(), nullptr};
+
+    for (auto depth: {BitDepth::pcm8,
+                      BitDepth::pcm16,
+                      BitDepth::pcm24,
+                      BitDepth::pcm32,
+                      BitDepth::float32,
+                      BitDepth::float64})
+    {
+        for (auto channels: {1, 2})
+        {
+            auto sink = HeaderKeepingSink();
+            auto writer = WavWriter();
+            check(writer.open(sink, makeOptions(channels, 48000.0, depth)));
+
+            auto ok = true;
+            auto stats = allocationsIn(
+                [&]
+                {
+                    ok = writer.write(pointers.data(), 5000) && ok;
+                    ok = writer.writeInt32(intPointers, 5000) && ok;
+                });
+
+            check(ok);
+            check(stats.count == 0);
+            check(writer.finish());
+        }
     }
 };
 

@@ -1,6 +1,6 @@
 #include "WavWriter.h"
-#include "ByteOrder.h"
-#include "ConversionRules.h"
+#include "../Common/ByteOrder.h"
+#include "FrameWriting.h"
 #include "WavFormat.h"
 
 #include <algorithm>
@@ -13,67 +13,8 @@ namespace MakeASound::Files
 {
 namespace WavLayout
 {
-// Appends little-endian numbers, ids and texts to a byte vector.
-struct ByteBuilder
-{
-    ByteBuilder& u8(std::uint32_t number)
-    {
-        bytes.push_back((std::uint8_t) number);
-        return *this;
-    }
+using ByteBuilder = Detail::ByteBuilder<std::endian::little>;
 
-    ByteBuilder& u16(std::uint32_t number) { return u8(number).u8(number >> 8); }
-
-    ByteBuilder& u32(std::uint32_t number) { return u16(number).u16(number >> 16); }
-
-    ByteBuilder& u64(std::uint64_t number)
-    {
-        return u32((std::uint32_t) number).u32((std::uint32_t) (number >> 32));
-    }
-
-    ByteBuilder& id(FourCC code)
-    {
-        bytes.insert(bytes.end(), code.bytes.begin(), code.bytes.end());
-        return *this;
-    }
-
-    template <typename Range>
-    ByteBuilder& append(const Range& range)
-    {
-        bytes.insert(bytes.end(), std::begin(range), std::end(range));
-        return *this;
-    }
-
-    ByteBuilder& zeros(std::size_t count)
-    {
-        bytes.insert(bytes.end(), count, 0);
-        return *this;
-    }
-
-    // The text, a terminating zero, and one more zero when that makes the count
-    // odd: the INFO/adtl text convention.
-    ByteBuilder& textField(const std::string& text)
-    {
-        append(text);
-        return zeros(textFieldSize(text) - text.size());
-    }
-
-    // A whole chunk: id, size, payload, and the pad byte for an odd payload.
-    ByteBuilder& chunk(FourCC code, const std::vector<std::uint8_t>& payload)
-    {
-        id(code).u32((std::uint32_t) payload.size()).append(payload);
-        return zeros(payload.size() & 1);
-    }
-
-    static std::size_t textFieldSize(const std::string& text)
-    {
-        return (text.size() + 2) & ~std::size_t {1};
-    }
-
-    std::vector<std::uint8_t> bytes;
-};
-
-// How many bytes of 'text' fit 'width' without splitting a UTF-8 sequence.
 std::size_t utf8PrefixLength(const std::string& text, std::size_t width)
 {
     if (text.size() <= width)
@@ -85,11 +26,11 @@ std::size_t utf8PrefixLength(const std::string& text, std::size_t width)
     auto isContinuation = [&](std::size_t index)
     { return ((std::uint8_t) text[index] & 0xc0) == 0x80; };
 
-    // Back from the last byte kept to the start of its sequence (past at most
-    // three continuation bytes), and drop that sequence if the cut splits it.
+    constexpr auto maxContinuationBytes = std::size_t {3};
     auto start = width - 1;
 
-    while (start > 0 && width - 1 - start < 3 && isContinuation(start))
+    while (start > 0 && width - 1 - start < maxContinuationBytes
+           && isContinuation(start))
         --start;
 
     auto first = (std::uint8_t) text[start];
@@ -105,7 +46,6 @@ std::size_t utf8PrefixLength(const std::string& text, std::size_t width)
     return start + length > width ? start : width;
 }
 
-// A text in a zero-filled field of 'width' bytes at 'offset'.
 void putFixedText(std::vector<std::uint8_t>& payload,
                   std::size_t offset,
                   const std::string& text,
@@ -127,10 +67,10 @@ void appendChunk(ByteBuilder& out, const Bwav& bwav)
     putFixedText(payload, 288, bwav.originatorReference, 32);
     putFixedText(payload, 320, bwav.originationDate, 10);
     putFixedText(payload, 330, bwav.originationTime, 8);
-    Detail::storeU32LE(payload.data() + 338, (std::uint32_t) bwav.timeReference);
-    Detail::storeU32LE(payload.data() + 342,
-                       (std::uint32_t) (bwav.timeReference >> 32));
-    Detail::storeU16LE(payload.data() + 346, bwav.version);
+    ByteOrder::storeU32LE(payload.data() + 338, (std::uint32_t) bwav.timeReference);
+    ByteOrder::storeU32LE(payload.data() + 342,
+                          (std::uint32_t) (bwav.timeReference >> 32));
+    ByteOrder::storeU16LE(payload.data() + 346, bwav.version);
     std::copy(bwav.umid.begin(), bwav.umid.end(), payload.begin() + 348);
     std::copy(bwav.reserved.begin(), bwav.reserved.end(), payload.begin() + 412);
     std::copy(
@@ -279,40 +219,67 @@ std::vector<std::uint8_t> serialise(const Metadata& metadata)
     return std::move(out.bytes);
 }
 
-int bytesPerSample(BitDepth depth) noexcept
+using Detail::bytesPerSample;
+using Detail::isFloat;
+
+Detail::Encoding encodingFor(BitDepth depth) noexcept
 {
+    using Detail::Encoding;
+
     switch (depth)
     {
         case BitDepth::pcm8:
-            return 1;
+            return Encoding::unsigned8;
         case BitDepth::pcm16:
-            return 2;
+            return Encoding::int16LE;
         case BitDepth::pcm24:
-            return 3;
+            return Encoding::int24LE;
         case BitDepth::pcm32:
+            return Encoding::int32LE;
         case BitDepth::float32:
-            return 4;
+            return Encoding::float32LE;
+        case BitDepth::float64:
+            return Encoding::float64LE;
     }
 
-    return 0;
+    return Encoding::int16LE;
 }
+
+namespace Speaker
+{
+constexpr std::uint32_t frontLeft = 0x1;
+constexpr std::uint32_t frontRight = 0x2;
+constexpr std::uint32_t frontCentre = 0x4;
+constexpr std::uint32_t lowFrequency = 0x8;
+constexpr std::uint32_t backLeft = 0x10;
+constexpr std::uint32_t backRight = 0x20;
+constexpr std::uint32_t frontLeftOfCentre = 0x40;
+constexpr std::uint32_t frontRightOfCentre = 0x80;
+} // namespace Speaker
 
 std::uint32_t defaultMask(int numChannels) noexcept
 {
+    using namespace Speaker;
+
+    constexpr auto stereo = frontLeft | frontRight;
+    constexpr auto quad = stereo | backLeft | backRight;
+    constexpr auto sevenPointZero =
+        quad | frontCentre | frontLeftOfCentre | frontRightOfCentre;
+
     switch (numChannels)
     {
         case 3:
-            return 0x7; // FL FR FC
+            return stereo | frontCentre;
         case 4:
-            return 0x33; // FL FR BL BR
+            return quad;
         case 5:
-            return 0x37; // FL FR FC BL BR
+            return quad | frontCentre;
         case 6:
-            return 0x3f; // FL FR FC LFE BL BR
+            return quad | frontCentre | lowFrequency;
         case 7:
-            return 0xf7; // FL FR FC BL BR FLC FRC
+            return sevenPointZero;
         case 8:
-            return 0xff; // the same and LFE
+            return sevenPointZero | lowFrequency;
         default:
             return 0;
     }
@@ -323,120 +290,6 @@ bool isReservedId(FourCC id) noexcept
     return id == FourCC("fmt ") || id == FourCC("data") || id == FourCC("ds64");
 }
 
-// One sample at the file's depth: float input through the full-scale int32, int32
-// input as it is; float32 files take float input's bits unchanged.
-template <BitDepth depth, typename Sample>
-void store(std::uint8_t* out, Sample sample) noexcept
-{
-    constexpr auto isFloatInput = std::is_same_v<Sample, float>;
-
-    if constexpr (depth == BitDepth::float32)
-    {
-        auto value = 0.0f;
-
-        if constexpr (isFloatInput)
-            value = sample;
-        else
-            value = Detail::fromFullScale(sample);
-
-        Detail::storeU32LE(out, std::bit_cast<std::uint32_t>(value));
-    }
-    else
-    {
-        auto fullScale = std::int32_t {};
-
-        if constexpr (isFloatInput)
-            fullScale = Detail::toFullScale((double) sample);
-        else
-            fullScale = sample;
-
-        // The top bytes of the full-scale value are the arithmetic shift's low ones.
-        auto word = (std::uint32_t) fullScale;
-
-        if constexpr (depth == BitDepth::pcm8)
-        {
-            out[0] = (std::uint8_t) ((word >> 24) ^ 0x80);
-        }
-        else if constexpr (depth == BitDepth::pcm16)
-        {
-            out[0] = (std::uint8_t) (word >> 16);
-            out[1] = (std::uint8_t) (word >> 24);
-        }
-        else if constexpr (depth == BitDepth::pcm24)
-        {
-            out[0] = (std::uint8_t) (word >> 8);
-            out[1] = (std::uint8_t) (word >> 16);
-            out[2] = (std::uint8_t) (word >> 24);
-        }
-        else
-        {
-            Detail::storeU32LE(out, word);
-        }
-    }
-}
-
-template <BitDepth depth, typename Sample>
-void encodeFrames(const Sample* const* channels,
-                  int numChannels,
-                  int firstFrame,
-                  int numFrames,
-                  std::uint8_t* out) noexcept
-{
-    constexpr auto width = depth == BitDepth::pcm8    ? 1
-                           : depth == BitDepth::pcm16 ? 2
-                           : depth == BitDepth::pcm24 ? 3
-                                                      : 4;
-    constexpr auto silence = std::uint8_t {depth == BitDepth::pcm8 ? 0x80 : 0};
-    auto stride = numChannels * width;
-
-    for (auto channel = 0; channel < numChannels; ++channel)
-    {
-        auto* in = channels[channel];
-        auto* at = out + channel * width;
-
-        if (in == nullptr)
-        {
-            for (auto frame = 0; frame < numFrames; ++frame, at += stride)
-                std::fill(at, at + width, silence);
-
-            continue;
-        }
-
-        in += firstFrame;
-
-        for (auto frame = 0; frame < numFrames; ++frame, at += stride)
-            store<depth>(at, in[frame]);
-    }
-}
-
-template <typename Sample>
-void encode(BitDepth depth,
-            const Sample* const* channels,
-            int numChannels,
-            int firstFrame,
-            int numFrames,
-            std::uint8_t* out) noexcept
-{
-    switch (depth)
-    {
-        case BitDepth::pcm8:
-            return encodeFrames<BitDepth::pcm8>(
-                channels, numChannels, firstFrame, numFrames, out);
-        case BitDepth::pcm16:
-            return encodeFrames<BitDepth::pcm16>(
-                channels, numChannels, firstFrame, numFrames, out);
-        case BitDepth::pcm24:
-            return encodeFrames<BitDepth::pcm24>(
-                channels, numChannels, firstFrame, numFrames, out);
-        case BitDepth::pcm32:
-            return encodeFrames<BitDepth::pcm32>(
-                channels, numChannels, firstFrame, numFrames, out);
-        case BitDepth::float32:
-            return encodeFrames<BitDepth::float32>(
-                channels, numChannels, firstFrame, numFrames, out);
-    }
-}
-
 constexpr auto maxRiffSize = std::uint64_t {0xffffffffu};
 } // namespace WavLayout
 
@@ -445,9 +298,6 @@ WavWriter::~WavWriter()
     if (sink == nullptr)
         return;
 
-    // finish() builds the final header and asks the sink to write it, either of
-    // which may throw (std::bad_alloc, a consumer's sink); nothing may leave a
-    // destructor. A caller that needs to know calls finish() itself.
     try
     {
         finish();
@@ -494,15 +344,12 @@ bool WavWriter::open(ByteSink& newSink, const WavWriterOptions& options)
     auto header = buildHeader(0, alwaysRF64);
     headerBytes = (std::int64_t) header.size();
 
-    // The header of a finished file with no frames, so the sink holds a valid WAV.
     header = buildHeader((std::uint64_t) headerBytes - 8, alwaysRF64);
 
     if (!newSink.write(header))
         return false;
 
-    auto blockAlign = numChannels * width;
-    auto chunkFrames = std::max(1, (1 << 16) / blockAlign);
-    scratch.assign((std::size_t) (chunkFrames * blockAlign), 0);
+    scratch = Detail::makeWriteScratch(numChannels, encodingFor(depth));
     sink = &newSink;
     return true;
 }
@@ -515,7 +362,7 @@ std::vector<std::uint8_t> WavWriter::buildHeader(std::uint64_t riffSize,
     auto width = bytesPerSample(depth);
     auto bits = (std::uint32_t) width * 8;
     auto blockAlign = (std::uint32_t) (numChannels * width);
-    auto tag = depth == BitDepth::float32 ? Detail::wavTagFloat : Detail::wavTagPcm;
+    auto tag = isFloat(depth) ? Detail::wavTagFloat : Detail::wavTagPcm;
     auto extensible = asRF64 || mask != 0;
 
     auto out = ByteBuilder {};
@@ -523,8 +370,6 @@ std::vector<std::uint8_t> WavWriter::buildHeader(std::uint64_t riffSize,
         .u32(asRF64 ? Detail::sizeUnknown : (std::uint32_t) riffSize)
         .id("WAVE");
 
-    // Padding and ds64 take the same room, so the next chunk starts at 96 either
-    // way and a padded RIFF header can become an RF64 one in place.
     if (asRF64)
         out.id("ds64")
             .u32(28)
@@ -572,9 +417,9 @@ bool WavWriter::appendFrames(const Sample* const* channels, int numFramesToWrite
     auto blockAlign = numChannels * WavLayout::bytesPerSample(depth);
     auto newBytes = (std::int64_t) numFramesToWrite * blockAlign;
 
-    // Without the padding a file cannot become RF64, so a write that would take
-    // the finished RIFF size past 32 bits is refused (without failing the writer).
-    if (!padded && !alwaysRF64)
+    auto canBecomeRF64 = padded || alwaysRF64;
+
+    if (!canBecomeRF64)
     {
         auto data = dataBytes + newBytes;
         auto trailing = metadataFirst ? 0 : (std::int64_t) metadataBytes.size();
@@ -584,12 +429,13 @@ bool WavWriter::appendFrames(const Sample* const* channels, int numFramesToWrite
             return false;
     }
 
-    // Mono float32 on a little-endian machine: the caller's floats are the file's
-    // bytes already.
     if constexpr (std::is_same_v<Sample, float>
                   && std::endian::native == std::endian::little)
     {
-        if (depth == BitDepth::float32 && numChannels == 1 && channels[0] != nullptr)
+        auto callerFloatsAreFileBytes =
+            depth == BitDepth::float32 && numChannels == 1 && channels[0] != nullptr;
+
+        if (callerFloatsAreFileBytes)
         {
             auto bytes = Span<const std::uint8_t>((const std::uint8_t*) channels[0],
                                                   (std::size_t) newBytes);
@@ -606,23 +452,19 @@ bool WavWriter::appendFrames(const Sample* const* channels, int numFramesToWrite
         }
     }
 
-    auto chunkFrames = (int) scratch.size() / blockAlign;
+    auto written = Detail::writeFrames(*sink,
+                                       Span<std::uint8_t>(scratch),
+                                       WavLayout::encodingFor(depth),
+                                       channels,
+                                       numChannels,
+                                       numFramesToWrite);
+    frames += written;
+    dataBytes += (std::int64_t) written * blockAlign;
 
-    for (auto done = 0; done < numFramesToWrite;)
+    if (written < numFramesToWrite)
     {
-        auto count = std::min(chunkFrames, numFramesToWrite - done);
-        WavLayout::encode(depth, channels, numChannels, done, count, scratch.data());
-
-        if (!sink->write(
-                Span<const std::uint8_t>(scratch.data(), count * blockAlign)))
-        {
-            failed = true;
-            return false;
-        }
-
-        done += count;
-        frames += count;
-        dataBytes += (std::int64_t) count * blockAlign;
+        failed = true;
+        return false;
     }
 
     return true;
@@ -658,8 +500,6 @@ bool WavWriter::finish()
     auto riffSize = (std::uint64_t) (end - headerStart - 8);
     auto asRF64 = alwaysRF64 || (padded && riffSize > WavLayout::maxRiffSize);
 
-    // Only an unpadded file could get here (its writes refuse to), and it has no
-    // room for the RF64 header: its size cannot be stored.
     if (!asRF64 && riffSize > WavLayout::maxRiffSize)
         ok = false;
 

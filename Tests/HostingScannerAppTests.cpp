@@ -6,11 +6,14 @@
 
 #include <ScanProtocol/ScanWorker.h>
 
+#include "HostFixtureCopies.h"
+
 #include <eacp/Core/Process/Process.h>
+#include <eacp/Core/Utils/FilePath.h>
+#include <eacp/Core/Utils/Files.h>
 
 #include <NanoTest/NanoTest.h>
 
-#include <filesystem>
 #include <string>
 
 #ifndef MAKEASOUND_PLUGIN_SCANNER
@@ -26,7 +29,7 @@ using namespace MakeASound::ScanProtocol;
 
 namespace
 {
-namespace fs = std::filesystem;
+using eacp::FilePath;
 
 eacp::Processes::ProcessResult scanner(const Vector<std::string>& arguments)
 {
@@ -40,9 +43,9 @@ eacp::Processes::ProcessResult scanner(const Vector<std::string>& arguments)
 
 std::string fixture(const char* name)
 {
-    const auto folder = fs::path(MAKEASOUND_HOST_FIXTURE_VST3_DIR);
+    const auto folder = FilePath(MAKEASOUND_HOST_FIXTURE_VST3_DIR);
 
-    return (folder / (std::string(name) + ".vst3")).string();
+    return (folder / (std::string(name) + ".vst3")).str();
 }
 
 auto tHelp = test("HostingScannerApp/helpDescribesBothModes") = []
@@ -58,7 +61,7 @@ auto tBadArguments = test("HostingScannerApp/badArgumentsExitWithTwo") = []
 {
     check(scanner({"--bogus"}).exitCode == 2);
     check(scanner({"--jobs", "0"}).exitCode == 2);
-    check(scanner({"--format", "clap"}).exitCode == 2);
+    check(scanner({"--format", "aax"}).exitCode == 2);
     check(scanner({"--output"}).exitCode == 2);
     check(scanner({"--makeasound-scan"}).exitCode == 2);
 };
@@ -90,10 +93,10 @@ auto tWorkerRequests = test("HostingScannerApp/workerModeRefusesBadRequests") = 
 auto tSweep = test("HostingScannerApp/aSweepWritesTheDatabaseAndStaysQuiet") = []
 {
     const auto folder =
-        fs::temp_directory_path() / "MakeASoundHostingScannerAppTests" / "sweep";
-    fs::remove_all(folder);
+        FilePath::tempDirectory() / "MakeASoundHostingScannerAppTests" / "sweep";
+    eacp::Files::removeAll(folder);
 
-    const auto database = (folder / "Plugins.json").string();
+    const auto database = (folder / "Plugins.json").str();
     const auto arguments = Vector<std::string> {"--output",
                                                 database,
                                                 "--folder",
@@ -125,7 +128,73 @@ auto tSweep = test("HostingScannerApp/aSweepWritesTheDatabaseAndStaysQuiet") = [
     check(scanner(forced).errorOutput.find("0 cached, 4 to scan")
           != std::string::npos);
 
-    fs::remove_all(folder);
+    eacp::Files::removeAll(folder);
+};
+
+// The worker's target, and the sweep's folder, reach the scanner as program
+// arguments: they arrive as the UTF-8 the host sent, not in the system's code
+// page, and the module then loads from that path.
+auto tWorkerNonAscii = test("HostingScannerApp/workerModeScansANonAsciiPath") = []
+{
+    const auto bundle = HostFixtureCopies::copyIntoNonAsciiFolder(
+        MAKEASOUND_HOST_FIXTURE_VST3_DIR,
+        "HostFixtureEffect",
+        FilePath::tempDirectory() / "MakeASoundHostingScannerAppTests" / "worker");
+
+    const auto result = scanner({"--makeasound-scan", bundle});
+    check(result.exitCode == 0);
+
+    const auto scan = decodeScanResult(result.output);
+    check(scan.has_value());
+
+    if (!scan)
+        return;
+
+    check(scan->error.empty());
+    check(scan->succeeded());
+    check(scan->path == bundle);
+    check(scan->classes.size() == 1);
+};
+
+auto tSweepNonAscii =
+    test("HostingScannerApp/aSweepOfANonAsciiFolderScansAndLoads") = []
+{
+    const auto root =
+        FilePath::tempDirectory() / "MakeASoundHostingScannerAppTests" / "sweepUtf8";
+    const auto bundle = HostFixtureCopies::copyIntoNonAsciiFolder(
+        MAKEASOUND_HOST_FIXTURE_VST3_DIR, "HostFixtureEffect", root);
+    const auto folder = (root / HostFixtureCopies::nonAsciiFolderName()).str();
+    const auto database = (root / "Plugins.json").str();
+
+    const auto result = scanner({"--output",
+                                 database,
+                                 "--folder",
+                                 folder,
+                                 "--no-default-folders",
+                                 "--format",
+                                 "vst3",
+                                 "--timeout",
+                                 "20000"});
+    check(result.exitCode == 0);
+    check(result.errorOutput.find("1 to scan") != std::string::npos);
+    check(result.errorOutput.find("1 ok, 0 failed, 0 crashed") != std::string::npos);
+
+    auto cache = PluginCache(database);
+    check(cache.load());
+    check(cache.plugins().size() == 1);
+
+    if (cache.plugins().size() != 1)
+        return;
+
+    auto formats = FormatManager();
+    formats.addDefaultFormats();
+
+    auto loaded = formats.load(cache.plugins()[0], {.name = "Hosting Tests"});
+    check(loaded.error.empty());
+    check(loaded.plugin != nullptr);
+
+    if (loaded.plugin != nullptr)
+        check(loaded.plugin->name() == "HostFixtureEffect");
 };
 } // namespace
 } // namespace HostingScannerAppTests

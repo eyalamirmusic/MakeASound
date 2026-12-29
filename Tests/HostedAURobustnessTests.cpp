@@ -243,8 +243,12 @@ auto tRejectedFormat =
     auto& plugin = *loaded.plugin;
     const auto& record = loaded.unit->record;
 
+    // {-1, -1}: any count, the input's the same as the output's.
     auto layout = plugin.getBusLayout();
     layout.outputs[0].numChannels = 1;
+    check(!plugin.acceptsLayout(layout), "{-1, -1} takes a mono output alone");
+
+    layout.inputs[0].numChannels = 1;
     check(plugin.acceptsLayout(layout), "the unit says it takes a mono output");
 
     auto block = OwnedBlock(layout, blockSize);

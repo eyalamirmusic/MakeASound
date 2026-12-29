@@ -8,9 +8,11 @@
 
 #include <NanoTest/NanoTest.h>
 
+#include <eacp/Core/Utils/FilePath.h>
+#include <eacp/Core/Utils/Files.h>
+#include <eacp/Core/Utils/Time.h>
+
 #include <chrono>
-#include <filesystem>
-#include <thread>
 
 namespace HostingPluginHostTests
 {
@@ -19,12 +21,12 @@ using namespace MakeASound;
 
 namespace
 {
-namespace fs = std::filesystem;
+using eacp::FilePath;
 
-PluginHost::HostOptions fixtureOptions(const fs::path& folder)
+PluginHost::HostOptions fixtureOptions(const FilePath& folder)
 {
     auto options = PluginHost::HostOptions();
-    options.scan.cachePath = (folder / "Plugins.json").string();
+    options.scan.cachePath = (folder / "Plugins.json").str();
     options.scan.searchFolders = {MAKEASOUND_HOST_FIXTURE_VST3_DIR};
     options.scan.useDefaultFolders = false;
     options.scan.formats = {PluginFormat::VST3};
@@ -48,8 +50,8 @@ int indexNamed(const PluginHost::Host& host, std::string_view name)
 
 auto tHost = test("HostingPluginHost/theHostScansListsAndLoads") = []
 {
-    auto folder = fs::temp_directory_path() / "MakeASoundPluginHostTests" / "host";
-    fs::remove_all(folder);
+    auto folder = FilePath::tempDirectory() / "MakeASoundPluginHostTests" / "host";
+    eacp::Files::removeAll(folder);
 
     auto host = PluginHost::Host(fixtureOptions(folder));
     auto changes = 0;
@@ -66,7 +68,7 @@ auto tHost = test("HostingPluginHost/theHostScansListsAndLoads") = []
            && std::chrono::steady_clock::now() - start < std::chrono::seconds(60))
     {
         host.poll();
-        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        eacp::Time::sleepMS(2);
     }
 
     check(!host.isScanning());
@@ -109,7 +111,7 @@ auto tHost = test("HostingPluginHost/theHostScansListsAndLoads") = []
     auto again = PluginHost::Host(fixtureOptions(folder));
     check(again.plugins().size() == 2);
 
-    fs::remove_all(folder);
+    eacp::Files::removeAll(folder);
 };
 
 // The device and MIDI picks.
@@ -199,10 +201,10 @@ auto tMidiPick = test("HostingPluginHost/midiInputsArePickedByName") = []
 
 auto tPersist = test("HostingPluginHost/thePicksSurviveARelaunch") = []
 {
-    auto folder = fs::temp_directory_path() / "MakeASoundPluginHostTests" / "picks";
-    fs::remove_all(folder);
+    auto folder = FilePath::tempDirectory() / "MakeASoundPluginHostTests" / "picks";
+    eacp::Files::removeAll(folder);
 
-    auto file = (folder / "settings.json").string();
+    auto file = (folder / "settings.json").str();
 
     // A settings file from an earlier launch, naming hardware not here now.
     auto earlier = Standalone::Settings {};
@@ -258,7 +260,7 @@ auto tPersist = test("HostingPluginHost/thePicksSurviveARelaunch") = []
     auto fresh = PluginHost::Host(options);
     check(fresh.config().maxBlockSize == fallback.maxBlockSize);
 
-    fs::remove_all(folder);
+    eacp::Files::removeAll(folder);
 };
 } // namespace
 } // namespace HostingPluginHostTests

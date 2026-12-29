@@ -37,7 +37,7 @@ public:
     Vector<std::string>
         findTargets(const Vector<std::string>& folders) const override;
 
-    // Spelled like an identifier (looksLikeAudioUnitIdentifier).
+    // Spelled like an identifier (AudioUnitTriple::parse).
     bool ownsTarget(std::string_view target) const override;
 
     // Whether the registry answers to the identifier. Instantiates nothing.
@@ -60,11 +60,5 @@ public:
     LoadResult load(const PluginDescription& description,
                     const HostInfo& host) const override;
 };
-
-// The spelling of an Audio Unit identifier: exactly three four-character tokens
-// of printable ASCII, other than ':', joined by colons. This is what tells an
-// identifier from a file path, which may hold colons but also slashes. A code may
-// hold spaces ("aumu:dls :appl").
-bool looksLikeAudioUnitIdentifier(std::string_view text) noexcept;
 
 } // namespace MakeASound::Hosting

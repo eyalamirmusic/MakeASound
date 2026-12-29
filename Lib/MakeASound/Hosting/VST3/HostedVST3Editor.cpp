@@ -1,10 +1,10 @@
 #include "../../Plugin/VST3/VST3Common.h"
 #include "HostedVST3Editor.h"
-#include "../UI/NativeViewContainer.h"
+#include "VST3RunLoop.h"
+#include "../UI/EditorScale.h"
 
 #include <base/source/fobject.h>
 
-#include <cmath>
 #include <optional>
 
 namespace MakeASound::Hosting
@@ -17,19 +17,15 @@ namespace
 // What a plugin that reports no size opens at.
 constexpr auto fallbackSize = EditorSize {800, 600};
 
-int toPixels(int points, float scale)
-{
-    return static_cast<int>(std::lround(static_cast<float>(points) * scale));
-}
-
-int toPoints(int pixels, float scale)
-{
-    return static_cast<int>(std::lround(static_cast<float>(pixels) / scale));
-}
-
 ViewRect rectFor(EditorSize size, float scale)
 {
-    return {0, 0, toPixels(size.width, scale), toPixels(size.height, scale)};
+    auto pixels = scaled(size, scale);
+    return {0, 0, pixels.width, pixels.height};
+}
+
+EditorSize sizeInPoints(const ViewRect& rect, float scale)
+{
+    return unscaled({rect.getWidth(), rect.getHeight()}, scale);
 }
 
 std::optional<EditorSize> reportedSize(IPlugView& view, float scale)
@@ -40,20 +36,14 @@ std::optional<EditorSize> reportedSize(IPlugView& view, float scale)
         || rect.getHeight() <= 0)
         return std::nullopt;
 
-    return EditorSize {toPoints(rect.getWidth(), scale),
-                       toPoints(rect.getHeight(), scale)};
-}
-
-EditorSize sizeOf(const eacp::Graphics::View& view)
-{
-    auto bounds = view.getLocalBounds();
-    return {static_cast<int>(bounds.w), static_cast<int>(bounds.h)};
+    return sizeInPoints(rect, scale);
 }
 } // namespace
 
 struct HostedVST3Editor::Impl
 {
-    // The IPlugFrame the plugin asks to be resized through.
+    // The IPlugFrame the plugin asks to be resized through, and on Linux the run
+    // loop its view registers with, emptied when the view is removed.
     struct Frame
         : public FObject
         , public IPlugFrame
@@ -63,30 +53,40 @@ struct HostedVST3Editor::Impl
         {
         }
 
+        tresult PLUGIN_API queryInterface(const TUID _iid, void** obj) override
+        {
+            if (runLoop && runLoop->answer(_iid, obj))
+                return kResultOk;
+
+            QUERY_INTERFACE(_iid, obj, IPlugFrame::iid, IPlugFrame)
+            return FObject::queryInterface(_iid, obj);
+        }
+
         tresult PLUGIN_API resizeView(IPlugView*, ViewRect* newSize) override
         {
             if (newSize == nullptr || owner == nullptr)
                 return kResultFalse;
 
-            auto size = EditorSize {toPoints(newSize->getWidth(), owner->scale),
-                                    toPoints(newSize->getHeight(), owner->scale)};
+            auto size = sizeInPoints(*newSize, owner->scale);
 
             // The plugin's own resize, honoured whether or not canResize() lets
             // the user drag: a fixed-size view still changes its own size.
             return owner->editor.requestOwnResize(size) ? kResultOk : kResultFalse;
         }
 
-        void detach() noexcept { owner = nullptr; }
+        void detach() noexcept
+        {
+            owner = nullptr;
 
-        // clang-format off
+            if (runLoop)
+                runLoop->clear();
+        }
+
         OBJ_METHODS(Frame, FObject)
         REFCOUNT_METHODS(FObject)
-        DEFINE_INTERFACES
-            DEF_INTERFACE(IPlugFrame)
-        END_DEFINE_INTERFACES(FObject)
-        // clang-format on
 
         Impl* owner = nullptr;
+        IPtr<VST3RunLoop> runLoop = VST3RunLoop::create();
     };
 
     Impl(HostedVST3Editor& editorToUse, IPlugView& viewToUse)
@@ -101,7 +101,7 @@ struct HostedVST3Editor::Impl
             frame->detach();
 
         if (container)
-            container->onResized = {};
+            container->disconnect();
     }
 
     void setScale(float scaleToUse)
@@ -113,15 +113,16 @@ struct HostedVST3Editor::Impl
         VST3EditorPlatform::announceScale(*plugView, scale);
     }
 
-    // The container moved: the plugin follows, at the window's current scale.
+    // The container moved or its scale did: the plugin follows, at the window's
+    // current scale.
     void containerResized()
     {
         if (!attached)
             return;
 
-        setScale(VST3EditorPlatform::scaleFor(nativeParent));
+        setScale(EditorScale::scaleFor(container.get(), nativeParent));
 
-        auto rect = rectFor(sizeOf(*container), scale);
+        auto rect = rectFor(container->size(), scale);
         plugView->onSize(&rect);
     }
 
@@ -148,7 +149,7 @@ OwningPointer<Editor> HostedVST3Editor::create(IPlugView* view)
 HostedVST3Editor::HostedVST3Editor(IPlugView& viewToUse)
     : impl(EA::makeOwned<Impl>(*this, viewToUse))
 {
-    impl->setScale(VST3EditorPlatform::scaleFor(nullptr));
+    impl->setScale(EditorScale::scaleFor(nullptr, nullptr));
 }
 
 HostedVST3Editor::~HostedVST3Editor()
@@ -177,23 +178,14 @@ EditorSize HostedVST3Editor::constrainSize(EditorSize proposed) const
         || rect.getWidth() <= 0 || rect.getHeight() <= 0)
         return proposed;
 
-    return {toPoints(rect.getWidth(), scale), toPoints(rect.getHeight(), scale)};
+    return sizeInPoints(rect, scale);
 }
 
 eacp::Graphics::View& HostedVST3Editor::view()
 {
     if (!impl->container)
-    {
-        impl->container = EA::makeOwned<NativeViewContainer>();
-        impl->container->onResized = [owner = impl.get()](int, int)
-        { owner->containerResized(); };
-
-        auto size = initialSize();
-        impl->container->setBounds({0.f,
-                                    0.f,
-                                    static_cast<float>(size.width),
-                                    static_cast<float>(size.height)});
-    }
+        impl->container = EditorScale::makeContainer(
+            initialSize(), [owner = impl.get()] { owner->containerResized(); });
 
     return *impl->container;
 }
@@ -212,7 +204,7 @@ void HostedVST3Editor::onAttached()
         return;
 
     impl->nativeParent = parent;
-    impl->setScale(VST3EditorPlatform::scaleFor(parent));
+    impl->setScale(EditorScale::scaleFor(&container, parent));
 
     impl->frame = owned(new Impl::Frame(*impl));
     impl->plugView->setFrame(impl->frame);
@@ -233,13 +225,11 @@ void HostedVST3Editor::onAttached()
     // A plugin that learned its scale only now may report another size.
     if (auto reported = reportedSize(*impl->plugView, impl->scale))
     {
-        auto current = sizeOf(container);
-
-        if (reported->width != current.width || reported->height != current.height)
+        if (*reported != container.size())
             requestOwnResize(*reported);
     }
 
-    auto rect = rectFor(sizeOf(container), impl->scale);
+    auto rect = rectFor(container.size(), impl->scale);
     impl->plugView->onSize(&rect);
 }
 

@@ -1,10 +1,23 @@
 #include "Conversion.h"
+#include "../AU/HostTime.h"
 
 #include <algorithm>
 #include <cmath>
 
 namespace MakeASound::AUv3
 {
+
+namespace
+{
+
+// AUEventSampleTimeImmediate plus a small offset means that far into the block.
+bool isImmediateOffset(AUEventSampleTime time) noexcept
+{
+    auto immediate = time - AUEventSampleTimeImmediate;
+    return immediate >= 0 && immediate < 0x7fffffff;
+}
+
+} // namespace
 
 int sampleOffset(AUEventSampleTime time,
                  const AudioTimeStamp* timestamp,
@@ -15,10 +28,8 @@ int sampleOffset(AUEventSampleTime time,
 
     auto last = static_cast<AUEventSampleTime>(frames) - 1;
 
-    // AUEventSampleTimeImmediate plus a small offset means that far into the block.
-    if (auto immediate = time - AUEventSampleTimeImmediate;
-        immediate >= 0 && immediate < 0x7fffffff)
-        return static_cast<int>(std::min(immediate, last));
+    if (isImmediateOffset(time))
+        return static_cast<int>(std::min(time - AUEventSampleTimeImmediate, last));
 
     if (timestamp == nullptr)
         return 0;
@@ -27,19 +38,29 @@ int sampleOffset(AUEventSampleTime time,
     return static_cast<int>(std::clamp<AUEventSampleTime>(time - start, 0, last));
 }
 
+int rampOffset(AUEventSampleTime time,
+               const AudioTimeStamp* timestamp,
+               AUAudioFrameCount frames,
+               int limit) noexcept
+{
+    auto offset = sampleOffset(time, timestamp, frames);
+
+    if (offset > 0 || timestamp == nullptr || isImmediateOffset(time))
+        return offset;
+
+    auto start = static_cast<AUEventSampleTime>(timestamp->mSampleTime);
+    return static_cast<int>(std::clamp<AUEventSampleTime>(time - start, -limit, 0));
+}
+
 std::optional<MIDI::Event> midiEvent(const AUMIDIEvent& event, int offset) noexcept
 {
     if (event.length == 0)
         return std::nullopt;
 
     // A scheduled dump may arrive typed as plain MIDI; its first byte says.
+    // A SysEx's bytes run on past `data`'s three, within the host's event.
     if (event.eventType == AURenderEventMIDISysEx || event.data[0] == 0xf0)
-    {
-        if (event.length > MIDI::SysEx::maxBytes)
-            return std::nullopt;
-
-        return MIDI::Event::sysEx(event.data, event.length, offset);
-    }
+        return MIDI::Event::sysExReferring(event.data, event.length, offset);
 
     return MIDI::convertMidi(event.data, std::min<int>(event.length, 3), offset);
 }
@@ -48,7 +69,7 @@ Playhead readPlayhead(__unsafe_unretained AUHostMusicalContextBlock musicalConte
                       __unsafe_unretained AUHostTransportStateBlock transportState,
                       const AudioTimeStamp* timestamp) noexcept
 {
-    auto playhead = Playhead {};
+    auto host = AU::HostTime {};
 
     auto tempo = 0.0;
     auto numerator = 0.0;
@@ -61,16 +82,16 @@ Playhead readPlayhead(__unsafe_unretained AUHostMusicalContextBlock musicalConte
         && musicalContext(
             &tempo, &numerator, &denominator, &beat, &toNextBeat, &downbeat))
     {
-        playhead.isValid = true;
-        playhead.ppqPosition = beat;
-        playhead.barStartPpq = downbeat;
+        host.ppqPosition = beat;
+        host.barStartPpq = downbeat;
 
         if (tempo > 0.0)
-            playhead.bpm = tempo;
+            host.tempo = tempo;
 
         if (numerator > 0.0 && denominator > 0)
-            playhead.timeSignature = {static_cast<int>(std::lround(numerator)),
-                                      static_cast<int>(denominator)};
+            host.timeSignature =
+                TimeSignature {static_cast<int>(std::lround(numerator)),
+                               static_cast<int>(denominator)};
     }
 
     auto flags = AUHostTransportStateFlags {};
@@ -81,21 +102,19 @@ Playhead readPlayhead(__unsafe_unretained AUHostMusicalContextBlock musicalConte
     if (transportState != nil
         && transportState(&flags, &position, &cycleStart, &cycleEnd))
     {
-        playhead.isValid = true;
-        playhead.isPlaying = (flags & AUHostTransportStateMoving) != 0;
-        playhead.isRecording = (flags & AUHostTransportStateRecording) != 0;
-        playhead.isLooping = (flags & AUHostTransportStateCycling) != 0;
-        playhead.sampleTime = static_cast<int64_t>(position);
-        playhead.loopStartPpq = cycleStart;
-        playhead.loopEndPpq = cycleEnd;
-    }
-    else if (timestamp != nullptr
-             && (timestamp->mFlags & kAudioTimeStampSampleTimeValid) != 0)
-    {
-        playhead.sampleTime = static_cast<int64_t>(timestamp->mSampleTime);
+        host.transport =
+            AU::HostTransport {(flags & AUHostTransportStateMoving) != 0,
+                               (flags & AUHostTransportStateRecording) != 0,
+                               (flags & AUHostTransportStateCycling) != 0,
+                               static_cast<int64_t>(position),
+                               AU::LoopPoints {cycleStart, cycleEnd}};
     }
 
-    return playhead;
+    if (timestamp != nullptr
+        && (timestamp->mFlags & kAudioTimeStampSampleTimeValid) != 0)
+        host.streamSampleTime = static_cast<int64_t>(timestamp->mSampleTime);
+
+    return AU::playheadFrom(host);
 }
 
 } // namespace MakeASound::AUv3

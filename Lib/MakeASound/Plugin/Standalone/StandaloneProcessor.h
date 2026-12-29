@@ -2,6 +2,7 @@
 
 #include "MidiSender.h"
 #include "../Host/PluginWrapper.h"
+#include "../../Realtime/PendingFlag.h"
 #include "../../Realtime/SPSCQueue.h"
 
 #include <atomic>
@@ -52,7 +53,7 @@ private:
 
     // The test tone: asked for on any thread, played on the audio thread.
     // tonePosition is the next sample to play, toneLength while silent.
-    std::atomic<bool> toneRequested {false};
+    PendingFlag toneRequested;
     double toneRate = 0.0;
     int toneLength = 0;
     int tonePosition = 0;

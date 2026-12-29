@@ -1,28 +1,10 @@
 #include "MidiInfo.h"
+#include "../Common/Text.h"
 
-#include <iomanip>
 #include <sstream>
 
 namespace MakeASound
 {
-namespace
-{
-std::string hexDump(const std::vector<std::uint8_t>& bytes)
-{
-    auto oss = std::ostringstream {};
-    oss << '[' << std::hex << std::setfill('0');
-
-    for (auto i = 0u; i < bytes.size(); ++i)
-    {
-        if (i > 0)
-            oss << ' ';
-        oss << std::setw(2) << static_cast<int>(bytes[i]);
-    }
-
-    oss << ']';
-    return oss.str();
-}
-} // namespace
 
 std::string formatMessage(const MidiMessage& message)
 {
@@ -31,7 +13,7 @@ std::string formatMessage(const MidiMessage& message)
     if (bytes.empty())
         return "(empty)";
 
-    auto dump = hexDump(bytes);
+    auto dump = '[' + Text::hexBytes(bytes) + ']';
     auto status = bytes[0] & 0xF0;
     auto channel = (bytes[0] & 0x0F) + 1;
     auto data1 = bytes.size() > 1 ? static_cast<int>(bytes[1]) : 0;

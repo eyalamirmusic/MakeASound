@@ -1,14 +1,16 @@
 #include "AudioEngine.h"
 
+#include <MakeASound/Common/Math.h>
+
 #include <chrono>
 #include <cmath>
-#include <numbers>
+#include <thread>
 
 namespace AudioProbe
 {
 namespace
 {
-constexpr auto twoPi = 2.f * std::numbers::pi_v<float>;
+constexpr auto twoPi = MakeASound::Math::twoPi<float>;
 
 // Harmonics rather than a bare sine: one partial draws a single thin line, and
 // a picture with nothing in it says nothing about the picture.
@@ -35,8 +37,9 @@ AudioEngine::AudioEngine()
     manager->setNotificationCallback(
         [this](MS::DeviceNotification notification)
         {
-            events.push(
-                {notification, false, std::this_thread::get_id() == mainThread});
+            events.push({notification,
+                         false,
+                         eacp::Threads::currentThreadId() == mainThread});
         });
 }
 
@@ -156,7 +159,7 @@ MS::Vector<DeviceEvent> AudioEngine::drainEvents()
 
     // The other half of the same story: the queue MakeASound fills for whatever
     // thread comes and asks, which here is the one drawing the UI.
-    auto onMainThread = std::this_thread::get_id() == mainThread;
+    auto onMainThread = eacp::Threads::currentThreadId() == mainThread;
 
     for (auto notification: manager->drainNotifications())
         drained.add({notification, true, onMainThread});

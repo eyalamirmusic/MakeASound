@@ -2,9 +2,11 @@
 #include "IdPath.h"
 #include "../Compat/JuceState.h"
 
+#include <eacp/Core/Utils/Console.h>
+#include <eacp/Core/Utils/Strings.h>
+
 #include <algorithm>
 #include <cassert>
-#include <cstdio>
 #include <set>
 
 namespace MakeASound
@@ -12,18 +14,6 @@ namespace MakeASound
 
 namespace
 {
-std::string hexId(uint32_t hostId)
-{
-    constexpr char digits[] = "0123456789abcdef";
-    auto text = std::string(8, '0');
-
-    for (auto digit = 0; digit < 8; ++digit)
-        text[static_cast<size_t>(digit)] =
-            digits[(hostId >> (28 - 4 * digit)) & 0xf];
-
-    return text;
-}
-
 // Characters as JUCE counts them: one per UTF-8 sequence, a lead byte each.
 int codePoints(std::string_view utf8) noexcept
 {
@@ -152,7 +142,7 @@ void ParameterList::setIdentity(ParameterIdentity identityToUse)
 
 #ifndef NDEBUG
     for (const auto& problem: identityProblems())
-        std::fprintf(stderr, "MakeASound: %s\n", problem.c_str());
+        eacp::Console::printError("MakeASound: " + problem);
 
     // A JUCE port's hashed ids are a JUCE build's, which it cannot move without
     // losing automation: a clash with a MIDI controller is only reported.
@@ -182,6 +172,37 @@ void ParameterList::findDuplicateHostIds(Vector<std::string>& problems) const
                                     + "; give one an explicit hostId",
                                 entries[byHostId[i - 1].index].id,
                                 entries[byHostId[i].index].id));
+}
+
+// Only where the clap_id is not the host id, whose clashes are reported above,
+// and only for two keys that differ: a repeated key is JUCE's own check's.
+void ParameterList::findDuplicateClapIds(Vector<std::string>& problems) const
+{
+    if (ids.clapIds == ClapIdRule::HostId)
+        return;
+
+    auto listed = Vector<HostSlot> {};
+
+    for (auto i = 0; i < entries.size(); ++i)
+        if (isListedInCLAP(i))
+            listed.add(HostSlot {entries[i].clapId, i});
+
+    std::sort(listed.begin(),
+              listed.end(),
+              [](const HostSlot& a, const HostSlot& b)
+              { return a.hostId < b.hostId; });
+
+    for (auto i = 1; i < listed.size(); ++i)
+    {
+        const auto& first = entries[listed[i - 1].index];
+        const auto& second = entries[listed[i].index];
+
+        if (listed[i].hostId == listed[i - 1].hostId
+            && first.hostKey != second.hostKey)
+            problems.add(shared("the CLAP id " + std::to_string(listed[i].hostId),
+                                first.id,
+                                second.id));
+    }
 }
 
 void ParameterList::add(Parameter& param,
@@ -300,7 +321,7 @@ void ParameterList::assignIds()
             entry.address = entry.hostId;
             entry.identifier =
                 ids.auv3 == AUv3Ids::HostIdAndPath ? entry.id : entry.hostKey;
-            entry.aaxId = hexId(entry.hostId);
+            entry.aaxId = eacp::Strings::formatHex(entry.hostId);
             finishIds(entry);
             continue;
         }
@@ -328,7 +349,7 @@ void ParameterList::assignIds()
         switch (ids.aaxIds)
         {
             case AAXIdRule::HexHostId:
-                entry.aaxId = hexId(entry.hostId);
+                entry.aaxId = eacp::Strings::formatHex(entry.hostId);
                 break;
 
             case AAXIdRule::KeyOrOverride:
@@ -354,6 +375,12 @@ void ParameterList::finishIds(Entry& entry) const
     auto placement =
         entry.addedBypass ? ids.addedBypassInAU : ids.declaredBypassInAU;
     entry.listedInAU = !(entry.bypass && placement == BypassPlacement::Unlisted);
+
+    entry.clapId = ids.clapIds == ClapIdRule::JuceKeyHash
+                       ? Compat::juceStringHash(entry.hostKey)
+                       : entry.hostId;
+    entry.listedInCLAP =
+        !(entry.addedBypass && ids.addedBypassInCLAP == BypassPlacement::Unlisted);
 
     for (auto& group: entry.groups)
         group.identifier = groupList[group.index].identifier;
@@ -449,6 +476,7 @@ Vector<std::string> ParameterList::problemsWith(bool controllerClashes) const
 {
     auto problems = Vector<std::string> {};
     findDuplicateHostIds(problems);
+    findDuplicateClapIds(problems);
 
     // Its path cannot tell where such an id ends (IdPath.h).
     auto undelimited = std::set<std::string> {};
@@ -615,6 +643,11 @@ bool ParameterList::isRegistered(int index) const noexcept
         return index >= 0 && index < size();
 
     return isHostExposed(index);
+}
+
+bool ParameterList::isListedInCLAP(int index) const noexcept
+{
+    return isRegistered(index) && entries[index].listedInCLAP;
 }
 
 } // namespace MakeASound

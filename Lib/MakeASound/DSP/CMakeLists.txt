@@ -1,14 +1,21 @@
-set(CMAKE_FOLDER Lib/DSP)
-
-# MakeASoundDSP: processors built on the core vocabulary alone, for an app or a
-# plugin to link when it wants one. Nothing in the library links it.
+# MakeASoundDSP: processors on the core vocabulary alone, linked only by what asks.
 add_library(MakeASoundDSP STATIC
-        TestSynth.cpp)
+        ComplexFFT.cpp
+        Convolver.cpp
+        FFT.cpp
+        MultiChannelConvolver.cpp
+        PartitionedImpulseResponse.cpp
+        SincResampler.cpp
+        Spectrum.cpp
+        SpectrumBank.cpp
+        TestSynth.cpp
+        TwoStageConvolver.cpp
+        TwoStageImpulseResponse.cpp)
 
-target_link_libraries(MakeASoundDSP PUBLIC MakeASoundCore)
+add_subdirectory(FFTKernel)
+add_subdirectory(SincKernel)
 
-if (MAKEASOUND_UNITY_BUILD)
-    set_target_properties(MakeASoundDSP PROPERTIES UNITY_BUILD ON)
-endif ()
-
-set_makeasound_target_settings(MakeASoundDSP)
+target_link_libraries(MakeASoundDSP
+        PUBLIC MakeASoundCore MakeASoundFFTKernel MakeASoundSincKernel
+        PRIVATE ESIMD)
+makeasound_library_settings(MakeASoundDSP)

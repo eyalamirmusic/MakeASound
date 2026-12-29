@@ -15,10 +15,7 @@ enum class Waveform
     Square
 };
 
-// A monophonic test instrument with last-note priority: releasing a note falls
-// back to the newest one still held. One oscillator, a linear attack/release
-// envelope and a smoothed output level. The whole block is process(); a host
-// that wants to see each event drives render() and handleEvent() itself.
+// Monophonic, with last-note priority.
 class TestSynth : public Processor
 {
 public:
@@ -37,7 +34,7 @@ public:
     void reset() noexcept override;
     void process(ProcessContext& context) noexcept override;
 
-    // Audio thread, before the block they apply to. The gain is ramped.
+    // Audio thread, before the block they apply to.
     void setSettings(const Settings& settingsToUse) noexcept;
     const Settings& getSettings() const noexcept { return settings; }
 

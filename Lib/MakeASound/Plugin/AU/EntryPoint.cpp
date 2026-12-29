@@ -1,5 +1,5 @@
-// Compiled into each <Name>-AU module by makeasound_add_plugin, never into the
-// static target: the plugin's own TU defines describeModule().
+// Compiled once, as MakeASoundAUEntry, and linked into each <Name>-AU module as
+// objects, never into the archive: the plugin's own TU defines describeModule().
 #include "Adapter.h"
 #include "Factory.h"
 #include "Plist.h"

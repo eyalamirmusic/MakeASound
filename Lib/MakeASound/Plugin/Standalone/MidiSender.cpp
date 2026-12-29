@@ -1,6 +1,6 @@
 #include "MidiSender.h"
 
-#include <chrono>
+#include <eacp/Core/Utils/Time.h>
 
 namespace MakeASound::Standalone
 {
@@ -17,12 +17,17 @@ MidiSender::~MidiSender()
 
 bool MidiSender::push(const MIDI::Event& event) noexcept
 {
+    // A long SysEx refers to the block's arena, which the next block reuses
+    // before this thread would send it.
+    if (const auto* sysEx = event.asSysEx(); sysEx != nullptr && !sysEx->isInline())
+        return false;
+
     return queue.push(event);
 }
 
 void MidiSender::start()
 {
-    if (thread.joinable())
+    if (thread.isJoinable())
         return;
 
     // What queued up while stopped was meant for a port that is gone.
@@ -33,12 +38,12 @@ void MidiSender::start()
     }
 
     running = true;
-    thread = std::thread([this] { run(); });
+    thread.start([this] { run(); });
 }
 
 void MidiSender::stop()
 {
-    if (!thread.joinable())
+    if (!thread.isJoinable())
         return;
 
     running = false;
@@ -47,8 +52,6 @@ void MidiSender::stop()
 
 void MidiSender::run()
 {
-    using namespace std::chrono_literals;
-
     auto event = MIDI::Event {};
 
     while (running)
@@ -57,7 +60,7 @@ void MidiSender::run()
             if (midi.isOutputOpen())
                 midi.sendMessage(event);
 
-        std::this_thread::sleep_for(1ms);
+        eacp::Time::sleepMS(1);
     }
 }
 

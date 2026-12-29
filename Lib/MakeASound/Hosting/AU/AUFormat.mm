@@ -1,6 +1,11 @@
 #include "AUFormat.h"
 #include "HostedAudioUnit.h"
+#include "../AudioUnitTriple.h"
+#include "../../Plugin/Core/Version.h"
+#include "../../Plugin/Realtime/MessageThread.h"
+#include "../../Common/AudioUnitProperties-Apple.h"
 
+#include <eacp/Core/Apple/CFStrings.h>
 #include <eacp/Core/Threads/EventLoop.h>
 
 #include <AudioToolbox/AudioToolbox.h>
@@ -27,48 +32,28 @@ constexpr auto hostableTypes = std::array<OSType, 4> {kAudioUnitType_Effect,
                                                       kAudioUnitType_MusicEffect,
                                                       kAudioUnitType_MIDIProcessor};
 
-bool isCodeCharacter(char character) noexcept
-{
-    const auto value = static_cast<unsigned char>(character);
-
-    return value >= 0x20 && value < 0x7f && character != ':';
-}
-
-std::string fourCharString(OSType code)
-{
-    return {static_cast<char>((code >> 24) & 0xff),
-            static_cast<char>((code >> 16) & 0xff),
-            static_cast<char>((code >> 8) & 0xff),
-            static_cast<char>(code & 0xff)};
-}
-
-OSType fourCharCode(std::string_view text) noexcept
-{
-    auto code = OSType {0};
-
-    for (auto character: text)
-        code = (code << 8) | static_cast<unsigned char>(character);
-
-    return code;
-}
-
 std::string componentIdentifier(const AudioComponentDescription& description)
 {
-    return fourCharString(description.componentType) + ":"
-           + fourCharString(description.componentSubType) + ":"
-           + fourCharString(description.componentManufacturer);
+    const auto triple =
+        AudioUnitTriple {FourCC::fromUint32(description.componentType),
+                         FourCC::fromUint32(description.componentSubType),
+                         FourCC::fromUint32(description.componentManufacturer)};
+
+    return triple.toString();
 }
 
 // Zero flags and mask: matches any component with the triple.
 std::optional<AudioComponentDescription> parseIdentifier(std::string_view text)
 {
-    if (!looksLikeAudioUnitIdentifier(text))
+    const auto triple = AudioUnitTriple::parse(text);
+
+    if (!triple)
         return std::nullopt;
 
     auto description = AudioComponentDescription();
-    description.componentType = fourCharCode(text.substr(0, 4));
-    description.componentSubType = fourCharCode(text.substr(5, 4));
-    description.componentManufacturer = fourCharCode(text.substr(10, 4));
+    description.componentType = triple->type.toUint32();
+    description.componentSubType = triple->subtype.toUint32();
+    description.componentManufacturer = triple->manufacturer.toUint32();
 
     return description;
 }
@@ -83,34 +68,28 @@ AudioComponent findComponent(std::string_view identifier)
     return AudioComponentFindNext(nullptr, &*description);
 }
 
-std::string stringFromCF(CFStringRef text)
-{
-    if (text == nullptr)
-        return {};
-
-    const auto length = CFStringGetLength(text);
-    const auto maxBytes =
-        CFStringGetMaximumSizeForEncoding(length, kCFStringEncodingUTF8) + 1;
-
-    auto buffer = std::string(static_cast<std::size_t>(maxBytes), '\0');
-
-    if (!CFStringGetCString(text, buffer.data(), maxBytes, kCFStringEncodingUTF8))
-        return {};
-
-    buffer.resize(std::char_traits<char>::length(buffer.c_str()));
-    return buffer;
-}
-
 // An OSStatus as a person can read it: the four-character code Core Audio returns
 // when it is one, the number otherwise.
 std::string describeStatus(OSStatus status)
 {
-    const auto asCode = fourCharString(static_cast<OSType>(status));
+    const auto asCode = FourCC::fromUint32(static_cast<uint32_t>(status));
 
-    if (std::all_of(asCode.begin(), asCode.end(), isCodeCharacter))
-        return "'" + asCode + "'";
+    if (asCode.isPrintable())
+        return "'" + asCode.toString() + "'";
 
     return std::to_string(static_cast<int>(status));
+}
+
+std::string notInstantiated(OSStatus status)
+{
+    return "the component could not be instantiated (" + describeStatus(status)
+           + ")";
+}
+
+std::string noAnswer()
+{
+    return "the component did not answer AudioComponentInstantiate within "
+           + std::to_string(instantiateTimeout.count) + " ms";
 }
 
 std::string subCategoriesForType(OSType type)
@@ -126,12 +105,6 @@ std::string subCategoriesForType(OSType type)
         default:
             return "Fx";
     }
-}
-
-bool typeConsumesMidi(OSType type) noexcept
-{
-    return type == kAudioUnitType_MusicDevice || type == kAudioUnitType_MusicEffect
-           || type == kAudioUnitType_MIDIProcessor;
 }
 
 // AudioComponentCopyName answers "Manufacturer: Name". Split on the FIRST ": ", so
@@ -153,22 +126,12 @@ void splitComponentName(const std::string& full,
     name = full.substr(separator + 2);
 }
 
-// Core Audio packs a version as 0xMMMMmmbb.
-std::string versionString(UInt32 version)
-{
-    return std::to_string((version >> 16) & 0xffff) + "."
-           + std::to_string((version >> 8) & 0xff) + "."
-           + std::to_string(version & 0xff);
-}
-
 // Total channels across every element (bus) of one scope.
 int countChannels(AudioComponentInstance instance, AudioUnitScope scope)
 {
     auto elements = UInt32 {0};
-    auto size = UInt32 {sizeof(elements)};
 
-    if (AudioUnitGetProperty(
-            instance, kAudioUnitProperty_ElementCount, scope, 0, &elements, &size)
+    if (getProperty(instance, kAudioUnitProperty_ElementCount, elements, scope)
         != noErr)
         return 0;
 
@@ -177,14 +140,9 @@ int countChannels(AudioComponentInstance instance, AudioUnitScope scope)
     for (auto element = UInt32 {0}; element < elements; ++element)
     {
         auto format = AudioStreamBasicDescription();
-        auto formatSize = UInt32 {sizeof(format)};
 
-        if (AudioUnitGetProperty(instance,
-                                 kAudioUnitProperty_StreamFormat,
-                                 scope,
-                                 element,
-                                 &format,
-                                 &formatSize)
+        if (getProperty(
+                instance, kAudioUnitProperty_StreamFormat, format, scope, element)
             == noErr)
             total += static_cast<int>(format.mChannelsPerFrame);
     }
@@ -197,17 +155,7 @@ int countChannels(AudioComponentInstance instance, AudioUnitScope scope)
 // doesn't count.
 bool hasCustomEditor(AudioComponentInstance instance)
 {
-    auto size = UInt32 {0};
-    auto writable = Boolean {0};
-
-    const auto status = AudioUnitGetPropertyInfo(instance,
-                                                 kAudioUnitProperty_CocoaUI,
-                                                 kAudioUnitScope_Global,
-                                                 0,
-                                                 &size,
-                                                 &writable);
-
-    return status == noErr && size > 0;
+    return propertySize(instance, kAudioUnitProperty_CocoaUI) > 0;
 }
 
 // One instantiate attempt, shared with the completion handler, which can outlive
@@ -218,6 +166,7 @@ struct InstantiateState
     OSStatus status = noErr;
     bool finished = false;
     bool abandoned = false;
+    MessageThreadWait wait;
 };
 
 // The asynchronous form, the only one that can create an AUv3 in another
@@ -247,11 +196,12 @@ std::shared_ptr<InstantiateState>
                            state->instance = instance;
                            state->status = status;
                            state->finished = true;
+                           state->wait.wake();
                          });
         });
 
-    eacp::Threads::runEventLoopUntil([state] { return state->finished; },
-                                     instantiateTimeout);
+    state->wait.until([state] { return state->finished; },
+                      static_cast<int>(instantiateTimeout.count));
 
     if (!state->finished)
         state->abandoned = true;
@@ -259,19 +209,6 @@ std::shared_ptr<InstantiateState>
     return state;
 }
 } // namespace
-
-bool looksLikeAudioUnitIdentifier(std::string_view text) noexcept
-{
-    if (text.size() != 14 || text[4] != ':' || text[9] != ':')
-        return false;
-
-    for (auto start: {0, 5, 10})
-        for (auto i = start; i < start + 4; ++i)
-            if (!isCodeCharacter(text[static_cast<std::size_t>(i)]))
-                return false;
-
-    return true;
-}
 
 PluginFormat AUFormat::format() const
 {
@@ -317,7 +254,7 @@ Vector<std::string> AUFormat::findTargets(const Vector<std::string>&) const
 
 bool AUFormat::ownsTarget(std::string_view target) const
 {
-    return looksLikeAudioUnitIdentifier(target);
+    return AudioUnitTriple::parse(target).has_value();
 }
 
 bool AUFormat::targetExists(std::string_view target) const
@@ -340,10 +277,7 @@ ModuleStamp AUFormat::stamp(std::string_view target) const
 
 ModuleScan AUFormat::scan(std::string_view target) const
 {
-    auto scan = ModuleScan();
-    scan.format = PluginFormat::AU;
-    scan.path = std::string(target);
-
+    auto scan = startScan(target);
     const auto description = parseIdentifier(target);
 
     if (!description.has_value())
@@ -360,22 +294,18 @@ ModuleScan AUFormat::scan(std::string_view target) const
         return scan;
     }
 
-    scan.setStamp(stamp(target));
-
-    auto plugin = PluginDescription();
-    plugin.format = PluginFormat::AU;
-    plugin.path = scan.path;
-    plugin.classId = scan.path;
-    plugin.category = fourCharString(description->componentType);
+    auto plugin = classOf(scan, scan.path);
+    plugin.category = FourCC::fromUint32(description->componentType).toString();
     plugin.subCategories = subCategoriesForType(description->componentType);
-    plugin.hasMidiInput = typeConsumesMidi(description->componentType);
+    plugin.hasMidiInput = audioUnitTypeConsumesMidi(description->componentType);
 
     auto name = CFStringRef {nullptr};
 
     if (AudioComponentCopyName(component, &name) == noErr && name != nullptr)
     {
-        splitComponentName(stringFromCF(name), plugin.vendor, plugin.name);
-        CFRelease(name);
+        auto owned = eacp::CFRef<CFStringRef> {name};
+        splitComponentName(
+            eacp::Strings::toStdString(owned), plugin.vendor, plugin.name);
     }
 
     auto version = UInt32 {0};
@@ -387,15 +317,13 @@ ModuleScan AUFormat::scan(std::string_view target) const
 
     if (!instantiated->finished)
     {
-        scan.error = "the component did not answer AudioComponentInstantiate within "
-                     + std::to_string(instantiateTimeout.count) + " ms";
+        scan.error = noAnswer();
         return scan;
     }
 
     if (instantiated->status != noErr || instantiated->instance == nullptr)
     {
-        scan.error = "the component could not be instantiated ("
-                     + describeStatus(instantiated->status) + ")";
+        scan.error = notInstantiated(instantiated->status);
         return scan;
     }
 
@@ -422,11 +350,7 @@ LoadResult AUFormat::load(const PluginDescription& description,
     auto component = findComponent(identifier);
 
     if (component == nullptr)
-    {
-        auto result = LoadResult();
-        result.error = "no Audio Unit is registered as " + identifier;
-        return result;
-    }
+        return LoadResult::failure("no Audio Unit is registered as " + identifier);
 
     return loadAudioUnit(component, description, host);
 }
@@ -435,15 +359,11 @@ LoadResult loadAudioUnit(AudioComponent component,
                          PluginDescription description,
                          const HostInfo& host)
 {
-    auto result = LoadResult();
     auto componentDescription = AudioComponentDescription();
 
     if (component == nullptr
         || AudioComponentGetDescription(component, &componentDescription) != noErr)
-    {
-        result.error = "not an Audio Unit component";
-        return result;
-    }
+        return LoadResult::failure("not an Audio Unit component");
 
     auto instance = AudioComponentInstance {nullptr};
     auto flags = componentDescription.componentFlags;
@@ -454,28 +374,21 @@ LoadResult loadAudioUnit(AudioComponent component,
         // A v2 component loads in this process, synchronously.
         if (auto status = AudioComponentInstanceNew(component, &instance);
             status != noErr || instance == nullptr)
-        {
-            result.error = "the component could not be instantiated ("
-                           + describeStatus(status) + ")";
-            return result;
-        }
+            return LoadResult::failure(notInstantiated(status));
     }
     else
     {
         // A v3 extension: out of process first, as Logic loads it, and in
         // process only if that fails.
+        auto status = OSStatus {noErr};
+
         for (auto options: {kAudioComponentInstantiation_LoadOutOfProcess,
                             kAudioComponentInstantiation_LoadInProcess})
         {
             auto attempt = instantiate(component, options);
 
             if (!attempt->finished)
-            {
-                result.error = "the component did not answer "
-                               "AudioComponentInstantiate within "
-                               + std::to_string(instantiateTimeout.count) + " ms";
-                return result;
-            }
+                return LoadResult::failure(noAnswer());
 
             if (attempt->status == noErr && attempt->instance != nullptr)
             {
@@ -483,12 +396,11 @@ LoadResult loadAudioUnit(AudioComponent component,
                 break;
             }
 
-            result.error = "the component could not be instantiated ("
-                           + describeStatus(attempt->status) + ")";
+            status = attempt->status;
         }
 
         if (instance == nullptr)
-            return result;
+            return LoadResult::failure(notInstantiated(status));
     }
 
     description.format = PluginFormat::AU;
@@ -499,11 +411,9 @@ LoadResult loadAudioUnit(AudioComponent component,
     if (description.path.empty())
         description.path = description.classId;
 
-    result.error.clear();
-    result.plugin = EA::makeOwned<HostedAudioUnit>(
+    auto plugin = EA::makeOwned<HostedAudioUnit>(
         std::move(description), instance, componentDescription);
-    result.plugin->setEditorFactory(host.editors);
-    return result;
+    return LoadResult::loaded(std::move(plugin), host);
 }
 
 } // namespace MakeASound::Hosting

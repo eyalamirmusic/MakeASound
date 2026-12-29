@@ -3,8 +3,9 @@
 #include "../../MIDI/MidiManager.h"
 #include "../../Realtime/SPSCQueue.h"
 
+#include <eacp/Core/Threads/Thread.h>
+
 #include <atomic>
-#include <thread>
 
 namespace MakeASound::Standalone
 {
@@ -21,14 +22,16 @@ public:
     MidiSender(const MidiSender&) = delete;
     MidiSender& operator=(const MidiSender&) = delete;
 
-    // Audio thread. False when the queue is full.
+    // Audio thread. False when the queue is full, or for a SysEx longer than
+    // MIDI::SysEx::inlineBytes, whose bytes live in the block's arena and would
+    // not outlive the block: the queue carries inline SysEx only.
     bool push(const MIDI::Event& event) noexcept;
 
     // Host thread; both idempotent. Stop around opening or closing the output,
     // since MidiManager does not guard a send against either.
     void start();
     void stop();
-    bool isRunning() const noexcept { return thread.joinable(); }
+    bool isRunning() const noexcept { return thread.isJoinable(); }
 
 private:
     void run();
@@ -36,7 +39,8 @@ private:
     MidiManager& midi;
     SPSCQueue<MIDI::Event, 1024> queue;
     std::atomic<bool> running {false};
-    std::thread thread;
+    eacp::Threads::Thread thread {
+        eacp::Threads::ThreadOptions {.name = "MidiSender"}};
 };
 
 } // namespace MakeASound::Standalone

@@ -36,3 +36,6 @@ NSIndexSet* MakeASound::AUv3::supportedViewConfigurations(
 {
     return [NSIndexSet indexSetWithIndexesInRange:NSMakeRange(0, available.count)];
 }
+
+// Kept out of whatever follows in a unity batch.
+#undef MAKEASOUND_AUV3_FACTORY

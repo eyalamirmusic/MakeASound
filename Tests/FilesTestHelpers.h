@@ -7,9 +7,12 @@
 // global operator new lives in FilesAllocationHook.cpp.
 
 #include <MakeASound/Files/MakeASoundFiles.h>
+#include <MakeASound/Common/ByteOrder.h>
+#include <MakeASound/Common/Hash.h>
 
 #include <NanoTest/NanoTest.h>
 
+#include <array>
 #include <bit>
 #include <cmath>
 #include <cstdint>
@@ -46,6 +49,25 @@ AllocationStats allocationsIn(Fn&& fn)
     fn();
     return stopWatchingAllocations();
 }
+
+// Makes the global operator new fail on any thread for anything larger.
+void setLargestAllocation(std::size_t numBytes) noexcept;
+
+struct ScopedAllocationLimit
+{
+    explicit ScopedAllocationLimit(std::size_t numBytes) noexcept
+    {
+        setLargestAllocation(numBytes);
+    }
+
+    ~ScopedAllocationLimit()
+    {
+        setLargestAllocation(std::numeric_limits<std::size_t>::max());
+    }
+
+    ScopedAllocationLimit(const ScopedAllocationLimit&) = delete;
+    ScopedAllocationLimit& operator=(const ScopedAllocationLimit&) = delete;
+};
 
 // Appends numbers and text in either byte order.
 struct ByteWriter
@@ -152,6 +174,48 @@ inline Bytes
     return out.bytes;
 }
 
+// A COMM chunk's 80-bit extended sample rate, as its ten bytes.
+using Rate = std::array<std::uint8_t, 10>;
+
+inline constexpr auto rate44100 = Rate {0x40, 0x0e, 0xac, 0x44, 0, 0, 0, 0, 0, 0};
+inline constexpr auto rate48000 = Rate {0x40, 0x0e, 0xbb, 0x80, 0, 0, 0, 0, 0, 0};
+
+// COMM: channels, frames, sample size, rate, and for AIFF-C the compression type
+// and its name as a Pascal string (padded to an even length).
+inline Bytes comm(int channels,
+                  std::uint32_t frames,
+                  int sampleSize,
+                  const Rate& rate,
+                  std::string_view compression = {},
+                  std::string_view name = {})
+{
+    auto out = ByteWriter {};
+    out.u16be((std::uint32_t) channels & 0xffff)
+        .u32be(frames)
+        .u16be((std::uint32_t) sampleSize & 0xffff);
+
+    for (auto b: rate)
+        out.u8(b);
+
+    if (!compression.empty())
+    {
+        out.text(compression).u8((std::uint32_t) name.size()).text(name);
+
+        if (name.size() % 2 == 0)
+            out.u8(0);
+    }
+
+    return aiffChunk("COMM", out.bytes);
+}
+
+// SSND: the offset, a block size of 0, 'offset' zeros, then the samples.
+inline Bytes ssnd(const Bytes& samples, std::uint32_t offset = 0)
+{
+    auto out = ByteWriter {};
+    out.u32be(offset).u32be(0).zeros((int) offset).append(samples);
+    return aiffChunk("SSND", out.bytes);
+}
+
 // A plain 16-byte format payload with consistent average and block-align fields.
 inline Bytes plainFormat(int tag, int channels, std::uint32_t rate, int bits)
 {
@@ -253,20 +317,17 @@ inline Bytes aiffFile(std::string_view formType, const std::vector<Bytes>& chunk
 
 inline std::uint32_t readU32(const Bytes& bytes, std::size_t offset)
 {
-    return (std::uint32_t) bytes[offset] | ((std::uint32_t) bytes[offset + 1] << 8)
-           | ((std::uint32_t) bytes[offset + 2] << 16)
-           | ((std::uint32_t) bytes[offset + 3] << 24);
+    return MakeASound::ByteOrder::loadU32LE(bytes.data() + offset);
 }
 
 inline std::uint16_t readU16(const Bytes& bytes, std::size_t offset)
 {
-    return (std::uint16_t) (bytes[offset] | (bytes[offset + 1] << 8));
+    return MakeASound::ByteOrder::loadU16LE(bytes.data() + offset);
 }
 
 inline std::uint64_t readU64(const Bytes& bytes, std::size_t offset)
 {
-    return (std::uint64_t) readU32(bytes, offset)
-           | ((std::uint64_t) readU32(bytes, offset + 4) << 32);
+    return MakeASound::ByteOrder::loadU64LE(bytes.data() + offset);
 }
 
 inline std::string textAt(const Bytes& bytes, std::size_t offset, std::size_t count)
@@ -291,18 +352,7 @@ inline float floatOf(std::uint32_t bits)
     return std::bit_cast<float>(bits);
 }
 
-inline std::uint64_t fnv1a64(const Bytes& bytes)
-{
-    auto hash = std::uint64_t {0xcbf29ce484222325ull};
-
-    for (auto byte: bytes)
-    {
-        hash ^= byte;
-        hash *= 0x100000001b3ull;
-    }
-
-    return hash;
-}
+using MakeASound::fnv1a64;
 
 // The generator the pinned WAV files' input was made with.
 struct Lcg
@@ -368,14 +418,14 @@ inline std::vector<const float*> pointersTo(const Channels& channels)
 
 // Opens a writer on a fresh MemorySink, writes every frame, finishes, and returns
 // the file's bytes (empty if any step failed).
-inline Bytes writeToMemory(const Files::WavWriterOptions& options,
-                           const Channels& channels)
+template <typename Writer, typename Options>
+Bytes writeWithWriter(const Options& options, const Channels& channels)
 {
     auto sink = Files::MemorySink();
     auto ok = false;
 
     {
-        auto writer = Files::WavWriter();
+        auto writer = Writer();
 
         if (writer.open(sink, options))
         {
@@ -387,6 +437,18 @@ inline Bytes writeToMemory(const Files::WavWriterOptions& options,
     }
 
     return ok ? sink.takeData() : Bytes();
+}
+
+inline Bytes writeToMemory(const Files::WavWriterOptions& options,
+                           const Channels& channels)
+{
+    return writeWithWriter<Files::WavWriter>(options, channels);
+}
+
+inline Bytes writeToMemory(const Files::AiffWriterOptions& options,
+                           const Channels& channels)
+{
+    return writeWithWriter<Files::AiffWriter>(options, channels);
 }
 
 // Every frame of an open reader, as float, one vector per channel.

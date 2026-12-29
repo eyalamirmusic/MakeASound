@@ -2,15 +2,20 @@
 #include "VST3Format.h"
 #include "VST3Classes.h"
 #include "VST3HostedPlugin.h"
+#include "VST3RunLoop.h"
+#include "VST3Strings.h"
+#include "../PathText.h"
 #include "../Scan/Scanner.h"
 
 #include <public.sdk/source/common/memorystream.h>
 #include <public.sdk/source/vst/hosting/hostclasses.h>
-#include <public.sdk/source/vst/utility/stringconvert.h>
 #include <pluginterfaces/gui/iplugview.h>
 #include <pluginterfaces/vst/ivstcomponent.h>
 #include <pluginterfaces/vst/ivsteditcontroller.h>
 #include <pluginterfaces/vst/ivstmessage.h>
+
+#include <eacp/Core/Utils/StdPath.h>
+#include <eacp/Core/Utils/Strings.h>
 
 #include <cstring>
 #include <filesystem>
@@ -42,8 +47,10 @@ int countChannels(IComponent& component, BusDirection direction)
 }
 
 // Instantiates one class just long enough to ask about its buses and editor.
-// Lighter than a load: no connection points and no state, since the view is
-// never attached and so never reads them.
+// Lighter than a load: no state, since the view is never attached and so never
+// reads it. A separate controller is still connected to its component first:
+// JUCE's finds its processor through that connection, and makes no view until
+// it has one.
 void describeClass(const ::VST3::Hosting::PluginFactory& factory,
                    FUnknown* hostContext,
                    const ::VST3::Hosting::ClassInfo& audioClass,
@@ -82,11 +89,28 @@ void describeClass(const ::VST3::Hosting::PluginFactory& factory,
 
     if (controller)
     {
+        auto componentPoint = FUnknownPtr<IConnectionPoint>(component);
+        auto controllerPoint = FUnknownPtr<IConnectionPoint>(controller);
+        const auto connected =
+            separateController && componentPoint && controllerPoint;
+
+        if (connected)
+        {
+            componentPoint->connect(controllerPoint);
+            controllerPoint->connect(componentPoint);
+        }
+
         // There is no query for "has a GUI": asking for the view is the only way.
         if (auto* view = controller->createView(ViewType::kEditor))
         {
             description.hasEditor = true;
             view->release();
+        }
+
+        if (connected)
+        {
+            componentPoint->disconnect(controllerPoint);
+            controllerPoint->disconnect(componentPoint);
         }
 
         if (separateController)
@@ -97,22 +121,39 @@ void describeClass(const ::VST3::Hosting::PluginFactory& factory,
     component->terminate();
 }
 
-// The SDK's host application under the host's own name.
+// The SDK's host application under the host's own name, answering the run loop
+// too where there is one, for a plugin that wants it before any editor opens.
 class NamedHostApplication : public HostApplication
 {
 public:
-    explicit NamedHostApplication(std::string nameToUse)
+    NamedHostApplication(std::string nameToUse, IPtr<VST3RunLoop> runLoopToUse)
         : name(std::move(nameToUse))
+        , runLoop(std::move(runLoopToUse))
     {
     }
 
+    // Truncated to fit rather than refused, and a name that is not UTF-8 reads
+    // with U+FFFD in it rather than throwing into the plugin.
     tresult PLUGIN_API getName(String128 out) override
     {
-        return StringConvert::convert(name, out) ? kResultTrue : kInternalError;
+        if (out == nullptr)
+            return kInvalidArgument;
+
+        VST3Strings::copyTo(out, VST3Strings::string128Size, name);
+        return kResultTrue;
+    }
+
+    tresult PLUGIN_API queryInterface(const TUID _iid, void** obj) override
+    {
+        if (runLoop && runLoop->answer(_iid, obj))
+            return kResultOk;
+
+        return HostApplication::queryInterface(_iid, obj);
     }
 
 private:
     std::string name;
+    IPtr<VST3RunLoop> runLoop;
 };
 
 // Some plugins find their own files through the working directory while they
@@ -124,7 +165,7 @@ public:
     {
         namespace fs = std::filesystem;
 
-        auto path = fs::path(bundle);
+        auto path = eacp::toStdPath(FilePath::fromNative(bundle));
         auto error = std::error_code();
         previous = fs::current_path(error);
 
@@ -150,13 +191,6 @@ private:
     std::filesystem::path previous;
     bool entered = false;
 };
-
-LoadResult failure(std::string error)
-{
-    auto result = LoadResult();
-    result.error = std::move(error);
-    return result;
-}
 } // namespace
 
 PluginFormat VST3Format::format() const
@@ -171,16 +205,12 @@ Vector<std::string> VST3Format::findTargets(const Vector<std::string>& folders) 
 
 bool VST3Format::ownsTarget(std::string_view target) const
 {
-    return Text::endsWithIgnoringCase(target, ".vst3");
+    return eacp::Strings::endsWithCaseInsensitive(target, ".vst3");
 }
 
 ModuleScan VST3Format::scan(std::string_view target) const
 {
-    auto scan = ModuleScan();
-    scan.format = PluginFormat::VST3;
-    scan.path = std::string(target);
-    scan.setStamp(stamp(target));
-
+    auto scan = startScan(target);
     auto error = std::string();
     auto module = ::VST3::Hosting::Module::create(scan.path, error);
 
@@ -198,10 +228,7 @@ ModuleScan VST3Format::scan(std::string_view target) const
 
     for (const auto& audioClass: audioClassesOf(factory))
     {
-        auto description = PluginDescription();
-        description.format = PluginFormat::VST3;
-        description.path = scan.path;
-        description.classId = classIdOf(audioClass);
+        auto description = classOf(scan, classIdOf(audioClass));
         description.name = audioClass.name();
         description.vendor = audioClass.vendor();
         description.version = audioClass.version();
@@ -227,7 +254,8 @@ LoadResult VST3Format::load(const PluginDescription& description,
     auto module = ::VST3::Hosting::Module::create(description.path, error);
 
     if (!module)
-        return failure(error.empty() ? "the module failed to load" : error);
+        return LoadResult::failure(error.empty() ? "the module failed to load"
+                                                 : error);
 
     const auto& factory = module->getFactory();
     auto chosen = std::optional<::VST3::Hosting::ClassInfo>();
@@ -237,21 +265,22 @@ LoadResult VST3Format::load(const PluginDescription& description,
             chosen = std::move(audioClass);
 
     if (!chosen)
-        return failure("the module has no audio class with id "
-                       + description.classId);
+        return LoadResult::failure("the module has no audio class with id "
+                                   + description.classId);
 
     // Outlives every initialize() below; the plugin keeps it.
+    auto runLoop = VST3RunLoop::create();
     auto hostApplication =
-        IPtr<IHostApplication>(owned(new NamedHostApplication(host.name)));
+        IPtr<IHostApplication>(owned(new NamedHostApplication(host.name, runLoop)));
     factory.setHostContext(hostApplication);
 
     auto component = factory.createInstance<IComponent>(chosen->ID());
 
     if (!component)
-        return failure("the factory could not create the component");
+        return LoadResult::failure("the factory could not create the component");
 
     if (component->initialize(hostApplication) != kResultOk)
-        return failure("the component did not initialize");
+        return LoadResult::failure("the component did not initialize");
 
     // A controller of its own when the component names another class; the
     // component itself otherwise.
@@ -276,7 +305,10 @@ LoadResult VST3Format::load(const PluginDescription& description,
             controller = fromComponent;
 
     // Connected, and given the component's state, before the plugin is built or
-    // its view asked for: some plugins read that state in attached().
+    // its view asked for: some plugins read that state in attached(). Only a
+    // separate controller is connected, but a controller that is the component
+    // itself is given the state too: a single object's halves may keep values
+    // of their own.
     if (separate)
     {
         auto componentPoint = FUnknownPtr<IConnectionPoint>(component);
@@ -287,7 +319,10 @@ LoadResult VST3Format::load(const PluginDescription& description,
             componentPoint->connect(controllerPoint);
             controllerPoint->connect(componentPoint);
         }
+    }
 
+    if (controller)
+    {
         auto stream = MemoryStream();
 
         if (component->getState(&stream) == kResultOk)
@@ -300,15 +335,14 @@ LoadResult VST3Format::load(const PluginDescription& description,
     auto loaded = description;
     loaded.format = PluginFormat::VST3;
 
-    auto result = LoadResult();
-    result.plugin = EA::makeOwned<VST3HostedPlugin>(std::move(loaded),
-                                                    std::move(module),
-                                                    std::move(hostApplication),
-                                                    std::move(component),
-                                                    std::move(controller),
-                                                    separate);
-    result.plugin->setEditorFactory(host.editors);
-    return result;
+    auto plugin = EA::makeOwned<VST3HostedPlugin>(std::move(loaded),
+                                                  std::move(module),
+                                                  std::move(hostApplication),
+                                                  std::move(runLoop),
+                                                  std::move(component),
+                                                  std::move(controller),
+                                                  separate);
+    return LoadResult::loaded(std::move(plugin), host);
 }
 
 } // namespace MakeASound::Hosting

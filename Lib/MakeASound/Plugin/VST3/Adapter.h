@@ -1,6 +1,8 @@
 #pragma once
 
 #include "VST3Common.h"
+#include "../Host/LatencyBaseline.h"
+#include "../Host/PluginMoveTracker.h"
 #include "../Host/PluginWrapper.h"
 
 #include "pluginterfaces/vst/ivstchannelcontextinfo.h"
@@ -21,7 +23,8 @@ namespace MakeASound::VST3
 // plugin's own edits leave through HostEditListener, the host's channel
 // context reaches the plugin's trackInfo() through IInfoListener, and the name
 // initialize()'s IHostApplication gives reaches its hostName(). The parameter
-// groups are IUnitInfo units (unitsFor()), which EditControllerEx1 answers.
+// groups are IUnitInfo units (unitsFor()), which EditControllerEx1 answers, and
+// two programs or more are the root unit's program list (Plugin::numPrograms()).
 class Adapter
     : public Vst::SingleComponentEffect
     , public Vst::IMidiMapping
@@ -97,14 +100,28 @@ public:
 
 private:
     void addBuses();
+
+    // Registers the plugin's parameters, its units and, with two programs or
+    // more, the program list on the root unit and its 'prst' parameter.
     void registerParameters();
+
+    // The program-change parameter's value: the current program over the
+    // count, 0 with none current. Message thread.
+    Vst::ParamValue programValue();
+
+    // The host set the program-change parameter: the plugin selects that
+    // program and the host re-reads every value. Message thread.
+    bool selectProgram(Vst::ParamValue normalized);
+
     void registerShadowParameters();
     void notifyHostIfLatencyChanged();
     void notifyHostParamValuesChanged();
     void markHostDirty();
-    void applyParameterChanges(Vst::IParameterChanges& changes) noexcept;
+    void applyParameterChanges(Vst::IParameterChanges* changes,
+                               int numSamples) noexcept;
+    void
+        pushPoints(int index, Vst::IParamValueQueue& queue, int numSamples) noexcept;
     void collectEvents(Vst::IEventList& events) noexcept;
-    void bindBuses(Vst::ProcessData& data) noexcept;
     void emitEvents(Vst::IEventList& events) noexcept;
     void emitParameterChanges(Vst::IParameterChanges& changes) noexcept;
 
@@ -112,16 +129,10 @@ private:
     // a JUCE scheme any. Bounds-tolerant.
     bool isRegistered(int index) const noexcept;
 
-    // The host already has the value: the next block sends no point for it.
-    void takeAsBaseline(int index) noexcept;
-    void takeAllAsBaseline() noexcept;
-
     PluginWrapper pluginWrapper;
 
-    // Registered plugin indices in declaration order, and the normalized value
-    // each held when the host last heard of it, by plugin index.
-    Vector<int> exposed;
-    std::unique_ptr<std::atomic<float>[]> lastPluginValue;
+    // The registered parameters, whose plugin moves the next block sends.
+    PluginMoveTracker moves;
 
     // The shadow parameters' layout (ParameterIdentity::vst3Controllers), and
     // the MIDI input buses with shadow parameters: none with MIDI controllers
@@ -131,11 +142,14 @@ private:
     int numShadowBuses = 0;
     bool active = false;
 
+    // The plugin's programs are published (registerParameters()).
+    bool publishesPrograms = false;
+
     // A process() before the first activation renders silence.
     bool prepared = false;
 
-    // What the host last fetched; -1 while it has no baseline to restart from.
-    std::atomic<int> lastReportedLatency {-1};
+    // What the host last fetched, the base of any restart.
+    LatencyBaseline latency;
 };
 
 } // namespace MakeASound::VST3

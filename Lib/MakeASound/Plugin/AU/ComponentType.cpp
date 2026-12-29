@@ -1,9 +1,6 @@
 #include "ComponentType.h"
 #include "../Core/Plugin.h"
-
-#include <algorithm>
-#include <array>
-#include <charconv>
+#include "../Core/Version.h"
 
 namespace MakeASound::AU
 {
@@ -48,12 +45,42 @@ const PluginDescription* findPlugin(const ModuleDescription& module,
     return nullptr;
 }
 
-std::string fourCCString(OSType code)
+Vector<AUChannelInfo> publishedChannelPairs(const Plugin& plugin,
+                                            const BusLayout& layout)
 {
-    return {static_cast<char>((code >> 24) & 0xff),
-            static_cast<char>((code >> 16) & 0xff),
-            static_cast<char>((code >> 8) & 0xff),
-            static_cast<char>(code & 0xff)};
+    auto counts = [](bool hasBus)
+    {
+        auto result = Vector<int> {};
+
+        if (!hasBus)
+            result.add(0);
+        else
+            for (auto n = 1; n <= maxPublishedChannels; ++n)
+                result.add(n);
+
+        return result;
+    };
+
+    auto pairs = Vector<AUChannelInfo> {};
+
+    for (auto in: counts(!layout.inputs.empty()))
+    {
+        for (auto out: counts(!layout.outputs.empty()))
+        {
+            auto proposed = layout;
+
+            if (in > 0)
+                proposed.inputs[0].numChannels = in;
+
+            if (out > 0)
+                proposed.outputs[0].numChannels = out;
+
+            if (plugin.acceptsLayout(proposed))
+                pairs.add({static_cast<SInt16>(in), static_cast<SInt16>(out)});
+        }
+    }
+
+    return pairs;
 }
 
 std::string_view componentTag(Category category) noexcept
@@ -73,26 +100,7 @@ std::string_view componentTag(Category category) noexcept
 
 UInt32 versionNumber(std::string_view version) noexcept
 {
-    constexpr auto limits = std::array<UInt32, 3> {0xffff, 0xff, 0xff};
-    auto parts = std::array<UInt32, 3> {};
-
-    for (auto i = 0; i < 3; ++i)
-    {
-        auto dot = version.find('.');
-        auto text = version.substr(0, dot);
-        auto value = 0u;
-
-        if (std::from_chars(text.data(), text.data() + text.size(), value).ec
-            == std::errc {})
-            parts[i] = std::min(value, limits[i]);
-
-        if (dot == std::string_view::npos)
-            break;
-
-        version.remove_prefix(dot + 1);
-    }
-
-    return parts[0] << 16 | parts[1] << 8 | parts[2];
+    return packVersion(parseVersion(version), 0xffff);
 }
 
 } // namespace MakeASound::AU

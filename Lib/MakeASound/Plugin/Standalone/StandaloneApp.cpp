@@ -11,45 +11,57 @@ OwningPointer<Editor> StandaloneApp::createEditor(StandaloneHost& host)
     return createWindowEditor(host.plugin());
 }
 
-void StandaloneApp::connectSettings(SettingsPanel& panel, StandaloneHost& host)
+// The panel's callbacks hold it and the host, both outliving them: the panel
+// owns them, and the host outlives the shell that owns the panel.
+OwningPointer<SettingsPanel>
+    StandaloneApp::createSettings(StandaloneHost& host, SettingsPanelOptions options)
 {
-    panel.onConfigChanged = [&panel, &host](const StreamConfig& config)
+    auto panel = EA::makeOwned<SettingsPanel>(
+        host.devices(), host.midi(), std::move(options));
+    auto& shown = *panel;
+
+    shown.onConfigChanged = [&shown, &host](const StreamConfig& config)
     {
         host.applyConfig(config);
-        panel.setConfig(host.config());
+        shown.setConfig(host.config());
     };
 
-    panel.onMidiInputToggled = [&host](int id, bool open)
+    shown.onMidiInputToggled = [&host](int id, bool open)
     { host.setMidiInputOpen(id, open); };
 
-    panel.onMidiOutputChanged = [&panel, &host](std::optional<int> id)
+    shown.onMidiOutputChanged = [&shown, &host](std::optional<int> id)
     {
         host.setMidiOutput(id);
-        panel.setMidiOutput(host.midiOutput());
+        shown.setMidiOutput(host.midiOutput());
     };
 
-    panel.onTestOutput = [&host] { host.playTestTone(); };
+    shown.onTestOutput = [&host] { host.playTestTone(); };
 
-    panel.setConfig(host.config());
-    panel.setMidiOutput(host.midiOutput());
+    shown.setConfig(host.config());
+    shown.setMidiOutput(host.midiOutput());
+
+    return panel;
 }
 
-void StandaloneApp::resetAudioAndMidi(SettingsPanel& panel, StandaloneHost& host)
+void StandaloneApp::resetAudioAndMidi(SettingsPanel* panel, StandaloneHost& host)
 {
     host.resetAudioAndMidi();
 
-    panel.setConfig(host.config());
-    panel.setMidiOutput(std::nullopt);
-    panel.refresh();
-}
-
-void StandaloneApp::pollHost(SettingsPanel& panel, StandaloneHost& host)
-{
-    if (!host.poll())
+    if (panel == nullptr)
         return;
 
-    panel.setMidiOutput(host.midiOutput());
-    panel.refresh();
+    panel->setConfig(host.config());
+    panel->setMidiOutput(std::nullopt);
+    panel->refresh();
+}
+
+void StandaloneApp::pollHost(SettingsPanel* panel, StandaloneHost& host)
+{
+    if (!host.poll() || panel == nullptr)
+        return;
+
+    panel->setMidiOutput(host.midiOutput());
+    panel->refresh();
 }
 
 } // namespace MakeASound::Standalone

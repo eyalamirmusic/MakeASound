@@ -17,9 +17,10 @@ runs in the host's own process, as ordinary objects with callbacks:
 
 | piece | what it does | where |
 | --- | --- | --- |
-| `FormatManager` | the formats this host knows (VST3; AU on macOS), how a target is claimed, stamped and scanned | host |
+| `FormatManager` | the formats this host knows (VST3; AU on macOS; CLAP with `MAKEASOUND_BUILD_CLAP`), how a target is claimed, stamped and scanned | host |
 | `ScanSession` | one sweep: discover, plan against the cache, scan what changed, save | host |
-| `ScanCoordinator` | the worker pool: N children at a time, a timeout each, every failure turned into a result | host |
+| `ScanCoordinator` | the scan pool: N children at a time, a timeout each, every failure turned into a result | host |
+| `WorkerPool` | the generic child-process pool under it, which knows nothing of scans (see below) | host |
 | `PluginCache` | the database, its blacklist, and the JSON file | host |
 | `WorkerCommand` | how to launch a worker (`executable`, `argumentPrefix`) and read its stdout (`decode`) | host |
 | `prepareWorkerProcess`, `FormatManager::scanTarget` | the worker's half: ready the process, load one target | child |
@@ -50,9 +51,33 @@ targets being scanned at any moment, in the order they started, for a "Scanning:
 …" line; a target leaves it just before its `onTargetFinished`. `ScanCoordinator`
 has the same pair.
 
+The folders a sweep walks are its formats' `defaultSearchFolders()` (unless
+`useDefaultFolders` is off) plus `searchFolders`, resolved in the host when the
+sweep starts; a worker is handed one target and never reads them, so `VST3_PATH`
+on Linux and `CLAP_PATH` need to be set only in the host's environment.
+
 `ScanMode::InProcess` runs the same scans on a background thread of the host, with
 no isolation at all. It exists for tests and for stepping through a format in a
 debugger.
+
+### The worker pool underneath
+
+`ScanCoordinator` runs its children through `WorkerPool`
+(`Hosting/Workers/WorkerPool.h`), which any tool that runs one child per job
+can use directly, with its own protocol: a validator running each test in a
+child, say. A `WorkerJob` is an executable, its arguments, an optional
+environment and working folder, a timeout of its own and a `group`; a
+`WorkerResult` says how it ended (`exited`, `crashed` by a signal or a Windows
+exception status, `timedOut`, `notLaunched`), with the exit code, all of stdout
+and stderr, and the duration. Decoding the output is the caller's.
+
+The pool is polled the same way and calls back on the polling thread.
+`onOutputLine` streams a job's stdout line by line while it runs: eacp's pipe
+reader only buffers each chunk under a lock, and `poll()` delivers the complete
+lines, so whatever a child wrote before it crashed has already been seen.
+`setMaxPerGroup` caps how many jobs of one group run at once (one group per
+plugin, for instance), and `killDescendants` has a timeout or a cancel end the
+processes a job started as well as the job.
 
 ## Your own protocol
 
@@ -156,7 +181,8 @@ Every entry carries a stamp, and the cache compares it with the target's current
 one:
 
 - **VST3:** the newest mtime and the total size of the binaries in the bundle's
-  architecture folders (`Contents/MacOS`, `Contents/<arch>-win`), not the bundle
+  architecture folders (`Contents/MacOS`, `Contents/<arch>-win`,
+  `Contents/<arch>-linux`), not the bundle
   folder, whose mtime does not move when the binary is replaced, and not its
   resources, which can be gigabytes. A bare `.vst3` file stamps as itself.
 - **Audio Unit:** the component's version, with a size of zero. A component has no
@@ -217,8 +243,9 @@ Audio Units alone.
 - `format` is the `PluginFormat` enumerator's name, `"VST3"` or `"AU"`.
 - `classId` is the VST3 class UID as 32 hex digits, or for an Audio Unit the same
   identifier as `path`. Identity is `path` plus `classId`, never a position.
-- `lastModified` counts seconds from the platform's filesystem clock, not the Unix
-  epoch: compare stamps, never show one as a date.
+- `lastModified` is seconds since the Unix epoch on macOS and Linux, and on
+  Windows seconds of the filesystem clock, which counts from 1601: compare stamps,
+  never show one as a date.
 - An entry with no `format` (an older file) reads as VST3.
 
 **The schema is a compatibility promise.** It is Tamber Plug's, field for field: a
@@ -251,6 +278,8 @@ database, a vendor's family of apps say, pass one path to all of them.
   turns off Windows' fault dialogs and `abort()`'s message box before it loads the
   plugin, so a crash ends the worker at once instead of waiting out the timeout
   behind a prompt.
+- **No core files on Linux:** a worker sets its core file limit to zero before it
+  loads the plugin, so a sweep over crashing plugins leaves no dumps behind.
 - **Seal the exports:** `makeasound_enable_hosting(<target>)` links the library and
   stops an executable exporting its C++ weak symbols on macOS, so a loaded plugin
   never binds to the host's copies of inline functions (see
@@ -270,7 +299,7 @@ a `ScanSessionOptions` field: `--output` (`cachePath`), `--folder`
 (repeatable), `--force`, `--jobs` (at least 1) and `--timeout` in milliseconds (at
 least 0). The parser handles `--help` and reports a bad argument as exit code 2;
 the worker check still runs before it, so a worker's command line never reaches
-it. The caller includes `<eacp/Core/App/Args.h>` and links `eacp-core`. A GUI does the same with `setAutoPoll(true)`, reads
+it. The caller includes `<eacp/Core/App/Args.h>`; `eacp-core` comes with the MakeASound core. A GUI does the same with `setAutoPoll(true)`, reads
 `session.cache()` as results land to fill its list, and calls `cancel()` from a
 button: what was scanned is still saved, and `onFinished` fires with `cancelled`
 set. Keep stdout empty outside worker mode; it is the protocol's.

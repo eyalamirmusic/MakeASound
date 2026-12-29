@@ -2,33 +2,54 @@
 // Engine with a synthetic AudioCallbackInfo, the sender thread over a virtual-port
 // loopback, the settings file and StandaloneHost.
 
+#include "FakeDeviceBackend.h"
 #include "TestPlugins.h"
 #include "JuceFixtures.h"
+#include "MidiRequirement.h"
 
 #include <MakeASound/Plugin/Standalone/StandaloneProcessor.h>
 #include <MakeASound/Plugin/Standalone/MidiSender.h>
 #include <MakeASound/Plugin/Standalone/Settings.h>
 #include <MakeASound/Plugin/Standalone/StandaloneHost.h>
 
+#include <eacp/Core/Utils/Files.h>
+#include <eacp/Core/Utils/TemporaryFile.h>
+#include <eacp/Core/Utils/Time.h>
+#include <eacp/Core/Threads/Thread.h>
+#include <eacp/Core/Threads/ThreadUtils.h>
+
 #include <NanoTest/NanoTest.h>
 
 #include <algorithm>
 #include <atomic>
-#include <chrono>
-#include <filesystem>
-#include <fstream>
+#include <cstdint>
+#include <functional>
+#include <iostream>
 #include <map>
 #include <optional>
-#include <random>
+#include <sstream>
 #include <string>
-#include <thread>
 #include <vector>
+
+namespace MakeASound::Standalone
+{
+struct StandaloneHostTestAccess
+{
+    // Before start(): the host as it would be constructed over these backends.
+    static void replaceBackends(StandaloneHost& host,
+                                EA::OwnedVector<DeviceBackend>&& backends)
+    {
+        DeviceBackendTestAccess::replace(host.deviceManager, std::move(backends));
+        host.pickedBackend.reset();
+        host.restoreSession();
+    }
+};
+} // namespace MakeASound::Standalone
 
 namespace StandaloneTests
 {
 using namespace nano;
 using namespace TestPlugins;
-using namespace std::chrono_literals;
 using namespace MakeASound::Standalone;
 
 // Tests live in an anonymous namespace: NanoTest registers a case by
@@ -284,7 +305,7 @@ auto tInjected = test("Standalone/anInjectedEventLandsAtOffsetZero") = []
     check(plugin.events[0].isNoteOn());
     check(plugin.events[0].asNoteOn()->pitch == 64);
     check(plugin.events[0].sampleOffset == 0);
-    check(stream.outputs[0][0] == plugin.params.level.get());
+    check(stream.outputs[0][0] == 0.f);
 
     stream.run(rig.engine);
     check(plugin.numEvents == 0);
@@ -304,6 +325,14 @@ auto tInjectedFull = test("Standalone/injectionRefusesPastTheQueue") = []
 
 const std::string loopbackName = "MakeASound Standalone Test";
 
+// Where a case below finds no virtual port or hears nothing back: a skip, or a
+// failure when MAKEASOUND_REQUIRE_MIDI=1 (see MidiRequirement.h).
+using MidiRequirement::measured;
+using MidiRequirement::unavailable;
+
+constexpr auto noVirtualPorts = "no virtual MIDI ports";
+constexpr auto portNeverSeen = "the other client's virtual port never appeared";
+
 bool openOutputTo(MidiManager& midi, const std::string& name)
 {
     for (const auto& port: midi.getOutputPorts())
@@ -319,10 +348,10 @@ auto tHardwareAndInjected =
     auto rig = Rig<SynthPlugin> {};
 
     if (!rig.midi.isAvailable() || !rig.midi.openVirtualInput(loopbackName))
-        return;
+        return unavailable(noVirtualPorts);
 
     if (!openOutputTo(rig.midi, loopbackName))
-        return;
+        return unavailable(portNeverSeen);
 
     auto stream = FakeStream {0, 2};
 
@@ -330,7 +359,7 @@ auto tHardwareAndInjected =
     stream.run(rig.engine, true);
 
     auto sent = rig.midi.sendMessage(MIDI::Event::noteOn(0, 60, 1.f));
-    std::this_thread::sleep_for(10ms);
+    eacp::Time::sleepMS(10);
     rig.processor.injectMidi(MIDI::Event::controlChange(0, 7, 0.5f, 30));
 
     auto hardware = 0;
@@ -361,7 +390,7 @@ auto tHardwareAndInjected =
             }
         }
 
-        std::this_thread::sleep_for(2ms);
+        eacp::Time::sleepMS(2);
     }
 
     rig.midi.closeOutput();
@@ -371,8 +400,11 @@ auto tHardwareAndInjected =
     check(injectedAtZero);
     check(sorted);
 
-    if (sent == Error::NoError && hardware > 0)
-        check(hardware == 1);
+    if (sent != Error::NoError || hardware == 0)
+        return unavailable("the loopback note never arrived");
+
+    measured();
+    check(hardware == 1);
 };
 
 auto tMidiOut = test("Standalone/theEchoedMidiOutLeavesThroughTheSender") = []
@@ -382,7 +414,7 @@ auto tMidiOut = test("Standalone/theEchoedMidiOutLeavesThroughTheSender") = []
     auto receiverName = loopbackName + " Receiver";
 
     if (!receiver.isAvailable())
-        return;
+        return unavailable(noVirtualPorts);
 
     auto opened = receiver.openVirtualInput(
         receiverName,
@@ -393,12 +425,12 @@ auto tMidiOut = test("Standalone/theEchoedMidiOutLeavesThroughTheSender") = []
         });
 
     if (!opened)
-        return;
+        return unavailable(noVirtualPorts);
 
     auto rig = Rig<SynthPlugin> {};
 
     if (!openOutputTo(rig.midi, receiverName))
-        return;
+        return unavailable(portNeverSeen);
 
     auto stream = FakeStream {0, 2};
 
@@ -413,7 +445,7 @@ auto tMidiOut = test("Standalone/theEchoedMidiOutLeavesThroughTheSender") = []
     stream.run(rig.engine);
 
     for (auto wait = 0; wait < 400 && noteOns == 0; ++wait)
-        std::this_thread::sleep_for(5ms);
+        eacp::Time::sleepMS(5);
 
     rig.sender.stop();
     rig.sender.stop();
@@ -422,6 +454,7 @@ auto tMidiOut = test("Standalone/theEchoedMidiOutLeavesThroughTheSender") = []
     rig.midi.closeOutput();
     receiver.closeAllInputs();
 
+    measured();
     check(noteOns == 1);
 };
 
@@ -437,7 +470,7 @@ auto tSenderNoOutput = test("Standalone/theSenderDropsWithNoOutputOpen") = []
     for (auto i = 0; i < 10; ++i)
         accepted += sender.push(MIDI::Event::noteOn(0, 60, 1.f)) ? 1 : 0;
 
-    std::this_thread::sleep_for(20ms);
+    eacp::Time::sleepMS(20);
     sender.stop();
 
     check(accepted == 10);
@@ -449,24 +482,11 @@ auto tSenderNoOutput = test("Standalone/theSenderDropsWithNoOutputOpen") = []
 // A folder of its own per instance: ctest runs every case in a process of its
 // own, in parallel under -j, and one shared folder had each case's constructor
 // and destructor delete the files another case was in the middle of reading.
-std::filesystem::path uniqueTempDirectory()
-{
-    static auto counter = std::atomic<unsigned> {0};
-    static auto processTag = std::random_device {}();
-
-    auto name = "MakeASoundStandaloneTests-" + std::to_string(processTag) + "-"
-                + std::to_string(counter++);
-    return std::filesystem::temp_directory_path() / name;
-}
-
 struct TempFile
 {
-    TempFile() { std::filesystem::remove_all(directory); }
-
-    ~TempFile() { std::filesystem::remove_all(directory); }
-
-    std::filesystem::path directory = uniqueTempDirectory();
-    std::string path = (directory / "nested" / "settings.json").string();
+    eacp::TemporaryFile folder {"-MakeASoundStandaloneTests"};
+    eacp::FilePath directory = folder.path();
+    std::string path = (directory / "nested" / "settings.json").str();
 };
 
 DeviceInfo deviceNamed(const std::string& name, int id, int outputs, int inputs)
@@ -518,9 +538,7 @@ auto tSettingsNoVirtual =
     test("Standalone/settingsFromBeforeVirtualOutputsLoad") = []
 {
     auto file = TempFile {};
-    std::filesystem::create_directories(
-        std::filesystem::path(file.path).parent_path());
-    std::ofstream(file.path) << R"({"version":1,"midiOutputPort":"Synth"})";
+    eacp::Files::writeFile(file.path, R"({"version":1,"midiOutputPort":"Synth"})");
 
     auto loaded = loadSettings(file.path);
 
@@ -562,11 +580,10 @@ auto tSettingsNoShellFields =
     test("Standalone/settingsFromBeforeTheShellFieldsLoadAsDefaults") = []
 {
     auto file = TempFile {};
-    std::filesystem::create_directories(
-        std::filesystem::path(file.path).parent_path());
-    std::ofstream(file.path)
-        << R"({"version":1,"midiInputPorts":["Keys"],"midiOutputPort":"Synth",)"
-        << R"("midiVirtualOutput":"","pluginState":"state"})";
+    eacp::Files::writeFile(
+        file.path,
+        R"({"version":1,"midiInputPorts":["Keys"],"midiOutputPort":"Synth",)"
+        R"("midiVirtualOutput":"","pluginState":"state"})");
 
     auto loaded = loadSettings(file.path);
 
@@ -586,10 +603,10 @@ auto tSettingsMissing = test("Standalone/settingsMissingOrGarbageAreNullopt") = 
 
     check(!loadSettings(file.path).has_value());
 
-    std::filesystem::create_directories(file.directory / "nested");
+    eacp::Files::createDirectories(file.directory / "nested");
 
     auto write = [&](const std::string& text)
-    { std::ofstream(file.path, std::ios::trunc) << text; };
+    { eacp::Files::writeFile(file.path, text); };
 
     write("");
     check(!loadSettings(file.path).has_value());
@@ -602,6 +619,46 @@ auto tSettingsMissing = test("Standalone/settingsMissingOrGarbageAreNullopt") = 
 
     write("[1, 2]");
     check(!loadSettings(file.path).has_value());
+};
+
+auto tSettingsBackend = test("Standalone/settingsRoundTripTheAudioBackend") = []
+{
+    auto file = TempFile {};
+
+    auto settings = Settings {};
+    settings.audioBackend = Backend::DirectSound;
+    check(saveSettings(file.path, settings));
+
+    auto loaded = loadSettings(file.path);
+    check(loaded.has_value());
+    check(loaded->audioBackend == Backend::DirectSound);
+
+    settings.audioBackend.reset();
+    check(saveSettings(file.path, settings));
+
+    loaded = loadSettings(file.path);
+    check(loaded.has_value());
+    check(!loaded->audioBackend.has_value());
+};
+
+auto tSettingsNoBackend =
+    test("Standalone/settingsFromBeforeTheAudioBackendLoadAsNoPick") = []
+{
+    auto file = TempFile {};
+    auto json = Miro::Json::getParsedValue(
+        R"({"version":1,"midiOutputPort":"Synth","pluginState":"state",)"
+        R"("audio":{"output":{"device":{"name":"Speakers","backend":"WinMM"},)"
+        R"("nChannels":2},"sampleRate":48000,"maxBlockSize":128}})");
+    eacp::Files::writeFile(file.path, Miro::Json::print(json, 2));
+
+    auto loaded = loadSettings(file.path);
+
+    check(loaded.has_value());
+    check(!loaded->audioBackend.has_value());
+    check(loaded->audio.output.has_value());
+    check(loaded->audio.output->device.name == "Speakers");
+    check(loaded->audio.maxBlockSize == 128);
+    check(loaded->pluginState == "state");
 };
 
 // A file saveSettings wrote, every field set, pinned as text: what an earlier
@@ -657,6 +714,7 @@ constexpr auto everyFieldFile = std::string_view {R"json({
     },
     "sampleRate": 48000
   },
+  "audioBackend": "WASAPI",
   "audioOpenPending": true,
   "inputMuted": true,
   "midiInputPorts": [
@@ -674,24 +732,11 @@ constexpr auto everyFieldFile = std::string_view {R"json({
 })json"};
 // clang-format on
 
-void writeText(const std::string& path, std::string_view text)
-{
-    std::filesystem::create_directories(std::filesystem::path(path).parent_path());
-    std::ofstream(path, std::ios::binary | std::ios::trunc) << text;
-}
-
-std::string readText(const std::string& path)
-{
-    auto stream = std::ifstream(path, std::ios::binary);
-    return {std::istreambuf_iterator<char>(stream),
-            std::istreambuf_iterator<char>()};
-}
-
 auto tSettingsPinned =
     test("Standalone/settingsAnEarlierBuildSavedLoadAndSaveUnchanged") = []
 {
     auto file = TempFile {};
-    writeText(file.path, everyFieldFile);
+    eacp::Files::writeFile(file.path, everyFieldFile);
 
     auto loaded = loadSettings(file.path);
     check(loaded.has_value());
@@ -711,7 +756,7 @@ auto tSettingsPinned =
     // Saved again, it is the same bytes: same keys, same shape, so the build
     // that wrote it reads it back.
     check(saveSettings(file.path, *loaded));
-    check(readText(file.path) == everyFieldFile);
+    check(eacp::Files::readFile(file.path) == everyFieldFile);
 };
 
 auto tSettingsBadKey =
@@ -731,6 +776,8 @@ auto tSettingsBadKey =
         {"audio", R"({"output": {"device": {"backend": "NoSuchApi"}}})"},
         {"audio", R"({"output": {"device": {"sampleRates": [{"rate": 1}]}}})"},
         {"audio", R"({"sampleRate": "fast", "maxBlockSize": {}})"},
+        {"audioBackend", R"("NoSuchApi")"},
+        {"audioBackend", R"({"name": "WASAPI"})"},
         {"midiInputPorts", R"("Keys")"},
         {"midiInputPorts", R"({"Keys": 1})"},
         {"midiOutputPort", R"({"name": "Synth"})"},
@@ -748,7 +795,7 @@ auto tSettingsBadKey =
     {
         auto json = Miro::Json::getParsedValue(everyFieldFile);
         json.asObject()[key] = Miro::Json::getParsedValue(bad);
-        writeText(file.path, Miro::Json::print(json, 2));
+        eacp::Files::writeFile(file.path, Miro::Json::print(json, 2));
 
         auto loaded = loadSettings(file.path);
         check(loaded.has_value());
@@ -774,7 +821,7 @@ auto tSettingsLater =
     object["midiClock"] = Miro::Json::getParsedValue(R"({"send": true})");
     object["audio"].asObject()["latencyCompensation"] = 12;
     object["window"].asObject()["display"] = "Studio";
-    writeText(file.path, Miro::Json::print(json, 2));
+    eacp::Files::writeFile(file.path, Miro::Json::print(json, 2));
 
     auto loaded = loadSettings(file.path);
 
@@ -978,7 +1025,7 @@ auto tHostNoFile = test("Standalone/hostWithNoPathWritesNoFile") = []
         host.resetPlugin();
     }
 
-    check(!std::filesystem::exists(file.directory));
+    check(!eacp::Files::exists(file.directory));
 };
 
 auto tHostLayout = test("Standalone/hostReportsThePluginsLayout") = []
@@ -1064,7 +1111,7 @@ bool subscribeTo(MidiManager& receiver,
                                           })
                        == Error::NoError;
 
-        std::this_thread::sleep_for(10ms);
+        eacp::Time::sleepMS(10);
     }
 
     return false;
@@ -1081,7 +1128,7 @@ auto tHostVirtualOut =
     {
         check(host.virtualMidiOutput().empty());
         check(!host.midi().isOutputOpen());
-        return;
+        return unavailable(noVirtualPorts);
     }
 
     check(host.virtualMidiOutput() == name);
@@ -1092,7 +1139,7 @@ auto tHostVirtualOut =
     auto noteOns = std::atomic<int> {0};
 
     if (!subscribeTo(receiver, name, noteOns))
-        return;
+        return unavailable(portNeverSeen);
 
     // The stream: the device's own when there is one, else blocks driven here.
     host.start();
@@ -1110,9 +1157,10 @@ auto tHostVirtualOut =
         if (!host.engine().isRunning())
             stream.run(host.engine());
 
-        std::this_thread::sleep_for(5ms);
+        eacp::Time::sleepMS(5);
     }
 
+    measured();
     check(noteOns == 1);
 
     // A picked port replaces it.
@@ -1133,8 +1181,10 @@ auto tHostVirtualSaved = test("Standalone/hostReopensTheVirtualOutputItSaved") =
         host.start();
 
         if (host.setVirtualMidiOutput(name) != Error::NoError)
-            return;
+            return unavailable(noVirtualPorts);
     }
+
+    measured();
 
     auto loaded = loadSettings(file.path);
     check(loaded.has_value());
@@ -1170,9 +1220,8 @@ FixturePlugin& fixtureOf(StandaloneHost& host)
 std::string writeJuceSettings(const TempFile& file, const std::string& contents)
 {
     auto path = file.directory / "Fixture.settings";
-    std::filesystem::create_directories(file.directory);
-    std::ofstream(path, std::ios::binary) << contents;
-    return path.string();
+    eacp::Files::writeFile(path, contents);
+    return path.str();
 }
 
 auto tJucePath = test("Standalone/juceSettingsPathIsNamedAfterTheJuceBuild") = []
@@ -1276,7 +1325,7 @@ auto tJuceRefused =
     // No such file, a file with no state, and a state the plugin refuses.
     {
         auto host = StandaloneHost {
-            EA::makeOwned<FixturePlugin>(), {}, (file.directory / "Gone").string()};
+            EA::makeOwned<FixturePlugin>(), {}, (file.directory / "Gone").str()};
         check(fixtureOf(host).legacyLoads == 0);
     }
 
@@ -1547,7 +1596,7 @@ bool eventually(Done&& done)
         if (done())
             return true;
 
-        std::this_thread::sleep_for(10ms);
+        eacp::Time::sleepMS(10);
     }
 
     return false;
@@ -1563,7 +1612,7 @@ auto tHostReplugInput = test("Standalone/pollReopensAPickedInputPluggedBackIn") 
 
     if (!keyboard.isAvailable()
         || keyboard.openVirtualOutput(name) != Error::NoError)
-        return;
+        return unavailable(noVirtualPorts);
 
     auto host = StandaloneHost {EA::makeOwned<SynthPlugin>(), file.path};
     host.start();
@@ -1572,7 +1621,9 @@ auto tHostReplugInput = test("Standalone/pollReopensAPickedInputPluggedBackIn") 
     auto inputs = [&] { return host.midi().getInputPorts(); };
 
     if (!eventually([&] { return (port = portNamed(inputs(), name)).has_value(); }))
-        return;
+        return unavailable(portNeverSeen);
+
+    measured();
 
     check(host.setMidiInputOpen(port->id, true) == Error::NoError);
     check(host.wantedMidiInputs() == Vector<std::string> {port->name});
@@ -1629,7 +1680,7 @@ auto tHostReplugOutput =
     auto synth = MidiManager {};
 
     if (!synth.isAvailable() || !synth.openVirtualInput(name, countNoteOns))
-        return;
+        return unavailable(noVirtualPorts);
 
     auto host = StandaloneHost {EA::makeOwned<SynthPlugin>(), {}};
     host.start();
@@ -1638,7 +1689,9 @@ auto tHostReplugOutput =
     auto outputs = [&] { return host.midi().getOutputPorts(); };
 
     if (!eventually([&] { return (port = portNamed(outputs(), name)).has_value(); }))
-        return;
+        return unavailable(portNeverSeen);
+
+    measured();
 
     check(host.setMidiOutput(port->id) == Error::NoError);
     check(host.wantedMidiOutput() == port->name);
@@ -1673,7 +1726,7 @@ auto tHostReplugOutput =
         if (!host.engine().isRunning())
             stream.run(host.engine());
 
-        std::this_thread::sleep_for(5ms);
+        eacp::Time::sleepMS(5);
     }
 
     check(noteOns == 1);
@@ -1690,11 +1743,11 @@ struct PrepareWatcher : GainPlugin
     void prepare(const ProcessSpec& spec) override
     {
         GainPlugin::prepare(spec);
-        threads.push_back(std::this_thread::get_id());
+        threads.push_back(eacp::Threads::currentThreadId());
         specs.push_back(spec);
     }
 
-    std::vector<std::thread::id> threads;
+    std::vector<std::uint64_t> threads;
     std::vector<ProcessSpec> specs;
 };
 
@@ -1729,9 +1782,12 @@ auto tHostRestart =
     info.maxBlockSize = longer;
     info.dirty = true;
 
-    auto audio = std::thread(
+    auto audioThread = std::uint64_t {};
+    auto audio = eacp::Threads::Thread(
         [&]
         {
+            audioThread = eacp::Threads::currentThreadId();
+
             for (auto i = 0; i < 3; ++i)
             {
                 host.engine().process(info);
@@ -1739,7 +1795,6 @@ auto tHostRestart =
             }
         });
 
-    auto audioThread = audio.get_id();
     audio.join();
 
     check(plugin.specs.size() == 1);
@@ -1751,7 +1806,7 @@ auto tHostRestart =
 
     check(plugin.specs.size() == 2);
     check(plugin.specs[1].maxBlockSize == longer);
-    check(plugin.threads[1] == std::this_thread::get_id());
+    check(plugin.threads[1] == eacp::Threads::currentThreadId());
     check(std::ranges::none_of(plugin.threads,
                                [&](auto id) { return id == audioThread; }));
     check(!host.poll());
@@ -1759,6 +1814,328 @@ auto tHostRestart =
     // And the next block plays.
     host.engine().process(info);
     check(plugin.processed == 1);
+};
+
+// The audio driver. A machine may have one or none, so the switches go to Null,
+// which opens anywhere, and to an API no test platform compiles in.
+
+constexpr auto absentBackend = Backend::SndIO;
+
+Error switchTo(StandaloneHost& host, Backend backend)
+{
+    host.devices().setBackend(backend);
+    return host.applyConfig(host.devices().getDefaultOutputConfig());
+}
+
+auto tHostNoPickedBackend =
+    test("Standalone/hostPicksNoBackendTheUserNeverChose") = []
+{
+    auto file = TempFile {};
+
+    {
+        auto host = StandaloneHost {EA::makeOwned<GainPlugin>(), file.path};
+        host.start();
+        host.applyConfig(host.config());
+        check(!host.wantedBackend().has_value());
+    }
+
+    check(!savedIn(file).audioBackend.has_value());
+};
+
+auto tHostSavesBackend = test("Standalone/hostSavesTheBackendItSwitchedTo") = []
+{
+    auto file = TempFile {};
+    auto host = StandaloneHost {EA::makeOwned<GainPlugin>(), file.path};
+    host.start();
+    auto automatic = host.devices().getBackend();
+
+    check(switchTo(host, Backend::Null) == Error::NoError);
+    check(host.devices().getBackend() == Backend::Null);
+    check(host.engine().isRunning());
+    check(host.wantedBackend() == Backend::Null);
+    check(savedIn(file).audioBackend == Backend::Null);
+    check(host.fallbackConfig().output.has_value());
+    check(host.fallbackConfig().output->device.backend == Backend::Null);
+
+    host.resetAudioAndMidi();
+    check(host.devices().getBackend() == automatic);
+    check(!host.wantedBackend().has_value());
+    check(!savedIn(file).audioBackend.has_value());
+};
+
+auto tHostFailedSwitch =
+    test("Standalone/hostGoesBackWhenTheBackendItSwitchedToFails") = []
+{
+    auto file = TempFile {};
+    auto host = StandaloneHost {EA::makeOwned<GainPlugin>(), file.path};
+    host.start();
+    auto automatic = host.devices().getBackend();
+
+    // Never picked, so going back to the default pins nothing.
+    check(switchTo(host, absentBackend) != Error::NoError);
+    check(host.devices().getBackend() == automatic);
+    check(!savedIn(file).audioBackend.has_value());
+
+    check(switchTo(host, Backend::Null) == Error::NoError);
+    auto config = host.config();
+    config.maxBlockSize = 256;
+    check(host.applyConfig(config) == Error::NoError);
+
+    check(switchTo(host, absentBackend) != Error::NoError);
+    check(host.devices().getBackend() == Backend::Null);
+    check(host.engine().isRunning());
+    check(host.config().maxBlockSize == 256);
+    check(host.config().output.has_value());
+    check(host.wantedBackend() == Backend::Null);
+    check(savedIn(file).audioBackend == Backend::Null);
+};
+
+auto tHostRestoresBackend = test("Standalone/hostRestoresEachBackendItSaved") = []
+{
+    for (auto backend: MakeASound::DeviceManager {}.getAvailableBackends())
+    {
+        auto file = TempFile {};
+        auto settings = Settings {};
+        settings.audioBackend = backend;
+        check(saveSettings(file.path, settings));
+
+        auto host = StandaloneHost {EA::makeOwned<GainPlugin>(), file.path};
+        check(host.devices().getBackend() == backend);
+        check(host.wantedBackend() == backend);
+
+        // The default devices are the restored driver's.
+        const auto& output = host.fallbackConfig().output;
+        check(!output || output->device.backend == backend);
+
+        host.saveSettings();
+        check(savedIn(file).audioBackend == backend);
+    }
+};
+
+auto tHostUnavailableBackend =
+    test("Standalone/hostTakesTheDefaultForABackendThatIsNotAvailable") = []
+{
+    auto automatic = MakeASound::DeviceManager {}.getBackend();
+
+    for (auto backend: {absentBackend, Backend::Null, Backend::Unknown})
+    {
+        auto file = TempFile {};
+        auto settings = Settings {};
+        settings.audioBackend = backend;
+        check(saveSettings(file.path, settings));
+
+        auto host = StandaloneHost {EA::makeOwned<GainPlugin>(), file.path};
+        check(host.devices().getBackend() == automatic);
+        check(!host.wantedBackend().has_value());
+
+        host.saveSettings();
+        check(!savedIn(file).audioBackend.has_value());
+    }
+};
+
+auto tHostHungBackend =
+    test("Standalone/aLaunchThatHungOpeningDropsTheBackendToo") = []
+{
+    auto backends = MakeASound::DeviceManager {}.getAvailableBackends();
+
+    if (backends.empty())
+        return;
+
+    auto file = TempFile {};
+    auto settings = Settings {};
+    settings.audioBackend = backends[backends.size() - 1];
+    settings.audioOpenPending = true;
+    check(saveSettings(file.path, settings));
+
+    auto host = StandaloneHost {EA::makeOwned<GainPlugin>(), file.path};
+    check(host.droppedAHungConfig());
+    check(!host.wantedBackend().has_value());
+};
+
+// ASIO, over scripted backends: no driver is loaded.
+
+struct ASIOLaunch : FakeDevices::WithASIO
+{
+    explicit ASIOLaunch(const std::string& path)
+        : host(EA::makeOwned<GainPlugin>(), path)
+    {
+        StandaloneHostTestAccess::replaceBackends(host, makeBackends());
+    }
+
+    Error open(const std::string& driver)
+    {
+        host.devices().setBackend(Backend::ASIO);
+        auto config = StreamConfig {};
+        config.sampleRate = 48000;
+
+        for (auto& device: host.devices().getDevices())
+            if (device.name == driver)
+                config.output = StreamParameters {device, false};
+
+        return host.applyConfig(config);
+    }
+
+    bool isOnDefault() const
+    {
+        return usual->running && !asio->running
+               && host.engine().getConfig().output->device.backend
+                      == Backend::WASAPI;
+    }
+
+    mutable StandaloneHost host;
+};
+
+Settings savedOnASIO(const std::string& driver)
+{
+    auto settings = Settings {};
+    settings.audioBackend = Backend::ASIO;
+
+    auto device = deviceNamed(driver, 7, 8, 8);
+    device.backend = Backend::ASIO;
+    settings.audio.output = StreamParameters {device, false, 2, 4};
+    settings.audio.sampleRate = 48000;
+    settings.audio.maxBlockSize = 96;
+    return settings;
+}
+
+std::string errorsPrintedBy(const std::function<void()>& action)
+{
+    auto captured = std::ostringstream {};
+    auto* previous = std::cerr.rdbuf(captured.rdbuf());
+    action();
+    std::cerr.rdbuf(previous);
+    return captured.str();
+}
+
+bool mentions(const std::string& text, std::string_view wanted)
+{
+    return text.find(wanted) != std::string::npos;
+}
+
+auto tASIOCancel =test("Standalone/hostPutsTheStreamBackWhenNoASIODeviceIsPicked") =
+    []
+{
+    auto file = TempFile {};
+    auto launch = ASIOLaunch {file.path};
+    auto& host = launch.host;
+    host.start();
+
+    auto config = host.config();
+    config.maxBlockSize = 256;
+    host.applyConfig(config);
+
+    host.devices().setBackend(Backend::ASIO);
+    host.poll();
+    host.saveSettings();
+    check(!savedIn(file).audioBackend.has_value());
+    check(savedIn(file).audio.maxBlockSize == 256);
+
+    host.cancelBackendSwitch();
+    check(launch.isOnDefault());
+    check(host.config().maxBlockSize == 256);
+    check(launch.asio->numStarts == 0);
+
+    auto starts = launch.usual->numStarts;
+    host.cancelBackendSwitch();
+    check(launch.usual->numStarts == starts);
+};
+
+auto tASIOReset = test("Standalone/hostResetNeverOpensAnASIODriver") = []
+{
+    auto file = TempFile {};
+    auto launch = ASIOLaunch {file.path};
+    launch.host.start();
+
+    launch.host.devices().setBackend(Backend::ASIO);
+    launch.host.resetAudioAndMidi();
+    check(launch.isOnDefault());
+    check(launch.asio->numStarts == 0);
+
+    check(launch.open("Interface") == Error::NoError);
+    check(!launch.host.fallbackConfig().output.has_value());
+
+    auto starts = launch.asio->numStarts;
+    launch.host.resetAudioAndMidi();
+    check(launch.isOnDefault());
+    check(launch.asio->numStarts == starts);
+    check(!savedIn(file).audioBackend.has_value());
+};
+
+auto tASIORestores = test("Standalone/hostRestoresItsASIODriverByName") = []
+{
+    auto file = TempFile {};
+    check(saveSettings(file.path, savedOnASIO("Interface")));
+
+    auto launch = ASIOLaunch {file.path};
+    launch.host.start();
+
+    check(launch.asio->running);
+    check(launch.asio->opened.output->device.id == 1);
+    check(launch.asio->opened.output->firstChannel == 4);
+    check(launch.asio->opened.output->nChannels == 2);
+    check(launch.host.wantedBackend() == Backend::ASIO);
+    check(savedIn(file).audio.output->firstChannel == 4);
+};
+
+auto tASIOGone = test("Standalone/hostPlaysOnTheDefaultWithoutItsASIODriver") = []
+{
+    auto nothingPicked = savedOnASIO("Interface");
+    nothingPicked.audio = {};
+
+    for (auto& settings: {savedOnASIO("Removed"), nothingPicked})
+    {
+        auto file = TempFile {};
+        check(saveSettings(file.path, settings));
+
+        auto launch = ASIOLaunch {file.path};
+        auto errors = errorsPrintedBy([&] { launch.host.start(); });
+
+        check(launch.isOnDefault());
+        check(launch.asio->numStarts == 0);
+        check(!launch.host.wantedBackend().has_value());
+        check(!settings.audio.output || mentions(errors, "Removed"));
+    }
+};
+
+auto tASIOFails = test("Standalone/hostNamesTheASIODriverThatDoesNotOpen") = []
+{
+    auto file = TempFile {};
+    check(saveSettings(file.path, savedOnASIO("Interface")));
+
+    auto launch = ASIOLaunch {file.path};
+    launch.asio->startResult = Error::DRIVER_ERROR;
+    auto errors = errorsPrintedBy([&] { launch.host.start(); });
+    check(mentions(errors, "Could not open Interface: "));
+    check(launch.isOnDefault());
+
+    errors = errorsPrintedBy(
+        [&] { check(launch.open("First Driver") == Error::DRIVER_ERROR); });
+    check(mentions(errors, "Could not open First Driver: "));
+    check(launch.isOnDefault());
+    check(!savedIn(file).audioBackend.has_value());
+};
+
+auto tASIOSize = test("Standalone/hostKeepsTheSizeTheASIODriverRunsAt") = []
+{
+    auto file = TempFile {};
+    auto launch = ASIOLaunch {file.path};
+    auto& host = launch.host;
+    host.start();
+    check(launch.open("Interface") == Error::NoError);
+    check(savedIn(file).audio.maxBlockSize == 96);
+
+    // Set in the driver's control panel, past what the engine prepared for.
+    launch.asio->blockSize = 1024;
+    auto info = AudioCallbackInfo {};
+    info.numSamples = 1024;
+    info.maxBlockSize = 1024;
+    info.sampleRate = 48000;
+    host.engine().process(info);
+
+    check(host.poll());
+    check(launch.asio->opened.maxBlockSize == 1024);
+    host.saveSettings();
+    check(savedIn(file).audio.maxBlockSize == 1024);
 };
 } // namespace
 } // namespace StandaloneTests

@@ -4,11 +4,14 @@
 #include "View.h"
 #include "../Core/Identity.h"
 #include "../Core/Plugin.h"
+#include "../Core/Version.h"
 
 #include <AAX_Exception.h>
 
-#include <algorithm>
-#include <charconv>
+#include <mutex>
+#include <string>
+#include <typeindex>
+#include <vector>
 
 namespace MakeASound::AAX
 {
@@ -24,26 +27,66 @@ constexpr StemPair allStemPairs[] = {
     {AAX_eStemFormat_None, AAX_eStemFormat_Stereo},
 };
 
-// "major.minor.patch" as major << 16 | minor << 8 | patch, a bad part 0.
-uint32_t packageVersion(std::string_view version) noexcept
+struct ComponentStems
 {
-    auto result = uint32_t {0};
+    std::string effectId;
+    std::type_index pluginType = typeid(void);
+    AAX_EStemFormat input = AAX_eStemFormat_None;
+    AAX_EStemFormat output = AAX_eStemFormat_None;
+    Vector<AcceptedAuxStem> stems;
+};
 
-    for (auto shift: {16, 8, 0})
+// Written at describe and read at EffectInit, on the host's main thread.
+struct AcceptedRecord
+{
+    std::mutex lock;
+    std::vector<ComponentStems> components;
+};
+
+AcceptedRecord& acceptedRecord()
+{
+    static auto record = AcceptedRecord {};
+    return record;
+}
+
+void recordAcceptedStems(ComponentStems component)
+{
+    auto& record = acceptedRecord();
+    auto lock = std::lock_guard(record.lock);
+    record.components.push_back(std::move(component));
+}
+
+// Stops at the first stem the host refuses. An unnamed bus is "Aux <bus index>".
+Vector<AcceptedAuxStem> addAuxOutputStems(AAX_IComponentDescriptor& component,
+                                          const BusLayout& layout)
+{
+    auto accepted = Vector<AcceptedAuxStem> {};
+    auto offset = layout.getMainOutputChannels();
+
+    for (const auto& stem: auxOutputStems(layout))
     {
-        auto dot = version.find('.');
-        auto part = version.substr(0, dot);
-        auto value = 0u;
-        std::from_chars(part.data(), part.data() + part.size(), value);
-        result |= std::min(value, 255u) << shift;
+        auto name = layout.outputs[stem.bus].name;
 
-        if (dot == std::string_view::npos)
+        if (name.empty())
+            name = "Aux " + std::to_string(stem.bus);
+
+        auto result = component.AddAuxOutputStem(
+            AAX_FIELD_INDEX(AlgorithmContext, outputs), stem.format, name.c_str());
+
+        if (result != AAX_SUCCESS)
             break;
 
-        version.remove_prefix(dot + 1);
+        auto width = channelCount(stem.format);
+        accepted.add({stem.bus, width, offset});
+        offset += width;
     }
 
-    return result;
+    return accepted;
+}
+
+uint32_t packageVersion(std::string_view version) noexcept
+{
+    return packVersion(parseVersion(version), 0xff);
 }
 
 // Pro Tools picks the longest name that fits where it shows one.
@@ -67,6 +110,8 @@ void describeComponent(AAX_IEffectDescriptor& effect,
                        const ModuleDescription& module,
                        const PluginDescription& plugin,
                        const BusLayout& layout,
+                       std::string_view effectId,
+                       std::type_index pluginType,
                        int stemIndex,
                        bool canBypass)
 {
@@ -81,6 +126,7 @@ void describeComponent(AAX_IEffectDescriptor& effect,
 
     checked = component->AddAudioIn(AAX_FIELD_INDEX(AlgorithmContext, inputs));
     checked = component->AddAudioOut(AAX_FIELD_INDEX(AlgorithmContext, outputs));
+    auto accepted = addAuxOutputStems(*component, layout);
     checked = component->AddAudioBufferLength(
         AAX_FIELD_INDEX(AlgorithmContext, numSamples));
     checked = component->AddClock(AAX_FIELD_INDEX(AlgorithmContext, clock));
@@ -112,6 +158,12 @@ void describeComponent(AAX_IEffectDescriptor& effect,
                                   sizeof(PrivateData),
                                   AAX_ePrivateDataOptions_DefaultOptions);
 
+    // Buffered: each buffer gets the newest state stamped at or before it.
+    checked =
+        component->AddDataInPort(AAX_FIELD_INDEX(AlgorithmContext, parameterState),
+                                 sizeof(int64_t),
+                                 AAX_eDataInPortType_Buffered);
+
     auto* properties = component->NewPropertyMap();
 
     if (properties == nullptr)
@@ -126,7 +178,10 @@ void describeComponent(AAX_IEffectDescriptor& effect,
              AAX_CPropertyValue(plugin.pluginCode.toUint32()));
     property(AAX_eProperty_PlugInID_Native,
              AAX_CPropertyValue(nativePluginId(plugin, stemIndex)));
-    property(AAX_eProperty_InputStemFormat, pair.input);
+    // Pro Tools drops a component whose input stem is None, so a no-input one
+    // publishes its output stem, as JUCE does; the adapter ignores that input.
+    auto input = pair.input == AAX_eStemFormat_None ? pair.output : pair.input;
+    property(AAX_eProperty_InputStemFormat, input);
     property(AAX_eProperty_OutputStemFormat, pair.output);
     property(AAX_eProperty_CanBypass, canBypass);
     property(AAX_eProperty_UsesTransport, true);
@@ -137,6 +192,8 @@ void describeComponent(AAX_IEffectDescriptor& effect,
 
     checked = component->AddProcessProc_Native(processProc, properties);
     checked = effect.AddComponent(component);
+    recordAcceptedStems(
+        {std::string(effectId), pluginType, input, pair.output, accepted});
 }
 
 // False when the plugin accepts no stem pair, and then nothing is added.
@@ -170,14 +227,28 @@ bool describeEffect(AAX_ICollection& collection,
     addNames(*effect, plugin.name);
     checked = effect->AddCategory(categoryFor(plugin));
 
+    auto* properties = effect->NewPropertyMap();
+
+    if (properties == nullptr)
+        checked = AAX_ERROR_NULL_OBJECT;
+
+    checked = properties->AddProperty(AAX_eProperty_RequiresChunkCallsOnMainThread,
+                                      plugin.aaxChunkCallsOnMainThread);
+    checked = effect->SetProperties(properties);
+
     // The adapter's wrapper adds a bypass to an effect that has none, and under
     // a JUCE scheme to any plugin that has none.
     auto canBypass =
         instance->parameters().bypassIndex() >= 0
         || PluginWrapper::addsBypass(*instance, parameterIdentityFor(plugin));
 
+    auto id = aaxEffectIdFor(bundleId, plugin);
+    const Plugin& created = *instance;
+    auto pluginType = std::type_index(typeid(created));
+
     for (auto& [index, layout]: accepted)
-        describeComponent(*effect, module, plugin, layout, index, canBypass);
+        describeComponent(
+            *effect, module, plugin, layout, id, pluginType, index, canBypass);
 
     checked = effect->AddProcPtr(reinterpret_cast<void*>(&Adapter::create),
                                  kAAX_ProcPtrID_Create_EffectParameters);
@@ -188,7 +259,6 @@ bool describeEffect(AAX_ICollection& collection,
         checked = effect->AddProcPtr(reinterpret_cast<void*>(&createAAXView),
                                      kAAX_ProcPtrID_Create_EffectGUI);
 
-    auto id = aaxEffectIdFor(bundleId, plugin);
     checked = collection.AddEffect(id.c_str(), effect);
     return true;
 }
@@ -265,7 +335,58 @@ std::optional<BusLayout> layoutFor(const BusLayout& declared, StemPair pair)
         layout.inputs[0].numChannels = channelCount(pair.input);
 
     layout.outputs[0].numChannels = channelCount(pair.output);
+
+    for (auto bus = 1; bus < layout.outputs.size(); ++bus)
+        layout.outputs[bus].activeByDefault = false;
+
+    for (const auto& stem: auxOutputStems(layout))
+        layout.outputs[stem.bus].activeByDefault = true;
+
     return layout;
+}
+
+Vector<AuxStem> auxOutputStems(const BusLayout& layout)
+{
+    // Pro Tools' limit per instance, main and aux channels together.
+    constexpr auto maxOutputChannels = 256;
+
+    auto stems = Vector<AuxStem> {};
+
+    if (layout.outputs.empty())
+        return stems;
+
+    auto total = layout.outputs[0].numChannels;
+
+    for (auto bus = 1; bus < layout.outputs.size(); ++bus)
+    {
+        auto channels = layout.outputs[bus].numChannels;
+
+        if ((channels != 1 && channels != 2) || total + channels > maxOutputChannels)
+            continue;
+
+        stems.add(
+            {bus, channels == 1 ? AAX_eStemFormat_Mono : AAX_eStemFormat_Stereo});
+        total += channels;
+    }
+
+    return stems;
+}
+
+Vector<AcceptedAuxStem> acceptedAuxStems(std::string_view effectId,
+                                         const Plugin& plugin,
+                                         AAX_EStemFormat input,
+                                         AAX_EStemFormat output)
+{
+    auto pluginType = std::type_index(typeid(plugin));
+    auto& record = acceptedRecord();
+    auto lock = std::lock_guard(record.lock);
+
+    for (const auto& component: record.components)
+        if (component.effectId == effectId && component.pluginType == pluginType
+            && component.input == input && component.output == output)
+            return component.stems;
+
+    return {};
 }
 
 const PluginDescription* findPlugin(const ModuleDescription& module,
@@ -288,6 +409,12 @@ AAX_Result describeEffects(AAX_ICollection& collection,
     {
         auto checked = AAX_CheckedResult {};
         auto described = false;
+
+        {
+            auto& record = acceptedRecord();
+            auto lock = std::lock_guard(record.lock);
+            record.components.clear();
+        }
 
         for (auto& plugin: module.plugins)
             described =

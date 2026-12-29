@@ -1,7 +1,7 @@
 #include "VST3Common.h"
 #include "Text.h"
 
-#include "public.sdk/source/vst/utility/stringconvert.h"
+#include <eacp/Core/Utils/Strings.h>
 
 #include <algorithm>
 
@@ -20,17 +20,7 @@ bool isHighSurrogate(char16_t unit) noexcept
 
 void copyTo(Vst::String128 destination, std::string_view utf8)
 {
-    auto utf16 = std::u16string {};
-
-    // The SDK's converter throws on malformed UTF-8; a host gets an empty string.
-    try
-    {
-        utf16 = Vst::StringConvert::convert(std::string(utf8));
-    }
-    catch (...)
-    {
-    }
-
+    auto utf16 = eacp::Strings::toUtf16(utf8);
     auto length = std::min(static_cast<int>(utf16.size()), maxUnits);
 
     if (length < static_cast<int>(utf16.size()) && length > 0
@@ -41,19 +31,18 @@ void copyTo(Vst::String128 destination, std::string_view utf8)
     destination[length] = 0;
 }
 
-std::string toUtf8(const Vst::TChar* text)
+std::string toUtf8(const Vst::TChar* text, int size)
+{
+    const auto* end = std::find(text, text + size, Vst::TChar {0});
+    return eacp::Strings::toUtf8({text, static_cast<size_t>(end - text)});
+}
+
+std::string terminatedToUtf8(const Vst::TChar* text)
 {
     if (text == nullptr)
         return {};
 
-    try
-    {
-        return Vst::StringConvert::convert(text);
-    }
-    catch (...)
-    {
-        return {};
-    }
+    return eacp::Strings::toUtf8(std::u16string_view {text});
 }
 
 } // namespace MakeASound::VST3

@@ -7,7 +7,12 @@ namespace MakeASound
 
 Engine::Engine(DeviceManager& devicesToUse, MidiManager& midiToUse)
     : devices(devicesToUse)
-    , midi(midiToUse)
+    , midi(&midiToUse)
+{
+}
+
+Engine::Engine(DeviceManager& devicesToUse)
+    : devices(devicesToUse)
 {
 }
 
@@ -20,9 +25,6 @@ void Engine::prepare(Processor& processorToUse, int sampleRate, int maxBlockSize
 {
     processor = &processorToUse;
 
-    // The device's whole rate becomes the spec's double here, and only here. Every
-    // int is exact as a double, so the comparisons against the device's rate in
-    // start() and process() are exact too.
     spec = {static_cast<double>(sampleRate),
             maxBlockSize,
             processorToUse.getBusLayout()};
@@ -34,7 +36,7 @@ void Engine::prepare(Processor& processorToUse, int sampleRate, int maxBlockSize
     bin.setSize(1, maxBlockSize);
     midiSync.reset();
 
-    restartPending = false;
+    restartPending.clear();
     pendingSampleRate = 0;
     pendingBlockSize = 0;
 
@@ -59,8 +61,6 @@ Error Engine::restart()
     auto rate = pendingSampleRate.load();
     auto block = pendingBlockSize.load();
 
-    // The largest block seen is also a floor for what the device then reports:
-    // one that claims less than it delivers would otherwise ask again forever.
     return open(*processor,
                 rate > 0 ? rate : config.sampleRate,
                 block > 0 ? block : config.maxBlockSize,
@@ -87,9 +87,6 @@ Error Engine::open(Processor& processorToUse,
     if (error != Error::NoError)
         return error;
 
-    // The device may have settled on another rate or period than it was asked
-    // for; preparing for what it runs here keeps the first callback from
-    // finding a spec it does not fit.
     auto rate = devices.getStreamSampleRate();
     auto block = std::max(devices.getStreamBlockSize(), minBlockSize);
 
@@ -108,14 +105,14 @@ void Engine::stop()
 {
     devices.stop();
 
-    restartPending = false;
+    restartPending.clear();
     pendingSampleRate = 0;
     pendingBlockSize = 0;
 }
 
 bool Engine::takeRestartRequest() noexcept
 {
-    return restartPending.exchange(false);
+    return restartPending.take();
 }
 
 bool Engine::isRunning() const
@@ -131,16 +128,11 @@ void Engine::process(AudioCallbackInfo& info) noexcept
         return;
     }
 
-    // Checked on every block, not only dirty ones: a stream re-opened in the
-    // shape of the one before it raises no dirty flag. Re-preparing here would
-    // run the processor's prepare() on the audio thread, so the block is
-    // silenced and the host thread asked to restart instead. Its MIDI is drained
-    // and dropped, so it cannot land in a burst on the first block back.
     if (!fits(info))
     {
         requestRestart(info);
         info.getOutput().clear();
-        midiSync.drainForBlock(midi, info.numSamples, info.sampleRate);
+        drainMidi(info);
         silenced = true;
         return;
     }
@@ -153,9 +145,9 @@ void Engine::process(AudioCallbackInfo& info) noexcept
     }
 
     context.clearMidi();
-    midiSync.drainForBlock(midi, info.numSamples, info.sampleRate);
+    drainMidi(info);
 
-    if (!context.midiIn.empty())
+    if (midi != nullptr && !context.midiIn.empty())
     {
         auto& midiIn = context.midiIn[0];
 
@@ -169,7 +161,12 @@ void Engine::process(AudioCallbackInfo& info) noexcept
     processor->process(context);
 }
 
-// A device maximum below the spec's fits: every block it can deliver does.
+void Engine::drainMidi(const AudioCallbackInfo& info) noexcept
+{
+    if (midi != nullptr)
+        midiSync.drainForBlock(*midi, info.numSamples, info.sampleRate);
+}
+
 bool Engine::fits(const AudioCallbackInfo& info) const noexcept
 {
     return info.sampleRate == spec.sampleRate
@@ -177,8 +174,7 @@ bool Engine::fits(const AudioCallbackInfo& info) const noexcept
            && info.numSamples <= spec.maxBlockSize;
 }
 
-// The only writer while the stream runs; the host thread clears these with the
-// stream stopped.
+// Audio thread; the host thread clears these only with the stream stopped.
 void Engine::requestRestart(const AudioCallbackInfo& info) noexcept
 {
     auto block = std::max({info.maxBlockSize,
@@ -187,7 +183,7 @@ void Engine::requestRestart(const AudioCallbackInfo& info) noexcept
 
     pendingSampleRate.store(info.sampleRate, std::memory_order_relaxed);
     pendingBlockSize.store(block, std::memory_order_relaxed);
-    restartPending.store(true, std::memory_order_release);
+    restartPending.raise();
 }
 
 void Engine::bindBuses(AudioCallbackInfo& info) noexcept
@@ -202,8 +198,6 @@ void Engine::bindBuses(AudioCallbackInfo& info) noexcept
         if (feed == 0)
             silence.getSubBuffer(0, numSamples).clear();
 
-        // A bus wider than the device repeats its first channel, so a mono mic
-        // reaches both sides of a stereo bus.
         auto* spare =
             feed > 0 ? info.inputChannels[0] : silence.getChannelPointer(0);
 

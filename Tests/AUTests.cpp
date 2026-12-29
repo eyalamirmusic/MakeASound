@@ -13,6 +13,8 @@
 #include <NanoTest/NanoTest.h>
 
 #include <eacp/Core/Threads/EventLoop.h>
+#include <eacp/Core/Threads/Thread.h>
+#include <eacp/Core/Threads/ThreadUtils.h>
 
 #include <objc/runtime.h>
 
@@ -23,7 +25,6 @@
 #include <cmath>
 #include <optional>
 #include <string>
-#include <thread>
 
 namespace AUTests
 {
@@ -163,6 +164,76 @@ struct NamedBusEffect : Plugin
 
     void prepare(const ProcessSpec&) override {}
     void process(ProcessContext&) noexcept override {}
+};
+
+// A stereo sidechain, off by default, beside a main pair of one or two channels;
+// it takes the sidechain at either width where takes() says so.
+struct SidechainEffect : Plugin
+{
+    std::string_view name() const override { return "Sidechain"; }
+
+    BusLayout getBusLayout() const override
+    {
+        auto layout = BusLayout {};
+        layout.inputs.add({"Input", 2});
+        layout.inputs.add({.name = "Sidechain",
+                           .numChannels = 2,
+                           .isMain = false,
+                           .activeByDefault = false});
+        layout.outputs.add({"Output", 2});
+        return layout;
+    }
+
+    bool acceptsLayout(const BusLayout& proposed) const override
+    {
+        if (proposed.inputs.size() != 2 || proposed.outputs.size() != 1
+            || !proposed.midiInputs.empty() || !proposed.midiOutputs.empty())
+            return false;
+
+        auto main = proposed.getMainInputChannels();
+        auto sidechain = proposed.inputs[1].numChannels;
+
+        return main == proposed.getMainOutputChannels() && main >= 1 && main <= 2
+               && sidechain >= 1 && sidechain <= 2 && takes(main, sidechain);
+    }
+
+    virtual bool takes(int, int) const noexcept { return true; }
+
+    void prepare(const ProcessSpec& specToUse) override
+    {
+        spec = specToUse;
+        ++prepares;
+    }
+
+    void process(ProcessContext& context) noexcept override
+    {
+        ++processed;
+        sidechainChannels =
+            context.inputs.size() > 1 ? context.inputs[1].getNumChannels() : -1;
+    }
+
+    ProcessSpec spec;
+    int prepares = 0;
+    int processed = 0;
+    int sidechainChannels = -1;
+};
+
+// A mono sidechain only beside a mono main pair.
+struct MonoPairedSidechainEffect : SidechainEffect
+{
+    bool takes(int main, int sidechain) const noexcept override
+    {
+        return sidechain == 2 || main == 1;
+    }
+};
+
+// The default acceptsLayout: the declared layout and nothing else.
+struct ExactSidechainEffect : SidechainEffect
+{
+    bool acceptsLayout(const BusLayout& proposed) const override
+    {
+        return Plugin::acceptsLayout(proposed);
+    }
 };
 
 // Records every controller value it is handed, in order.
@@ -358,8 +429,7 @@ auto tComponentType = test("AU/componentTypesFollowTheCategory") = []
     check(echo.type == kAudioUnitType_MusicDevice);
     check(echo.numInputBuses == 0 && echo.numOutputBuses == 1);
 
-    check(AU::fourCCString(kAudioUnitType_MusicDevice) == "aumu");
-    check(AU::fourCCString(FourCC("Echo").toUint32()) == "Echo");
+    check(FourCC::fromUint32(kAudioUnitType_MusicDevice) == FourCC("aumu"));
     check(AU::findPlugin(module, FourCC("Echo").toUint32()) == &module.plugins[1]);
     check(AU::findPlugin(module, FourCC("Nope").toUint32()) == nullptr);
     check(AU::versionNumber("1.2.3") == 0x010203);
@@ -493,6 +563,86 @@ auto tRefusedPair = test("AU/aRefusedPairFailsInitialize") = []
 
     auto echo = UnitHost<SynthPlugin>("Echo", Start::Open);
     check(echo.setChannels(kAudioUnitScope_Output, 0, 1) != noErr);
+};
+
+// Sets the main pair and the sidechain, in either order, then initializes.
+template <typename P>
+OSStatus negotiate(UnitHost<P>& host, int main, int sidechain, bool sidechainFirst)
+{
+    auto setSidechain = [&]
+    { return host.setChannels(kAudioUnitScope_Input, 1, sidechain); };
+
+    auto sidechainStatus = sidechainFirst ? setSidechain() : noErr;
+    check(host.setChannels(kAudioUnitScope_Input, 0, main) == noErr);
+    check(host.setChannels(kAudioUnitScope_Output, 0, main) == noErr);
+
+    if (!sidechainFirst)
+        sidechainStatus = setSidechain();
+
+    check(sidechainStatus == noErr);
+    return host.initialize();
+}
+
+auto tMonoSidechain = test("AU/aSidechainTakesAWidthThePluginAccepts") = []
+{
+    auto standIn = ScopedStandIn<SidechainEffect>(Module::gainStandIn);
+
+    for (auto main: {1, 2})
+    {
+        for (auto sidechainFirst: {false, true})
+        {
+            auto host = UnitHost<SidechainEffect>("Gain", Start::Open);
+            check(negotiate(host, main, 1, sidechainFirst) == noErr);
+
+            auto& plugin = host.plugin();
+            check(plugin.prepares == 1);
+            check(plugin.spec.layout.getMainInputChannels() == main);
+            check(plugin.spec.layout.getMainOutputChannels() == main);
+            check(plugin.spec.layout.inputs.size() == 2);
+
+            if (plugin.spec.layout.inputs.size() == 2)
+                check(plugin.spec.layout.inputs[1].numChannels == 1);
+
+            check(host.inputs.size() == 2 && host.inputs[1].numChannels() == 1);
+            check(host.render(maxBlock) == noErr);
+            check(plugin.processed == 1);
+            check(plugin.sidechainChannels == 1);
+        }
+    }
+};
+
+auto tPairedSidechain = test("AU/initializeJudgesTheSidechainWithTheMainPair") = []
+{
+    auto standIn = ScopedStandIn<MonoPairedSidechainEffect>(Module::gainStandIn);
+
+    {
+        auto host = UnitHost<MonoPairedSidechainEffect>("Gain", Start::Open);
+        std::ignore = host.setChannels(kAudioUnitScope_Input, 1, 1);
+        check(host.initialize() != noErr);
+        check(host.plugin().prepares == 0);
+    }
+
+    for (auto sidechainFirst: {false, true})
+    {
+        auto host = UnitHost<MonoPairedSidechainEffect>("Gain", Start::Open);
+        check(negotiate(host, 1, 1, sidechainFirst) == noErr);
+
+        const auto& layout = host.plugin().spec.layout;
+        check(layout.getMainInputChannels() == 1);
+        check(layout.inputs.size() == 2 && layout.inputs[1].numChannels == 1);
+    }
+};
+
+auto tExactSidechain = test("AU/aSidechainKeepsItsDeclaredWidthByDefault") = []
+{
+    auto standIn = ScopedStandIn<ExactSidechainEffect>(Module::gainStandIn);
+    auto host = UnitHost<ExactSidechainEffect>("Gain", Start::Open);
+
+    check(host.setChannels(kAudioUnitScope_Input, 1, 1) != noErr);
+    check(host.setChannels(kAudioUnitScope_Input, 1, 3) != noErr);
+    check(host.setChannels(kAudioUnitScope_Input, 1, 2) == noErr);
+    check(host.initialize() == noErr);
+    check(host.plugin().spec.layout == host.plugin().getBusLayout());
 };
 
 auto tPrepare = test("AU/initializePreparesThePlugin") = []
@@ -787,6 +937,14 @@ auto tPlayheadFallback = test("AU/withNoTransportThePlayheadIsTheStreamClock") =
 
     check(host.render(maxBlock) == noErr);
     check(host.plugin().playhead.sampleTime == 4800);
+
+    // No callbacks: nothing supplied, every value its default.
+    const auto& playhead = host.plugin().playhead;
+    check(playhead.bpm == 120.0 && !playhead.hasTempo);
+    check(playhead.timeSignature.numerator == 4);
+    check(playhead.timeSignature.denominator == 4 && !playhead.hasTimeSignature);
+    check(playhead.ppqPosition == 0.0 && !playhead.hasPpqPosition);
+    check(!playhead.hasBarStart && !playhead.hasLoopPoints);
 };
 
 auto tTwoOutputs = test("AU/everyOutputBusCarriesItsBlockWhicheverRendersFirst") = []
@@ -1032,10 +1190,7 @@ auto tParameterInfo = test("AU/parameterInfoMirrorsTheList") = []
         check((info.flags & kAudioUnitParameterFlag_IsWritable) != 0);
         check((info.flags & kAudioUnitParameterFlag_IsHighResolution) != 0);
         check((info.flags & kAudioUnitParameterFlag_DisplayMask) == 0);
-
-        auto hasStrings = &param == &params.mode || &param == &params.bypass;
-        check(((info.flags & kAudioUnitParameterFlag_ValuesHaveStrings) != 0)
-              == hasStrings);
+        check((info.flags & kAudioUnitParameterFlag_ValuesHaveStrings) != 0);
 
         auto expectedUnit = &param == &params.mode ? kAudioUnitParameterUnit_Indexed
                             : &param == &params.bypass
@@ -1056,6 +1211,51 @@ auto tParameterInfo = test("AU/parameterInfoMirrorsTheList") = []
                                &info,
                                &size)
           != noErr);
+};
+
+// Logic asks a parameter for its text only when it says it has strings.
+auto tNativeStrings = test("AU/everyNativeParameterHasStrings") = []
+{
+    auto host = UnitHost<GainPlugin>("Gain");
+    const auto& cutoff = host.plugin().params.filter.cutoff;
+    check(cutoff.curve() == Parameter::Curve::Other);
+
+    auto ids = parameterListOf(host.unit);
+    check(!ids.empty());
+
+    for (auto id: ids)
+    {
+        auto info = AudioUnitParameterInfo {};
+        auto size = UInt32 {sizeof(info)};
+        check(AudioUnitGetProperty(host.unit,
+                                   kAudioUnitProperty_ParameterInfo,
+                                   kAudioUnitScope_Global,
+                                   id,
+                                   &info,
+                                   &size)
+              == noErr);
+        check((info.flags & kAudioUnitParameterFlag_ValuesHaveStrings) != 0);
+
+        if ((info.flags & kAudioUnitParameterFlag_CFNameRelease) != 0)
+            CFRelease(info.cfNameString);
+    }
+
+    auto plain = cutoff.toPlain(0.4f);
+    auto value = 0.4f;
+    auto toText = AudioUnitParameterStringFromValue {};
+    toText.inParamID = host.hostIdOf(cutoff);
+    toText.inValue = &value;
+    auto size = UInt32 {sizeof(toText)};
+    check(AudioUnitGetProperty(host.unit,
+                               kAudioUnitProperty_ParameterStringFromValue,
+                               kAudioUnitScope_Global,
+                               0,
+                               &toText,
+                               &size)
+          == noErr);
+
+    auto text = CFOwned<CFStringRef>(toText.outString);
+    check(toUtf8(text.value) == cutoff.valueToText(plain));
 };
 
 struct HintParams : ParameterGroup
@@ -1604,7 +1804,7 @@ auto tSaveOffThread = test("AU/aSaveFromAWorkerReturnsWhileTheMainThreadSpins") 
     auto result = OSStatus {-1};
     auto done = std::atomic<bool> {false};
 
-    auto saver = std::thread(
+    auto saver = eacp::Threads::Thread(
         [&]
         {
             auto size = UInt32 {sizeof(info)};
@@ -1620,7 +1820,7 @@ auto tSaveOffThread = test("AU/aSaveFromAWorkerReturnsWhileTheMainThreadSpins") 
     auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
 
     while (!done && std::chrono::steady_clock::now() < deadline)
-        std::this_thread::yield();
+        eacp::Threads::yieldCurrentThread();
 
     check(done.load());
     saver.join();
@@ -1664,7 +1864,7 @@ auto tMidiFromAnotherThread = test("AU/midiFromAnotherThreadIsNeverLost") = []
     constexpr auto numEvents = 200;
     auto done = std::atomic<bool> {false};
 
-    auto sender = std::thread(
+    auto sender = eacp::Threads::Thread(
         [&]
         {
             for (auto i = 0; i < numEvents; ++i)
@@ -1672,7 +1872,7 @@ auto tMidiFromAnotherThread = test("AU/midiFromAnotherThreadIsNeverLost") = []
                 MusicDeviceMIDIEvent(host.unit, 0xB0, 1, i % 128, 0);
 
                 if (i % 8 == 0)
-                    std::this_thread::yield();
+                    eacp::Threads::yieldCurrentThread();
             }
 
             done = true;
@@ -1755,6 +1955,32 @@ auto tSysEx = test("AU/sysExArrivesWhole") = []
 
     check(host.sent.size() == 1);
     check(host.sent[0].is({0xF0, 0x7E, 0x7F, 0x06, 0x01, 0xF7}));
+};
+
+// Past MIDI::SysEx::inlineBytes: staged and pushed through the arenas, and out
+// through the callback whole.
+auto tLongSysEx = test("AU/aLongSysExArrivesWholeAndLeavesWhole") = []
+{
+    auto host = UnitHost<SynthPlugin>("Echo");
+    auto bytes = std::array<UInt8, 48> {};
+
+    for (auto i = 0; i < static_cast<int>(bytes.size()); ++i)
+        bytes[static_cast<size_t>(i)] = static_cast<UInt8>(i);
+
+    bytes.front() = 0xF0;
+    bytes.back() = 0xF7;
+
+    check(MusicDeviceSysEx(host.unit, bytes.data(), bytes.size()) == noErr);
+    check(host.render(maxBlock) == noErr);
+
+    check(host.plugin().numEvents == 1);
+    const auto* sysEx = host.plugin().events[0].asSysEx();
+    check(sysEx != nullptr && sysEx->size == 48 && !sysEx->isInline());
+    check(sysEx != nullptr
+          && std::equal(bytes.begin(), bytes.end(), sysEx->begin()));
+
+    check(host.sent.size() == 1 && host.sent[0].length == 48
+          && std::equal(bytes.begin(), bytes.end(), host.sent[0].bytes.begin()));
 };
 
 auto tMidiOut = test("AU/echoedEventsLeaveThroughTheCallbackAtTheirOffsets") = []
@@ -1846,6 +2072,7 @@ auto tResetFirst = test("AU/aResetBeforeAnyRenderIsHarmless") = []
 struct PropertyLog
 {
     int latency = 0;
+    int tail = 0;
     int parameterList = 0;
     int bypass = 0;
     int classInfo = 0;
@@ -1854,13 +2081,16 @@ struct PropertyLog
 void recordProperty(void* refCon,
                     AudioUnit,
                     AudioUnitPropertyID id,
-                    AudioUnitScope,
-                    AudioUnitElement)
+                    AudioUnitScope scope,
+                    AudioUnitElement element)
 {
     auto& log = *static_cast<PropertyLog*>(refCon);
 
     if (id == kAudioUnitProperty_Latency)
         ++log.latency;
+    else if (id == kAudioUnitProperty_TailTime && scope == kAudioUnitScope_Global
+             && element == 0)
+        ++log.tail;
     else if (id == kAudioUnitProperty_ParameterList)
         ++log.parameterList;
     else if (id == kAudioUnitProperty_BypassEffect)
@@ -1951,6 +2181,34 @@ auto tLatency = test("AU/aLatencyChangeIsPostedOnceTheHostHasABaseline") = []
 
     plugin.notifyHostParameterInfoChanged();
     check(log.parameterList == 1);
+};
+
+auto tTailChange = test("AU/aTailChangeIsPostedAndReadBack") = []
+{
+    auto standIn = ScopedStandIn<LatencyPlugin>(Module::gainStandIn);
+    auto host = UnitHost<LatencyPlugin>("Gain");
+    auto& plugin = host.plugin();
+    auto log = PropertyLog {};
+
+    for (auto id: {kAudioUnitProperty_TailTime, kAudioUnitProperty_Latency})
+        check(AudioUnitAddPropertyListener(host.unit, id, &recordProperty, &log)
+              == noErr);
+
+    plugin.tail = 4800;
+    plugin.notifyHostTailChanged();
+    check(log.tail == 1);
+    check(log.latency == 0);
+
+    auto tail = Float64 {-1.0};
+    auto size = UInt32 {sizeof(tail)};
+    check(AudioUnitGetProperty(host.unit,
+                               kAudioUnitProperty_TailTime,
+                               kAudioUnitScope_Global,
+                               0,
+                               &tail,
+                               &size)
+          == noErr);
+    check(near(tail, 4800.0 / sampleRate));
 };
 
 template <typename P>
@@ -2062,6 +2320,56 @@ auto tOffline = test("AU/offlineRenderReachesTheBlockAsOffline") = []
     check(writeOffline(host, 0) == noErr);
     check(host.render(maxBlock) == noErr);
     check(!host.plugin().offline);
+};
+
+auto tOfflineSpec = test("AU/offlineRenderReachesInitializeAsOffline") = []
+{
+    auto host = UnitHost<GainPlugin>("Gain", Start::Open);
+
+    check(writeOffline(host, 1) == noErr);
+    check(host.initialize() == noErr);
+    check(host.plugin().spec.isOffline);
+    check(host.render(maxBlock) == noErr);
+    check(host.plugin().offline);
+
+    check(writeOffline(host, 0) == noErr);
+    check(host.initialize() == noErr);
+    check(!host.plugin().spec.isOffline);
+    check(host.render(maxBlock) == noErr);
+    check(!host.plugin().offline);
+};
+
+// As JUCE's wrapper: a change while initialized prepares again at once, at the
+// rate and slice size Initialize() used, and the next block agrees; the same
+// value again prepares nothing.
+auto tOfflineAgain = test("AU/offlineRenderWhileInitializedPreparesAgain") = []
+{
+    auto host = UnitHost<GainPlugin>("Gain");
+    auto& plugin = host.plugin();
+    auto prepares = plugin.prepares;
+    auto resets = plugin.resets;
+    check(!plugin.spec.isOffline);
+
+    check(writeOffline(host, 1) == noErr);
+    check(plugin.prepares == prepares + 1);
+    check(plugin.resets == resets + 1);
+    check(plugin.spec.isOffline);
+    check(plugin.spec.sampleRate == sampleRate);
+    check(plugin.spec.maxBlockSize == maxBlock);
+    check(host.render(maxBlock) == noErr);
+    check(plugin.offline);
+
+    check(writeOffline(host, 1) == noErr);
+    check(plugin.prepares == prepares + 1);
+
+    check(writeOffline(host, 0) == noErr);
+    check(plugin.prepares == prepares + 2);
+    check(!plugin.spec.isOffline);
+    check(host.render(maxBlock) == noErr);
+    check(!plugin.offline);
+
+    check(writeOffline(host, 0) == noErr);
+    check(plugin.prepares == prepares + 2);
 };
 
 auto tAUFormat = test("AU/anInstanceSetsTheFormatBeforeTheLayout") = []
@@ -2521,7 +2829,7 @@ std::optional<float> lastValueOf(const GestureLog& log, AudioUnitParameterID id)
     return value;
 }
 
-// JUCE's AU hosting (pluginval's) restores ClassInfo from its own thread, reads
+// JUCE's AU hosting restores ClassInfo from its own thread, reads
 // the values back, and keeps whatever value events land later: those must carry
 // the restored values, posted for each parameter the restore changed.
 auto tRestorePosted =
@@ -2542,7 +2850,8 @@ auto tRestorePosted =
     check(target.hostWrites(gainId, -7.f) == noErr);
 
     auto status = OSStatus {-1};
-    std::thread([&] { status = restoreClassInfo(target, info.value); }).join();
+    eacp::Threads::Thread([&] { status = restoreClassInfo(target, info.value); })
+        .join();
     check(status == noErr);
     check(near(target.hostValue(gainId), -12.f));
 
@@ -2800,8 +3109,8 @@ auto tJuceOffThread =
 
     auto target = UnitHost<FixturePlugin>("Gain");
     auto result = OSStatus {-1};
-    auto loader =
-        std::thread([&] { result = restoreClassInfo(target, info.value); });
+    auto loader = eacp::Threads::Thread(
+        [&] { result = restoreClassInfo(target, info.value); });
     loader.join();
 
     check(result == noErr);
@@ -3252,7 +3561,7 @@ auto tPortValues =
     check(hostValueForText(host.unit, modeId, CFSTR("Hot")) == 2.f);
 
     auto text = CFOwned<CFStringRef>(
-        AU::makeCFString(p.cutoff.valueToText(p.cutoff.toPlain(0.25f))));
+        AU::copyCFString(p.cutoff.valueToText(p.cutoff.toPlain(0.25f))));
     check(near(hostValueForText(host.unit, cutoffId, text.value), 0.25f, 1e-2));
 };
 
@@ -3531,7 +3840,8 @@ auto tPlugAsNativeOffThread =
 
     auto target = UnitHost<PlainSVFPort>(plugPortComponentFor("Pnsv"));
     auto status = OSStatus {-1};
-    std::thread([&] { status = restoreClassInfo(target, info.value); }).join();
+    eacp::Threads::Thread([&] { status = restoreClassInfo(target, info.value); })
+        .join();
     check(status == noErr);
     check(TamberPlugFixtures::holdsSVFValues(target.plugin().params));
     check(near(target.hostValue(1), 0.4f));
@@ -3539,7 +3849,7 @@ auto tPlugAsNativeOffThread =
 
     auto saved = CFPropertyListRef {};
     auto saveStatus = OSStatus {-1};
-    std::thread(
+    eacp::Threads::Thread(
         [&]
         {
             auto size = UInt32 {sizeof(saved)};
@@ -3740,6 +4050,495 @@ auto tPlugReaderFirst = test("AU/aTamberPlugPortsOwnReaderStillComesFirst") = []
     check(restoreClassInfo(refusing, info.value) == noErr);
     check(refusing.plugin().legacyLoads == 1);
     check(TamberPlugFixtures::holdsSVFValues(refusing.plugin().params));
+};
+
+// AutomationPlugin under the Gain entry's codes, automated through
+// AudioUnitScheduleParameters.
+struct AutomationUnit
+{
+    const ParameterChange& change(int i) const { return plugin.changes[i]; }
+
+    ScopedStandIn<AutomationPlugin> standIn {Module::gainStandIn};
+    UnitHost<AutomationPlugin> host {"Gain"};
+    AutomationPlugin& plugin = host.plugin();
+    AutomationParams& params = plugin.params;
+    AudioUnitParameterID amount = host.hostIdOf(params.amount);
+    AudioUnitParameterID mode = host.hostIdOf(params.mode);
+    AudioUnitParameterID level = host.hostIdOf(params.level);
+};
+
+bool isStep(const ParameterChange& change, int index, int offset, float value)
+{
+    return change.index == index && change.sampleOffset == offset
+           && change.rampSamples == 0 && near(change.value, value);
+}
+
+// Parameter `index` at `sample` by the changes the plugin last saw.
+float seenAt(const AutomationPlugin& plugin, int index, int sample, float fallback)
+{
+    auto value = fallback;
+
+    for (auto i = 0; i < plugin.numChanges; ++i)
+    {
+        const auto& change = plugin.changes[i];
+
+        if (change.index == index && change.sampleOffset <= sample)
+            value = change.valueAt(sample);
+    }
+
+    return value;
+}
+
+auto tScheduledOffsets = test("AU/scheduledEventsLandAtTheirOffsets") = []
+{
+    auto unit = AutomationUnit {};
+    auto& host = unit.host;
+
+    check(host.schedule(unit.amount, 0.75f, 40) == noErr);
+    check(host.schedule(unit.amount, 0.25f, 10) == noErr);
+    check(host.schedule(unit.level, 0.2f, 5) == noErr);
+    check(host.render(maxBlock) == noErr);
+
+    check(unit.plugin.numChanges == 3);
+    check(isStep(unit.change(0), 2, 5, 0.2f));
+    check(isStep(unit.change(1), 0, 10, 0.25f));
+    check(isStep(unit.change(2), 0, 40, 0.75f));
+    check(near(unit.change(1).previousValue, 0.f));
+    check(near(unit.plugin.amountSeen, 0.75f));
+    check(near(host.hostValue(unit.amount), 0.75f));
+    check(near(host.hostValue(unit.level), 0.2f));
+
+    // An event belongs to one render.
+    check(host.render(maxBlock) == noErr);
+    check(unit.plugin.numChanges == 0);
+    check(near(unit.params.amount.getValue(), 0.75f));
+};
+
+auto tScheduledRamp = test("AU/aScheduledRampWithinABlockIsALine") = []
+{
+    auto unit = AutomationUnit {};
+
+    check(unit.host.scheduleRamp(unit.amount, 8, 32, 0.2f, 1.f) == noErr);
+    check(unit.host.render(maxBlock) == noErr);
+
+    check(unit.plugin.numChanges == 2);
+    check(isStep(unit.change(0), 0, 8, 0.2f));
+    check(unit.change(1).sampleOffset == 8);
+    check(unit.change(1).rampSamples == 32);
+    check(near(unit.change(1).previousValue, 0.2f));
+    check(near(seenAt(unit.plugin, 0, 24, 0.f), 0.6f));
+    check(near(unit.plugin.amountSeen, 1.f));
+    check(near(unit.host.hostValue(unit.amount), 1.f));
+};
+
+auto tResentRamp = test("AU/aRampResentOverBuffersIsOneLine") = []
+{
+    auto unit = AutomationUnit {};
+    auto line = [](int sample)
+    { return std::clamp(static_cast<float>(sample - 32) / 160.f, 0.f, 1.f); };
+
+    for (auto block = 0; block < 3; ++block)
+    {
+        auto start = block * maxBlock;
+        check(unit.host.scheduleRamp(unit.amount, 32 - start, 160, 0.f, 1.f)
+              == noErr);
+        check(unit.host.render(maxBlock) == noErr);
+
+        for (auto s = 0; s < maxBlock; ++s)
+            if (start + s >= 32)
+                check(near(seenAt(unit.plugin, 0, s, 0.f), line(start + s)));
+
+        check(near(unit.plugin.amountSeen, line(start + maxBlock)));
+        check(near(unit.host.hostValue(unit.amount), line(start + maxBlock)));
+    }
+
+    check(unit.host.render(maxBlock) == noErr);
+    check(unit.plugin.numChanges == 0);
+    check(near(unit.params.amount.getValue(), 1.f));
+};
+
+auto tRampEndKept = test("AU/aRampedEventKeepsItsEndValue") = []
+{
+    auto unit = AutomationUnit {};
+
+    check(unit.host.scheduleRamp(unit.amount, 0, 16, 0.f, 0.8f) == noErr);
+    check(unit.host.render(maxBlock) == noErr);
+    check(near(unit.plugin.amountSeen, 0.8f));
+    check(near(unit.host.hostValue(unit.amount), 0.8f));
+
+    // One that ended before this buffer lands its end at the start.
+    check(unit.host.scheduleRamp(unit.amount, -100, 50, 0.8f, 0.3f) == noErr);
+    check(unit.host.render(maxBlock) == noErr);
+    check(unit.plugin.numChanges == 1);
+    check(isStep(unit.change(0), 0, 0, 0.3f));
+    check(near(unit.params.amount.getValue(), 0.3f));
+};
+
+auto tScheduledDiscrete = test("AU/aScheduledRampOnADiscreteParameterSteps") = []
+{
+    auto unit = AutomationUnit {};
+
+    check(unit.host.scheduleRamp(unit.mode, 10, 40, 0.f, 3.f) == noErr);
+    check(unit.host.render(maxBlock) == noErr);
+
+    check(unit.plugin.numChanges == 1);
+    check(isStep(unit.change(0), 1, 10, unit.params.mode.toNormalized(3.f)));
+    check(unit.params.mode.getIndex() == 3);
+    check(near(unit.host.hostValue(unit.mode), 3.f));
+};
+
+auto tScheduledReadBack = test("AU/getParameterReadsBackWhatWasScheduled") = []
+{
+    auto unit = AutomationUnit {};
+    auto& host = unit.host;
+
+    // Nothing moves before the render the event belongs to.
+    check(host.schedule(unit.amount, 0.6f, 20) == noErr);
+    check(near(host.hostValue(unit.amount), 0.f));
+    check(near(unit.params.amount.getValue(), 0.f));
+
+    check(host.render(maxBlock) == noErr);
+    check(near(host.hostValue(unit.amount), 0.6f));
+
+    // Mid-ramp, the value at the block's end; then the ramp's end.
+    check(host.scheduleRamp(unit.amount, 0, 128, 0.6f, 1.f) == noErr);
+    check(host.render(maxBlock) == noErr);
+    check(near(host.hostValue(unit.amount), 0.8f));
+
+    check(host.scheduleRamp(unit.amount, -64, 128, 0.6f, 1.f) == noErr);
+    check(host.render(maxBlock) == noErr);
+    check(near(host.hostValue(unit.amount), 1.f));
+};
+
+auto tScheduledNotEchoed = test("AU/scheduledAutomationIsNotEchoed") = []
+{
+    auto unit = AutomationUnit {};
+    auto& host = unit.host;
+    auto log = GestureLog {};
+    auto listener = listenForValues(host, log, {unit.amount, unit.mode, unit.level});
+
+    check(host.schedule(unit.amount, 0.3f, 10) == noErr);
+    check(host.scheduleRamp(unit.level, 0, 100, 0.5f, 0.1f) == noErr);
+    check(host.scheduleRamp(unit.mode, 0, 10, 0.f, 2.f) == noErr);
+    check(host.render(maxBlock) == noErr);
+    check(host.scheduleRamp(unit.level, -maxBlock, 100, 0.5f, 0.1f) == noErr);
+    check(host.render(maxBlock) == noErr);
+    check(host.render(maxBlock) == noErr);
+    pumpFor(150);
+    check(log.types.empty());
+
+    // A move of the plugin's own still reaches the listener.
+    unit.params.amount.setValue(0.9f);
+    check(host.render(maxBlock) == noErr);
+    check(pumpUntil([&] { return !log.types.empty(); }));
+    check(log.ids[0] == unit.amount);
+
+    AUListenerDispose(listener);
+};
+
+auto tScheduledHeld = test("AU/aHeldParameterDropsScheduledEvents") = []
+{
+    auto unit = AutomationUnit {};
+    auto& host = unit.host;
+    auto& listener = *unit.plugin.hostEditListener();
+
+    listener.beginParameterEdit(0);
+    unit.params.amount.setValue(0.4f);
+    listener.performParameterEdit(0, 0.4f);
+
+    check(host.schedule(unit.amount, 0.9f, 10) == noErr);
+    check(host.scheduleRamp(unit.amount, 20, 100, 0.9f, 0.1f) == noErr);
+    check(host.schedule(unit.level, 0.8f, 30) == noErr);
+    check(host.render(maxBlock) == noErr);
+
+    check(unit.plugin.numChanges == 1);
+    check(isStep(unit.change(0), 2, 30, 0.8f));
+    check(near(unit.params.amount.getValue(), 0.4f));
+    check(near(host.hostValue(unit.amount), 0.4f));
+
+    listener.endParameterEdit(0);
+};
+
+auto tScheduledState = test("AU/stateSavedAroundAScheduleIsConsistent") = []
+{
+    auto unit = AutomationUnit {};
+    auto& host = unit.host;
+
+    check(host.hostWrites(unit.amount, 0.2f) == noErr);
+    check(host.render(maxBlock) == noErr);
+    check(host.schedule(unit.amount, 0.6f, 20) == noErr);
+    auto before = CFOwned<CFPropertyListRef>(copyClassInfo(host));
+
+    check(host.render(maxBlock) == noErr);
+    check(pumpUntil([&] { return unit.plugin.isStateSnapshotCurrent(); }));
+    auto after = CFOwned<CFPropertyListRef>(copyClassInfo(host));
+
+    auto target = UnitHost<AutomationPlugin>("Gain");
+    auto& amount = target.plugin().params.amount;
+
+    check(restoreClassInfo(target, before.value) == noErr);
+    check(near(amount.getValue(), 0.2f));
+    check(near(target.hostValue(unit.amount), 0.2f));
+
+    check(restoreClassInfo(target, after.value) == noErr);
+    check(near(amount.getValue(), 0.6f));
+    check(near(target.hostValue(unit.amount), 0.6f));
+};
+
+auto tSetParameterUnchanged = test("AU/setParameterAtOffsetZeroLandsAtOnce") = []
+{
+    auto unit = AutomationUnit {};
+    auto& host = unit.host;
+
+    check(host.hostWrites(unit.amount, 0.3f) == noErr);
+    check(near(unit.params.amount.getValue(), 0.3f));
+    check(near(host.hostValue(unit.amount), 0.3f));
+
+    check(host.render(maxBlock) == noErr);
+    check(unit.plugin.numChanges == 0);
+    check(near(unit.plugin.amountSeen, 0.3f));
+};
+
+auto tScheduleThenRestore = test("AU/aRestoreDropsWhatWasScheduledBeforeIt") = []
+{
+    auto unit = AutomationUnit {};
+    auto& host = unit.host;
+
+    check(host.hostWrites(unit.amount, 0.2f) == noErr);
+    check(host.render(maxBlock) == noErr);
+    check(pumpUntil([&] { return unit.plugin.isStateSnapshotCurrent(); }));
+    auto saved = CFOwned<CFPropertyListRef>(copyClassInfo(host));
+
+    check(host.schedule(unit.amount, 0.9f, 0) == noErr);
+    check(restoreClassInfo(host, saved.value) == noErr);
+    check(host.render(maxBlock) == noErr);
+
+    check(unit.plugin.numChanges == 0);
+    check(near(unit.params.amount.getValue(), 0.2f));
+    check(near(host.hostValue(unit.amount), 0.2f));
+};
+
+auto tScheduleUninitialized = test("AU/aScheduleWhileUninitializedLandsAtOnce") = []
+{
+    auto unit = AutomationUnit {};
+    auto& host = unit.host;
+    check(AudioUnitUninitialize(host.unit) == noErr);
+
+    check(host.schedule(unit.amount, 0.7f, 10) == noErr);
+    check(host.scheduleRamp(unit.level, 0, 10, 0.f, 0.1f) == noErr);
+    check(near(host.hostValue(unit.amount), 0.7f));
+    check(near(unit.params.amount.getValue(), 0.7f));
+    check(near(unit.params.level.getValue(), 0.5f));
+
+    auto saved = CFOwned<CFPropertyListRef>(copyClassInfo(host));
+    auto target = UnitHost<AutomationPlugin>("Gain");
+    check(restoreClassInfo(target, saved.value) == noErr);
+    check(near(target.plugin().params.amount.getValue(), 0.7f));
+
+    check(host.initialize() == noErr);
+    check(host.render(maxBlock) == noErr);
+    check(unit.plugin.numChanges == 0);
+    check(near(unit.plugin.amountSeen, 0.7f));
+};
+
+// Two stereo outputs, automated as AutomationPlugin.
+struct TwoOutputAutomation : AutomationPlugin
+{
+    BusLayout getBusLayout() const override
+    {
+        auto layout = BusLayout::instrument();
+        layout.outputs.add({"Aux", 2, false});
+        return layout;
+    }
+};
+
+// Each pull runs the host's pre-render notify, where it schedules, but only the
+// first of a timestamp renders: the later pull's events go with it.
+auto tScheduledTwoOutputs =
+    test("AU/eventsScheduledForAPullThatRendersNothingGo") = []
+{
+    auto standIn = ScopedStandIn<TwoOutputAutomation>(Module::echoStandIn);
+    auto host = UnitHost<TwoOutputAutomation>("Echo");
+    auto& plugin = host.plugin();
+    auto amount = host.hostIdOf(plugin.params.amount);
+    check(host.outputs.size() == 2);
+
+    check(host.schedule(amount, 0.3f, 10) == noErr);
+    check(host.render(maxBlock, true, 0) == noErr);
+    check(plugin.processed == 1);
+    check(isStep(plugin.changes[0], 0, 10, 0.3f));
+
+    check(host.schedule(amount, 0.9f, 5) == noErr);
+    host.sampleTime -= maxBlock;
+    check(host.render(maxBlock, true, 1) == noErr);
+    check(plugin.processed == 1);
+
+    check(host.render(maxBlock, true, 0) == noErr);
+    check(plugin.processed == 2);
+    check(plugin.numChanges == 0);
+    check(near(plugin.params.amount.getValue(), 0.3f));
+};
+
+auto tSetAfterSchedule = test("AU/setParameterAfterAScheduleWins") = []
+{
+    auto unit = AutomationUnit {};
+    auto& host = unit.host;
+
+    check(host.schedule(unit.amount, 0.9f, 10) == noErr);
+    check(host.scheduleRamp(unit.amount, 0, 64, 0.f, 1.f) == noErr);
+    check(host.schedule(unit.level, 0.1f, 20) == noErr);
+    check(host.hostWrites(unit.amount, 0.2f) == noErr);
+    check(host.render(maxBlock) == noErr);
+
+    check(unit.plugin.numChanges == 1);
+    check(isStep(unit.change(0), 2, 20, 0.1f));
+    check(near(unit.params.amount.getValue(), 0.2f));
+    check(near(host.hostValue(unit.amount), 0.2f));
+};
+
+// Past the staging list's room each parameter keeps its latest event, which
+// lands untimed at the block's end.
+auto tScheduleOverflow = test("AU/eventsPastTheStagingRoomStillLand") = []
+{
+    auto unit = AutomationUnit {};
+    auto& host = unit.host;
+
+    for (auto i = 0; i < 600; ++i)
+        check(host.schedule(unit.amount, i == 599 ? 0.77f : 0.1f, i % maxBlock)
+              == noErr);
+
+    check(host.schedule(unit.level, 0.15f, 3) == noErr);
+    check(host.render(maxBlock) == noErr);
+
+    check(unit.plugin.totalChanges > 500);
+    check(near(unit.plugin.amountSeen, 0.77f));
+    check(near(host.hostValue(unit.amount), 0.77f));
+    check(near(unit.params.level.getValue(), 0.15f));
+    check(near(host.hostValue(unit.level), 0.15f));
+
+    check(host.render(maxBlock) == noErr);
+    check(unit.plugin.totalChanges == 0);
+};
+
+auto tScheduleOtherScopes = test("AU/otherScopesAndUnknownIdsScheduleNothing") = []
+{
+    auto unit = AutomationUnit {};
+    auto& host = unit.host;
+
+    auto events = std::array<AudioUnitParameterEvent, 2> {};
+    events[0] = {.scope = kAudioUnitScope_Input,
+                 .parameter = unit.amount,
+                 .eventType = kParameterEvent_Immediate};
+    events[0].eventValues.immediate = {.bufferOffset = 0, .value = 0.9f};
+    events[1] = {.scope = kAudioUnitScope_Global,
+                 .parameter = 0x7eadbeef,
+                 .eventType = kParameterEvent_Ramped};
+    events[1].eventValues.ramp = {.startBufferOffset = 0,
+                                  .durationInFrames = 10,
+                                  .startValue = 0.f,
+                                  .endValue = 1.f};
+
+    check(AudioUnitScheduleParameters(host.unit, events.data(), 2) == noErr);
+    check(host.render(maxBlock) == noErr);
+
+    check(unit.plugin.numChanges == 0);
+    check(near(unit.params.amount.getValue(), 0.f));
+    check(near(host.hostValue(unit.amount), 0.f));
+};
+
+auto tScheduleBeyond = test("AU/eventsBeyondTheBlock") = []
+{
+    auto unit = AutomationUnit {};
+    auto& host = unit.host;
+
+    // A step lands on the last sample; a ramp that starts later is the next
+    // buffer's, which the host sends again.
+    check(host.schedule(unit.amount, 0.4f, 1000) == noErr);
+    check(host.scheduleRamp(unit.level, 100, 50, 0.f, 1.f) == noErr);
+    check(host.render(maxBlock) == noErr);
+
+    check(unit.plugin.numChanges == 1);
+    check(isStep(unit.change(0), 0, maxBlock - 1, 0.4f));
+    check(near(unit.params.level.getValue(), 0.5f));
+    check(near(host.hostValue(unit.level), 0.5f));
+};
+
+auto tScheduleEmptyBlock = test("AU/anEmptyRenderLandsWhatWasScheduled") = []
+{
+    auto unit = AutomationUnit {};
+    auto& host = unit.host;
+
+    check(host.schedule(unit.amount, 0.5f, 10) == noErr);
+    check(host.render(0) == noErr);
+
+    check(near(unit.params.amount.getValue(), 0.5f));
+    check(near(host.hostValue(unit.amount), 0.5f));
+
+    check(host.render(maxBlock) == noErr);
+    check(unit.plugin.numChanges == 0);
+};
+
+// Moves `level` after reading the block, while asked to.
+struct MovingAutomationPlugin : AutomationPlugin
+{
+    void process(ProcessContext& context) noexcept override
+    {
+        AutomationPlugin::process(context);
+
+        if (moveLevelTo >= 0.f)
+            params.level.setValue(moveLevelTo);
+    }
+
+    float moveLevelTo = -1.f;
+};
+
+auto tMoveWhileAutomated = test("AU/aPluginMoveInAnAutomatedBlockIsReported") = []
+{
+    auto standIn = ScopedStandIn<MovingAutomationPlugin>(Module::gainStandIn);
+    auto host = UnitHost<MovingAutomationPlugin>("Gain");
+    auto level = host.hostIdOf(host.plugin().params.level);
+    auto log = GestureLog {};
+    auto listener = listenForValues(host, log, {level});
+
+    host.plugin().moveLevelTo = 0.9f;
+    check(host.schedule(level, 0.2f, 10) == noErr);
+    check(host.render(maxBlock) == noErr);
+
+    host.plugin().moveLevelTo = -1.f;
+    check(host.render(maxBlock) == noErr);
+    check(pumpUntil([&] { return !log.types.empty(); }));
+    check(near(log.values.back(), 0.9f));
+    check(near(host.hostValue(level), 0.9f));
+
+    AUListenerDispose(listener);
+};
+
+// Each end of a block lands exactly, in the host's space, whichever space a
+// curve publishes.
+auto tSkewedRamp = test("AU/aRampOnASkewedParameterEndsTheBlockExactly") = []
+{
+    auto curves = ScopedStandIn<CurvePlugin>(Module::gainStandIn);
+    auto host = UnitHost<CurvePlugin>("Gain");
+    auto& p = host.plugin().params;
+
+    // From `from` to `to` (plain) over 128 frames, `start` into this block.
+    auto rampAndCheck = [&](FloatParam& param, SInt32 start, float from, float to)
+    {
+        auto hostFrom = AU::toHostValue(param, from);
+        auto hostTo = AU::toHostValue(param, to);
+        auto end =
+            hostFrom
+            + (hostTo - hostFrom) * static_cast<float>(maxBlock - start) / 128.f;
+        auto id = host.hostIdOf(param);
+
+        check(host.scheduleRamp(id, start, 128, hostFrom, hostTo) == noErr);
+        check(host.render(maxBlock) == noErr);
+        check(near(host.hostValue(id), end));
+        check(near(param.getValue(), AU::fromHostValue(param, end), 1e-3));
+    };
+
+    rampAndCheck(p.skewed, 0, 20.f, 80.f);
+    rampAndCheck(p.squareRoot, -32, 20.f, 100.f);
 };
 } // namespace
 } // namespace AUTests

@@ -199,8 +199,8 @@ enum class AUValueSpace
 enum class AUUnits
 {
     // Boolean, Indexed for a whole-number grid, Generic otherwise;
-    // HighResolution, the curve's display flag and ValuesHaveStrings for a
-    // choice or a bool (AU::fillParameterInfo).
+    // HighResolution, the curve's display flag and ValuesHaveStrings, with
+    // value strings listed for a choice or a bool (AU::ParameterSpace).
     Native,
 
     // JUCE's AU (Compat::juceAUParameterInfo).
@@ -260,6 +260,33 @@ enum class Vst3ControllerLayout
     // aftertouch and pitch bend, for one bus whatever the host asks, no program
     // change, registered with no flag (neither automatable nor hidden).
     JuceContiguous
+};
+
+// The CLAP clap_id of an entry (ParameterList::Entry::clapId).
+enum class ClapIdRule
+{
+    // The host id (Entry::hostId), the VST3 ParamID, a pinned one included.
+    HostId,
+
+    // clap-juce-extensions': (uint32) String::hashCode of the hostKey, never
+    // masked to 31 bits and never an index, under either JUCE profile, and
+    // regardless of a pinned VST3 host id.
+    JuceKeyHash
+};
+
+// The range a CLAP host sees for an entry, and which entries are stepped.
+enum class ClapValueSpace
+{
+    // A parameter whose steps are the whole numbers from its minValue to its
+    // maxValue (an int, a choice, a bool; Parameter::numSteps() equal to the
+    // span) publishes that plain range, CLAP_PARAM_IS_STEPPED, a choice also
+    // CLAP_PARAM_IS_ENUM. Any other, a stepped float off the whole-number grid
+    // included, publishes its normalized value 0..1, unstepped.
+    Native,
+
+    // clap-juce-extensions': every parameter 0..1 normalized, and only a
+    // boolean one (Parameter::isBoolean) CLAP_PARAM_IS_STEPPED.
+    JuceNormalized
 };
 
 // JUCE's first MIDI controller parameter id, 'mcm' << 8.
@@ -359,6 +386,14 @@ struct ParameterIdentity
     Vst3Controllers vst3Controllers = {};
     bool vst3MidiControllers = false;
 
+    // The CLAP adapter's rules: each entry's clap_id, the range and steps it
+    // publishes, and whether a CLAP host sees the bypass PluginWrapper adds
+    // (with CLAP_PARAM_IS_BYPASS where Listed; clap-juce-extensions added none,
+    // so a JUCE profile leaves it Unlisted). A declared bypass is always listed.
+    ClapIdRule clapIds = ClapIdRule::HostId;
+    ClapValueSpace clapValues = ClapValueSpace::Native;
+    BypassPlacement addedBypassInCLAP = BypassPlacement::Listed;
+
     // Whether a pinned host id (ParameterOptions::hostId) may use all 32 bits.
     // Off, one at 2^31 or above is reported, since VST3 reserves that range for
     // the host. On for foreign ids: a hosted plugin's parameters carry the ids the
@@ -389,7 +424,8 @@ constexpr ParameterIdentity hostedPluginIdentity() noexcept
 constexpr uint32_t juceVst3BypassId = 0x62797073u;
 
 // The VST3 program parameter JUCE adds for a plugin with more than one program,
-// 'prst'. Reserved for factory presets (WP10.12): nothing makes it yet.
+// 'prst'. The VST3 adapter registers it, as its program list's id, for a plugin
+// with two programs or more (Plugin::numPrograms()), as JUCE's does.
 constexpr uint32_t juceVst3ProgramId = 0x70727374u;
 
 // AAX's master bypass, the id JUCE gives the bypass parameter whether the plugin

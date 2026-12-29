@@ -1,0 +1,462 @@
+name: Release Stressor
+
+# Builds, signs and packages Stressor for macOS and Windows, and leaves both
+# installers in a draft GitHub release. Bumping project(MakeASound VERSION ...)
+# is what makes a push to main a release: nothing past the version job runs
+# while the tag stressor-v<version> exists. Publishing the draft creates it.
+on:
+  push:
+    branches: [ main ]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-stressor
+  cancel-in-progress: false
+
+jobs:
+  version:
+    name: Version
+    if: github.repository == 'eyalamirmusic/MakeASound' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+      release: ${{ steps.version.outputs.release }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Read the version
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(sed -nE 's/^project\(MakeASound VERSION ([0-9]+(\.[0-9]+){1,3})[ )].*/\1/p' CMakeLists.txt)
+          # Also rejects two matches, which would span two lines.
+          if ! [[ "$version" =~ ^[0-9]+(\.[0-9]+){1,3}$ ]]; then
+            echo "::error file=CMakeLists.txt::Cannot read the version from project(MakeASound VERSION ...)"
+            exit 1
+          fi
+
+          tag="stressor-v$version"
+          existing=$(git ls-remote --tags "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "refs/tags/$tag")
+          if [ -n "$existing" ]; then
+            echo "::notice::Nothing to release: the tag $tag exists. Bump the version to release."
+            release=false
+          else
+            echo "::notice::Releasing Stressor $version"
+            release=true
+          fi
+
+          {
+            echo "version=$version"
+            echo "tag=$tag"
+            echo "release=$release"
+          } >> "$GITHUB_OUTPUT"
+
+  # The build jobs run fetched dependency code, so they get no environment, no
+  # secrets and no caches. CMake and Ninja are the runner image's own.
+  build-macos:
+    name: Build (macOS)
+    needs: version
+    if: github.repository == 'eyalamirmusic/MakeASound' && github.ref == 'refs/heads/main' && needs.version.outputs.release == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Configure
+        run: >
+          cmake -S . -B build -G Ninja
+          -DCMAKE_BUILD_TYPE=Release
+          "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64"
+          -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
+          -DMAKEASOUND_BUILD_ALL=OFF
+          -DMAKEASOUND_BUILD_PLUGIN=ON
+          -DMAKEASOUND_BUILD_HOSTING=ON
+          -DMAKEASOUND_BUILD_VALIDATOR=ON
+          -DMAKEASOUND_BUILD_STRESSOR=ON
+          -DMAKEASOUND_BUILD_DEVICES=OFF
+          -DMAKEASOUND_BUILD_MSAMPLER=OFF
+          -DMAKEASOUND_BUILD_VST3_VALIDATOR=ON
+          -DMAKEASOUND_INSTALL_PLUGINS=OFF
+
+      - name: Build
+        run: cmake --build build --target Stressor
+
+      - name: Check the app
+        shell: bash
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          app=build/Tools/Stressor/Stressor.app
+          binary="$app/Contents/MacOS/Stressor"
+
+          app_version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")
+          if [ "$app_version" != "$VERSION" ]; then
+            echo "::error::The app's version is $app_version, expected $VERSION"
+            exit 1
+          fi
+
+          archs=$(lipo -archs "$binary")
+          for arch in arm64 x86_64; do
+            if [[ " $archs " != *" $arch "* ]]; then
+              echo "::error::The app has no $arch slice, only: $archs"
+              exit 1
+            fi
+            minimum=$(vtool -arch "$arch" -show-build "$binary" | awk '$1 == "minos" || $1 == "version" { print $2; exit }')
+            if [ "$minimum" != 11.0 ]; then
+              echo "::error::The $arch slice needs macOS ${minimum:-(unknown)}, expected 11.0"
+              exit 1
+            fi
+          done
+
+          "$binary" --help
+          "$binary" list-tests
+
+      # Zipped by ditto, since artifacts drop permissions and symlinks.
+      - name: Archive the app
+        run: ditto -c -k --keepParent build/Tools/Stressor/Stressor.app Stressor.app.zip
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: stressor-macos-unsigned
+          path: Stressor.app.zip
+          if-no-files-found: error
+          overwrite: true
+
+  build-windows:
+    name: Build (Windows)
+    needs: version
+    if: github.repository == 'eyalamirmusic/MakeASound' && github.ref == 'refs/heads/main' && needs.version.outputs.release == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up MSVC environment
+        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
+        with:
+          arch: x64
+
+      # Releases are compiled with clang-cl, never cl: the one Visual Studio
+      # bundles, as in ci.yml. The image's standalone LLVM comes first on PATH
+      # and is older than the MSVC STL accepts.
+      # The static runtime, so the app runs without the Visual C++ redistributable.
+      - name: Configure
+        shell: bash
+        run: |
+          set -euo pipefail
+          clang_cl=$(cygpath -m "${VCINSTALLDIR}Tools/Llvm/x64/bin/clang-cl.exe")
+          if ! [ -f "$clang_cl" ]; then
+            echo "::error::Visual Studio has no clang-cl: $clang_cl"
+            exit 1
+          fi
+          "$clang_cl" --version
+
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER="$clang_cl" \
+            -DCMAKE_CXX_COMPILER="$clang_cl" \
+            -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded \
+            -DMAKEASOUND_BUILD_ALL=OFF \
+            -DMAKEASOUND_BUILD_PLUGIN=ON \
+            -DMAKEASOUND_BUILD_HOSTING=ON \
+            -DMAKEASOUND_BUILD_VALIDATOR=ON \
+            -DMAKEASOUND_BUILD_STRESSOR=ON \
+            -DMAKEASOUND_BUILD_DEVICES=OFF \
+            -DMAKEASOUND_BUILD_MSAMPLER=OFF \
+            -DMAKEASOUND_BUILD_VST3_VALIDATOR=ON \
+            -DMAKEASOUND_INSTALL_PLUGINS=OFF
+
+      # What CMake detected, not what it was asked for.
+      - name: Check the compiler
+        shell: bash
+        run: |
+          set -euo pipefail
+          for lang in C CXX; do
+            detected=$(cat build/CMakeFiles/*/"CMake${lang}Compiler.cmake")
+            for expected in "${lang}_COMPILER_ID \"Clang\"" "${lang}_COMPILER_FRONTEND_VARIANT \"MSVC\""; do
+              if [[ "$detected" != *"set(CMAKE_$expected)"* ]]; then
+                echo "::error::The $lang compiler is not clang-cl, expected CMAKE_$expected"
+                grep -E "CMAKE_${lang}_COMPILER(_ID|_VERSION|_FRONTEND_VARIANT)? " <<< "$detected" || true
+                exit 1
+              fi
+            done
+          done
+
+      - name: Build
+        shell: bash
+        run: cmake --build build --target Stressor
+
+      - name: Check the app
+        shell: bash
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          folder=build/Tools/Stressor
+
+          app_version=$(jq -r .version "$folder/StressorRelease.json" | tr -d '\r')
+          if [ "$app_version" != "$VERSION" ]; then
+            echo "::error::The app's version is $app_version, expected $VERSION"
+            exit 1
+          fi
+
+          # The installer ships Stressor.exe alone.
+          others=$(find "$folder" -maxdepth 1 \( -iname '*.dll' -o -iname '*.exe' \) ! -name Stressor.exe)
+          if [ -n "$others" ]; then
+            echo "::error::The build has binaries the installer does not ship: $others"
+            exit 1
+          fi
+
+          # Neither is the Visual C++ runtime, which a clean PC does not have.
+          # Git Bash would rewrite /dependents as a path.
+          if ! dependents=$(dumpbin -nologo -dependents "$folder/Stressor.exe"); then
+            echo "::error::dumpbin cannot read Stressor.exe: $dependents"
+            exit 1
+          fi
+          imports=$(tr -d '\r' <<< "$dependents" | sed -nE 's/^ +([^ ]+\.(dll|drv))$/\1/Ip')
+          if [ -z "$imports" ]; then
+            echo "::error::dumpbin lists no imports for Stressor.exe"
+            exit 1
+          fi
+          if redist=$(grep -iE '^(msvcp|vcruntime|concrt|vcomp)' <<< "$imports"); then
+            echo "::error::Stressor.exe needs the Visual C++ redistributable: ${redist//$'\n'/, }"
+            exit 1
+          fi
+
+          "$folder/Stressor.exe" --help
+          "$folder/Stressor.exe" list-tests
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: stressor-windows-unsigned
+          path: build/Tools/Stressor/Stressor.exe
+          if-no-files-found: error
+          overwrite: true
+
+  # Both signing jobs need both builds, so approval is only asked for once there
+  # is a complete release to approve.
+  sign-macos:
+    name: Sign and package (macOS)
+    needs: [ version, build-macos, build-windows ]
+    if: github.repository == 'eyalamirmusic/MakeASound' && github.ref == 'refs/heads/main' && needs.version.outputs.release == 'true'
+    runs-on: macos-latest
+    environment: release
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: stressor-macos-unsigned
+          path: unsigned
+
+      - name: Unpack the app
+        run: ditto -x -k unsigned/Stressor.app.zip app
+
+      - name: Set up signing
+        id: signing
+        uses: eyalamirmusic/signing-actions/macos-setup@76c7f33ec96bc62216c8dcdd8810fdf5c9fe2006
+        with:
+          application-p12: ${{ secrets.MACOS_APPLICATION_P12 }}
+          application-p12-password: ${{ secrets.MACOS_APPLICATION_P12_PASSWORD }}
+          installer-p12: ${{ secrets.MACOS_INSTALLER_P12 }}
+          installer-p12-password: ${{ secrets.MACOS_INSTALLER_P12_PASSWORD }}
+
+      - name: Sign the app
+        uses: eyalamirmusic/signing-actions/macos-sign@76c7f33ec96bc62216c8dcdd8810fdf5c9fe2006
+        with:
+          path: app/Stressor.app
+          entitlements: Tools/Stressor/Packaging/Stressor.entitlements
+          identity: ${{ steps.signing.outputs.application-identity }}
+          keychain: ${{ steps.signing.outputs.keychain }}
+
+      - name: Notarize the app
+        uses: eyalamirmusic/signing-actions/macos-notarize@76c7f33ec96bc62216c8dcdd8810fdf5c9fe2006
+        with:
+          path: app/Stressor.app
+          api-key: ${{ secrets.APPLE_API_KEY_P8 }}
+          api-key-id: ${{ vars.APPLE_API_KEY_ID }}
+          api-issuer-id: ${{ vars.APPLE_API_ISSUER_ID }}
+
+      - name: Package
+        id: package
+        shell: bash
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          IDENTITY: ${{ steps.signing.outputs.installer-identity }}
+          KEYCHAIN: ${{ steps.signing.outputs.keychain }}
+        run: |
+          set -euo pipefail
+          pkg="installer/Stressor-$VERSION-macOS.pkg"
+          /bin/bash Tools/Stressor/Packaging/package-macos.sh \
+            --app app/Stressor.app --output "$pkg" \
+            --sign "$IDENTITY" --keychain "$KEYCHAIN"
+          echo "pkg=$pkg" >> "$GITHUB_OUTPUT"
+
+      - name: Notarize the package
+        uses: eyalamirmusic/signing-actions/macos-notarize@76c7f33ec96bc62216c8dcdd8810fdf5c9fe2006
+        with:
+          path: ${{ steps.package.outputs.pkg }}
+          api-key: ${{ secrets.APPLE_API_KEY_P8 }}
+          api-key-id: ${{ vars.APPLE_API_KEY_ID }}
+          api-issuer-id: ${{ vars.APPLE_API_ISSUER_ID }}
+
+      - name: Clean up signing
+        if: always()
+        uses: eyalamirmusic/signing-actions/macos-cleanup@76c7f33ec96bc62216c8dcdd8810fdf5c9fe2006
+        with:
+          keychain: ${{ steps.signing.outputs.keychain }}
+
+      - name: Check the package's signature
+        env:
+          PKG: ${{ steps.package.outputs.pkg }}
+        run: pkgutil --check-signature "$PKG"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: stressor-macos-installer
+          path: ${{ steps.package.outputs.pkg }}
+          if-no-files-found: error
+          overwrite: true
+
+  sign-windows:
+    name: Sign and package (Windows)
+    needs: [ version, build-macos, build-windows ]
+    if: github.repository == 'eyalamirmusic/MakeASound' && github.ref == 'refs/heads/main' && needs.version.outputs.release == 'true'
+    runs-on: windows-latest
+    environment: release
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      id-token: write # OIDC login to Azure
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: stressor-windows-unsigned
+          path: app
+
+      - name: Sign the app
+        uses: eyalamirmusic/signing-actions/windows-sign@76c7f33ec96bc62216c8dcdd8810fdf5c9fe2006
+        with:
+          files: app/Stressor.exe
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+          endpoint: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+          account-name: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+          certificate-profile: ${{ vars.AZURE_SIGNING_PROFILE }}
+
+      # Inno Setup 6 comes with the runner image.
+      - name: Package
+        id: package
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
+          if (-not (Test-Path -LiteralPath $iscc)) { throw "Inno Setup 6 is missing: $iscc" }
+
+          $app = Join-Path $env:GITHUB_WORKSPACE 'app\Stressor.exe'
+          $output = Join-Path $env:GITHUB_WORKSPACE 'installer'
+          & $iscc "/DAppVersion=$env:VERSION" "/DSourceExe=$app" "/DOutputFolder=$output" `
+            'Tools\Stressor\Packaging\Stressor.iss'
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
+
+          $installer = "installer/Stressor-$env:VERSION-Windows-x64.exe"
+          if (-not (Test-Path -LiteralPath $installer)) { throw "ISCC produced no $installer" }
+          "installer=$installer" | Add-Content -LiteralPath $env:GITHUB_OUTPUT
+
+      - name: Sign the installer
+        uses: eyalamirmusic/signing-actions/windows-sign@76c7f33ec96bc62216c8dcdd8810fdf5c9fe2006
+        with:
+          files: ${{ steps.package.outputs.installer }}
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+          endpoint: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+          account-name: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+          certificate-profile: ${{ vars.AZURE_SIGNING_PROFILE }}
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: stressor-windows-installer
+          path: ${{ steps.package.outputs.installer }}
+          if-no-files-found: error
+          overwrite: true
+
+  publish:
+    name: Draft the release
+    needs: [ version, sign-macos, sign-windows ]
+    if: github.repository == 'eyalamirmusic/MakeASound' && github.ref == 'refs/heads/main' && needs.version.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write # create the draft release
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: stressor-*-installer
+          path: installers
+          merge-multiple: true
+
+      - name: Create or refill the draft
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.version.outputs.version }}
+          TAG: ${{ needs.version.outputs.tag }}
+        run: |
+          set -euo pipefail
+          cd installers
+          files=("Stressor-$VERSION-macOS.pkg" "Stressor-$VERSION-Windows-x64.exe")
+          sha256sum "${files[@]}" | tee SHA256SUMS.txt
+          files+=(SHA256SUMS.txt)
+
+          # A draft has no tag yet, so it is only found by listing the releases.
+          releases=$(gh api --paginate "repos/$GH_REPO/releases?per_page=100" \
+            | jq -r --arg tag "$TAG" '.[] | select(.tag_name == $tag) | "\(.id) \(.draft)"')
+
+          if [ -z "$releases" ]; then
+            gh release create "$TAG" --draft --target "$GITHUB_SHA" \
+              --title "Stressor $VERSION" --notes "Stressor $VERSION for macOS and Windows." \
+              "${files[@]}"
+            exit 0
+          fi
+
+          if [[ "$releases" == *$'\n'* ]]; then
+            echo "::error::There are several releases for $TAG. Delete all but one draft."
+            exit 1
+          fi
+          read -r id draft <<< "$releases"
+          if [ "$draft" != true ]; then
+            echo "::error::$TAG is already published, so it is left alone."
+            exit 1
+          fi
+
+          gh api "repos/$GH_REPO/releases/$id/assets?per_page=100" --jq '.[].id' > ../old-assets
+          while read -r asset; do
+            gh api --method DELETE "repos/$GH_REPO/releases/assets/$asset"
+          done < ../old-assets
+          gh api --method PATCH "repos/$GH_REPO/releases/$id" -f target_commitish="$GITHUB_SHA" --silent
+          gh release upload "$TAG" "${files[@]}"
+          echo "::notice::Replaced the files of the existing draft $TAG"

@@ -23,6 +23,7 @@
 
 #include <array>
 #include <cstring>
+#include <functional>
 #include <initializer_list>
 #include <map>
 #include <memory>
@@ -110,6 +111,7 @@ enum class FieldKind
     Clock,
     PrivateData,
     MidiNode,
+    DataIn,
     Other
 };
 
@@ -118,6 +120,7 @@ struct Field
     FieldKind kind = FieldKind::Other;
     int32_t size = 0;
     AAX_EMIDINodeType nodeType = AAX_eMIDINodeType_LocalInput;
+    AAX_EDataInPortType portType = AAX_eDataInPortType_Unbuffered;
 };
 
 struct FakeComponent : AAX_IComponentDescriptor
@@ -154,16 +157,39 @@ struct FakeComponent : AAX_IComponentDescriptor
         return add(index, {});
     }
 
-    AAX_Result
-        AddDataInPort(AAX_CFieldIndex index, uint32_t, AAX_EDataInPortType) override
+    AAX_Result AddDataInPort(AAX_CFieldIndex index,
+                             uint32_t size,
+                             AAX_EDataInPortType type) override
     {
-        return add(index, {});
+        return add(index,
+                   {FieldKind::DataIn,
+                    static_cast<int32_t>(size),
+                    AAX_eMIDINodeType_LocalInput,
+                    type});
     }
 
-    AAX_Result AddAuxOutputStem(AAX_CFieldIndex, int32_t, const char[]) override
+    // Accepts the first `auxStemLimit` stems, or all of them when negative.
+    AAX_Result
+        AddAuxOutputStem(AAX_CFieldIndex, int32_t format, const char name[]) override
     {
+        ++auxStemsOffered;
+
+        if (auxStemLimit >= 0 && static_cast<int>(auxStems.size()) >= auxStemLimit)
+            return AAX_ERROR_UNIMPLEMENTED;
+
+        auxStems.push_back({static_cast<AAX_EStemFormat>(format), name});
         return AAX_SUCCESS;
     }
+
+    struct AuxStem
+    {
+        AAX_EStemFormat format = AAX_eStemFormat_None;
+        std::string name;
+    };
+
+    std::vector<AuxStem> auxStems;
+    int auxStemLimit = -1;
+    int auxStemsOffered = 0;
 
     AAX_Result AddPrivateData(AAX_CFieldIndex index, int32_t size, uint32_t) override
     {
@@ -260,8 +286,14 @@ struct FakeEffect : AAX_IEffectDescriptor
     AAX_IComponentDescriptor* NewComponentDescriptor() override
     {
         created.push_back(std::make_unique<FakeComponent>());
+
+        if (auxStemLimit)
+            created.back()->auxStemLimit = auxStemLimit();
+
         return created.back().get();
     }
+
+    std::function<int()> auxStemLimit;
 
     AAX_Result AddComponent(AAX_IComponentDescriptor* component) override
     {
@@ -298,7 +330,11 @@ struct FakeEffect : AAX_IEffectDescriptor
         return maps.back().get();
     }
 
-    AAX_Result SetProperties(AAX_IPropertyMap*) override { return AAX_SUCCESS; }
+    AAX_Result SetProperties(AAX_IPropertyMap* map) override
+    {
+        properties = static_cast<FakePropertyMap*>(map);
+        return AAX_SUCCESS;
+    }
 
     AAX_Result AddResourceInfo(AAX_EResourceType, const char*) override
     {
@@ -319,12 +355,20 @@ struct FakeEffect : AAX_IEffectDescriptor
         return AAX_SUCCESS;
     }
 
+    int32_t property(AAX_EProperty id) const
+    {
+        auto value = AAX_CPropertyValue {-1};
+        nano::check(properties != nullptr && properties->GetProperty(id, &value));
+        return value;
+    }
+
     std::vector<std::unique_ptr<FakeComponent>> created;
     std::vector<FakeComponent*> components;
     std::vector<std::string> names;
     uint32_t categories = 0;
     std::map<AAX_CProcPtrID, void*> procs;
     std::vector<std::unique_ptr<FakePropertyMap>> maps;
+    FakePropertyMap* properties = nullptr;
 };
 
 struct FakeCollection : AAX_ICollection
@@ -332,8 +376,24 @@ struct FakeCollection : AAX_ICollection
     AAX_IEffectDescriptor* NewDescriptor() override
     {
         created.push_back(std::make_unique<FakeEffect>());
+        created.back()->auxStemLimit = [this]
+        {
+            auto index = componentsCreated++;
+
+            if (refuseAuxStems)
+                return 0;
+
+            return index < static_cast<int>(auxStemLimits.size())
+                       ? auxStemLimits[static_cast<size_t>(index)]
+                       : -1;
+        };
         return created.back().get();
     }
+
+    // Per component in creation order; a component past the end accepts all.
+    bool refuseAuxStems = false;
+    std::vector<int> auxStemLimits;
+    int componentsCreated = 0;
 
     AAX_Result AddEffect(const char* id, AAX_IEffectDescriptor* effect) override
     {
@@ -690,8 +750,20 @@ struct FakeController
         return AAX_ERROR_UNIMPLEMENTED;
     }
 
-    AAX_Result PostPacket(AAX_CFieldIndex, const void*, uint32_t) override
+    AAX_Result PostPacket(AAX_CFieldIndex field,
+                          const void* payload,
+                          uint32_t size) override
     {
+        if (failPackets)
+            return AAX_ERROR_UNIMPLEMENTED;
+
+        if (size == sizeof(int64_t))
+        {
+            ++numPackets;
+            lastPacket.field = field;
+            std::memcpy(&lastPacket.value, payload, sizeof(int64_t));
+        }
+
         return AAX_SUCCESS;
     }
 
@@ -742,9 +814,11 @@ struct FakeController
         return AAX_ERROR_UNIMPLEMENTED;
     }
 
-    AAX_Result GetCurrentAutomationTimestamp(AAX_CTransportCounter*) const override
+    AAX_Result
+        GetCurrentAutomationTimestamp(AAX_CTransportCounter* stamp) const override
     {
-        return AAX_ERROR_UNIMPLEMENTED;
+        *stamp = timestampImplemented ? automationTimestamp : 0;
+        return timestampImplemented ? AAX_SUCCESS : AAX_ERROR_UNIMPLEMENTED;
     }
 
     AAX_Result GetHostName(AAX_IString* name) const override
@@ -771,8 +845,13 @@ struct FakeController
         record(EditKind::SetValue, id, value);
 
         if (echo && adapter != nullptr)
+        {
             adapter->UpdateParameterNormalizedValue(
                 id, value, AAX_eUpdateSource_Unspecified);
+
+            if (generates)
+                adapter->GenerateCoefficients();
+        }
 
         return AAX_SUCCESS;
     }
@@ -812,6 +891,24 @@ struct FakeController
         std::string_view(id).copy(edit.id.data(), edit.id.size() - 1);
         edits.push_back(edit);
     }
+
+    // The newest packet the adapter posted: the port and its state number.
+    struct Packet
+    {
+        AAX_CFieldIndex field = 0;
+        int64_t value = 0;
+    };
+
+    Packet lastPacket;
+    int numPackets = 0;
+    bool failPackets = false;
+
+    // What GetCurrentAutomationTimestamp answers: 0 is an immediate change.
+    AAX_CTransportCounter automationTimestamp = 0;
+    bool timestampImplemented = true;
+
+    // Pro Tools follows its updates with GenerateCoefficients.
+    bool generates = true;
 
     std::string effectId;
     double sampleRateToReport = sampleRate;
@@ -914,13 +1011,15 @@ struct AdapterHost
     }
 
     // Over `module` under `moduleBundle`, or as the host creates one (the test
-    // module under bundleId) when it is null.
+    // module under bundleId) when it is null. With `requireInit` off, a failed
+    // EffectInit leaves plugin() unusable.
     AdapterHost(const ModuleDescription* module,
                 std::string_view moduleBundle,
                 std::string effectId,
                 AAX_EStemFormat inputFormat,
                 AAX_EStemFormat outputFormat,
-                double rate = sampleRate)
+                double rate = sampleRate,
+                bool requireInit = true)
     {
         controller.effectId = std::move(effectId);
         controller.input = inputFormat;
@@ -940,7 +1039,8 @@ struct AdapterHost
         if (auto* made = adapter->wrapper())
             pluginPtr = static_cast<P*>(&made->plugin());
 
-        nano::check(initResult == AAX_SUCCESS && pluginPtr != nullptr);
+        if (requireInit)
+            nano::check(initResult == AAX_SUCCESS && pluginPtr != nullptr);
 
         adapter->ResetFieldData(
             AAX_FIELD_INDEX(Format::AlgorithmContext, privateData),
@@ -968,6 +1068,7 @@ struct AdapterHost
         context.midiOut = &midiOut;
         context.transport = &transportNode;
         context.privateData = &privateData;
+        context.parameterState = &deliveredState;
     }
 
     ~AdapterHost()
@@ -988,6 +1089,19 @@ struct AdapterHost
         for (size_t ch = 0; ch < outputPointers.size() && ch < inputPointers.size();
              ++ch)
             outputPointers[ch] = inputPointers[ch];
+    }
+
+    void addAuxChannels(int count)
+    {
+        for (auto ch = 0; ch < count; ++ch)
+            outputs.emplace_back(bufferCapacity);
+
+        outputPointers.clear();
+
+        for (auto& channel: outputs)
+            outputPointers.push_back(channel.data());
+
+        context.outputs = outputPointers.data();
     }
 
     void fillInputs(float value)
@@ -1025,11 +1139,34 @@ struct AdapterHost
             Format::registeredId(list.entry(list.indexOf(&param)).aaxId));
     }
 
+    // An immediate change, followed by GenerateCoefficients as Pro Tools does.
     AAX_Result hostWrites(const Parameter& param, double normalized)
     {
-        return adapter->UpdateParameterNormalizedValue(
+        auto result = adapter->UpdateParameterNormalizedValue(
             idOf(param).data(), normalized, AAX_eUpdateSource_Unspecified);
+
+        if (controller.generates)
+            adapter->GenerateCoefficients();
+
+        return result;
     }
+
+    // An automation point played back at `timestamp`, queued for its buffer.
+    AAX_Result automate(const Parameter& param,
+                        double normalized,
+                        AAX_CTransportCounter timestamp = 1000)
+    {
+        controller.automationTimestamp = timestamp;
+        auto result = hostWrites(param, normalized);
+        controller.automationTimestamp = 0;
+        return result;
+    }
+
+    // The newest state number posted, 0 before any.
+    int64_t lastPosted() const { return controller.lastPacket.value; }
+
+    // The host delivers the newest posted state to the next buffer.
+    void deliverLatest() { deliveredState = lastPosted(); }
 
     double hostValue(const Parameter& param)
     {
@@ -1050,6 +1187,7 @@ struct AdapterHost
 
     int32_t numSamples = 0;
     AAX_CTimestamp clock = 0;
+    int64_t deliveredState = 0;
     FakeMidiNode midiIn;
     FakeMidiNode midiOut;
     FakeTransport transport;

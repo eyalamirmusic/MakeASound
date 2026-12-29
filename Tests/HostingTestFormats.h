@@ -14,7 +14,9 @@
 
 #include <ScanProtocol/ScanWorker.h>
 
-#include <filesystem>
+#include <eacp/Core/Utils/FilePath.h>
+#include <eacp/Core/Utils/Strings.h>
+
 #include <map>
 #include <string>
 #include <string_view>
@@ -45,7 +47,7 @@ public:
 
     bool ownsTarget(std::string_view target) const override
     {
-        return Text::endsWithIgnoringCase(target, ".vst3");
+        return eacp::Strings::endsWithCaseInsensitive(target, ".vst3");
     }
 
     ModuleScan scan(std::string_view target) const override
@@ -56,8 +58,7 @@ public:
 
         auto description = PluginDescription();
         description.path = scan.path;
-        description.name =
-            std::filesystem::path(std::string(target)).stem().string();
+        description.name = eacp::FilePath::fromNative(target).stem();
         description.classId = "STUBCLASS";
         description.vendor = "MakeASound";
         description.subCategories = "Fx";

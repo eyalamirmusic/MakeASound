@@ -250,7 +250,7 @@ int ProbeRoot::getNumRows()
 
 void ProbeRoot::paintRow(UI::Graphics& g,
                          int row,
-                         const UI::Rect& bounds,
+                         const UI::Rect& rowBounds,
                          bool selected)
 {
     const auto& theme = getHostTheme();
@@ -259,15 +259,15 @@ void ProbeRoot::paintRow(UI::Graphics& g,
     if (selected)
     {
         g.setColour(theme.get(UI::ThemeKeys::accentDim));
-        g.fillRect(bounds);
+        g.fillRect(rowBounds);
     }
     else if (row % 2 == 1)
     {
         g.setColour(theme.get(UI::ThemeKeys::panel));
-        g.fillRect(bounds);
+        g.fillRect(rowBounds);
     }
 
-    auto area = bounds.inset(10.f, 6.f);
+    auto area = rowBounds.inset(10.f, 6.f);
     auto top = area.removeFromTop(area.h * 0.5f);
     auto statusArea = top.removeFromRight(70.f);
 
@@ -286,19 +286,19 @@ void ProbeRoot::paintRow(UI::Graphics& g,
 
 float ProbeRoot::getHostFontSize() const
 {
-    auto* host = getHost();
-    return host != nullptr ? host->getFont().pointSize : 13.f;
+    auto* componentHost = getHost();
+    return componentHost != nullptr ? componentHost->getFont().pointSize : 13.f;
 }
 
 std::string
     ProbeRoot::elide(const std::string& text, float width, float pointSize) const
 {
-    auto* host = getHost();
+    auto* componentHost = getHost();
 
-    if (host == nullptr || width <= 0.f)
+    if (componentHost == nullptr || width <= 0.f)
         return text;
 
-    auto font = host->getFont();
+    auto font = componentHost->getFont();
     font.pointSize = pointSize;
 
     auto full = measureText(text, font);

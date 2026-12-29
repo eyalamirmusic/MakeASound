@@ -1,6 +1,7 @@
 #pragma once
 
 #include "AAXCommon.h"
+#include "ModuleId.h"
 #include "../Core/Description.h"
 #include "../../Audio/BusLayout.h"
 
@@ -32,17 +33,43 @@ uint32_t nativePluginId(const PluginDescription& plugin, int stemIndex);
 // The AAX_EPlugInCategory bits for the description's aaxCategory.
 uint32_t categoryFor(const PluginDescription& plugin) noexcept;
 
+// A non-main output bus carried as an AAX aux output stem.
+struct AuxStem
+{
+    bool operator==(const AuxStem&) const = default;
+
+    // Its index in BusLayout::outputs.
+    int bus = 0;
+    AAX_EStemFormat format = AAX_eStemFormat_None;
+};
+
+// The mono and stereo buses past the main one, in bus order, up to 256 channels.
+Vector<AuxStem> auxOutputStems(const BusLayout& layout);
+
 // The declared layout with its main buses at the pair's channel counts, or none
 // when the pair does not fit its shape: an input stem without an input bus, or
-// none with one.
+// none with one. Only the buses auxOutputStems() carries are active by default.
 std::optional<BusLayout> layoutFor(const BusLayout& declared, StemPair pair);
 
-int channelCount(AAX_EStemFormat format) noexcept;
+// An aux output stem the host accepted for a component.
+struct AcceptedAuxStem
+{
+    bool operator==(const AcceptedAuxStem&) const = default;
 
-// The bundle id the binary ships under, which every effect id derives from.
-// Defined once per binary: by EntryPoint.cpp from MAKEASOUND_AAX_BUNDLE_ID in a
-// module, by the tests in theirs.
-std::string_view moduleBundleId() noexcept;
+    int bus = 0;
+    int numChannels = 0;
+
+    // Its first channel's index in AlgorithmContext::outputs.
+    int offset = 0;
+};
+
+// What the last describeEffects() recorded for this component and plugin class.
+Vector<AcceptedAuxStem> acceptedAuxStems(std::string_view effectId,
+                                         const Plugin& plugin,
+                                         AAX_EStemFormat input,
+                                         AAX_EStemFormat output);
+
+int channelCount(AAX_EStemFormat format) noexcept;
 
 // The plugin whose aaxEffectIdFor(bundleId, plugin) (Core/Identity.h) is the
 // effect id, the first when two share it; null when none is.

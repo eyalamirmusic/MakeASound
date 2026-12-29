@@ -5,6 +5,7 @@
 #include "Devices/Engine.h"
 #include "Devices/AudioSession.h"
 #include "Devices/DeviceQueries.h"
+#include "Devices/VoiceProcessing.h"
 #include "MIDI/MidiManager.h"
 #include "MIDI/MidiBlockSync.h"
 #include "MIDI/MIDI.h"

@@ -1,5 +1,6 @@
 #include "HostedAudioUnitEditor.h"
 #include "../UI/NativeViewContainer.h"
+#include "../../Common/AudioUnitProperties-Apple.h"
 
 #import <AudioUnit/AUCocoaUIView.h>
 #import <Cocoa/Cocoa.h>
@@ -22,20 +23,18 @@ bool isUsable(NSSize size)
     return size.width >= minimumExtent && size.height >= minimumExtent;
 }
 
+// Truncated, not rounded.
+EditorSize wholeSize(NSSize size)
+{
+    return {static_cast<int>(size.width), static_cast<int>(size.height)};
+}
+
 // The unit's own view, through the factory class its CocoaUI info names.
 NSView* makeCustomView(AudioUnit unit)
 {
-    auto size = UInt32 {0};
-    auto writable = Boolean {0};
+    auto size = propertySize(unit, kAudioUnitProperty_CocoaUI);
 
-    if (AudioUnitGetPropertyInfo(unit,
-                                 kAudioUnitProperty_CocoaUI,
-                                 kAudioUnitScope_Global,
-                                 0,
-                                 &size,
-                                 &writable)
-            != noErr
-        || size < sizeof(AudioUnitCocoaViewInfo))
+    if (size < sizeof(AudioUnitCocoaViewInfo))
         return nil;
 
     auto* info = static_cast<AudioUnitCocoaViewInfo*>(std::malloc(size));
@@ -126,12 +125,9 @@ struct HostedAudioUnitEditor::Impl
         if (!isUsable(frame.size) || container == nullptr)
             return;
 
-        auto size = EditorSize {static_cast<int>(frame.size.width),
-                                static_cast<int>(frame.size.height)};
-        auto bounds = container->getLocalBounds();
+        auto size = wholeSize(frame.size);
 
-        if (static_cast<int>(bounds.w) != size.width
-            || static_cast<int>(bounds.h) != size.height)
+        if (size != container->size())
             editor->requestOwnResize(size);
     }
 
@@ -157,7 +153,7 @@ HostedAudioUnitEditor::~HostedAudioUnitEditor()
     onRemoved();
 
     if (impl->container)
-        impl->container->onResized = {};
+        impl->container->disconnect();
 
     if (impl->frameObserver != nil)
         [[NSNotificationCenter defaultCenter] removeObserver:impl->frameObserver];
@@ -179,8 +175,7 @@ EditorSize HostedAudioUnitEditor::initialSize() const
     if (impl->unitView == nil || !isUsable([impl->unitView frame].size))
         return fallbackSize;
 
-    auto frame = [impl->unitView frame];
-    return {static_cast<int>(frame.size.width), static_cast<int>(frame.size.height)};
+    return wholeSize([impl->unitView frame].size);
 }
 
 EditorConstraints HostedAudioUnitEditor::constraints() const
@@ -199,15 +194,9 @@ eacp::Graphics::View& HostedAudioUnitEditor::view()
 {
     if (!impl->container)
     {
-        impl->container = EA::makeOwned<NativeViewContainer>();
+        impl->container = EA::makeOwned<NativeViewContainer>(initialSize());
         impl->container->onResized = [owner = impl.get()](int width, int height)
         { owner->applyContainerSize(width, height); };
-
-        auto size = initialSize();
-        impl->container->setBounds({0.f,
-                                    0.f,
-                                    static_cast<float>(size.width),
-                                    static_cast<float>(size.height)});
     }
 
     return *impl->container;
@@ -229,22 +218,17 @@ void HostedAudioUnitEditor::onAttached()
     [parent addSubview:impl->unitView];
     impl->attached = true;
 
-    auto bounds = container.getLocalBounds();
+    auto current = container.size();
     auto frame = [impl->unitView frame];
-    auto width = static_cast<int>(bounds.w);
-    auto height = static_cast<int>(bounds.h);
-    auto differs = static_cast<int>(frame.size.width) != width
-                   || static_cast<int>(frame.size.height) != height;
+    auto differs = wholeSize(frame.size) != current;
 
     // The view's own size wins when the host can follow it, custom view or not;
     // otherwise the view takes the container's.
-    if (differs && isUsable(frame.size)
-        && requestOwnResize({static_cast<int>(frame.size.width),
-                          static_cast<int>(frame.size.height)}))
+    if (differs && isUsable(frame.size) && requestOwnResize(wholeSize(frame.size)))
         return;
 
     if (differs)
-        impl->applyContainerSize(width, height);
+        impl->applyContainerSize(current.width, current.height);
 }
 
 void HostedAudioUnitEditor::onRemoved()

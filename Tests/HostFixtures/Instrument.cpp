@@ -1,6 +1,7 @@
 // HostFixtureInstrument: MIDI in and out, a stereo output and no audio input. It
 // echoes every MIDI event it gets to its MIDI output and plays a constant level
-// while any note is held, so a host sees both directions. It declares an infinite
+// while any note is held, so a host sees both directions; a reset lets every note
+// go, so a host sees that arrive too. It declares an infinite
 // tail, as a synth would. Its editor is fixed-size and resizes itself once it is
 // shown (InstrumentEditor.h).
 
@@ -38,6 +39,9 @@ struct InstrumentPlugin : StatePlugin<State<InstrumentParams>>
     }
 
     void prepare(const ProcessSpec&) override { held = 0; }
+
+    // Every note let go, so a host sees its reset arrive.
+    void reset() noexcept override { held = 0; }
 
     void process(ProcessContext& context) noexcept override
     {

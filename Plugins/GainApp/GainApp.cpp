@@ -132,19 +132,21 @@ public:
     {
         host.start();
 
-        createSettingsWindow();
-        showStream();
-
         view.toolbar.settings.onClick = [this]
         {
             settingsWindow->setVisible(true);
             settingsWindow->toFront();
         };
 
+        // The main window first: on the web the first window takes the page's
+        // canvas, and each one after it a canvas of its own below.
         window = EA::makeOwned<Graphics::Window>(windowOptions(*editor));
         window->setContentView(view);
         editor->setHost(&windowHost);
         editor->onAttached();
+
+        createSettingsWindow();
+        showStream();
 
         auto bar = Graphics::MenuBar {};
         bar.add(Graphics::standardApplicationMenu(appName));
@@ -171,11 +173,11 @@ private:
 
         bool resizeEditor(EditorSize size) override
         {
-            auto& window = *app.window;
-            window.setSize({static_cast<float>(size.width),
-                            static_cast<float>(size.height + toolbarHeight)});
+            auto& appWindow = *app.window;
+            appWindow.setSize({static_cast<float>(size.width),
+                               static_cast<float>(size.height + toolbarHeight)});
 
-            auto actual = window.getSize();
+            auto actual = appWindow.getSize();
             return std::lround(actual.x) == size.width
                    && std::lround(actual.y) == size.height + toolbarHeight;
         }

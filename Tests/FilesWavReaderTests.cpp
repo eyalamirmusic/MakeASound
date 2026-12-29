@@ -4,7 +4,8 @@
 
 #include "FilesTestHelpers.h"
 
-#include <filesystem>
+#include <eacp/Core/Utils/Files.h>
+
 #include <limits>
 
 namespace FilesWavReaderTests
@@ -15,6 +16,7 @@ using namespace FilesTestHelpers;
 using Files::BitDepth;
 using Files::MemorySource;
 using Files::WavReader;
+using MakeASound::FilePath;
 
 namespace
 {
@@ -913,6 +915,7 @@ float expectedAfter(BitDepth depth, float x)
         case BitDepth::pcm32:
             return Files::int32ToFloat(v);
         case BitDepth::float32:
+        case BitDepth::float64:
             return x;
     }
 
@@ -925,7 +928,8 @@ auto tRoundTrips = test("Files/WavReader/writerToReaderPerDepthAndChannelCount")
                       BitDepth::pcm16,
                       BitDepth::pcm24,
                       BitDepth::pcm32,
-                      BitDepth::float32})
+                      BitDepth::float32,
+                      BitDepth::float64})
     {
         for (auto channels: {1, 2, 3, 6, 9})
         {
@@ -940,7 +944,8 @@ auto tRoundTrips = test("Files/WavReader/writerToReaderPerDepthAndChannelCount")
             check(file.reader.numChannels() == channels);
             check(file.reader.numFrames() == 101);
             check(file.reader.sampleRate() == 88200.0);
-            check(file.reader.isFloat() == (depth == BitDepth::float32));
+            check(file.reader.isFloat()
+                  == (depth == BitDepth::float32 || depth == BitDepth::float64));
 
             auto expected = input;
 
@@ -1063,8 +1068,8 @@ auto tRF64RoundTrip = test("Files/WavReader/alwaysRF64RoundTrips") = []
 
 auto tFileRoundTrip = test("Files/WavReader/throughARealFile") = []
 {
-    auto dir = std::filesystem::temp_directory_path() / "MakeASoundFilesTests";
-    std::filesystem::create_directories(dir);
+    auto dir = FilePath::tempDirectory() / "MakeASoundFilesTests";
+    eacp::Files::createDirectories(dir);
     auto path = dir / "reader-roundtrip.wav";
     auto input = synthetic(2, 300, 3);
 
@@ -1092,7 +1097,7 @@ auto tFileRoundTrip = test("Files/WavReader/throughARealFile") = []
         check(sameBits(readAll(reader), input));
     }
 
-    std::filesystem::remove(path);
+    eacp::Files::removeFile(path);
 };
 
 auto tGoldenDecode = test("Files/Golden/longMonoRangeReads") = []

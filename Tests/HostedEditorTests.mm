@@ -18,14 +18,16 @@
 #include <eacp/Graphics/Window/NativeChildSurface.h>
 
 #include <eacp/Core/Threads/EventLoop.h>
+#include <eacp/Core/Utils/FilePath.h>
 
 #include <NanoTest/NanoTest.h>
 
 #import <Cocoa/Cocoa.h>
 
 #include <dlfcn.h>
-#include <filesystem>
 
+namespace HostedEditorTests
+{
 using namespace nano;
 using namespace MakeASound;
 using namespace MakeASound::Hosting;
@@ -39,9 +41,9 @@ struct DefaultFormats : FormatManager
 
 std::string effectFixture()
 {
-    return (std::filesystem::path(MAKEASOUND_HOST_FIXTURE_VST3_DIR)
+    return (eacp::FilePath(MAKEASOUND_HOST_FIXTURE_VST3_DIR)
             / "HostFixtureEffect.vst3")
-        .string();
+        .str();
 }
 
 // The host side of an editor: grants every resize and remembers it.
@@ -232,11 +234,6 @@ auto tAppleView = test("HostedEditor/applesDelayShowsItsOwnView") = []
 // that refused it for not being user-resizable would leave the plugin drawing
 // into the wrong size.
 
-bool sameSize(EditorSize a, EditorSize b)
-{
-    return a.width == b.width && a.height == b.height;
-}
-
 // Pumps the loop until the host got the fixture's own resize.
 bool receivedOwnResize(RecordingHost& host)
 {
@@ -244,7 +241,7 @@ bool receivedOwnResize(RecordingHost& host)
         [&]
         {
             for (auto& size: host.requests)
-                if (sameSize(size, HostFixtures::resizedSize))
+                if (size == HostFixtures::resizedSize)
                     return true;
 
             return false;
@@ -254,9 +251,9 @@ bool receivedOwnResize(RecordingHost& host)
 
 std::string instrumentFixture()
 {
-    return (std::filesystem::path(MAKEASOUND_HOST_FIXTURE_VST3_DIR)
+    return (eacp::FilePath(MAKEASOUND_HOST_FIXTURE_VST3_DIR)
             / "HostFixtureInstrument.vst3")
-        .string();
+        .str();
 }
 
 // The fixture's own component, registered in this process out of its bundle.
@@ -268,7 +265,7 @@ AudioComponent registerInstrumentUnit()
     if (registered != nullptr)
         return registered;
 
-    auto binary = std::filesystem::path(MAKEASOUND_HOST_FIXTURE_AU_DIR)
+    auto binary = eacp::FilePath(MAKEASOUND_HOST_FIXTURE_AU_DIR)
                   / "HostFixtureInstrument.component" / "Contents" / "MacOS"
                   / "HostFixtureInstrument";
     auto* module = dlopen(binary.c_str(), RTLD_NOW | RTLD_LOCAL);
@@ -311,13 +308,13 @@ auto tVST3OwnResize = test("HostedEditor/aFixedSizeVST3ViewResizesItself") = []
             return;
 
         check(!hosted->constraints().resizable);
-        check(sameSize(hosted->initialSize(), HostFixtures::initialSize));
+        check(hosted->initialSize() == HostFixtures::initialSize);
 
         auto embedding = Embedding(*hosted);
         check(receivedOwnResize(embedding.host));
 
         // resizeView returned kResultOk, so the plugin took the size.
-        check(sameSize(hosted->initialSize(), HostFixtures::resizedSize));
+        check(hosted->initialSize() == HostFixtures::resizedSize);
     }
 };
 
@@ -347,11 +344,12 @@ auto tAudioUnitOwnResize =
 
         check(hosted->hasCustomView());
         check(!hosted->constraints().resizable);
-        check(sameSize(hosted->initialSize(), HostFixtures::initialSize));
+        check(hosted->initialSize() == HostFixtures::initialSize);
 
         auto embedding = Embedding(*hosted);
         check(receivedOwnResize(embedding.host));
-        check(sameSize(hosted->initialSize(), HostFixtures::resizedSize));
+        check(hosted->initialSize() == HostFixtures::resizedSize);
     }
 };
 } // namespace
+} // namespace HostedEditorTests

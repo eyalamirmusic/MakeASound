@@ -5,12 +5,14 @@
 #include "DeviceInfo.h"
 #include "AudioSession.h"
 
+#include <atomic>
+
 namespace MakeASound
 {
-namespace MiniAudio
-{
-struct DeviceManager;
-}
+class DeviceBackend;
+class DeviceNotifications;
+class StreamBackend;
+class VoiceProcessingBackend;
 
 class DeviceManager
 {
@@ -22,80 +24,104 @@ public:
     DeviceInfo getDefaultInputDevice() const;
     DeviceInfo getDefaultOutputDevice() const;
 
-    // Probed once and remembered, so a JACK server started after the manager was
-    // constructed is not picked up; construct another one to look again.
+    // Probed once; construct another manager to look again.
     Vector<Backend> getAvailableBackends() const;
 
-    // Never Unknown once construction succeeded — the default is one of them.
+    // Never Unknown once construction succeeded.
     Backend getBackend() const;
 
-    // Device ids and channel counts are per-API: this stops the stream and drops
-    // the config instead of carrying it across, so follow with a fresh default
-    // config (getDefaultOutputConfig() or the direction you want) and start(). A
-    // backend that won't come up enumerates nothing.
+    // Stops the stream and drops the config: follow with a fresh default config and
+    // start().
     Error setBackend(Backend backendToUse);
 
-    // One per direction rather than one that guesses: claiming a capture side an app
-    // never asked for costs it the microphone permission on every platform that has
-    // one. A side the machine doesn't have is left unset, and a config with neither
-    // is reported by start() as NO_DEVICES_FOUND rather than opened.
+    // A side the machine lacks is left unset; with neither, start() reports
+    // NO_DEVICES_FOUND.
     StreamConfig getDefaultOutputConfig() const;
     StreamConfig getDefaultInputConfig() const;
     StreamConfig getDefaultDuplexConfig() const;
 
-    // Legacy: getDefaultDuplexConfig() under its old name, kept for existing
-    // callers. New code asks for a direction.
+    // Legacy alias of getDefaultDuplexConfig(); new code asks for a direction.
     StreamConfig getDefaultConfig() const;
 
-    // What the platform's audio session should be while a stream is open. Applied by
-    // every open, so setting it after start() takes effect on the next one. Has no
-    // effect where hasAudioSession() is false. See AudioSession.h.
+    // Applied by every open, so a change after start() takes effect on the next one.
     void setSessionConfig(const SessionConfig& sessionConfigToUse) const;
     SessionConfig getSessionConfig() const;
 
-    // A failure leaves no stream running and the manager usable. A config naming a
-    // device that is merely busy comes back on its own once it frees up.
+    // A failure leaves no stream running; a busy device comes back once it frees up.
     Error setConfig(const StreamConfig& configToUse);
     Error start(const StreamConfig& configToUse, const Callback& cb);
     void stop() const;
 
+    // Applied in place; turning voice processing on or off re-opens the stream.
+    Error setVoiceProcessingOptions(const VoiceProcessingOptions& options);
+
+    // Whether the stream that was opened last went to the voice-processing unit.
+    bool isUsingVoiceProcessing() const;
+
     bool isRunning() const;
     Error getLastError() const;
 
-    // Runs on an OS audio thread — on macOS from a Core Audio property listener,
-    // and sometimes while recovery holds the device, so calling any DeviceManager
-    // method from it can deadlock. Set it before start(). Prefer
-    // drainNotifications() unless the delivery has to be immediate.
+    // Runs on an OS audio thread: call no DeviceManager method from it but this one
+    // or drainNotifications(). Any thread may set it; keep captures alive as long as
+    // the manager, since the old callback can still fire once after this returns.
     void setNotificationCallback(const NotificationCallback& cb) const;
 
-    // The same notifications, queued instead of delivered: call this from wherever a
-    // host can act on one — a UI timer, an idle callback — and the marshalling every
-    // host would otherwise write is already done. Everything since the last call, in
-    // order; past 64 undrained the newest are dropped.
+    // Any thread. Everything since the last call, in order; past 64 undrained, the
+    // newest are dropped.
     Vector<DeviceNotification> drainNotifications() const;
 
-    // On by default: a device stopped by the OS (sample-rate change, unplug,
-    // reclaim) is re-opened automatically. Turn it off to own that decision, e.g.
-    // to show "device lost" rather than silently re-opening.
+    // On by default: a device the OS stops (rate change, unplug) is re-opened.
     void setAutoRecover(bool shouldRecover) const;
 
-    // What the device actually runs, which is not always what was asked for. All 0
-    // while no stream is open. The latency is in frames and counts the route's own
-    // delay as well as the stream's buffering, where the platform will say what that
-    // is — see getRouteLatency in DeviceQueries.h.
+    // What the device runs, 0 while no stream is open. Latency is in frames and
+    // includes the route's own delay where the platform reports it.
     int getStreamLatency() const;
     int getStreamSampleRate() const;
     int getStreamBlockSize() const;
 
+    // The block sizes to offer for a device of the current backend. An ASIO driver
+    // is only asked when it opens, so its answer can change with each open.
+    Vector<int> getBlockSizes(const DeviceInfo& device) const;
+
+    // Whether the running stream's driver may have a settings window of its own: a
+    // driver without one says so only when first asked to open it.
+    bool hasControlPanel() const;
+
+    // Host thread. Returns at once, NOT_SUPPORTED without a control panel. While a
+    // driver shows its window modally, everything that closes the stream waits for it.
+    Error openControlPanel() const;
+
 private:
+    friend struct DeviceBackendTestAccess;
+
+    explicit DeviceManager(EA::OwnedVector<DeviceBackend>&& backendsToUse);
+
+    DeviceBackend& pickDeviceBackend(Backend backendToUse) const;
+    DeviceBackend& activeDevices() const;
+
     StreamConfig makeDefaultConfig(bool wantsOutput, bool wantsInput) const;
     Error openStream();
+    Error openVoiceProcessingStream(const Callback& wrapped);
+    void adoptSessionInput();
+    VoiceProcessingBackend* ensureVoiceBackend();
+    StreamBackend& activeStream() const;
 
     AudioCallbackInfo prevInfo;
     Callback callback;
     StreamConfig config;
 
-    OwningPointer<MiniAudio::DeviceManager> pimpl;
+    Error refusal = Error::NoError;
+    bool usingVoiceProcessing = false;
+
+    // Declared first: every backend below reports through it.
+    OwningPointer<DeviceNotifications> notifications;
+
+    EA::OwnedVector<DeviceBackend> deviceBackends;
+
+    // Atomic: another thread may enumerate while the host switches.
+    std::atomic<DeviceBackend*> activeBackend;
+
+    OwningPointer<VoiceProcessingBackend> voicePimpl;
 };
 
 } // namespace MakeASound

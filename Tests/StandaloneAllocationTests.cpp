@@ -7,8 +7,9 @@
 
 #include <NanoTest/NanoTest.h>
 
+#include <eacp/Core/Utils/Time.h>
+
 #include <chrono>
-#include <thread>
 #include <type_traits>
 
 namespace StandaloneAllocationTests
@@ -77,7 +78,7 @@ bool waitForVisits(Probe::ThreadProbe& probe, int wanted, Clock::duration timeou
         if (Clock::now() > deadline)
             return false;
 
-        std::this_thread::sleep_for(2ms);
+        eacp::Time::sleepMS(2);
     }
 
     return true;
@@ -123,6 +124,11 @@ auto tStandaloneLive = test("Allocations/standaloneLiveCallbackIsOffTheHeap") = 
     auto config = devices.getDefaultOutputConfig();
 
     if (!config.output.has_value())
+        return;
+
+    // As in RealtimeThreadAllocationTests: on PulseAudio the callback's thread
+    // also runs libpulse's main loop, which allocates every packet it sends.
+    if (devices.getBackend() == Backend::PulseAudio)
         return;
 
     if (engine.start(config, processor) != Error::NoError)

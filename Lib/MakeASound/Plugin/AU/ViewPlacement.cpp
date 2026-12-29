@@ -1,7 +1,6 @@
 #include "ViewPlacement.h"
 
 #include <algorithm>
-#include <cmath>
 
 namespace MakeASound::AU
 {
@@ -45,8 +44,7 @@ std::optional<EditorSize> shrinkToFit(const ViewFrame& view,
 
     auto width = view.width * (height / view.height);
 
-    return EditorSize {static_cast<int>(std::lround(width)),
-                       static_cast<int>(std::lround(height))};
+    return roundedEditorSize(width, height);
 }
 
 } // namespace MakeASound::AU

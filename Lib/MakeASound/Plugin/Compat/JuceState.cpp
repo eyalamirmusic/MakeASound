@@ -1,5 +1,7 @@
 #include "JuceState.h"
 #include "JuceTree.h"
+#include "../Core/FourCC.h"
+#include "../../Common/ByteOrder.h"
 
 #include <array>
 #include <cstring>
@@ -60,44 +62,37 @@ T hashOf(std::string_view utf8) noexcept
     return result;
 }
 
+const uint8_t* bytesAt(std::string_view bytes, size_t at) noexcept
+{
+    return reinterpret_cast<const uint8_t*>(bytes.data() + at);
+}
+
 uint32_t littleU32(std::string_view bytes, size_t at) noexcept
 {
-    auto value = uint32_t {0};
-
-    for (auto i = size_t {0}; i < 4; ++i)
-        value |= static_cast<uint32_t>(static_cast<uint8_t>(bytes[at + i]))
-                 << (8 * i);
-
-    return value;
+    return ByteOrder::loadU32LE(bytesAt(bytes, at));
 }
 
 uint64_t littleU64(std::string_view bytes, size_t at) noexcept
 {
-    auto value = uint64_t {0};
-
-    for (auto i = size_t {0}; i < 8; ++i)
-        value |= static_cast<uint64_t>(static_cast<uint8_t>(bytes[at + i]))
-                 << (8 * i);
-
-    return value;
+    return ByteOrder::loadU64LE(bytesAt(bytes, at));
 }
 
-constexpr int32_t fourCC(const char (&code)[5]) noexcept
+constexpr int32_t magic(FourCC code) noexcept
 {
-    return static_cast<int32_t>(
-        static_cast<uint32_t>(static_cast<uint8_t>(code[0])) << 24
-        | static_cast<uint32_t>(static_cast<uint8_t>(code[1])) << 16
-        | static_cast<uint32_t>(static_cast<uint8_t>(code[2])) << 8
-        | static_cast<uint32_t>(static_cast<uint8_t>(code[3])));
+    return static_cast<int32_t>(code.toUint32());
 }
 
 // vst2persistence.cpp's magics.
-constexpr auto cMagic = fourCC("CcnK");
-constexpr auto bankMagic = fourCC("FxBk");
-constexpr auto privateChunkId = fourCC("VstW");
-constexpr auto chunkBankMagic = fourCC("FBCh");
-constexpr auto programMagic = fourCC("FxCk");
-constexpr auto chunkProgramMagic = fourCC("FPCh");
+constexpr auto cMagic = magic("CcnK");
+constexpr auto bankMagic = magic("FxBk");
+constexpr auto privateChunkId = magic("VstW");
+constexpr auto chunkBankMagic = magic("FBCh");
+constexpr auto programMagic = magic("FxCk");
+constexpr auto chunkProgramMagic = magic("FPCh");
+
+static_assert(cMagic == 0x43636e4b && bankMagic == 0x4678426b
+              && privateChunkId == 0x56737457 && chunkBankMagic == 0x46424368
+              && programMagic == 0x4678436b && chunkProgramMagic == 0x46504368);
 
 // IO::BigEndianStream over a view: a failed read leaves the reader failed.
 class BigEndianReader
@@ -115,12 +110,7 @@ public:
         if (!raw)
             return std::nullopt;
 
-        auto value = uint32_t {0};
-
-        for (auto c: *raw)
-            value = (value << 8) | static_cast<uint8_t>(c);
-
-        return static_cast<int32_t>(value);
+        return static_cast<int32_t>(ByteOrder::loadU32BE(bytesAt(*raw, 0)));
     }
 
     std::optional<float> f32()

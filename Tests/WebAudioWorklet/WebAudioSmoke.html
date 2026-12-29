@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>@SMOKE_TARGET@</title>
+</head>
+<body>
+<script>
+  // ?refuse: every AudioWorklet fails to start (CustomBackend-WebAudioWorklet.js).
+  globalThis.makeAsoundRefuseWorklet = location.search.includes('refuse');
+
+  // A load error never reaches the program's own report.
+  const fail = (text) => fetch('/done', {method: 'POST',
+      body: JSON.stringify({passed: false, text})});
+  addEventListener('error', (event) => fail('page error: ' + event.message));
+  addEventListener('unhandledrejection',
+      (event) => fail('unhandled rejection: ' + event.reason));
+</script>
+<script src="@SMOKE_TARGET@.js"></script>
+</body>
+</html>

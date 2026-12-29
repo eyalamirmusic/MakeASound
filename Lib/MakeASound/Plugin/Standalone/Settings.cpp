@@ -1,22 +1,17 @@
 #include "Settings.h"
+#include "PersistentStorage.h"
 
 #include <eacp/Core/Utils/FilePath.h>
 #include <eacp/Core/Utils/Files.h>
+#include <eacp/Core/Utils/Strings.h>
 
 #include <algorithm>
-#include <cctype>
 
 namespace MakeASound::Standalone
 {
 
 namespace
 {
-bool isBlank(const std::string& text)
-{
-    return std::ranges::all_of(text,
-                               [](unsigned char c) { return std::isspace(c) != 0; });
-}
-
 const DeviceInfo* findDevice(const Vector<DeviceInfo>& devices,
                              const std::string& name,
                              bool input)
@@ -41,6 +36,10 @@ std::optional<StreamParameters>
 
     if (device == nullptr)
         return fallback;
+
+    if (device->backend == Backend::ASIO)
+        return StreamParameters(
+            *device, input, saved->nChannels, saved->firstChannel);
 
     auto available = input ? device->inputChannels : device->outputChannels;
     auto count = std::clamp(saved->nChannels, 1, available);
@@ -68,7 +67,7 @@ std::optional<Settings> loadSettings(const std::string& path)
     {
         auto text = eacp::Files::readFile(path);
 
-        if (isBlank(text))
+        if (eacp::Strings::trimmedView(text).empty())
             return std::nullopt;
 
         auto json = Miro::Json::getParsedValue(text);
@@ -93,6 +92,7 @@ bool saveSettings(const std::string& path, const Settings& settings)
             reinterpret_cast<const std::uint8_t*>(text.data()), text.size());
 
         eacp::Files::writeFileAtomically(path, bytes);
+        flushPersistentStorage();
         return true;
     }
     catch (...)

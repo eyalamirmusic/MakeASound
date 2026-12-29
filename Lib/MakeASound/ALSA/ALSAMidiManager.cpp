@@ -1,5 +1,6 @@
 #include "ALSAMidiManager.h"
-#include "../MIDI/MIDI.h"
+
+#include <eacp/Core/Utils/Time.h>
 
 #include <poll.h>
 #include <sys/eventfd.h>
@@ -15,34 +16,17 @@ namespace MakeASound::ALSA
 {
 namespace
 {
-// How long the input thread waits for something to happen before it looks at the
-// clock. The SysEx timeout is measured on that thread, so a dump left hanging by
-// a pulled cable is abandoned within one of these.
 constexpr auto pollTimeoutMs = 100;
 
-// How often the sweeper turns what the input thread left behind into
-// notifications. One sweep per interval, so a host that stopped draining costs a
-// few notifications a second rather than one per dropped message.
-constexpr auto sweepInterval = std::chrono::milliseconds {100};
+constexpr auto sweepInterval = eacp::Time::MS {100};
 
-// How long the host waits for the input thread to answer a park. It answers
-// within a poll's return; this is only here so a thread that died cannot take
-// the thread that asked with it.
-constexpr auto parkTimeout = std::chrono::milliseconds {2000};
-constexpr auto parkPollInterval = std::chrono::microseconds {200};
+constexpr auto parkTimeout = eacp::Time::MS {2000};
 
-// Room for a large dump to arrive as one event rather than a run of them. The
-// library allocates it once, here, rather than on the input thread.
 constexpr auto inputBufferBytes = 128 * 1024;
 
-// All the encoder ever sees is a short message: a dump goes out pointing at the
-// caller's own bytes instead.
 constexpr auto encoderBufferBytes = 256;
 
-// alsa-lib writes its own diagnostics to stderr through a process-wide hook. A
-// machine with no sequencer is an ordinary state here, not something to print on
-// a host's terminal, so the hook is silenced for as long as we are the one
-// calling.
+// Silences alsa-lib's process-wide stderr hook while in scope.
 struct ScopedQuietAlsa
 {
     ScopedQuietAlsa() { snd_lib_error_set_handler(&ignore); }
@@ -53,24 +37,6 @@ struct ScopedQuietAlsa
 
     static void ignore(const char*, int, const char*, int, const char*, ...) {}
 };
-
-// SysEx is the one thing convertMidi does not carry, and the queue tier only
-// takes a dump that fits an Event. Anything longer belongs in callback mode.
-std::optional<MIDI::Event> toEvent(Span<const std::uint8_t> bytes)
-{
-    if (bytes.empty())
-        return std::nullopt;
-
-    if (bytes[0] == 0xF0)
-    {
-        if (bytes.size() > MIDI::SysEx::maxBytes)
-            return std::nullopt;
-
-        return MIDI::Event::sysEx(bytes.data(), bytes.size());
-    }
-
-    return MIDI::convertMidi(bytes.data(), bytes.size());
-}
 } // namespace
 
 WakeFd::WakeFd()
@@ -108,9 +74,6 @@ void WakeFd::clear() noexcept
 
 InputPort::~InputPort()
 {
-    // The input thread is parked for as long as this runs, so unsubscribing is
-    // all there is to do: nothing can be inside receive() for storage that is
-    // about to go away with the rest of this object.
     if (seq == nullptr)
         return;
 
@@ -118,71 +81,6 @@ InputPort::~InputPort()
         snd_seq_delete_port(seq, seqPort);
     else if (source.isValid() && sharedInputPort >= 0)
         snd_seq_disconnect_from(seq, sharedInputPort, source.client, source.port);
-}
-
-void InputPort::open(int bytesForSysEx, MidiTimePoint epochToUse, SharedState& state)
-{
-    shared = &state;
-    epoch = epochToUse;
-
-    sysExStorage.resize(static_cast<std::size_t>(bytesForSysEx));
-    parser.setSysExBuffer(Span<std::uint8_t>(sysExStorage));
-
-    // One mode's storage, never both. The callback's message never outgrows the
-    // dump the parser can assemble, so reserving here is what keeps assign() off
-    // the heap on the input thread; queue mode has no use for it, and callback
-    // mode none for the queue.
-    if (callback)
-        scratch.bytes.reserve(sysExStorage.size());
-    else
-        queue.create();
-}
-
-void InputPort::receive(Span<const std::uint8_t> bytes, MidiTimePoint timestamp)
-{
-    auto flags = shared->ignoredTypes.load(std::memory_order_relaxed);
-    parser.setIgnoredTypes((flags & ignoreClockFlag) != 0,
-                           (flags & ignoreActiveSenseFlag) != 0);
-
-    auto onMessage = [this](const MidiMessageView& message) { deliver(message); };
-
-    auto onDropped = [this](int)
-    { shared->droppedSysEx.store(true, std::memory_order_relaxed); };
-
-    parser.feed(bytes, timestamp, onMessage, onDropped);
-}
-
-void InputPort::tick(MidiTimePoint timestamp)
-{
-    receive({}, timestamp);
-}
-
-void InputPort::deliver(const MidiMessageView& message)
-{
-    if (callback)
-    {
-        scratch.timestamp =
-            std::chrono::duration<double>(message.timestamp - epoch).count();
-
-        scratch.bytes.assign(message.bytes.begin(), message.bytes.end());
-        callback(scratch);
-        return;
-    }
-
-    auto typed = toEvent(message.bytes);
-
-    if (!typed)
-    {
-        if (!message.bytes.empty() && message.bytes[0] == 0xF0)
-            shared->droppedSysEx.store(true, std::memory_order_relaxed);
-
-        return;
-    }
-
-    auto event = MidiInputEvent {portId, *typed, message.timestamp};
-
-    if (!queue->push(event))
-        shared->overflowed.store(true, std::memory_order_relaxed);
 }
 
 MidiManager::Parked::Parked(MidiManager& owner)
@@ -197,8 +95,7 @@ MidiManager::Parked::~Parked()
 }
 
 MidiManager::MidiManager()
-    : epoch(std::chrono::steady_clock::now())
-    , queueEpoch(epoch)
+    : queueEpoch(epoch)
 {
     start();
 }
@@ -214,15 +111,10 @@ void MidiManager::start()
 {
     auto quiet = ScopedQuietAlsa {};
 
-    // One client for the process, speaking both ways: a subscription is how a
-    // port is opened here, and both directions go through the same handle.
     auto result = snd_seq_open(&seq, "default", SND_SEQ_OPEN_DUPLEX, 0);
 
     if (result < 0)
     {
-        // A machine with no sequencer - a container with no /dev/snd/seq, a
-        // kernel with no snd-seq - is an ordinary state, reported rather than
-        // raised. isAvailable() is false and everything else is a no-op.
         seq = nullptr;
         record(result);
         return;
@@ -244,8 +136,6 @@ void MidiManager::start()
         return;
     }
 
-    // Every message keeps its own status byte, so what the parser sees is the
-    // wire and not a stream leaning on a status it was never handed.
     snd_midi_event_no_status(decoder, 1);
 
     startQueue();
@@ -270,15 +160,13 @@ void MidiManager::start()
         return;
     }
 
-    // Hotplug is a subscription like any other: the system client announces
-    // every port that comes and goes on this one.
     snd_seq_connect_from(
         seq, inputPort, SND_SEQ_CLIENT_SYSTEM, SND_SEQ_PORT_SYSTEM_ANNOUNCE);
 
     running.store(true);
 
-    inputThread = std::thread([this] { runInput(); });
-    sweeper = std::thread([this] { runSweeper(); });
+    inputThread.start([this] { runInput(); });
+    sweeper.start([this] { runSweeper(); });
 
     record(0);
 }
@@ -287,13 +175,16 @@ void MidiManager::stop()
 {
     running.store(false);
     wake.signal();
-    sweepSignal.notify_all();
+    sweepSignal.notifyAll();
 
-    if (inputThread.joinable())
-        inputThread.join();
+    {
+        auto lock = eacp::Threads::ScopedLock(parkMutex);
+    }
 
-    if (sweeper.joinable())
-        sweeper.join();
+    parkSignal.notifyAll();
+
+    inputThread.join();
+    sweeper.join();
 
     if (seq != nullptr)
     {
@@ -337,8 +228,6 @@ void MidiManager::startQueue()
 
     if (queueId < 0)
     {
-        // Without a queue the kernel stamps nothing and arrivals fall back to
-        // the moment they are read.
         queueId = -1;
         return;
     }
@@ -362,8 +251,6 @@ void MidiManager::startQueue()
     auto elapsed = std::chrono::seconds {time->tv_sec}
                    + std::chrono::nanoseconds {time->tv_nsec};
 
-    // Where the queue's clock read zero, taken once: both it and steady_clock
-    // are the machine's monotonic one, so the pair never drifts apart.
     queueEpoch = now - std::chrono::duration_cast<MidiTimePoint::duration>(elapsed);
 }
 
@@ -416,10 +303,16 @@ void MidiManager::runInput()
     {
         if (parkRequested.load(std::memory_order_acquire))
         {
+            auto lock = eacp::Threads::ScopedLock(parkMutex);
             parked.store(true, std::memory_order_release);
+            parkSignal.notifyAll();
 
-            while (parkRequested.load(std::memory_order_acquire))
-                std::this_thread::sleep_for(parkPollInterval);
+            parkSignal.wait(lock,
+                            [this]
+                            {
+                                return !parkRequested.load(std::memory_order_acquire)
+                                       || !running.load();
+                            });
 
             parked.store(false, std::memory_order_release);
             continue;
@@ -442,8 +335,6 @@ void MidiManager::processEvents()
 {
     snd_seq_event_t* event = nullptr;
 
-    // Asking what is pending fetches without blocking, which is what keeps this
-    // thread out of a read it would have to be woken from.
     while (snd_seq_event_input_pending(seq, 1) > 0)
     {
         if (snd_seq_event_input(seq, &event) < 0 || event == nullptr)
@@ -457,13 +348,13 @@ void MidiManager::handleEvent(const snd_seq_event_t& event)
 {
     if (isPortAdded(event))
     {
-        shared.hotplug.push(MidiNotification::PortAdded);
+        hotplug.push(MidiNotification::PortAdded);
         return;
     }
 
     if (isPortRemoved(event))
     {
-        shared.hotplug.push(MidiNotification::PortRemoved);
+        hotplug.push(MidiNotification::PortRemoved);
         return;
     }
 
@@ -478,15 +369,13 @@ void MidiManager::handleEvent(const snd_seq_event_t& event)
     if (bytes.empty())
         return;
 
-    port->receive(bytes, toTimePoint(event, queueEpoch));
+    port->pipe.feed(bytes, toTimePoint(event, queueEpoch));
 }
 
 InputPort* MidiManager::findPort(const snd_seq_event_t& event)
 {
     for (auto& port: inputs)
     {
-        // A port of our own is told by where the event landed; a subscription
-        // shares one port with every other, so it is told by where it came from.
         if (port->seqPort >= 0)
         {
             if (port->seqPort == event.dest.port)
@@ -508,7 +397,7 @@ void MidiManager::tickPorts()
     auto now = std::chrono::steady_clock::now();
 
     for (auto& port: inputs)
-        port->tick(now);
+        port->pipe.feed({}, now);
 }
 
 void MidiManager::runSweeper()
@@ -516,8 +405,8 @@ void MidiManager::runSweeper()
     while (running.load())
     {
         {
-            auto lock = std::unique_lock(sweepMutex);
-            sweepSignal.wait_for(
+            auto lock = eacp::Threads::ScopedLock(sweepMutex);
+            sweepSignal.waitFor(
                 lock, sweepInterval, [this] { return !running.load(); });
         }
 
@@ -529,56 +418,41 @@ void MidiManager::publishFlags()
 {
     auto notification = MidiNotification {};
 
-    while (shared.hotplug.pop(notification))
+    while (hotplug.pop(notification))
         notifyHost(notification);
 
-    if (shared.overflowed.exchange(false))
-        notifyHost(MidiNotification::QueueOverflow);
-
-    if (shared.droppedSysEx.exchange(false))
-        notifyHost(MidiNotification::SysExDropped);
+    publishInputFlags();
 }
 
 void MidiManager::park()
 {
-    // A host that opens or closes a port from inside its own MIDI callback is
-    // already on the thread it would otherwise be waiting for.
-    if (!running.load() || std::this_thread::get_id() == inputThread.get_id())
+    if (!running.load() || inputThread.isCurrentThread())
         return;
 
     parkRequested.store(true, std::memory_order_release);
     wake.signal();
 
-    auto deadline = std::chrono::steady_clock::now() + parkTimeout;
-
-    while (!parked.load(std::memory_order_acquire))
-    {
-        if (!running.load() || std::chrono::steady_clock::now() > deadline)
-            return;
-
-        std::this_thread::sleep_for(parkPollInterval);
-    }
+    auto lock = eacp::Threads::ScopedLock(parkMutex);
+    parkSignal.waitFor(
+        lock,
+        parkTimeout,
+        [this]
+        { return parked.load(std::memory_order_acquire) || !running.load(); });
 }
 
 void MidiManager::resume()
 {
-    parkRequested.store(false, std::memory_order_release);
+    {
+        auto lock = eacp::Threads::ScopedLock(parkMutex);
+        parkRequested.store(false, std::memory_order_release);
+    }
+
+    parkSignal.notifyAll();
 }
 
 Error MidiManager::record(int result)
 {
     return record(getError(result));
-}
-
-Error MidiManager::record(Error error)
-{
-    lastError.store(error, std::memory_order_relaxed);
-    return error;
-}
-
-Error MidiManager::getLastError() const
-{
-    return lastError.load(std::memory_order_relaxed);
 }
 
 bool MidiManager::isAvailable() const
@@ -624,46 +498,18 @@ Address MidiManager::resolveOutput(int portId)
     return outputAddresses.get(index);
 }
 
-void MidiManager::setIgnoredTypes(bool clock, bool activeSense)
-{
-    MidiBackend::setIgnoredTypes(clock, activeSense);
-
-    auto flags = static_cast<std::uint8_t>(
-        (clock ? ignoreClockFlag : 0) | (activeSense ? ignoreActiveSenseFlag : 0));
-
-    shared.ignoredTypes.store(flags, std::memory_order_relaxed);
-}
-
 InputPort* MidiManager::createInput(int portId, const MidiInputCallback& cb)
 {
-    // Built before the lock is taken: open() sizes the port's buffers, and the
-    // drain has better things to do than wait behind that.
-    auto port = EA::makeOwned<InputPort>();
+    auto port = makeInput(portId, cb);
 
-    port->portId = portId;
-    port->callback = cb;
     port->seq = seq;
     port->sharedInputPort = inputPort;
-    port->open(getMaxSysExBytes(), epoch, shared);
 
-    auto* created = port.get();
-
-    auto lock = ScopedSpinLock(inputsLock);
-    inputs.add(std::move(port));
-
-    return created;
-}
-
-void MidiManager::removeInput(int portId)
-{
-    auto lock = ScopedSpinLock(inputsLock);
-    inputs.eraseIf([portId](auto& p) { return p->portId == portId; });
+    return addInput(std::move(port));
 }
 
 Error MidiManager::openInput(int portId, const MidiInputCallback& cb)
 {
-    // A virtual port's id, which no system port answers to. Rejected before the
-    // close below, which would otherwise take that virtual port with it.
     if (portId < 0)
         return record(Error::INVALID_PARAMETER);
 
@@ -680,8 +526,6 @@ Error MidiManager::openInput(int portId, const MidiInputCallback& cb)
     auto parking = Parked {*this};
     auto* port = createInput(portId, cb);
 
-    // Opening a port here is subscribing to it: what it reads reaches everyone
-    // who asked, us included, until the subscription goes away.
     auto result = snd_seq_connect_from(seq, inputPort, address.client, address.port);
 
     if (result < 0)
@@ -706,8 +550,6 @@ std::optional<int> MidiManager::openVirtualInput(const std::string& name,
 
     auto parking = Parked {*this};
 
-    // A virtual input is a port of ours that anything in the system may send to,
-    // which is what makes it the loopback a machine with no hardware still has.
     auto seqPort =
         createPort(name, SND_SEQ_PORT_CAP_WRITE | SND_SEQ_PORT_CAP_SUBS_WRITE, true);
 
@@ -735,50 +577,7 @@ void MidiManager::closeInput(int portId)
 void MidiManager::closeAllInputs()
 {
     auto parking = Parked {*this};
-    auto lock = ScopedSpinLock(inputsLock);
-
-    inputs.clear();
-}
-
-bool MidiManager::isInputOpen(int portId) const
-{
-    for (auto& p: inputs)
-        if (p->portId == portId)
-            return true;
-
-    return false;
-}
-
-Vector<int> MidiManager::getOpenInputPorts() const
-{
-    auto result = Vector<int> {};
-    result.reserve(inputs.size());
-
-    for (auto& p: inputs)
-        result.add(p->portId);
-
-    return result;
-}
-
-void MidiManager::drainMessages(Vector<MidiInputEvent>& out)
-{
-    // Contended only while a port is opening or closing, and this is the audio
-    // thread: the events keep, so the block gives up its turn instead.
-    auto lock = ScopedTryLock(inputsLock);
-
-    if (!lock.held)
-        return;
-
-    auto event = MidiInputEvent {};
-
-    for (auto& port: inputs)
-    {
-        if (port->callback)
-            continue;
-
-        while (port->queue->pop(event))
-            out.add(event);
-    }
+    removeAllInputs();
 }
 
 Error MidiManager::openOutput(int portId)
@@ -852,7 +651,6 @@ int MidiManager::getSendPort() const
 
 Error MidiManager::sendMessage(const std::uint8_t* bytes, std::size_t size)
 {
-    // Sending to nothing used to succeed silently, which reads as a dead cable.
     if (!isOutputOpen())
         return record(Error::INVALID_USE);
 
@@ -862,8 +660,6 @@ Error MidiManager::sendMessage(const std::uint8_t* bytes, std::size_t size)
     auto message = Span<const std::uint8_t>(bytes, static_cast<int>(size));
     auto sent = 0;
 
-    // A dump of any size goes out as a run of stack-built events, so nothing
-    // here reaches the heap and nothing outlives the call.
     while (sent < message.size())
     {
         auto event = snd_seq_event_t {};
@@ -876,8 +672,6 @@ Error MidiManager::sendMessage(const std::uint8_t* bytes, std::size_t size)
         snd_seq_ev_set_subs(&event);
         snd_seq_ev_set_direct(&event);
 
-        // Through the library's own buffer rather than output_direct, which
-        // grows a scratch buffer of its own the first time it is handed a dump.
         auto result = snd_seq_event_output(seq, &event);
 
         if (result < 0)
@@ -886,8 +680,6 @@ Error MidiManager::sendMessage(const std::uint8_t* bytes, std::size_t size)
         sent += taken;
     }
 
-    // Nothing is on its way until this: the send is synchronous, as the façade
-    // says, and the events reach the kernel in the order they were built.
     return record(snd_seq_drain_output(seq));
 }
 

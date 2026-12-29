@@ -1,12 +1,14 @@
 #include "StandaloneApp.h"
+#include "AppCommands.h"
 #include "EditorWindow.h"
 #include "TypingKeyboard.h"
+#include "../UI/EditorGeometry.h"
 
-#include <eacp/Graphics/Menu/Menu.h>
 #include <eacp/Graphics/Window/Window.h>
+#include <eacp/Core/Threads/AsyncScope.h>
 #include <eacp/Core/Threads/Timer.h>
 
-#include <cmath>
+#include <memory>
 
 namespace MakeASound::Standalone
 {
@@ -53,11 +55,11 @@ struct StandaloneApp::Shell
     void typeKey(const Graphics::KeyEvent& event);
 
     void createEditorWindow();
-    void createSettingsWindow();
     void installMenuBar();
 
     void toggleTyping();
-    void showSettings() const;
+    void showSettings();
+    void closeSettings();
 
     StandaloneHost& host;
 
@@ -67,13 +69,15 @@ struct StandaloneApp::Shell
     OwningPointer<Editor> editor;
     OwningPointer<Graphics::Window> editorWindow;
 
-    SettingsPanel panel {host.devices(),
-                         host.midi(),
-                         SettingsPanelOptions::forLayout(host.busLayout())};
+    // Only while shown: made by showSettings, destroyed once the window closes.
+    // The window goes before the panel it shows.
+    OwningPointer<SettingsPanel> panel;
     OwningPointer<Graphics::Window> settingsWindow;
 
     KeyRouter keys {*this};
     EditorWindowHost editorHost {*this};
+
+    eacp::Threads::AsyncScope asyncScope;
 
     // Reopens a picked MIDI port plugged back in. Last, so it stops first.
     eacp::Threads::Timer pollTimer {[this] { pollHost(panel, host); }, pollHz};
@@ -99,12 +103,8 @@ void StandaloneApp::Shell::KeyRouter::windowActivationChanged(bool isKey)
 bool StandaloneApp::Shell::EditorWindowHost::resizeEditor(EditorSize size)
 {
     auto& window = *shell.editorWindow;
-    window.setSize(
-        {static_cast<float>(size.width), static_cast<float>(size.height)});
-
-    auto actual = window.getSize();
-    return std::lround(actual.x) == size.width
-           && std::lround(actual.y) == size.height;
+    window.setSize(toPoint(size));
+    return toEditorSize(window.getSize()) == size;
 }
 
 bool StandaloneApp::Shell::EditorWindowHost::unhandledKey(
@@ -128,17 +128,33 @@ StandaloneApp::Shell::Shell(StandaloneHost& hostToUse)
     typingEnabled = host.hasMidiInput();
 
     createEditorWindow();
-    createSettingsWindow();
     installMenuBar();
 }
 
 StandaloneApp::Shell::~Shell()
 {
+    closeSettings();
     editorWindow->events.input.removeListener(keys);
-    settingsWindow->events.input.removeListener(keys);
 
     editor->onRemoved();
     editor->setHost(nullptr);
+}
+
+void StandaloneApp::Shell::installMenuBar()
+{
+    auto actions = AppCommands {};
+    actions.appName = std::string(host.plugin().name());
+    actions.showSettings = [this] { showSettings(); };
+    actions.resetPlugin = [this] { host.resetPlugin(); };
+    actions.resetAudioAndMidi = [this] { resetAudioAndMidi(panel, host); };
+
+    if (host.hasMidiInput())
+    {
+        actions.toggleTyping = [this] { toggleTyping(); };
+        actions.isTyping = [this] { return typingEnabled; };
+    }
+
+    installAppMenu(actions, *editorWindow);
 }
 
 void StandaloneApp::Shell::createEditorWindow()
@@ -154,64 +170,43 @@ void StandaloneApp::Shell::createEditorWindow()
     editor->onAttached();
 }
 
-void StandaloneApp::Shell::createSettingsWindow()
+// Closing the window only hides it, so it is destroyed from the message loop
+// rather than inside the platform's close handling.
+void StandaloneApp::Shell::showSettings()
 {
-    connectSettings(panel, host);
+    if (settingsWindow == nullptr)
+    {
+        panel =
+            createSettings(host, SettingsPanelOptions::forLayout(host.busLayout()));
 
-    auto options = Graphics::WindowOptions {};
-    options.title = "Audio / MIDI Settings";
-    options.width = panel.preferredWidth();
-    options.height = panel.preferredHeight();
-    options.isPrimary = false;
-    options.hidesOnClose = true;
-    removeResizable(options);
+        auto options = Graphics::WindowOptions {};
+        options.title = "Audio / MIDI Settings";
+        options.width = panel->preferredWidth();
+        options.height = panel->preferredHeight();
+        options.isPrimary = false;
+        options.hidesOnClose = true;
+        removeResizable(options);
 
-    settingsWindow = EA::makeOwned<Graphics::Window>(options);
-    settingsWindow->setContentView(panel);
-    settingsWindow->setVisible(false);
-    settingsWindow->events.input.addListener(keys);
+        settingsWindow = EA::makeOwned<Graphics::Window>(options);
+        settingsWindow->setContentView(*panel);
+        settingsWindow->events.input.addListener(keys);
+        settingsWindow->events.onHidden = [this]
+        { asyncScope.call([this] { closeSettings(); }); };
+    }
+
+    settingsWindow->setVisible(true);
+    settingsWindow->toFront();
 }
 
-void StandaloneApp::Shell::installMenuBar()
+void StandaloneApp::Shell::closeSettings()
 {
-    using Graphics::commandKey;
-    using Graphics::MenuItem;
+    if (settingsWindow == nullptr)
+        return;
 
-    auto name = std::string(host.plugin().name());
-    auto appMenu = Graphics::standardApplicationMenu(name);
-
-    // Below "About" and its separator.
-    auto at = appMenu.items.size() >= 2 ? 2 : appMenu.items.size();
-
-    appMenu.items.insert(
-        at++,
-        MenuItem::withAction(
-            "Audio / MIDI Settings…", [this] { showSettings(); }, commandKey(",")));
-
-    if (host.hasMidiInput())
-        appMenu.items.insert(at++,
-                             MenuItem::withCheckableAction(
-                                 "Computer MIDI Keyboard",
-                                 [this] { toggleTyping(); },
-                                 [this] { return typingEnabled; },
-                                 commandKey("k")));
-
-    appMenu.items.insert(at++, MenuItem::separator());
-
-    appMenu.items.insert(at++,
-                         MenuItem::withAction("Reset Plugin to Defaults",
-                                              [this] { host.resetPlugin(); }));
-
-    appMenu.items.insert(at++,
-                         MenuItem::withAction("Reset Audio / MIDI Settings",
-                                              [this]
-                                              { resetAudioAndMidi(panel, host); }));
-
-    appMenu.items.insert(at++, MenuItem::separator());
-
-    auto bar = Graphics::MenuBar {};
-    bar.add(std::move(appMenu));
-    Graphics::setApplicationMenuBar(bar, *editorWindow);
+    settingsWindow->events.input.removeListener(keys);
+    settingsWindow.reset();
+    panel.reset();
+    host.cancelBackendSwitch();
 }
 
 void StandaloneApp::Shell::toggleTyping()
@@ -220,12 +215,6 @@ void StandaloneApp::Shell::toggleTyping()
 
     if (!typingEnabled)
         typing.allNotesOff();
-}
-
-void StandaloneApp::Shell::showSettings() const
-{
-    settingsWindow->setVisible(true);
-    settingsWindow->toFront();
 }
 
 } // namespace MakeASound::Standalone

@@ -2,6 +2,8 @@
 
 #include "Parameter.h"
 
+#include <eacp/Core/Utils/Strings.h>
+
 #include <atomic>
 #include <cmath>
 #include <utility>
@@ -82,12 +84,16 @@ public:
 private:
     std::optional<bool> parseState(std::string_view text) const
     {
-        auto word = trim(text);
+        using eacp::Strings::equalsCaseInsensitive;
 
-        if (equalsIgnoringCase(word, onText) || equalsIgnoringCase(word, "true"))
+        auto word = eacp::Strings::trimmedView(text);
+
+        if (equalsCaseInsensitive(word, onText)
+            || equalsCaseInsensitive(word, "true"))
             return true;
 
-        if (equalsIgnoringCase(word, offText) || equalsIgnoringCase(word, "false"))
+        if (equalsCaseInsensitive(word, offText)
+            || equalsCaseInsensitive(word, "false"))
             return false;
 
         if (auto number = parseNumber(text); number && std::isfinite(*number))

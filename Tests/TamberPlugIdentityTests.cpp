@@ -10,12 +10,12 @@
 
 #include <NanoTest/NanoTest.h>
 #include <eacp/Core/Threads/EventLoop.h>
+#include <eacp/Core/Threads/Thread.h>
 
 #include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
-#include <thread>
 
 namespace TamberPlugIdentityTests
 {
@@ -166,7 +166,7 @@ auto tPlugAsNativeOffThread =
     auto port = wrap(plugPort<NotedSVFPort>());
     auto& state = static_cast<NotedSVFPort&>(port->plugin()).state;
     auto taken = false;
-    std::thread([&] { taken = port->loadForeignState(foreign); }).join();
+    eacp::Threads::Thread([&] { taken = port->loadForeignState(foreign); }).join();
 
     check(taken);
     check(TamberPlugFixtures::holdsSVFValues(state.params));
@@ -174,7 +174,8 @@ auto tPlugAsNativeOffThread =
 
     // A save from another thread carries them.
     auto saved = std::string();
-    std::thread([&] { saved = port->saveState(StateContext::Session); }).join();
+    eacp::Threads::Thread([&] { saved = port->saveState(StateContext::Session); })
+        .join();
     auto reloaded = wrap(plugPort<NotedSVFPort>());
     reloaded->loadState(saved, StateContext::Session);
     check(TamberPlugFixtures::holdsSVFValues(

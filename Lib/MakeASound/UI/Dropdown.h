@@ -56,8 +56,7 @@ DropdownInfo makeSampleRateDropdown(const DeviceInfo& device, int currentRate);
 
 DropdownInfo makeBlockSizeDropdown(const Vector<int>& sizes, int currentSize);
 
-// Channel dropdowns pack (firstChannel, count) into a single int id so they
-// ride the existing DropdownInfo.
+// A channel dropdown's item ids are encodeChannelSelection() values.
 struct ChannelSelection
 {
     int firstChannel {};

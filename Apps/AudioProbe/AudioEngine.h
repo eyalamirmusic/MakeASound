@@ -5,9 +5,11 @@
 
 #include <MakeASound/MakeASound.h>
 
+#include <eacp/Core/Threads/ThreadUtils.h>
+
 #include <atomic>
+#include <cstdint>
 #include <optional>
-#include <thread>
 
 namespace AudioProbe
 {
@@ -91,7 +93,8 @@ public:
     MS::Vector<DeviceEvent> drainEvents();
 
     std::atomic<float> toneHz {220.f};
-    std::atomic<float> levelGain {0.03f};
+    // Silent until the level knob is turned up.
+    std::atomic<float> levelGain {0.f};
     std::atomic<bool> monitorInput {false};
 
 private:
@@ -110,7 +113,7 @@ private:
 
     Analyser analyser;
 
-    std::thread::id mainThread = std::this_thread::get_id();
+    std::uint64_t mainThread = eacp::Threads::currentThreadId();
     MS::SPSCQueue<DeviceEvent, 64> events;
 
     std::atomic<int> statSampleRate {0};

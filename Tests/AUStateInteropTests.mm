@@ -11,6 +11,8 @@
 
 #include <cmath>
 
+namespace AUStateInteropTests
+{
 using namespace nano;
 using namespace TestPlugins;
 
@@ -74,3 +76,4 @@ auto tAUv3ToV2 = test("AUv3/aSessionTheAUv3SavedLoadsInTheV2Component") = []
     check(near(target.plugin().params.width.getValue(), 0.8f));
 };
 } // namespace
+} // namespace AUStateInteropTests

@@ -1,17 +1,21 @@
 // Tests for the header-only realtime helpers of the device library: the
-// parameter smoother and the denormal guard.
+// parameter smoother, the denormal guard and the pending flag.
 
 #include <MakeASound/MakeASound.h>
 
 #include <NanoTest/NanoTest.h>
 
+#include <bit>
 #include <cmath>
+#include <cstdint>
+#include <thread>
 
 namespace RealtimeTests
 {
 using namespace nano;
 
 using MakeASound::Buffer;
+using MakeASound::PendingFlag;
 using MakeASound::ScopedNoDenormals;
 using MakeASound::Smoother;
 
@@ -173,6 +177,74 @@ auto tSettledGainIsFlat = test("Smoother/settledApplyGainIsAPlainMultiply") = []
             check(sample == 1.f);
 };
 
+Buffer makeRampInput(int numChannels, int numSamples)
+{
+    auto buffer = Buffer(numChannels, numSamples);
+
+    for (auto channel = 0; channel < numChannels; ++channel)
+        for (auto s = 0; s < numSamples; ++s)
+            buffer[channel][s] = std::sin(0.37f * static_cast<float>(s + channel));
+
+    return buffer;
+}
+
+void applyGainPerSample(Smoother& smoother, Buffer& buffer)
+{
+    for (auto s = 0; s < buffer.getNumSamples(); ++s)
+    {
+        auto gain = smoother.next();
+
+        for (auto channel: buffer)
+            channel[s] *= gain;
+    }
+}
+
+bool haveSameSamples(const Buffer& a, const Buffer& b)
+{
+    for (auto channel = 0; channel < a.getNumChannels(); ++channel)
+        for (auto s = 0; s < a.getNumSamples(); ++s)
+            if (std::bit_cast<std::uint32_t>(a[channel][s])
+                != std::bit_cast<std::uint32_t>(b[channel][s]))
+                return false;
+
+    return true;
+}
+
+void checkApplyGainMatchesNext(int numChannels, int numSamples, float seconds)
+{
+    auto actual = makeSmoother(seconds, 0.2f);
+    auto expected = makeSmoother(seconds, 0.2f);
+
+    for (auto target: {0.9f, -0.3f})
+    {
+        actual.setTarget(target);
+        expected.setTarget(target);
+
+        auto buffer = makeRampInput(numChannels, numSamples);
+        auto reference = Buffer::copyOf(buffer);
+        actual.applyGain(buffer);
+        applyGainPerSample(expected, reference);
+
+        check(haveSameSamples(buffer, reference));
+        check(actual.isSmoothing() == expected.isSmoothing());
+
+        for (auto s = 0; s < rampSamples; ++s)
+            check(actual.next() == expected.next());
+    }
+}
+
+auto tApplyGainMatches = test("Smoother/applyGainMatchesNextBitForBit") = []
+{
+    constexpr auto settlesAfter100Samples = 100.f / sampleRate;
+    constexpr auto settlesAfter64Samples = 64.f / sampleRate;
+
+    for (auto numChannels: {1, 2, 6})
+        for (auto numSamples: {0, 1, 7, 64, 333, 2048})
+            for (auto seconds:
+                 {0.f, settlesAfter64Samples, settlesAfter100Samples, rampSeconds})
+                checkApplyGainMatchesNext(numChannels, numSamples, seconds);
+};
+
 auto tFlushes = test("ScopedNoDenormals/flushesDenormalsToZero") = []
 {
 #if defined(MAKEASOUND_DENORMALS_X86) || defined(MAKEASOUND_DENORMALS_ARM64)
@@ -208,6 +280,50 @@ auto tNests = test("ScopedNoDenormals/innerGuardKeepsTheOuterOne") = []
 
     check(denormalProduct() == 0.f);
 #endif
+};
+
+auto tPendingTakesOnce = test("PendingFlag/raisedIsTakenOnce") = []
+{
+    auto flag = PendingFlag();
+    check(!flag.pending());
+    check(!flag.take());
+
+    flag.raise();
+    flag.raise();
+    check(flag.pending());
+    check(flag.take());
+    check(!flag.pending());
+    check(!flag.take());
+};
+
+auto tPendingClears = test("PendingFlag/clearDropsARaise") = []
+{
+    auto flag = PendingFlag();
+    flag.raise();
+    flag.clear();
+
+    check(!flag.pending());
+    check(!flag.take());
+};
+
+// What the raiser wrote before raise() is what the taker reads.
+auto tPendingPublishes = test("PendingFlag/takePublishesTheRaisersWrites") = []
+{
+    auto flag = PendingFlag();
+    auto payload = 0;
+
+    auto raiser = std::thread(
+        [&]
+        {
+            payload = 42;
+            flag.raise();
+        });
+
+    while (!flag.take())
+        std::this_thread::yield();
+
+    check(payload == 42);
+    raiser.join();
 };
 } // namespace
 } // namespace RealtimeTests

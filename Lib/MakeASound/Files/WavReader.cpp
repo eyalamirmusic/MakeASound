@@ -1,5 +1,6 @@
 #include "WavReader.h"
-#include "ByteOrder.h"
+#include "../Common/ByteOrder.h"
+#include "PresentBytes.h"
 #include "FrameReading.h"
 #include "WavFormat.h"
 
@@ -14,18 +15,15 @@ namespace WavParsing
 {
 using Detail::PresentBytes;
 
-// Limits on what a file can make open() hold, whatever its chunk sizes say: the
-// bytes read of a format chunk (the extensible form's 40 are all this reader
-// uses), the bytes of one metadata chunk (a larger one is skipped), the number of
-// metadata chunks kept, and the entries kept from one LIST.
 constexpr auto formatBytesUsed = std::int64_t {40};
+constexpr auto ds64SizesBytes = 28u;
 constexpr auto maxMetadataChunkBytes = std::int64_t {16} << 20;
 constexpr auto maxMetadataChunks = 4096;
 constexpr auto maxListEntries = 4096;
 
 FourCC fourCCAt(const std::uint8_t* bytes) noexcept
 {
-    return FourCC::fromLittleEndian(Detail::loadU32LE(bytes));
+    return FourCC::fromLittleEndian(ByteOrder::loadU32LE(bytes));
 }
 
 struct Format
@@ -47,7 +45,6 @@ bool isFloatDepth(int bits) noexcept
     return bits == 32 || bits == 64;
 }
 
-// A format chunk this reader decodes (section 5.2 of the behaviour spec), or false.
 bool parseFormat(PresentBytes payload, Format& format) noexcept
 {
     if (payload.size < 16)
@@ -186,9 +183,7 @@ Cue parseCue(PresentBytes payload)
     return cue;
 }
 
-// Calls visit(id, entryPayload) for each sub-chunk of a LIST after its type, until
-// the visitor has kept maxListEntries of them (it returns whether it kept one), so
-// a list of many empty entries cannot cost a struct each without limit.
+// visit(id, entry) returns whether it kept the entry.
 template <typename Visitor>
 void forEachListEntry(PresentBytes payload, Visitor&& visit)
 {
@@ -263,8 +258,6 @@ Chunk parseList(PresentBytes payload)
         return data;
     }
 
-    // Too short for a type, or a type this reader does not parse: the bytes as
-    // they are, type included.
     return RawChunk {"LIST", {payload.bytes, payload.bytes + payload.size}};
 }
 
@@ -282,15 +275,12 @@ Acid parseAcid(PresentBytes payload) noexcept
     return acid;
 }
 
-// Chunks that carry nothing for the caller: header space and sizes.
 bool isSkipped(FourCC id) noexcept
 {
     return id == FourCC("ds64") || id == FourCC("JUNK") || id == FourCC("junk")
            || id == FourCC("PAD ") || id == FourCC("fact");
 }
 
-// A metadata chunk as its struct, or a RawChunk for an id this reader does not
-// parse.
 Chunk parseChunk(FourCC id, const std::vector<std::uint8_t>& bytes)
 {
     auto payload = PresentBytes {bytes.data(), (std::int64_t) bytes.size()};
@@ -381,19 +371,18 @@ bool WavReader::open(ByteSource& newSource)
 
     if (isRF64)
     {
-        // The ds64 chunk must come first, with its 28 bytes of sizes present.
         std::uint8_t ds64[36];
 
         if (newSource.read(12, ds64) != 36 || fourCCAt(ds64) != FourCC("ds64")
-            || Detail::loadU32LE(ds64 + 4) < 28)
+            || ByteOrder::loadU32LE(ds64 + 4) < ds64SizesBytes)
             return false;
 
-        limit = Detail::walkLimit(Detail::loadU64LE(ds64 + 8), total);
-        ds64DataSize = Detail::loadU64LE(ds64 + 16);
+        limit = Detail::walkLimit(ByteOrder::loadU64LE(ds64 + 8), total);
+        ds64DataSize = ByteOrder::loadU64LE(ds64 + 16);
     }
     else
     {
-        auto riffSize = Detail::loadU32LE(header + 4);
+        auto riffSize = ByteOrder::loadU32LE(header + 4);
 
         if (riffSize != Detail::sizeUnknown)
             limit = Detail::walkLimit(riffSize, total);
@@ -415,7 +404,7 @@ bool WavReader::open(ByteSource& newSource)
             break;
 
         auto id = fourCCAt(chunkHeader);
-        auto size = (std::uint64_t) Detail::loadU32LE(chunkHeader + 4);
+        auto size = (std::uint64_t) ByteOrder::loadU32LE(chunkHeader + 4);
         auto payload = pos + 8;
         auto room = (std::uint64_t) (limit - payload);
         auto available = (std::int64_t) std::min(size, room);
@@ -427,20 +416,18 @@ bool WavReader::open(ByteSource& newSource)
                 dataSeen = true;
                 dataStart = payload;
 
-                // Data is measured against the whole source, not the walk limit,
-                // so a file whose RIFF size is wrong still reads its samples.
-                auto there = (std::uint64_t) (total - payload);
+                auto bytesToSourceEnd = (std::uint64_t) (total - payload);
 
                 if (!isRF64 && size == Detail::sizeUnknown)
                 {
-                    dataPresent = (std::int64_t) there;
+                    dataPresent = (std::int64_t) bytesToSourceEnd;
                     break;
                 }
 
                 if (isRF64 && size == Detail::sizeUnknown)
                     size = ds64DataSize;
 
-                dataPresent = (std::int64_t) std::min(size, there);
+                dataPresent = (std::int64_t) std::min(size, bytesToSourceEnd);
             }
         }
         else if (id == FourCC("fmt "))
@@ -461,8 +448,9 @@ bool WavReader::open(ByteSource& newSource)
             metadata.chunks.push_back(parseChunk(id, bytes));
         }
 
-        // A chunk that runs to or past the limit is the last one.
-        if (size >= room)
+        auto isLastChunk = size >= room;
+
+        if (isLastChunk)
             break;
 
         pos = payload + (std::int64_t) size + (std::int64_t) (size & 1);

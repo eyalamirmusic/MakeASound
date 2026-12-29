@@ -24,10 +24,11 @@ void describeAU(const ModuleDescription& module,
                 Lines& out)
 {
     auto component = MakeASound::AU::componentInfoFor(module, plugin);
-    out.push_back(print("au component {} {} {}",
-                        fourCC(component.type).c_str(),
-                        fourCC(component.subtype).c_str(),
-                        fourCC(component.manufacturer).c_str()));
+    out.push_back(
+        print("au component {} {} {}",
+              FourCC::fromUint32(component.type).toString().c_str(),
+              FourCC::fromUint32(component.subtype).toString().c_str(),
+              FourCC::fromUint32(component.manufacturer).toString().c_str()));
 
     auto wrapper = PluginWrapper(
         plugin.create(), PluginFormat::AU, parameterIdentityFor(plugin));

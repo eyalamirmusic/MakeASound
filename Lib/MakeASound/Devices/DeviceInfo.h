@@ -13,8 +13,6 @@
 namespace MakeASound
 {
 
-// The system audio API a device is reached through. The same hardware appears
-// under each API the machine offers, with different latency and channel counts;
 // Unknown means "let the backend pick".
 enum class Backend
 {
@@ -32,31 +30,31 @@ enum class Backend
     AAudio,
     OpenSL,
     WebAudio,
-    Null
+    Null,
+    // Needs a THREADS build and a cross-origin isolated page.
+    AudioWorklet,
+    // Windows builds with MAKEASOUND_ENABLE_ASIO; NOT_SUPPORTED elsewhere.
+    ASIO
 };
 
 // Display spelling — "Core Audio", not "CoreAudio". Empty for Backend::Unknown.
 std::string getBackendName(Backend backend);
 
-// Matches both spellings — getBackendName's and the enumerator's — ignoring case,
-// spaces and punctuation: "Core Audio", "coreaudio" and "core-audio" all match.
+// Ignores case, spaces and punctuation: "Core Audio" and "core-audio" both match.
 std::optional<Backend> getBackendFromName(std::string_view name);
 
 struct DeviceInfo
 {
-    // Enumeration hands back a blank DeviceInfo when the machine has nothing to
-    // offer, so anything building a config out of a default device has to ask first.
+    // False for the blank DeviceInfo returned when there is no device.
     bool isValid() const;
 
-    // Asking a machine with speakers but no microphone for a duplex stream opens
-    // neither side — the whole open fails on the half that isn't there.
+    // Check before asking for a side: a missing side fails the whole open.
     bool hasChannels(bool input) const;
 
     int id {};
     std::string name;
 
-    // Ids are handed out per-API, so a DeviceInfo only means anything to the manager
-    // that enumerated it — see DeviceManager::setBackend.
+    // Ids are per backend; see DeviceManager::setBackend.
     Backend backend {Backend::Unknown};
 
     int outputChannels {};
@@ -66,9 +64,7 @@ struct DeviceInfo
     bool isDefaultInput {false};
     Vector<int> sampleRates;
 
-    // What the device runs at now, not what it can run (sampleRates) or what we
-    // would open it at (preferredSampleRate). A shared device moves whenever another
-    // app moves it, so this is a snapshot from enumeration; falls back to preferred.
+    // A snapshot taken at enumeration; falls back to preferredSampleRate.
     int currentSampleRate {};
     int preferredSampleRate {};
 
@@ -85,8 +81,6 @@ struct DeviceInfo
                  preferredSampleRate)
 };
 
-// Returned rather than thrown: a machine with no audio device, or one whose device
-// is busy, is an ordinary desktop state, not something a host should have to catch.
 enum class Error
 {
     NoError,
@@ -99,7 +93,13 @@ enum class Error
     INVALID_USE,
     DRIVER_ERROR,
     SYSTEM_ERROR,
-    THREAD_ERROR
+    THREAD_ERROR,
+
+    // The platform has no such feature (voice processing off Apple).
+    NOT_SUPPORTED,
+
+    // With autoRecover on, the stream starts (Started) once the user grants access.
+    PERMISSION_DENIED
 };
 
 // A message fit to put in front of a user. Empty for NoError.
@@ -122,8 +122,7 @@ struct StreamParameters
 
     DeviceInfo device;
 
-    // Uses the device's channels [firstChannel, firstChannel + nChannels), which is
-    // how a stereo pair is picked out of a multi-channel interface.
+    // Uses the device's channels [firstChannel, firstChannel + nChannels).
     int nChannels {};
     int firstChannel {};
 
@@ -149,10 +148,35 @@ struct StreamOptions
     MIRO_REFLECT(flags, numberOfBuffers, streamName, priority)
 };
 
-// What the block that just arrived cost. miniaudio's data callback carries no status
-// of its own, so this is measured: a block that arrives a whole period late means the
-// deadline was missed and the OS filled the gap — with silence on the way out, or by
-// dropping what it could not hand over on the way in.
+// How much a voice-processing stream ducks other audio on the machine.
+enum class OtherAudioDucking
+{
+    // The platform's own choice.
+    Default,
+    Minimum,
+    Medium,
+    Maximum
+};
+
+// Platform echo cancellation; Apple only, NOT_SUPPORTED elsewhere. See README.md.
+struct VoiceProcessingOptions
+{
+    bool enabled = false;
+
+    // Processing off, same route and latency: for A/B comparison.
+    bool bypass = false;
+
+    bool automaticGainControl = true;
+
+    // Silences the output inside the unit, keeping the echo reference intact.
+    bool muteOutput = false;
+
+    OtherAudioDucking ducking = OtherAudioDucking::Default;
+
+    MIRO_REFLECT(enabled, bypass, automaticGainControl, muteOutput, ducking)
+};
+
+// Measured from callback timing: a block a whole period late is a dropout.
 enum class AudioCallbackStatus
 {
     OK,
@@ -160,17 +184,25 @@ enum class AudioCallbackStatus
     OutputUnderflow
 };
 
-// Something the device did on its own; stops made through this library are not
-// reported. Informational only — a Stopped device is re-opened automatically (see
-// setAutoRecover), and nothing else reveals one: it still reports itself started.
+// Device-initiated only: stops made through this library are not reported.
 enum class DeviceNotification
 {
     Started,
     Stopped,
     Rerouted,
     InterruptionBegan,
+
+    // Restarting is the host's call.
     InterruptionEnded,
-    Unlocked
+
+    Unlocked,
+
+    // The system asks for playback to resume; autoRecover re-opens the stream.
+    InterruptionEndedShouldResume,
+
+    // getDevices() has more to say than before: opening an ASIO driver replaced its
+    // provisional channels and rates.
+    DevicesChanged
 };
 
 int getNumChannels(const std::optional<StreamParameters>& params);
@@ -187,15 +219,15 @@ struct StreamConfig
     int maxBlockSize = 0;
     std::optional<StreamOptions> options;
 
+    // Not serialized with the rest of the config.
+    VoiceProcessingOptions voiceProcessing;
+
     MIRO_REFLECT(input, output, sampleRate, maxBlockSize, options)
 };
 
 struct AudioCallbackInfo
 {
-    // Referring Buffers over the backend's planar scratch, built per call, so
-    // `auto out = info.getOutput()` costs nothing and allocates nothing. The
-    // backend owns the interleaved<->planar conversion; callers only ever see
-    // planar data.
+    // Planar, referring to backend-owned scratch; allocation-free.
     Buffer getInput() const noexcept;
     Buffer getOutput() const noexcept;
 
@@ -205,8 +237,7 @@ struct AudioCallbackInfo
     int numInputs = 0;
     int numOutputs = 0;
 
-    // Per-channel pointer tables the backend owns; what getInput()/getOutput()
-    // read through.
+    // Owned by the backend.
     float* const* inputChannels = nullptr;
     float* const* outputChannels = nullptr;
     int numSamples {};
@@ -217,9 +248,8 @@ struct AudioCallbackInfo
     int maxBlockSize = 0;
     int latency = 0;
 
-    // "Re-derive whatever you cached about this stream." Raised when the shape
-    // (channels, sample rate, block size) differs from the previous callback, and on
-    // the first callback after a reroute or interruption, which leave it unchanged.
+    // Re-derive anything cached about the stream: its shape changed, or a reroute or
+    // interruption happened since the last callback.
     bool dirty = false;
 };
 

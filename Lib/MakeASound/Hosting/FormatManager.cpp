@@ -1,18 +1,15 @@
 #include "FormatManager.h"
+#include "PathText.h"
 #include "Scan/Scanner.h"
 
-#include <filesystem>
+#include <eacp/Core/Utils/Files.h>
 
 namespace MakeASound::Hosting
 {
 
 bool HostFormat::targetExists(std::string_view target) const
 {
-    auto ec = std::error_code();
-
-    return !target.empty()
-           && std::filesystem::exists(std::filesystem::path(std::string(target)), ec)
-           && !ec;
+    return !target.empty() && eacp::Files::exists(FilePath::fromNative(target));
 }
 
 ModuleStamp HostFormat::stamp(std::string_view target) const
@@ -20,12 +17,28 @@ ModuleStamp HostFormat::stamp(std::string_view target) const
     return moduleStamp(target);
 }
 
+ModuleScan HostFormat::startScan(std::string_view target) const
+{
+    auto scan = ModuleScan();
+    scan.format = format();
+    scan.path = std::string(target);
+    scan.setStamp(stamp(target));
+    return scan;
+}
+
+PluginDescription HostFormat::classOf(const ModuleScan& scan, std::string classId)
+{
+    auto description = PluginDescription();
+    description.format = scan.format;
+    description.path = scan.path;
+    description.classId = std::move(classId);
+    return description;
+}
+
 LoadResult HostFormat::load(const PluginDescription& description,
                             const HostInfo&) const
 {
-    auto result = LoadResult();
-    result.error = "this format cannot load " + description.path;
-    return result;
+    return LoadResult::failure("this format cannot load " + description.path);
 }
 
 FormatManager::FormatManager() = default;
@@ -114,9 +127,7 @@ LoadResult FormatManager::load(const PluginDescription& description,
     if (const auto* format = find(description.format))
         return format->load(description, host);
 
-    auto result = LoadResult();
-    result.error = "no format in this build loads " + description.name;
-    return result;
+    return LoadResult::failure("no format in this build loads " + description.name);
 }
 
 TargetScan FormatManager::scanTarget(std::string_view target) const

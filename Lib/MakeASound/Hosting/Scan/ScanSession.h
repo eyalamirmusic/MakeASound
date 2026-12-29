@@ -143,6 +143,11 @@ public:
 
     void poll();
 
+    // Blocks until poll() has something to do, or for at most `timeoutMs`
+    // (ScanCoordinator::waitForActivity); at once, false, when no sweep is in
+    // flight. A loop with no timer calls it between polls.
+    bool waitForActivity(int timeoutMs);
+
     // Stops the sweep: workers killed, unscanned targets dropped, what was
     // scanned saved, and onFinished fired with `cancelled` set.
     void cancel();

@@ -10,7 +10,7 @@ vst3 unit 0 id 0 parent -1 programs -1 name "Root Unit"
 vst3 midimap 0/0/0 none 0/0/1 none 0/0/127 none 0/0/128 none 0/0/129 none 0/0/130 none 0/15/127 none 0/15/129 none 1/0/1 none
 au component aumf Latn MaSo
 au list 1423004271 461402910
-au param entry 0 id 461402910 position 1 min 0 max 4 default 2 unit 0 flags 0xc8800010 mid 2 strings 0
+au param entry 0 id 461402910 position 1 min 0 max 4 default 2 unit 0 flags 0xc8a00010 mid 2 strings 0
 auv3 param entry 0 address 461402910 identifier "Gain" strings 0
 au param entry 1 id 1423004271 position 0 min 0 max 1 default 0 unit 2 flags 0xc8a00010 mid 1 strings 1
 auv3 param entry 1 address 1423004271 identifier "__bypass" strings 1
@@ -18,6 +18,10 @@ aax effect "com.makeasound.tests.Latn"
 aax native 2:0x4c617470
 aax param entry 0 id "1b80731e" automatable 1
 aax param entry 1 id "54d1526f" automatable 1
+clap plugin "com.makeasound.tests.Latn"
+clap param 0 entry 0 id 461402910 flags 0x20 min 0 max 1 default 0.5 module ""
+clap param 1 entry 1 id 1423004271 flags 0x31 min 0 max 1 default 0 module ""
+clap ports audio 1/2 note 1/1
 plugin "Latent" code Latn scheme JUCE category Effect
 core juce studioOne 1 legacyAutomation 0 replaceVst2 1 midiControllers 0
 core entry 0 "Gain" key "Gain" hint 1 automatable 1 session 0 bypass no hostId 2211743 address 74151583 identifier "Gain" aaxId "Gain" groups {}
@@ -37,6 +41,9 @@ aax effect "com.makeasound.tests"
 aax native 2:0x6a636363
 aax param entry 0 id "Gain" automatable 1
 aax param entry 1 id "MasterBypassID" automatable 1
+clap plugin "com.makeasound.tests.Latn"
+clap param 0 entry 0 id 2211743 flags 0x20 min 0 max 1 default 0.5 module ""
+clap ports audio 1/2 note 1/1
 plugin "Latent" code Latn scheme JUCELegacyIndex category Effect
 core juce studioOne 1 legacyAutomation 0 replaceVst2 1 midiControllers 0
 core entry 0 "Gain" key "Gain" hint 1 automatable 1 session 0 bypass no hostId 0 address 0 identifier "Gain" aaxId "0" groups {}
@@ -56,6 +63,9 @@ aax effect "com.makeasound.tests"
 aax native 2:0x6a636363
 aax param entry 0 id "0" automatable 1
 aax param entry 1 id "MasterBypassID" automatable 1
+clap plugin "com.makeasound.tests.Latn"
+clap param 0 entry 0 id 2211743 flags 0x20 min 0 max 1 default 0.5 module ""
+clap ports audio 1/2 note 1/1
 plugin "Latent" code Latn scheme TamberPlug category Effect
 core juce studioOne 1 legacyAutomation 0 replaceVst2 1 midiControllers 0
 core entry 0 "Gain" key "Gain" hint 1 automatable 1 session 0 bypass no hostId 0 address 0 identifier "Gain" aaxId "00000000" groups {}
@@ -74,6 +84,10 @@ aax effect "com.makeasound.tests.Latn"
 aax native 2:0x4c617470
 aax param entry 0 id "00000000" automatable 1
 aax param entry 1 id "54d1526f" automatable 1
+clap plugin "com.makeasound.tests.Latn"
+clap param 0 entry 0 id 0 flags 0x20 min 0 max 1 default 0.5 module ""
+clap param 1 entry 1 id 1423004271 flags 0x31 min 0 max 1 default 0 module ""
+clap ports audio 1/2 note 1/1
 plugin "Latent CC" code Lcc1 scheme Native category Effect
 core juce studioOne 1 legacyAutomation 0 replaceVst2 1 midiControllers 1
 core entry 0 "Gain" key "Gain" hint 1 automatable 1 session 0 bypass no hostId 461402910 address 461402910 identifier "Gain" aaxId "1b80731e" groups {}
@@ -86,7 +100,7 @@ vst3 unit 0 id 0 parent -1 programs -1 name "Root Unit"
 vst3 midimap 0/0/0 0x7fff0000 0/0/1 0x7fff0001 0/0/127 0x7fff007f 0/0/128 0x7fff0080 0/0/129 0x7fff0081 0/0/130 0x7fff0082 0/15/127 0x7fff0f7f 0/15/129 0x7fff0f81 1/0/1 none
 au component aumf Lcc1 MaSo
 au list 1423004271 461402910
-au param entry 0 id 461402910 position 1 min 0 max 4 default 2 unit 0 flags 0xc8800010 mid 2 strings 0
+au param entry 0 id 461402910 position 1 min 0 max 4 default 2 unit 0 flags 0xc8a00010 mid 2 strings 0
 auv3 param entry 0 address 461402910 identifier "Gain" strings 0
 au param entry 1 id 1423004271 position 0 min 0 max 1 default 0 unit 2 flags 0xc8a00010 mid 1 strings 1
 auv3 param entry 1 address 1423004271 identifier "__bypass" strings 1
@@ -94,6 +108,10 @@ aax effect "com.makeasound.tests.Lcc1"
 aax native 2:0x4c636333
 aax param entry 0 id "1b80731e" automatable 1
 aax param entry 1 id "54d1526f" automatable 1
+clap plugin "com.makeasound.tests.Lcc1"
+clap param 0 entry 0 id 461402910 flags 0x20 min 0 max 1 default 0.5 module ""
+clap param 1 entry 1 id 1423004271 flags 0x31 min 0 max 1 default 0 module ""
+clap ports audio 1/2 note 1/1
 plugin "Latent CC" code Lcc1 scheme JUCE category Effect
 core juce studioOne 1 legacyAutomation 0 replaceVst2 1 midiControllers 1
 core entry 0 "Gain" key "Gain" hint 1 automatable 1 session 0 bypass no hostId 2211743 address 74151583 identifier "Gain" aaxId "Gain" groups {}
@@ -113,6 +131,9 @@ aax effect "com.makeasound.tests"
 aax native 2:0x6a636363
 aax param entry 0 id "Gain" automatable 1
 aax param entry 1 id "MasterBypassID" automatable 1
+clap plugin "com.makeasound.tests.Lcc1"
+clap param 0 entry 0 id 2211743 flags 0x20 min 0 max 1 default 0.5 module ""
+clap ports audio 1/2 note 1/1
 plugin "Latent CC" code Lcc1 scheme JUCELegacyIndex category Effect
 core juce studioOne 1 legacyAutomation 0 replaceVst2 1 midiControllers 1
 core entry 0 "Gain" key "Gain" hint 1 automatable 1 session 0 bypass no hostId 0 address 0 identifier "Gain" aaxId "0" groups {}
@@ -132,6 +153,9 @@ aax effect "com.makeasound.tests"
 aax native 2:0x6a636363
 aax param entry 0 id "0" automatable 1
 aax param entry 1 id "MasterBypassID" automatable 1
+clap plugin "com.makeasound.tests.Lcc1"
+clap param 0 entry 0 id 2211743 flags 0x20 min 0 max 1 default 0.5 module ""
+clap ports audio 1/2 note 1/1
 plugin "Latent CC" code Lcc1 scheme TamberPlug category Effect
 core juce studioOne 1 legacyAutomation 0 replaceVst2 1 midiControllers 1
 core entry 0 "Gain" key "Gain" hint 1 automatable 1 session 0 bypass no hostId 0 address 0 identifier "Gain" aaxId "00000000" groups {}
@@ -150,3 +174,7 @@ aax effect "com.makeasound.tests.Lcc1"
 aax native 2:0x4c636333
 aax param entry 0 id "00000000" automatable 1
 aax param entry 1 id "54d1526f" automatable 1
+clap plugin "com.makeasound.tests.Lcc1"
+clap param 0 entry 0 id 0 flags 0x20 min 0 max 1 default 0.5 module ""
+clap param 1 entry 1 id 1423004271 flags 0x31 min 0 max 1 default 0 module ""
+clap ports audio 1/2 note 1/1

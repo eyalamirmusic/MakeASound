@@ -2,22 +2,17 @@
 
 #include "Buffer.h"
 #include "BusLayout.h"
+#include "ParameterChanges.h"
 #include "Playhead.h"
 #include "../MIDI/MIDI.h"
 
 namespace MakeASound
 {
 
-// The nearest whole rate, halves away from zero (std::lround), for code that
-// genuinely needs an integer: a table sized per second, a rate used as a key or
-// printed as "48000 Hz". Never feed it back into time-to-sample maths.
+// std::lround. Never feed the result back into time-to-sample maths.
 int roundSampleRate(double sampleRate) noexcept;
 
-// What a Processor is prepared for. The rate is exactly what the host said: every
-// plugin format passes a double (VST3, AU, AUv3; AAX a float), and video pull-up
-// and pull-down rates such as 44055.94 are not whole. Device I/O stays integral,
-// since hardware clocks are (DeviceInfo, StreamConfig, AudioCallbackInfo); the
-// Engine converts at its boundary, exactly.
+// `sampleRate` is exactly what the host said, and need not be whole.
 struct ProcessSpec
 {
     bool operator==(const ProcessSpec&) const = default;
@@ -27,35 +22,28 @@ struct ProcessSpec
     double sampleRate = 0.0;
     int maxBlockSize = 0;
     BusLayout layout;
+
+    // Rendering faster or slower than real time; a switch prepares again.
+    bool isOffline = false;
 };
 
-// Sample-accurate automation lands here in a later stage; empty for now so that
-// adding it changes nothing a Processor already compiles against.
-struct ParameterChanges
-{
-};
-
-// One block's worth of buses. The audio buffers refer to memory the host owns
-// (a device callback's scratch, a plugin host's channel arrays); the MIDI buffers
-// and the vectors are reserved by prepare() and never grow after it.
-//
-// The main*() accessors hand back bus 0, or a stand-in for a bus the layout did
-// not declare: an empty Buffer for audio, a real MIDI::Buffer that reads empty and
-// swallows writes for MIDI. So code written against mainOutput() runs unchanged
-// under a layout with no output, and reaching an undeclared bus is an empty
-// block rather than an out-of-bounds read.
+// main*() return bus 0, or an empty stand-in for a bus the layout did not declare.
 struct ProcessContext
 {
     static constexpr int defaultMidiCapacity = 1024;
+    static constexpr int defaultParameterChangeCapacity = 1024;
 
-    // Host thread. Sizes the bus vectors to the layout and reserves every MIDI
-    // buffer, the stand-ins included.
-    void prepare(const BusLayout& layout, int midiCapacity = defaultMidiCapacity);
+    // Bytes per declared MIDI bus per block, past SysEx::inlineBytes.
+    static constexpr int defaultSysExCapacity = 64 * 1024;
 
-    // Every MIDI buffer, in and out, stand-ins included.
+    // Host thread. The stand-ins get no SysEx arena, so they drop a long SysEx.
+    void prepare(const BusLayout& layout,
+                 int midiCapacity = defaultMidiCapacity,
+                 int parameterChangeCapacity = defaultParameterChangeCapacity,
+                 int sysExCapacity = defaultSysExCapacity);
+
+    // In and out, stand-ins included.
     void clearMidi() noexcept;
-
-    // The output half of clearMidi(), stand-in included.
     void clearMidiOut() noexcept;
 
     const Buffer& mainInput() const noexcept
@@ -84,14 +72,11 @@ struct ProcessContext
     Vector<MIDI::Buffer> midiOut;
 
     Playhead playhead;
+
+    // Sorted by offset. Parameter values already hold the block's end.
     ParameterChanges paramChanges;
 
-    // The host renders this block faster or slower than real time (a bounce,
-    // an export), so the plugin may trade speed for quality and must not count
-    // on the wall clock. The VST3 adapter reads ProcessSetup::processMode ==
-    // kOffline, the AU kAudioUnitProperty_OfflineRender, the AUv3
-    // renderingOffline, and AAX its Entering/ExitingOfflineMode notifications;
-    // a device stream and the standalone are always real time.
+    // Faster or slower than real time: don't count on the wall clock.
     bool isOffline = false;
 
 private:

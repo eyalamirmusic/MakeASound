@@ -15,14 +15,25 @@
 # business calling in. A plugin bundle is already sealed by its own export list
 # (see MakeASoundPlugin.cmake), so only executables get the flag here.
 #
+# makeasound_enable_hosting(<target> EXPORT_ALLOCATORS) seals everything but the
+# global operator new and delete family (AllocatorExports.txt), for a host that
+# must see what its plugins allocate: dyld coalesces a plugin's operator new onto
+# the executable's exported copy, so an allocation checker compiled into the
+# executable (ScopedMemoryAllocations, through MakeASoundValidator) counts it. The
+# operators' layout is the language's, so exporting them shares nothing a plugin
+# could disagree on. Tools/Stressor uses it.
+#
 # Nothing else is needed. The VST3 SDK's moduleinit.cpp, which references the
 # moduleHandle a plugin's entry file defines, is an object of its own in vst3sdk
-# that no host references, so a host executable needs no stand-in for it.
+# that hosting never references, so a host executable needs no stand-in for it
+# unless it calls InitModule itself (Stressor's vst3 validator worker defines one).
 function(makeasound_enable_hosting target)
+    cmake_parse_arguments(PARSE_ARGV 1 ARG "EXPORT_ALLOCATORS" "" "")
+
     if (NOT TARGET MakeASoundHosting)
         message(FATAL_ERROR "makeasound_enable_hosting(${target}): MakeASoundHosting "
                 "does not exist. It needs MAKEASOUND_BUILD_HOSTING and "
-                "MAKEASOUND_BUILD_PLUGIN, on macOS or Windows.")
+                "MAKEASOUND_BUILD_PLUGIN, on macOS, Windows or Linux.")
     endif ()
 
     target_link_libraries(${target} PRIVATE MakeASoundHosting)
@@ -30,6 +41,11 @@ function(makeasound_enable_hosting target)
     get_target_property(target_type ${target} TYPE)
 
     if (APPLE AND target_type STREQUAL "EXECUTABLE")
-        target_link_options(${target} PRIVATE "LINKER:-no_exported_symbols")
+        if (ARG_EXPORT_ALLOCATORS)
+            _makeasound_export_list(${target}
+                    "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/AllocatorExports.txt")
+        else ()
+            target_link_options(${target} PRIVATE "LINKER:-no_exported_symbols")
+        endif ()
     endif ()
 endfunction()

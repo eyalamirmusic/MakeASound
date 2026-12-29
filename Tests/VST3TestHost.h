@@ -341,6 +341,7 @@ struct AdapterHost
         adapter->setProcessing(false);
         adapter->setActive(false);
 
+        mode = processMode;
         auto setup = Vst::ProcessSetup {
             processMode, Vst::kSample32, maxSamplesPerBlock, sampleRate};
         adapter->setupProcessing(setup);
@@ -378,7 +379,8 @@ struct AdapterHost
     void addEvent(Vst::Event event) { inputEvents.addEvent(event); }
 
     // Points the process data at the host's buffers for a block of `numSamples`;
-    // in place, each output bus reuses the input bus of its index.
+    // in place, each output bus reuses the input bus of its index. The block's
+    // processMode is the one configure() set up, as the spec asks of a host.
     void fillBlock(int numSamples, bool inPlace = false)
     {
         for (auto i = size_t {0}; i < inputs.size(); ++i)
@@ -398,7 +400,7 @@ struct AdapterHost
         }
 
         data = {};
-        data.processMode = Vst::kRealtime;
+        data.processMode = mode;
         data.symbolicSampleSize = Vst::kSample32;
         data.numSamples = numSamples;
         data.numInputs = static_cast<int32>(inputBuses.size());
@@ -428,6 +430,7 @@ struct AdapterHost
     Vst::EventList outputEvents;
     Vst::ProcessContext context {};
     Vst::ProcessData data {};
+    int32 mode = Vst::kRealtime;
 };
 
 // An adapter over a new instance of `description`'s plugin, made as the module's

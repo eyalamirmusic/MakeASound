@@ -7,9 +7,10 @@
 #include <NanoTest/NanoTest.h>
 
 #include <eacp/Core/Threads/EventLoop.h>
+#include <eacp/Core/Threads/Thread.h>
+#include <eacp/Core/Threads/ThreadUtils.h>
 
 #include <atomic>
-#include <thread>
 
 namespace RealtimeSwapTests
 {
@@ -39,7 +40,7 @@ struct Tracked
 
     ~Tracked()
     {
-        if (!MakeASound::isMessageThread())
+        if (!eacp::Threads::isMainThread())
             ++counts.freedOffMessageThread;
 
         --counts.live;
@@ -71,7 +72,7 @@ auto tNextBlockSeesPublish = test("RealtimeSwap/nextBlockSeesWhatWasPublished") 
     check(swap.currentForBlock()->value == 1);
     check(swap.currentForBlock()->value == 1);
 
-    auto publisher = std::thread([&] { swap.publish(counts, 2); });
+    auto publisher = eacp::Threads::Thread([&] { swap.publish(counts, 2); });
     publisher.join();
 
     check(swap.currentForBlock()->value == 2);
@@ -122,7 +123,7 @@ auto tBurst = test("RealtimeSwap/aBurstOfPublishesLosesNothing") = []
     auto lastSeen = std::atomic<int> {0};
     auto wentBackwards = std::atomic<bool> {false};
 
-    auto audio = std::thread(
+    auto audio = eacp::Threads::Thread(
         [&]
         {
             auto finish = [&]

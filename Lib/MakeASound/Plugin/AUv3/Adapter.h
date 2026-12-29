@@ -6,8 +6,9 @@
 
 #include "../AU/HostParameters.h"
 #include "../Core/Description.h"
+#include "../Host/LatencyBaseline.h"
 #include "../Host/PluginWrapper.h"
-#include "../../Realtime/SpinLock.h"
+#include "../../Realtime/PendingFlag.h"
 
 #import <AVFoundation/AVFoundation.h>
 #import <AudioToolbox/AudioToolbox.h>
@@ -86,11 +87,12 @@ public:
     void reset() noexcept;
 
     // AUAudioUnit's renderingOffline, as the host sets it: each block's
-    // ProcessContext::isOffline.
-    void setRenderingOffline(bool offline) noexcept
-    {
-        renderingOffline.store(offline, std::memory_order_relaxed);
-    }
+    // ProcessContext::isOffline. allocateRenderResources() reads it into the
+    // ProcessSpec::isOffline the plugin is prepared with. A change while
+    // allocated prepares the plugin again at once with the new mode, and resets
+    // it, as JUCE's wrappers do (the host does not render meanwhile). The same
+    // value again does nothing.
+    void setRenderingOffline(bool offline);
 
     // fullState is a Preset, fullStateForDocument a Session.
     NSDictionary<NSString*, id>* fullState(StateContext context);
@@ -115,6 +117,7 @@ public:
     void performParameterEdit(int index, float normalized) noexcept override;
     void endParameterEdit(int index) noexcept override;
     void latencyChanged() noexcept override;
+    void tailChanged() noexcept override;
     void parameterInfoChanged() noexcept override;
     void parameterValuesChanged() noexcept override;
 
@@ -180,6 +183,9 @@ private:
     void applyEvents(const AURenderEvent* events,
                      const AudioTimeStamp* timestamp,
                      AUAudioFrameCount frames) noexcept;
+    void pushParameterEvent(const AUParameterEvent& event,
+                            const AudioTimeStamp* timestamp,
+                            AUAudioFrameCount frames) noexcept;
     void bindOutputs(AUAudioFrameCount frames,
                      AudioBufferList* singleOutput) noexcept;
     void emitMidiOut(const AudioTimeStamp* timestamp) noexcept;
@@ -205,6 +211,11 @@ private:
     EA::FixedDynamicArray<std::atomic<float>> lastPluginValue;
     EA::FixedDynamicArray<std::atomic<bool>> undoHostWrite;
 
+    // Per entry, the value the render's automation last left the plugin at
+    // (NaN for none): the host's own, which a sync takes as its baseline
+    // rather than reporting it back as the plugin's move.
+    EA::FixedDynamicArray<std::atomic<float>> automatedValue;
+
     // A load made off the message thread, whose values the next tick carries
     // into the tree whether their entries report plugin moves or not.
     std::atomic<bool> loadToSync {false};
@@ -212,11 +223,11 @@ private:
     // What the render block captures: C++ only, sized at allocate.
     OwningPointer<Render> state;
 
-    std::atomic<bool> resetPending {false};
+    PendingFlag resetPending;
     std::atomic<bool> renderingOffline {false};
 
-    // What the host last fetched; -1 while it has no baseline to be told about.
-    std::atomic<int> lastReportedLatency {-1};
+    // What the host last fetched, the base of any change it is told about.
+    LatencyBaseline knownLatency;
 
     Vector<ViewCloser> viewClosers;
 };

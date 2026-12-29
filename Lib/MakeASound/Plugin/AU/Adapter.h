@@ -1,10 +1,13 @@
 #pragma once
 
 #include "AUCommon.h"
+#include "BufferTables.h"
 #include "HostParameters.h"
 #include "../Core/Description.h"
+#include "../Host/LatencyBaseline.h"
 #include "../Host/PluginWrapper.h"
 #include "../Realtime/RealtimeSwap.h"
+#include "../../Realtime/PendingFlag.h"
 #include "../../Realtime/SpinLock.h"
 
 #include <AudioToolbox/AudioUnitUtilities.h>
@@ -12,6 +15,7 @@
 #include <atomic>
 #include <functional>
 #include <memory>
+#include <vector>
 
 namespace MakeASound::AU
 {
@@ -52,7 +56,17 @@ public:
     OSStatus Initialize() override;
     OSStatus Reset(AudioUnitScope scope, AudioUnitElement element) override;
 
+    // AUBase reads it only to reserve and fill its own event list, which this
+    // adapter never uses: ScheduleParameter below is dispatched regardless.
     bool CanScheduleParameters() const noexcept override { return false; }
+
+    // From any host thread, usually the render thread's pre-render notify:
+    // staged under a spin lock for this render cycle's Render, which applies
+    // each event at its frame; until then Globals() and the plugin keep their
+    // values. While uninitialized, as the base: immediate events through
+    // SetParameter, ramps dropped.
+    OSStatus ScheduleParameter(const AudioUnitParameterEvent* events,
+                               UInt32 numEvents) noexcept override;
     bool StreamFormatWritable(AudioUnitScope scope,
                               AudioUnitElement element) override;
     UInt32 SupportedNumChannels(const AUChannelInfo** outInfo) override;
@@ -110,52 +124,45 @@ public:
     OSStatus SaveState(CFPropertyListRef* outData) override;
     OSStatus RestoreState(CFPropertyListRef plist) override;
 
+    // kAudioUnitProperty_FactoryPresets: the plugin's programs, each numbered by
+    // its index and named as the plugin named it when the unit was made. None,
+    // and the property is not in use, as the SDK's default.
+    OSStatus GetPresets(CFArrayRef* outData) const override;
+
+    // A PresentPreset of number >= 0: the plugin selects that program, which
+    // becomes the present preset, and the host hears every value moved.
+    OSStatus NewFactoryPresetSet(const AUPreset& preset) override;
+
     OSStatus Render(AudioUnitRenderActionFlags& flags,
                     const AudioTimeStamp& timestamp,
                     UInt32 frames) noexcept override;
 
+    // The base's, then what was scheduled for a pull that rendered nothing (a
+    // bus of a timestamp already rendered) is dropped, as the SDK drops its own
+    // events after every render cycle.
+    OSStatus RenderBus(AudioUnitRenderActionFlags& flags,
+                       const AudioTimeStamp& timestamp,
+                       UInt32 bus,
+                       UInt32 frames) noexcept override;
+
     // AUMIDIBase, from any host thread: staged under a spin lock for the next
     // render, which hands every event to MIDI-in bus 0 at its frame, since AU
-    // delivers one MIDI stream.
-    OSStatus HandleNoteOn(UInt8 channel,
-                          UInt8 note,
-                          UInt8 velocity,
-                          UInt32 frame) noexcept override;
-    OSStatus HandleNoteOff(UInt8 channel,
-                           UInt8 note,
-                           UInt8 velocity,
-                           UInt32 frame) noexcept override;
-    OSStatus HandleControlChange(UInt8 channel,
-                                 UInt8 controller,
-                                 UInt8 value,
-                                 UInt32 frame) noexcept override;
-    OSStatus HandlePitchWheel(UInt8 channel,
-                              UInt8 lsb,
-                              UInt8 msb,
-                              UInt32 frame) noexcept override;
-    OSStatus HandleChannelPressure(UInt8 channel,
-                                   UInt8 value,
-                                   UInt32 frame) noexcept override;
-    OSStatus HandlePolyPressure(UInt8 channel,
-                                UInt8 note,
-                                UInt8 value,
-                                UInt32 frame) noexcept override;
-    OSStatus HandleProgramChange(UInt8 channel, UInt8 program) noexcept override;
+    // delivers one MIDI stream. Every channel message, CC 120, 121 and 123 and
+    // program changes included, which the base's dispatch would strip of their
+    // frame, takes the bytes' own path (MIDI::convertMidi).
+    OSStatus HandleMIDIEvent(UInt8 status,
+                             UInt8 channel,
+                             UInt8 data1,
+                             UInt8 data2,
+                             UInt32 frame) noexcept override;
     OSStatus HandleSysEx(const UInt8* data, UInt32 length) noexcept override;
-
-    // The base diverts CC 120, 121 and 123 and program changes to handlers with
-    // no frame; this puts them back on the MIDI-in bus at their offset.
-    OSStatus HandleNonNoteEvent(UInt8 status,
-                                UInt8 channel,
-                                UInt8 data1,
-                                UInt8 data2,
-                                UInt32 frame) noexcept override;
 
     // HostEditListener, message thread
     void beginParameterEdit(int index) noexcept override;
     void performParameterEdit(int index, float normalized) noexcept override;
     void endParameterEdit(int index) noexcept override;
     void latencyChanged() noexcept override;
+    void tailChanged() noexcept override;
     void parameterInfoChanged() noexcept override;
     void parameterValuesChanged() noexcept override;
     void stateChanged() noexcept override;
@@ -175,6 +182,20 @@ private:
         std::function<void()> close;
     };
 
+    // A host's scheduled event in its own value space: a step at startOffset, or
+    // a ramp whose start may lie in an earlier buffer.
+    struct ScheduledEvent
+    {
+        int slot = 0;
+        bool ramped = false;
+        int startOffset = 0;
+        int duration = 0;
+        float startValue = 0.f;
+        float endValue = 0.f;
+    };
+
+    static constexpr int maxScheduledEvents = 512;
+
     // A main-queue timer calling postMovedParameters(), defined in Adapter.cpp
     // so no dispatch type reaches an Objective-C++ TU including this header.
     class ValueTimer;
@@ -182,8 +203,8 @@ private:
     double outputSampleRate();
     BusLayout negotiatedLayout();
     bool isPublishedCount(bool input, int channels) const noexcept;
+    bool acceptsExtraBus(bool input, int bus, int channels);
     int indexOfExposed(AudioUnitParameterID id) const noexcept;
-    bool isBypassed() const noexcept;
     OSStatus setBypass(bool on) noexcept;
 
     void pushParametersToPlugin();
@@ -201,6 +222,17 @@ private:
     bool postUntoldValues() noexcept;
 
     void reconcileParameters() noexcept;
+    void applyScheduledParameters(UInt32 frames) noexcept;
+    void takeScheduled() noexcept;
+    void dropScheduled() noexcept;
+    void dropScheduledFor(int slot) noexcept;
+    void pushScheduled(const ScheduledEvent& event,
+                       int numSamples,
+                       bool untimed) noexcept;
+    void pushHostChange(int slot,
+                        int offset,
+                        float hostValue,
+                        int rampSamples = 0) noexcept;
     void bindInputs(AudioUnitRenderActionFlags& flags,
                     const AudioTimeStamp& timestamp,
                     UInt32 frames) noexcept;
@@ -209,6 +241,10 @@ private:
     void emitMidiOut(const AUMIDIOutputCallbackStruct* callback,
                      const AudioTimeStamp& timestamp) noexcept;
     void pushMidi(const MIDI::Event& event) noexcept;
+
+    // The host switched offline or back while initialized: the plugin prepared
+    // again with the new mode, and reset.
+    void prepareAgain();
 
     PluginWrapper pluginWrapper;
 
@@ -254,25 +290,54 @@ private:
     // Handed to the host by SupportedNumChannels, so it outlives the call.
     Vector<AUChannelInfo> channelInfos;
 
-    Vector<Vector<const float*>> inputTables;
-    Vector<Vector<float*>> outputTables;
-    Vector<char> inputBound;
+    // The plugin's programs as presets, read in PostConstructor; the array
+    // GetPresets hands out points into them. Their names are owned here and
+    // released by the destructor.
+    std::vector<AUPreset> factoryPresets;
+
+    BufferTables tables;
 
     // Reserved in PostConstructor; a full buffer drops the event.
     MIDI::Buffer stagedMidi;
     EA::Locks::PrimitiveSpinLock stagedMidiLock;
 
+    // Under scheduledLock: events for the next render, per slot the latest one a
+    // full list had no room for, which lands untimed at the block's end, and
+    // whether any slot holds one. anyScheduled lets an idle render skip the lock.
+    Vector<ScheduledEvent> scheduled;
+    Vector<ScheduledEvent> overflowed;
+    Vector<char> hasOverflow;
+    bool anyOverflow = false;
+    std::atomic<bool> anyScheduled {false};
+    EA::Locks::PrimitiveSpinLock scheduledLock;
+
+    // Render thread: what the hand-over took, converted outside the lock, and
+    // whether this pull's RenderBus reached Render.
+    Vector<ScheduledEvent> takenEvents;
+    Vector<ScheduledEvent> takenOverflow;
+    bool renderedThisPull = false;
+
+    // Render thread, per slot: the host's value at the block's end after this
+    // render's scheduled events, from the change at the latest offset (-1 when
+    // none), and the slots they touched.
+    Vector<float> automatedHostValue;
+    Vector<int> automatedOffset;
+    Vector<int> automatedSlots;
+
     RealtimeSwap<AUMIDIOutputCallbackStruct> midiOutputCallback;
     Vector<Byte> midiPacketBuffer;
 
-    std::atomic<bool> resetPending {false};
+    PendingFlag resetPending;
 
-    // kAudioUnitProperty_OfflineRender, which the SDK does not handle: each
-    // block's ProcessContext::isOffline.
+    // kAudioUnitProperty_OfflineRender, which the SDK does not handle: the
+    // ProcessSpec::isOffline Initialize() prepares the plugin with, and each
+    // block's ProcessContext::isOffline. A change while initialized prepares the
+    // plugin again at once with the new mode, as JUCE's wrapper does (the host
+    // does not render meanwhile); setting the same value again does nothing.
     std::atomic<bool> offlineRender {false};
 
-    // What the host last fetched; -1 while it has no baseline to be told about.
-    std::atomic<int> lastReportedLatency {-1};
+    // What the host last fetched, the base of any change it is told about.
+    LatencyBaseline latency;
 
     Vector<ViewCloser> viewClosers;
 };

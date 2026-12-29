@@ -2,13 +2,19 @@
 
 #include "../Realtime/MessageThread.h"
 #include "../../Realtime/ScopedNoDenormals.h"
+#include "../../Common/Algorithms.h"
+#include "../../Common/Math.h"
 
 #include <Miro/Miro.h>
 
+#include <eacp/Core/Threads/EventLoop.h>
+#include <eacp/Core/Threads/TaskSemaphore.h>
+#include <eacp/Core/Threads/ThreadUtils.h>
+
 #include <algorithm>
 #include <cassert>
+#include <cmath>
 #include <exception>
-#include <future>
 #include <utility>
 
 namespace MakeASound
@@ -43,11 +49,18 @@ PluginWrapper::PluginWrapper(OwningPointer<Plugin> pluginToUse,
 {
     live->plugin = pluginPtr.get();
     context.prepare(layout);
+
+    auto numParameters = holdCounts.size();
+    automation.resize(numParameters);
+    applied.reserveAtLeast(numParameters);
+    deferred.reserveAtLeast(numParameters);
+    carried.reserveAtLeast(numParameters);
+    sortScratch.reserveAtLeast(context.paramChanges.capacity());
 }
 
 PluginWrapper::~PluginWrapper()
 {
-    assert(isMessageThread());
+    assert(eacp::Threads::isMainThread());
 }
 
 // The shipped rule gives the bypass to a plugin whose declared layout has a main
@@ -83,13 +96,18 @@ bool PluginWrapper::setLayout(const BusLayout& proposed)
         return false;
 
     layout = proposed;
+    finishCarriedRamps();
     context.prepare(layout);
+    sortScratch.reserveAtLeast(context.paramChanges.capacity());
+    appliedThisBlock = false;
     return true;
 }
 
-void PluginWrapper::prepare(double sampleRate, int maxBlockSize)
+void PluginWrapper::prepare(double sampleRate, int maxBlockSize, bool isOffline)
 {
-    pluginPtr->prepare({sampleRate, maxBlockSize, layout});
+    finishCarriedRamps();
+    context.isOffline = isOffline;
+    pluginPtr->prepare({sampleRate, maxBlockSize, layout, isOffline});
     prepareBypass(sampleRate, maxBlockSize);
     prepareSubstitutes(maxBlockSize);
 }
@@ -198,6 +216,7 @@ void PluginWrapper::prepareBypass(double sampleRate, int maxBlockSize)
 
 void PluginWrapper::reset() noexcept
 {
+    finishCarriedRamps();
     pluginPtr->reset();
 
     // After a gap there is nothing to fade from, nor anything to delay.
@@ -271,7 +290,7 @@ std::string_view PluginWrapper::takeBypass(std::string_view document,
 
 std::string PluginWrapper::savePluginState(StateContext stateContext)
 {
-    if (isMessageThread())
+    if (eacp::Threads::isMainThread())
     {
         assert(pluginPtr->isStateSnapshotCurrent());
 
@@ -286,23 +305,33 @@ std::string PluginWrapper::savePluginState(StateContext stateContext)
         return snapshot;
     }
 
-    // Waits below, so nothing captured by pointer outlives the call.
-    auto document = std::promise<std::string>();
-    callOnMessageThread(
-        [this, stateContext, promise = &document]
+    // Waits below, so nothing captured by reference outlives the call.
+    auto document = std::string();
+    auto failure = std::exception_ptr();
+    auto done = eacp::Threads::TaskSemaphore();
+
+    eacp::Threads::callAsync(
+        [this, stateContext, &document, &failure, &done]
         {
             try
             {
                 auto quiet = pluginPtr->quietStateChanges();
-                promise->set_value(pluginPtr->saveState(stateContext));
+                document = pluginPtr->saveState(stateContext);
             }
             catch (...)
             {
-                promise->set_exception(std::current_exception());
+                failure = std::current_exception();
             }
+
+            done.signal();
         });
 
-    return document.get_future().get();
+    done.wait();
+
+    if (failure)
+        std::rethrow_exception(failure);
+
+    return document;
 }
 
 void PluginWrapper::loadState(std::string_view document, StateContext stateContext)
@@ -315,26 +344,15 @@ void PluginWrapper::loadState(std::string_view document, StateContext stateConte
 
     // The plugin's whole load, whatever it re-stages after the document, is the
     // host's: nothing in it marks the host's document modified.
-    if (isMessageThread())
-    {
-        auto quiet = pluginPtr->quietStateChanges();
-        pluginPtr->loadStateExceptParameters(data, stateContext);
-        return;
-    }
-
-    callOnMessageThread(
-        [weak = std::weak_ptr<Live>(live),
-         document = std::string(data),
-         stateContext,
-         stamp]
+    eacp::Threads::callOnMessageThread(
+        std::weak_ptr<Live>(live),
+        [document = std::string(data), stateContext, stamp](Live& alive)
         {
-            auto alive = weak.lock();
+            if (alive.latestLoad.load(std::memory_order_acquire) != stamp)
+                return;
 
-            if (alive && alive->latestLoad.load(std::memory_order_acquire) == stamp)
-            {
-                auto quiet = alive->plugin->quietStateChanges();
-                alive->plugin->loadStateExceptParameters(document, stateContext);
-            }
+            auto quiet = alive.plugin->quietStateChanges();
+            alive.plugin->loadStateExceptParameters(document, stateContext);
         });
 }
 
@@ -360,27 +378,25 @@ bool PluginWrapper::loadForeignState(const ForeignState& state)
         }
     }
 
-    if (isMessageThread())
+    if (eacp::Threads::isMainThread())
         return applyForeignState(*pluginPtr, state, parametersApplied);
 
-    callOnMessageThread(
-        [weak = std::weak_ptr<Live>(live),
-         bytes = std::string(state.bytes),
+    eacp::Threads::callOnMessageThread(
+        std::weak_ptr<Live>(live),
+        [bytes = std::string(state.bytes),
          foreign = state,
          stamp,
-         parametersApplied]
+         parametersApplied](Live& alive)
         {
-            auto alive = weak.lock();
-
-            if (!alive || alive->latestLoad.load(std::memory_order_acquire) != stamp)
+            if (alive.latestLoad.load(std::memory_order_acquire) != stamp)
                 return;
 
             auto copy = foreign;
             copy.bytes = bytes;
 
             // The host read its values when the load returned, before this ran.
-            if (applyForeignState(*alive->plugin, copy, parametersApplied))
-                alive->plugin->notifyHostParameterValuesChanged();
+            if (applyForeignState(*alive.plugin, copy, parametersApplied))
+                alive.plugin->notifyHostParameterValuesChanged();
         });
 
     return true;
@@ -388,23 +404,40 @@ bool PluginWrapper::loadForeignState(const ForeignState& state)
 
 void PluginWrapper::setTrackInfo(TrackInfo info)
 {
-    if (isMessageThread())
-    {
-        pluginPtr->setTrackInfo(std::move(info));
-        return;
-    }
-
-    callOnMessageThread(
-        [weak = std::weak_ptr<Live>(live), info = std::move(info)]() mutable
-        {
-            if (auto alive = weak.lock())
-                alive->plugin->setTrackInfo(std::move(info));
-        });
+    eacp::Threads::callOnMessageThread(
+        std::weak_ptr<Live>(live),
+        [info = std::move(info)](Live& alive) mutable
+        { alive.plugin->setTrackInfo(std::move(info)); });
 }
 
 void PluginWrapper::setHostName(std::string name)
 {
     pluginPtr->setHostName(std::move(name));
+}
+
+bool PluginWrapper::selectProgram(int index) noexcept
+{
+    try
+    {
+        if (index < 0 || index >= pluginPtr->numPrograms())
+            return false;
+
+        pluginPtr->setCurrentProgram(index);
+    }
+    catch (...)
+    {
+        return false;
+    }
+
+    pluginPtr->notifyHostParameterValuesChanged();
+    return true;
+}
+
+bool PluginWrapper::isBypassed() const noexcept
+{
+    const auto& list = pluginPtr->parameters();
+    auto index = list.bypassIndex();
+    return index >= 0 && list[index].getNormalized() >= 0.5f;
 }
 
 bool PluginWrapper::applyForeignState(Plugin& plugin,
@@ -492,6 +525,201 @@ void PluginWrapper::setParameterByHostId(uint32_t hostId, float normalized) noex
                            normalized);
 }
 
+bool PluginWrapper::pushParameterChange(int index,
+                                        int sampleOffset,
+                                        float normalized,
+                                        int rampSamples) noexcept
+{
+    auto* param = index < automation.size() ? writableParameterAt(index) : nullptr;
+
+    if (param == nullptr || appliedThisBlock || !std::isfinite(normalized))
+        return false;
+
+    auto value = Math::clampUnit(normalized);
+
+    if (param->isDiscrete() || param->numSteps() > 0)
+        value = param->toNormalized(param->toPlain(value));
+
+    // The carries go in at the apply, so they keep their room.
+    auto& changes = context.paramChanges;
+
+    if (changes.size() + carried.size() >= changes.capacity())
+    {
+        deferToBlockEnd(index, value);
+        return false;
+    }
+
+    changes.add(
+        {.index = index,
+         .sampleOffset = std::clamp(sampleOffset, -maxRampSamples, maxRampSamples),
+         .value = value,
+         .rampSamples = std::clamp(rampSamples, 0, maxRampSamples)});
+    return true;
+}
+
+void PluginWrapper::deferToBlockEnd(int index, float normalized) noexcept
+{
+    auto& state = automation[index];
+
+    if (!state.hasDeferred)
+        deferred.add(index);
+
+    state.hasDeferred = true;
+    state.deferredValue = normalized;
+}
+
+void PluginWrapper::touch(int index) noexcept
+{
+    auto& state = automation[index];
+
+    if (!state.touched)
+        applied.add(index);
+
+    state.touched = true;
+}
+
+void PluginWrapper::applyParameterChanges(int numSamples) noexcept
+{
+    if (appliedThisBlock)
+        return;
+
+    auto& changes = context.paramChanges;
+    listCarriedRamps(std::max(0, numSamples - 1));
+
+    // A change before the block sorts with sample 0, after the carries there,
+    // which it supersedes.
+    Algorithms::stableMergeSort(
+        changes,
+        sortScratch,
+        [](const ParameterChange& a, const ParameterChange& b) noexcept
+        { return std::max(a.sampleOffset, 0) < std::max(b.sampleOffset, 0); });
+
+    applied.clear();
+
+    for (auto& change: changes)
+    {
+        auto& state = automation[change.index];
+        const auto& segment = state.segment;
+        change.previousValue = state.touched
+                                   ? segment.valueAt(std::max(change.sampleOffset,
+                                                              segment.sampleOffset))
+                                   : parameterAt(change.index)->getNormalized();
+        touch(change.index);
+        state.segment = change;
+    }
+
+    // Trimmed, not shifted: the part before sample 0 has passed.
+    for (auto& change: changes)
+    {
+        if (change.sampleOffset >= 0)
+            continue;
+
+        auto atStart = change.valueAt(0);
+        change.rampSamples = std::max(0, change.rampSamples + change.sampleOffset);
+        change.sampleOffset = 0;
+        change.previousValue = atStart;
+    }
+
+    for (auto index: deferred)
+    {
+        if (isParameterHeld(index))
+            automation[index].hasDeferred = false;
+        else
+            touch(index);
+    }
+
+    deferred.clear();
+
+    for (auto index: applied)
+    {
+        auto& state = automation[index];
+        auto* param = parameterAt(index);
+        const auto& segment = state.segment;
+        auto end = segment.sampleOffset + segment.rampSamples;
+        state.touched = false;
+
+        if (state.hasDeferred)
+        {
+            state.hasDeferred = false;
+            param->setNormalized(state.deferredValue);
+        }
+        else if (numSamples <= 0 || end <= numSamples
+                 || carried.size() >= carried.capacity())
+        {
+            param->setNormalized(segment.value);
+        }
+        else
+        {
+            param->setNormalized(segment.valueAt(numSamples));
+            carried.add({.change = {.index = index,
+                                    .value = segment.value,
+                                    .rampSamples = end - numSamples},
+                         .leftAt = param->getNormalized()});
+        }
+    }
+
+    if (numSamples <= 0)
+        changes.clear();
+    else
+        appliedThisBlock = true;
+}
+
+// The last block's carries go ahead of this block's pushes, a held parameter's
+// dropped and every offset brought back to the block's last sample.
+void PluginWrapper::listCarriedRamps(int lastSample) noexcept
+{
+    auto& changes = context.paramChanges;
+    auto room = std::min(changes.capacity(), sortScratch.capacity());
+    sortScratch.clear();
+
+    for (const auto& carry: carried)
+    {
+        if (!isStillCarried(carry))
+            continue;
+
+        if (sortScratch.size() < room)
+            sortScratch.add(carry.change);
+        else
+            parameterAt(carry.change.index)->setNormalized(carry.change.value);
+    }
+
+    carried.clear();
+
+    for (auto change: changes)
+    {
+        if (parameterAt(change.index) == nullptr || isParameterHeld(change.index))
+            continue;
+
+        change.sampleOffset = std::min(change.sampleOffset, lastSample);
+
+        if (sortScratch.size() < room)
+            sortScratch.add(change);
+        else
+            deferToBlockEnd(change.index, change.value);
+    }
+
+    changes.clear();
+
+    for (const auto& change: sortScratch)
+        changes.add(change);
+}
+
+bool PluginWrapper::isStillCarried(const Carry& carry) const noexcept
+{
+    auto* param = writableParameterAt(carry.change.index);
+    return param != nullptr && param->getNormalized() == carry.leftAt;
+}
+
+// Lands each ramp on its target, as a host that stopped mid-ramp would expect.
+void PluginWrapper::finishCarriedRamps() noexcept
+{
+    for (const auto& carry: carried)
+        if (isStillCarried(carry))
+            parameterAt(carry.change.index)->setNormalized(carry.change.value);
+
+    carried.clear();
+}
+
 void PluginWrapper::holdParameter(int index) noexcept
 {
     if (index >= 0 && index < holdCounts.size())
@@ -546,13 +774,20 @@ bool PluginWrapper::pushMidiIn(int bus, const MIDI::Event& event) noexcept
     if (buffer.size() >= buffer.capacity())
         return false;
 
-    buffer.add(event);
-    return true;
+    // A long SysEx is copied into the bus's arena here, so an adapter may hand
+    // over an event that refers to the host's bytes (Event::sysExReferring).
+    return buffer.add(event);
 }
 
 void PluginWrapper::sortMidiInByOffset() noexcept
 {
     for (auto& buffer: context.midiIn)
+        buffer.sortByOffset();
+}
+
+void PluginWrapper::sortMidiOutByOffset() noexcept
+{
+    for (auto& buffer: context.midiOut)
         buffer.sortByOffset();
 }
 
@@ -618,6 +853,9 @@ void PluginWrapper::process() noexcept
 
     for (auto& buffer: context.outputs)
         buffer.referTo(nullptr, 0, 0);
+
+    context.paramChanges.clear();
+    appliedThisBlock = false;
 }
 
 void PluginWrapper::processBypassable(const BoolParam& bypass) noexcept

@@ -6,13 +6,17 @@
 
 #include <ScanProtocol/ScanWorker.h>
 
+#include "HostFixtureCopies.h"
+#include "TestFiles.h"
+
+#include <eacp/Core/Utils/FilePath.h>
+#include <eacp/Core/Utils/Files.h>
+#include <eacp/Core/Utils/Time.h>
+
 #include <NanoTest/NanoTest.h>
 
 #include <chrono>
-#include <filesystem>
-#include <fstream>
 #include <string>
-#include <thread>
 
 #ifndef MAKEASOUND_HOST_FIXTURE_VST3_DIR
 #error "MAKEASOUND_HOST_FIXTURE_VST3_DIR must name the fixtures' VST3 folder"
@@ -27,21 +31,19 @@ using namespace MakeASound::ScanProtocol;
 
 namespace
 {
-namespace fs = std::filesystem;
+using eacp::FilePath;
 
+// Spelled as the module walk spells what it finds: UTF-8 with '/'.
 std::string fixture(const char* name)
 {
-    const auto folder = fs::path(MAKEASOUND_HOST_FIXTURE_VST3_DIR);
+    const auto folder = FilePath(MAKEASOUND_HOST_FIXTURE_VST3_DIR);
 
-    return (folder / (std::string(name) + ".vst3")).string();
+    return (folder / (std::string(name) + ".vst3")).str();
 }
 
-fs::path freshFolder(const char* name)
+FilePath freshFolder(const char* name)
 {
-    auto folder = fs::temp_directory_path() / "MakeASoundHostingVST3Tests" / name;
-    fs::remove_all(folder);
-    fs::create_directories(folder);
-    return folder;
+    return TestFiles::freshFolder("MakeASoundHostingVST3Tests", name);
 }
 
 struct DefaultFormats : FormatManager
@@ -68,7 +70,7 @@ bool pumpUntilFinished(Runner& runner, int budgetMs = 60000)
                   < std::chrono::milliseconds(budgetMs))
     {
         runner.poll();
-        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        eacp::Time::sleepMS(2);
     }
 
     return !runner.isRunning();
@@ -105,7 +107,7 @@ auto tFormat = test("HostingVST3Scan/theFormatClaimsVST3Modules") = []
     check(formats.findForTarget("/a/Plugin.component") != vst3);
 
     for (const auto& folder: vst3->defaultSearchFolders())
-        check(fs::is_directory(folder));
+        check(eacp::Files::isDirectory(FilePath::fromNative(folder)));
 
     const auto targets = vst3->findTargets({MAKEASOUND_HOST_FIXTURE_VST3_DIR});
     check(targets.size() == 4);
@@ -161,23 +163,19 @@ auto tBroken = test("HostingVST3Scan/aModuleThatCannotLoadIsACleanError") = []
 {
     const auto folder = freshFolder("broken");
     const auto broken = folder / "Broken.vst3";
-    fs::create_directories(broken / "Contents" / "MacOS");
-    fs::create_directories(broken / "Contents" / "x86_64-win");
-
-    {
-        auto out = std::ofstream(broken / "Contents" / "MacOS" / "Broken");
-        out << "junk";
-    }
+    eacp::Files::createDirectories(broken / "Contents" / "MacOS");
+    eacp::Files::createDirectories(broken / "Contents" / "x86_64-win");
+    eacp::Files::writeFile(broken / "Contents" / "MacOS" / "Broken", "junk");
 
     const auto formats = DefaultFormats();
-    const auto outcome = formats.scanTarget(broken.string());
+    const auto outcome = formats.scanTarget(broken.str());
 
     check(outcome.request == TargetRequest::ok);
     check(!outcome.scan.crashed);
     check(!outcome.scan.error.empty());
     check(outcome.scan.classes.empty());
 
-    fs::remove_all(folder);
+    eacp::Files::removeAll(folder);
 };
 
 auto tWorker = test("HostingVST3Scan/aWorkerDescribesWhatItLoads") = []
@@ -189,6 +187,23 @@ auto tWorker = test("HostingVST3Scan/aWorkerDescribesWhatItLoads") = []
     check(scan.classes.size() == 1);
     check(scan.classes[0].name == "HostFixtureEffect");
     check(scan.classes[0].numAudioInputs == 3);
+};
+
+// FakeScanWorker hands its argc/argv to runScanWorkerIfRequested itself, the
+// overload for a main() that never stored its command line with eacp.
+auto tWorkerNonAscii =
+    test("HostingVST3Scan/aWorkerGivenItsOwnArgvScansANonAsciiPath") = []
+{
+    const auto formats = DefaultFormats();
+    const auto target = HostFixtureCopies::copyIntoNonAsciiFolder(
+        MAKEASOUND_HOST_FIXTURE_VST3_DIR,
+        "HostFixtureEffect",
+        FilePath::tempDirectory() / "MakeASoundHostingVST3Tests" / "workerArgv");
+    const auto scan = scanThroughWorker(formats, target);
+
+    check(scan.error.empty());
+    check(scan.succeeded());
+    check(scan.classes.size() == 1);
 };
 
 auto tCrash = test("HostingVST3Scan/aPluginThatCrashesIsRecordedAsACrash") = []
@@ -220,7 +235,7 @@ auto tSweep = test("HostingVST3Scan/aSweepOfTheFixturesBlacklistsTheBadOnes") = 
     const auto formats = DefaultFormats();
 
     auto options = ScanSessionOptions();
-    options.cachePath = (folder / "Plugins.json").string();
+    options.cachePath = (folder / "Plugins.json").str();
     options.searchFolders = {MAKEASOUND_HOST_FIXTURE_VST3_DIR};
     options.useDefaultFolders = false;
     options.formats = {PluginFormat::VST3};
@@ -263,7 +278,7 @@ auto tSweep = test("HostingVST3Scan/aSweepOfTheFixturesBlacklistsTheBadOnes") = 
     check(again.toScan == 0);
     check(againSummary.scanned == 0);
 
-    fs::remove_all(folder);
+    eacp::Files::removeAll(folder);
 };
 } // namespace
 } // namespace HostingVST3ScanTests

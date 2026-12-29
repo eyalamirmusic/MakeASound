@@ -6,17 +6,13 @@
 #define MAKEASOUND_DENORMALS_X86 1
 #include <xmmintrin.h>
 #elif defined(__aarch64__)
-// clang defines __aarch64__ on Windows-on-ARM too; real cl.exe on ARM falls
-// through to the no-op rather than pulling in _ReadStatusReg.
 #define MAKEASOUND_DENORMALS_ARM64 1
 #endif
 
 namespace MakeASound
 {
 
-// Flushes denormals while alive and restores the host's mode after: x86 takes
-// hundreds of cycles per subnormal multiply. Set on ARM too, where it is free, so
-// both slices of a universal binary render identically.
+// Flushes denormals to zero while alive, then restores the previous mode.
 class ScopedNoDenormals
 {
 public:
@@ -27,7 +23,7 @@ public:
         _mm_setcsr(saved | flushBits);
 #elif defined(MAKEASOUND_DENORMALS_ARM64)
         saved = readFpcr();
-        writeFpcr(saved | flushBit);
+        writeFpcr(saved | fpcrFlushToZeroBit);
 #endif
     }
 
@@ -45,17 +41,16 @@ public:
 
 private:
 #if defined(MAKEASOUND_DENORMALS_X86)
-    // MXCSR FTZ (bit 15) flushes results, DAZ (bit 6) treats subnormal operands
-    // as zero; FTZ alone still pays the assist on a subnormal input.
-    static constexpr unsigned int flushBits = 0x8000u | 0x0040u;
+    static constexpr unsigned int mxcsrFlushToZeroBit = 0x8000u;
+    static constexpr unsigned int mxcsrDenormalsAreZeroBit = 0x0040u;
+    static constexpr unsigned int flushBits =
+        mxcsrFlushToZeroBit | mxcsrDenormalsAreZeroBit;
 
     unsigned int saved = 0;
 
 #elif defined(MAKEASOUND_DENORMALS_ARM64)
-    static constexpr std::uint64_t flushBit = std::uint64_t {1} << 24; // FPCR.FZ
+    static constexpr std::uint64_t fpcrFlushToZeroBit = std::uint64_t {1} << 24;
 
-    // The "memory" clobber stops the optimiser moving the guarded arithmetic's
-    // loads across the mode writes, which it may since FP maths is modelled pure.
     static std::uint64_t readFpcr() noexcept
     {
         auto value = std::uint64_t {};

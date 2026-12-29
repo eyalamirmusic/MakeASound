@@ -1,8 +1,9 @@
 #include "DeviceInfo.h"
 
+#include <eacp/Core/Utils/Strings.h>
+
 #include <algorithm>
 #include <array>
-#include <cctype>
 
 namespace MakeASound
 {
@@ -14,7 +15,6 @@ struct BackendName
     const char* label;
 };
 
-// Order is cosmetic; availability is DeviceManager::getAvailableBackends.
 constexpr auto backendNames =
     std::array {BackendName {Backend::WASAPI, "WASAPI"},
                 BackendName {Backend::DirectSound, "DirectSound"},
@@ -29,6 +29,8 @@ constexpr auto backendNames =
                 BackendName {Backend::AAudio, "AAudio"},
                 BackendName {Backend::OpenSL, "OpenSL|ES"},
                 BackendName {Backend::WebAudio, "Web Audio"},
+                BackendName {Backend::AudioWorklet, "AudioWorklet"},
+                BackendName {Backend::ASIO, "ASIO"},
                 BackendName {Backend::Null, "Null"}};
 
 std::string squash(std::string_view text)
@@ -36,8 +38,8 @@ std::string squash(std::string_view text)
     auto result = std::string {};
 
     for (auto c: text)
-        if (std::isalnum(static_cast<unsigned char>(c)) != 0)
-            result += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        if (eacp::Strings::isAsciiAlphanumeric(c))
+            result += eacp::Strings::toLowerAscii(c);
 
     return result;
 }
@@ -103,6 +105,10 @@ std::string getErrorMessage(Error error)
             return "The system audio service is unavailable";
         case Error::THREAD_ERROR:
             return "The audio device could not be started";
+        case Error::NOT_SUPPORTED:
+            return "This platform does not support the requested audio feature";
+        case Error::PERMISSION_DENIED:
+            return "Microphone access has not been granted";
         case Error::UNKNOWN_ERROR:
         default:
             return "The audio device could not be opened";
@@ -127,18 +133,11 @@ bool deviceSupportsSampleRate(const DeviceInfo& device, int rate)
 int pickCompatibleSampleRate(const DeviceInfo& output, const DeviceInfo& input)
 {
     auto supports = [](const DeviceInfo& device, int rate)
-    {
-        // A side that isn't there constrains nothing.
-        return device.sampleRates.empty() || deviceSupportsSampleRate(device, rate);
-    };
+    { return device.sampleRates.empty() || deviceSupportsSampleRate(device, rate); };
 
     auto isCommon = [&](int rate)
     { return supports(output, rate) && supports(input, rate); };
 
-    // The rate a device is already clocked at beats the one it would prefer. Moving a
-    // shared device re-clocks it under every other app using it, and where the
-    // platform resamples instead, the stream quietly pays for a converter nothing in
-    // the API would have shown.
     if (output.currentSampleRate > 0 && isCommon(output.currentSampleRate))
         return output.currentSampleRate;
 
@@ -165,7 +164,6 @@ int pickCompatibleSampleRate(const DeviceInfo& output, const DeviceInfo& input)
     if (!output.sampleRates.empty())
         return output.sampleRates.front();
 
-    // Input-only machine, or an output side that was never filled in.
     if (input.preferredSampleRate > 0)
         return input.preferredSampleRate;
 

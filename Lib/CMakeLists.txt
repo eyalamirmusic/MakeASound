@@ -1,46 +1,54 @@
-set(CMAKE_FOLDER Lib)
+set(CMAKE_FOLDER MakeASound)
 
-# MakeASoundCore: the audio and MIDI vocabulary and the processing types (Buffer,
-# Channel, BusLayout, Playhead, ProcessSpec/ProcessContext, Processor, MIDI events,
-# MidiParser, the realtime helpers). No device backend: it includes no Devices/
-# header and links no miniaudio and no platform audio or MIDI framework, only Miro.
-# Umbrella: <MakeASound/MakeASoundCore.h>.
+# MakeASoundCore: the audio and MIDI vocabulary and the processing types. No
+# device backend: it includes no Devices/ header and links only Miro, eacp-core
+# (FilePath, Common/FilePath.h; Realtime/MessageThreadPtr.cpp's message thread) and,
+# privately, ESIMD (Audio/Buffer.cpp).
+# The web's clock is one an AudioWorklet can read too (Clock-Web.cpp).
+if (EMSCRIPTEN)
+    set(makeasoundClock MakeASound/Common/Clock-Web.cpp)
+else ()
+    set(makeasoundClock MakeASound/Common/Clock.cpp)
+endif ()
+
 add_library(MakeASoundCore STATIC
+        ${makeasoundClock}
         MakeASound/Audio/Buffer.cpp
+        MakeASound/Audio/ParameterChanges.cpp
+        MakeASound/Common/Math.cpp
         MakeASound/Audio/ProcessContext.cpp
+        MakeASound/Common/ByteOrder.cpp
         MakeASound/MIDI/MidiFile.cpp
         MakeASound/MIDI/MidiInfo.cpp
         MakeASound/MIDI/MidiParser.cpp
-        MakeASound/MIDI/MIDI.cpp)
+        MakeASound/MIDI/MidiValues.cpp
+        MakeASound/MIDI/MIDI.cpp
+        MakeASound/Common/Text.cpp
+        MakeASound/Realtime/MessageThreadPtr.cpp
+        MakeASound/Realtime/PendingFlag.cpp
+        MakeASound/Realtime/SampleFifo.cpp)
 
 add_library(MakeASound::Core ALIAS MakeASoundCore)
 
-target_link_libraries(MakeASoundCore PUBLIC Miro)
+target_link_libraries(MakeASoundCore PUBLIC Miro eacp-core PRIVATE ESIMD)
 target_include_directories(MakeASoundCore PUBLIC ${CMAKE_CURRENT_LIST_DIR})
+makeasound_library_settings(MakeASoundCore)
 
-if (MAKEASOUND_UNITY_BUILD)
-    set_target_properties(MakeASoundCore PROPERTIES UNITY_BUILD ON)
-endif ()
-
-set_makeasound_target_settings(MakeASoundCore)
-
-# MakeASound, the device library over the core.
 if (MAKEASOUND_BUILD_DEVICES)
     include(${CMAKE_CURRENT_LIST_DIR}/Devices.cmake)
 else ()
     message(STATUS "MakeASound skipped (MAKEASOUND_BUILD_DEVICES is off): core only")
 endif ()
 
-# The optional DSP library, always built and linked only by what asks for it.
 add_subdirectory(MakeASound/DSP)
+add_subdirectory(MakeASound/GPU)
 
-# The plugin core and its drawing tiers live in their own directory.
 if (MAKEASOUND_BUILD_PLUGIN)
     add_subdirectory(MakeASound/Plugin)
 endif ()
 
-# Hosting third-party plugins: beside the plugin core rather than inside it, since
-# Plugin/Host is the plugin's own view of a host.
+# Beside the plugin core rather than inside it, since Plugin/Host is the plugin's
+# own view of a host.
 if (MAKEASOUND_BUILD_HOSTING AND NOT MAKEASOUND_DESCRIBE_BUILD)
     if (MAKEASOUND_BUILD_PLUGIN)
         add_subdirectory(MakeASound/Hosting)
@@ -49,6 +57,27 @@ if (MAKEASOUND_BUILD_HOSTING AND NOT MAKEASOUND_DESCRIBE_BUILD)
     endif ()
 endif ()
 
-# The optional audio-file library (WAV, AIFF), like DSP always built and linked
-# only by what asks for it.
+if (MAKEASOUND_BUILD_VALIDATOR AND NOT MAKEASOUND_DESCRIBE_BUILD)
+    if (TARGET MakeASoundHosting)
+        add_subdirectory(MakeASound/Validator)
+    else ()
+        message(STATUS "MakeASoundValidator skipped (needs MakeASoundHosting)")
+    endif ()
+endif ()
+
 add_subdirectory(MakeASound/Files)
+add_subdirectory(MakeASound/Convolution)
+
+if (MAKEASOUND_BUILD_MSAMPLER)
+    add_subdirectory(MakeASound/MSampler)
+else ()
+    message(STATUS "MSampler skipped (MAKEASOUND_BUILD_MSAMPLER is off)")
+endif ()
+
+if (NOT MAKEASOUND_BUILD_SPEECH)
+    message(STATUS "MakeASoundSpeech skipped (MAKEASOUND_BUILD_SPEECH is off)")
+elseif (NOT TARGET MakeASound)
+    message(STATUS "MakeASoundSpeech skipped (needs MAKEASOUND_BUILD_DEVICES)")
+elseif (NOT MAKEASOUND_DESCRIBE_BUILD)
+    add_subdirectory(MakeASound/Speech)
+endif ()

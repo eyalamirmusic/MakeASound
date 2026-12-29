@@ -20,13 +20,11 @@ Playhead readPlayhead(const au::AUBase& unit,
                       const HostCallbackInfo& callbacks,
                       const AudioTimeStamp& timestamp) noexcept;
 
-float from7Bit(UInt8 value) noexcept;
-
-// 14-bit, centred at 8192, to -1..+1.
-float fromPitchWheel(UInt8 lsb, UInt8 msb) noexcept;
-
-// A whole F0..F7 message; nullopt past MIDI::SysEx::maxBytes.
-std::optional<MIDI::Event> sysExEvent(const UInt8* data, UInt32 length) noexcept;
+// A channel message as AUMIDIBase hands it over (the status's high nibble, the
+// channel apart), at `frame`, through MIDI::convertMidi; data bytes past 127 are
+// clamped. Nullopt for what does not map.
+std::optional<MIDI::Event> channelEvent(
+    UInt8 status, UInt8 channel, UInt8 data1, UInt8 data2, UInt32 frame) noexcept;
 
 // Appends the event as one packet stamped with its sample offset. Null when the
 // list is full, as MIDIPacketListAdd answers; an event with no bytes adds nothing.

@@ -4,18 +4,19 @@
 // stubs (HostingTestFormats.h) and misbehaving workers are FakeScanWorker.
 
 #include "HostingTestFormats.h"
+#include "TestFiles.h"
 
 #include <Miro/Reflection/Serialize.h>
 
 #include <NanoTest/NanoTest.h>
 
 #include <eacp/Core/App/AppEnvironment.h>
+#include <eacp/Core/Utils/FilePath.h>
+#include <eacp/Core/Utils/Files.h>
+#include <eacp/Core/Utils/Time.h>
 
 #include <chrono>
-#include <filesystem>
-#include <fstream>
 #include <string>
-#include <thread>
 
 #ifndef MAKEASOUND_FAKE_SCAN_WORKER
 #error "MAKEASOUND_FAKE_SCAN_WORKER must name the FakeScanWorker executable"
@@ -28,24 +29,20 @@ using namespace HostingTestFormats;
 
 namespace
 {
-namespace fs = std::filesystem;
+using eacp::FilePath;
 using Clock = std::chrono::steady_clock;
 
-fs::path freshFolder(const char* name)
+FilePath freshFolder(const char* name)
 {
-    auto folder = fs::temp_directory_path() / "MakeASoundHostingScanTests" / name;
-    fs::remove_all(folder);
-    fs::create_directories(folder);
-    return folder;
+    return TestFiles::freshFolder("MakeASoundHostingScanTests", name);
 }
 
-std::string makeBundle(const fs::path& path, std::size_t bytes = 64)
+// The bundle's path as the module walk spells what it finds: UTF-8 with '/'.
+std::string makeBundle(const FilePath& path, std::size_t bytes = 64)
 {
-    fs::create_directories(path / "Contents" / "MacOS");
-    auto out = std::ofstream(path / "Contents" / "MacOS" / "binary",
-                             std::ios::binary | std::ios::trunc);
-    out << std::string(bytes, 'x');
-    return path.string();
+    eacp::Files::writeFile(path / "Contents" / "MacOS" / "binary",
+                           std::string(bytes, 'x'));
+    return path.str();
 }
 
 std::int64_t msSince(Clock::time_point start)
@@ -105,7 +102,7 @@ bool pumpUntilFinished(Runner& runner, int budgetMs = 30000)
     while (runner.isRunning() && msSince(start) < budgetMs)
     {
         runner.poll();
-        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        eacp::Time::sleepMS(2);
     }
 
     return !runner.isRunning();
@@ -165,20 +162,21 @@ ModuleScan scanThroughWorker(const FormatManager& formats,
 
 auto tExecutable = test("HostingScan/theExecutablePathIsThisBinary") = []
 {
-    const auto path = fs::path(currentExecutablePath());
+    const auto path = FilePath::fromNative(currentExecutablePath());
 
-    check(path.is_absolute());
-    check(fs::exists(path));
+    check(path.isAbsolute());
+    check(eacp::Files::exists(path));
     check(path.stem() == "MakeASoundTests");
-    check(fs::equivalent(fs::path(executablePathFromPlatform()), path));
+    check(eacp::Files::isSameFile(FilePath::fromNative(executablePathFromPlatform()),
+                                  path));
 };
 
 auto tDefaultWorker = test("HostingScan/theDefaultWorkerIsThisBinaryAndFlag") = []
 {
     const auto command = defaultWorkerCommand();
 
-    check(fs::equivalent(fs::path(command.executable),
-                         fs::path(currentExecutablePath())));
+    check(eacp::Files::isSameFile(FilePath::fromNative(command.executable),
+                                  FilePath::fromNative(currentExecutablePath())));
     check(command.argumentPrefix.size() == 1);
     check(command.argumentPrefix[0] == "--makeasound-scan");
 
@@ -225,7 +223,7 @@ auto tManagerScan = test("HostingScan/scanTargetTellsABadRequestFromAnAnswer") =
     check(unknown.request == TargetRequest::unknownKind);
     check(!unknown.message.empty());
 
-    const auto missing = formats.scanTarget((folder / "Missing.vst3").string());
+    const auto missing = formats.scanTarget((folder / "Missing.vst3").str());
     check(missing.request == TargetRequest::noSuchTarget);
 
     const auto found = formats.scanTarget(module);
@@ -236,7 +234,7 @@ auto tManagerScan = test("HostingScan/scanTargetTellsABadRequestFromAnAnswer") =
     check(found.scan.classes[0].name == "Echo");
     check(found.scan.stamp() == moduleStamp(module));
 
-    fs::remove_all(folder);
+    eacp::Files::removeAll(folder);
 };
 
 auto tManagerStamps = test("HostingScan/aCacheStampsEachEntryByItsFormat") = []
@@ -256,7 +254,7 @@ auto tManagerStamps = test("HostingScan/aCacheStampsEachEntryByItsFormat") = []
     crashed.setStamp(formats.stampTarget(crashed.path));
     check(crashed.stamp() == ModuleStamp {7, 0});
 
-    auto cache = PluginCache((freshFolder("managerStamps") / "x.json").string());
+    auto cache = PluginCache((freshFolder("managerStamps") / "x.json").str());
     useFormatStamps(cache, formats);
     cache.apply(crashed);
 
@@ -381,7 +379,7 @@ auto tCoordinatorOk = test("HostingScan/aWorkerResultIsReportedThroughTheNoise")
     check(scan.classes.size() == 1);
     check(scan.classes[0].name == "Fine");
 
-    fs::remove_all(folder);
+    eacp::Files::removeAll(folder);
 };
 
 auto tRealWorker = test("HostingScan/theRealWorkerAnswersThroughTheProtocol") = []
@@ -402,13 +400,13 @@ auto tRealWorker = test("HostingScan/theRealWorkerAnswersThroughTheProtocol") = 
     check(refused.error == "the stub refuses to load");
 
     // A target the worker cannot act on exits non-zero: a crash, with the reason.
-    const auto missing = (folder / "Missing.vst3").string();
+    const auto missing = (folder / "Missing.vst3").str();
     const auto bad = scanThroughWorker(formats, missing, fakeWorker("worker"));
     check(bad.crashed);
     check(bad.error.find("exited with code 3") != std::string::npos);
     check(bad.error.find("nothing is installed") != std::string::npos);
 
-    fs::remove_all(folder);
+    eacp::Files::removeAll(folder);
 };
 
 auto tCoordinatorCrashes = test("HostingScan/everyWayAWorkerFailsIsACrash") = []
@@ -437,11 +435,11 @@ auto tCoordinatorCrashes = test("HostingScan/everyWayAWorkerFailsIsACrash") = []
     check(old.error.find("no usable result") != std::string::npos);
 
     auto missing = WorkerCommand();
-    missing.executable = (folder / "NoSuchWorker").string();
+    missing.executable = (folder / "NoSuchWorker").str();
     const auto unlaunched = scanThroughWorker(formats, module, missing);
     check(unlaunched.crashed);
 
-    fs::remove_all(folder);
+    eacp::Files::removeAll(folder);
 };
 
 auto tCustomDecoder = test("HostingScan/aWorkerCommandReadsWithItsOwnDecoder") = []
@@ -475,7 +473,7 @@ auto tCustomDecoder = test("HostingScan/aWorkerCommandReadsWithItsOwnDecoder") =
     const auto byExample = workerCommandFor("/Apps/Scanner").decode(line);
     check(byExample.has_value() && byExample->path == module);
 
-    fs::remove_all(folder);
+    eacp::Files::removeAll(folder);
 };
 
 auto tTimeout = test("HostingScan/aHungWorkerIsKilledAtTheTimeout") = []
@@ -492,7 +490,7 @@ auto tTimeout = test("HostingScan/aHungWorkerIsKilledAtTheTimeout") = []
     check(scan.stamp() == moduleStamp(module));
     check(msSince(start) < 20000);
 
-    fs::remove_all(folder);
+    eacp::Files::removeAll(folder);
 };
 
 auto tLimit = test("HostingScan/thePoolNeverRunsMoreWorkersThanTheLimit") = []
@@ -530,7 +528,7 @@ auto tLimit = test("HostingScan/thePoolNeverRunsMoreWorkersThanTheLimit") = []
         check(scan != nullptr && scan->succeeded());
     }
 
-    fs::remove_all(folder);
+    eacp::Files::removeAll(folder);
 };
 
 auto tInFlight =
@@ -586,7 +584,7 @@ auto tInFlight =
     check(recorder.scans.size() == 3);
     check(coordinator.inFlightTargets().empty());
 
-    fs::remove_all(folder);
+    eacp::Files::removeAll(folder);
 };
 
 auto tCancelFromStart = test("HostingScan/aCancelFromTargetStartedFinishesOnce") = []
@@ -607,7 +605,7 @@ auto tCancelFromStart = test("HostingScan/aCancelFromTargetStartedFinishesOnce")
     check(recorder.finished == 1);
     check(coordinator.inFlightTargets().empty());
 
-    fs::remove_all(folder);
+    eacp::Files::removeAll(folder);
 };
 
 auto tCancel = test("HostingScan/cancelStopsTheOutstandingWorkers") = []
@@ -636,14 +634,14 @@ auto tCancel = test("HostingScan/cancelStopsTheOutstandingWorkers") = []
     check(recorder.scans.empty());
     check(msSince(start) < 10000);
 
-    fs::remove_all(folder);
+    eacp::Files::removeAll(folder);
 };
 
 auto tInProcess = test("HostingScan/inProcessModeScansThroughTheFormats") = []
 {
     const auto folder = freshFolder("inProcess");
     const auto module = makeBundle(folder / "Local.vst3");
-    const auto missing = (folder / "Missing.vst3").string();
+    const auto missing = (folder / "Missing.vst3").str();
     const auto formats = StubFormats();
 
     auto coordinator = ScanCoordinator(formats);
@@ -665,7 +663,70 @@ auto tInProcess = test("HostingScan/inProcessModeScansThroughTheFormats") = []
     check(absent != nullptr && !absent->crashed);
     check(!absent->error.empty());
 
-    fs::remove_all(folder);
+    eacp::Files::removeAll(folder);
+};
+
+auto tWaitForActivity =
+    test("HostingScan/waitForActivityWakesForWorkersAndThreads") = []
+{
+    const auto folder = freshFolder("waitForActivity");
+    const auto module = makeBundle(folder / "Wait.vst3");
+    const auto hung = makeBundle(folder / "Hung.vst3");
+    const auto formats = StubFormats();
+
+    // Polls, then sleeps in a wait far longer than the run: only wakes end it.
+    auto waitUntilFinished = [](ScanCoordinator& coordinator)
+    {
+        const auto start = Clock::now();
+
+        while (coordinator.isRunning() && msSince(start) < 30000)
+        {
+            coordinator.poll();
+            coordinator.waitForActivity(10000);
+        }
+
+        return msSince(start);
+    };
+
+    // No run in flight: nothing to wait for.
+    auto idle = ScanCoordinator(formats);
+    auto start = Clock::now();
+    check(!idle.waitForActivity(5000));
+    check(msSince(start) < 100);
+
+    // A worker's end wakes it.
+    auto workers = ScanCoordinator(formats);
+    auto workerRecorder = Recorder();
+    workerRecorder.listenTo(workers);
+    workers.setWorkerCommand(fakeWorker("ok", "100"));
+    workers.start({module});
+
+    check(waitUntilFinished(workers) < 5000);
+    check(workerRecorder.scans.size() == 1 && workerRecorder.scans[0].succeeded());
+
+    // So does the watchdog coming due.
+    auto watched = ScanCoordinator(formats);
+    auto watchedRecorder = Recorder();
+    watchedRecorder.listenTo(watched);
+    watched.setWorkerCommand(fakeWorker("hang"));
+    watched.setTimeoutMs(300);
+    watched.start({hung});
+
+    check(waitUntilFinished(watched) < 5000);
+    check(watchedRecorder.scans.size() == 1 && watchedRecorder.scans[0].crashed);
+
+    // And an in-process scan's thread finishing.
+    auto threads = ScanCoordinator(formats);
+    auto threadRecorder = Recorder();
+    threadRecorder.listenTo(threads);
+    threads.setMode(ScanMode::InProcess);
+    threads.setMaxConcurrent(1);
+    threads.start({module, module});
+
+    check(waitUntilFinished(threads) < 5000);
+    check(threadRecorder.scans.size() == 2);
+
+    eacp::Files::removeAll(folder);
 };
 
 auto tEmptyRun = test("HostingScan/anEmptyRunFinishesAtOnce") = []
@@ -713,11 +774,11 @@ struct SessionRecorder
     int finished = 0;
 };
 
-ScanSessionOptions sessionOptions(const fs::path& folder)
+ScanSessionOptions sessionOptions(const FilePath& folder)
 {
     auto options = ScanSessionOptions();
-    options.cachePath = (folder / "db" / "Plugins.json").string();
-    options.searchFolders = {(folder / "Plugins").string()};
+    options.cachePath = (folder / "db" / "Plugins.json").str();
+    options.searchFolders = {(folder / "Plugins").str()};
     options.useDefaultFolders = false;
     options.mode = ScanMode::InProcess;
     return options;
@@ -779,7 +840,7 @@ auto tSweep = test("HostingScan/aSweepScansEverythingItFindsIntoTheCache") = []
     forced.forceRescan = true;
     check(sweep(formats, forced).plan.toScan == 3);
 
-    fs::remove_all(folder);
+    eacp::Files::removeAll(folder);
 };
 
 auto tUninstalled = test("HostingScan/anUninstalledModuleLeavesTheDatabase") = []
@@ -791,7 +852,7 @@ auto tUninstalled = test("HostingScan/anUninstalledModuleLeavesTheDatabase") = [
     const auto formats = StubFormats();
     check(sweep(formats, sessionOptions(folder)).summary.ok == 2);
 
-    fs::remove_all(folder / "Plugins" / "Gone.vst3");
+    eacp::Files::removeAll(folder / "Plugins" / "Gone.vst3");
 
     const auto after = sweep(formats, sessionOptions(folder));
     check(after.plan.found == 1);
@@ -802,7 +863,7 @@ auto tUninstalled = test("HostingScan/anUninstalledModuleLeavesTheDatabase") = [
     check(cache.document().modules.size() == 1);
     check(cache.plugins()[0].name == "Kept");
 
-    fs::remove_all(folder);
+    eacp::Files::removeAll(folder);
 };
 
 auto tSweepOwnProtocol =
@@ -833,7 +894,7 @@ auto tSweepOwnProtocol =
     check(cache.plugins()[0].name == "Own");
     check(cache.plugins()[0].path == module);
 
-    fs::remove_all(folder);
+    eacp::Files::removeAll(folder);
 };
 
 auto tSweepWorkers = test("HostingScan/aSweepThroughWorkersBlacklistsACrash") = []
@@ -877,7 +938,7 @@ auto tSweepWorkers = test("HostingScan/aSweepThroughWorkersBlacklistsACrash") = 
     check(fourth.plan.toScan == 1);
     check(fourth.summary.ok == 1);
 
-    fs::remove_all(folder);
+    eacp::Files::removeAll(folder);
 };
 
 auto tSweepFormats = test("HostingScan/aSweepLeavesFormatsItDidNotLookFor") = []
@@ -919,13 +980,13 @@ auto tSweepFormats = test("HostingScan/aSweepLeavesFormatsItDidNotLookFor") = []
     check(cache.load());
     check(cache.document().modules.size() == 1);
 
-    fs::remove_all(folder);
+    eacp::Files::removeAll(folder);
 };
 
 auto tEmptyFolder = test("HostingScan/anEmptyFolderIsAGoodAnswer") = []
 {
     const auto folder = freshFolder("emptyFolder");
-    fs::create_directories(folder / "Plugins");
+    eacp::Files::createDirectories(folder / "Plugins");
 
     const auto formats = StubFormats();
     const auto result = sweep(formats, sessionOptions(folder));
@@ -933,9 +994,9 @@ auto tEmptyFolder = test("HostingScan/anEmptyFolderIsAGoodAnswer") = []
     check(result.plan.found == 0);
     check(result.summary.scanned == 0);
     check(result.summary.saved);
-    check(fs::exists(result.summary.cachePath));
+    check(eacp::Files::exists(FilePath::fromNative(result.summary.cachePath)));
 
-    fs::remove_all(folder);
+    eacp::Files::removeAll(folder);
 };
 
 auto tSessionCancel = test("HostingScan/aCancelledSweepSavesWhatItHas") = []
@@ -964,7 +1025,7 @@ auto tSessionCancel = test("HostingScan/aCancelledSweepSavesWhatItHas") = []
     check(recorder.summary.saved);
     check(recorder.summary.scanned == 0);
 
-    fs::remove_all(folder);
+    eacp::Files::removeAll(folder);
 };
 
 auto tSessionInFlight = test("HostingScan/aSweepReportsEachTargetAsItStarts") = []
@@ -1019,7 +1080,7 @@ auto tSessionInFlight = test("HostingScan/aSweepReportsEachTargetAsItStarts") = 
     check(pumpUntilFinished(session));
     check(started.empty());
 
-    fs::remove_all(folder);
+    eacp::Files::removeAll(folder);
 };
 } // namespace
 } // namespace HostingScanTests

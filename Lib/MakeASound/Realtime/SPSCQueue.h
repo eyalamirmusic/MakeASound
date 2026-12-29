@@ -3,14 +3,13 @@
 #include <array>
 #include <atomic>
 #include <cstddef>
+#include <utility>
 
 namespace MakeASound
 {
 
-// Bounded FIFO: exactly one thread pushes, one other pops. That contract is
-// what keeps both ends wait-free and allocation-free (safe on an audio thread)
-// with plain acquire/release and no CAS loop. T is assigned across the fence,
-// so keep it a small POD. One slot is held back to tell full from empty.
+// One producer thread, one consumer thread. Audio-thread safe when T's copies and
+// moves neither allocate nor free.
 template <typename T, std::size_t Capacity>
 class SPSCQueue
 {
@@ -27,14 +26,20 @@ public:
             return false;
 
         buffer[write] = item;
-
-        // Release pairs with the consumer's acquire: whoever sees the new
-        // index also sees the slot's contents.
         writeIndex.store(next, std::memory_order_release);
         return true;
     }
 
-    // Consumer thread only. Leaves `out` untouched when empty.
+    // Producer thread only. A lower bound: the consumer may free more meanwhile.
+    std::size_t freeSlots() const noexcept
+    {
+        const auto write = writeIndex.load(std::memory_order_relaxed);
+        const auto read = readIndex.load(std::memory_order_acquire);
+        const auto used = (write + bufferSize - read) % bufferSize;
+        return Capacity - used;
+    }
+
+    // Consumer thread only. Moves the item out; leaves `out` untouched when empty.
     bool pop(T& out) noexcept
     {
         const auto read = readIndex.load(std::memory_order_relaxed);
@@ -42,11 +47,20 @@ public:
         if (read == writeIndex.load(std::memory_order_acquire))
             return false;
 
-        out = buffer[read];
-
-        // Release pairs with the producer's acquire: the slot is not seen as
-        // free until we have finished reading it.
+        out = std::move(buffer[read]);
         readIndex.store(increment(read), std::memory_order_release);
+        return true;
+    }
+
+    // Consumer thread only.
+    bool peek(T& out) const noexcept
+    {
+        const auto read = readIndex.load(std::memory_order_relaxed);
+
+        if (read == writeIndex.load(std::memory_order_acquire))
+            return false;
+
+        out = buffer[read];
         return true;
     }
 

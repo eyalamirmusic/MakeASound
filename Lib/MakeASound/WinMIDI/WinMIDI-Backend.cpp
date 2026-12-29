@@ -1,36 +1,13 @@
 #include "WinMIDI-Backend.h"
 
+#include <eacp/Core/Utils/Strings.h>
+
 #include <chrono>
-#include <cstring>
 
 namespace MakeASound::WinMIDI
 {
 namespace
 {
-std::string toUtf8(const WCHAR* text)
-{
-    if (text == nullptr || text[0] == 0)
-        return {};
-
-    auto length =
-        WideCharToMultiByte(CP_UTF8, 0, text, -1, nullptr, 0, nullptr, nullptr);
-
-    if (length <= 0)
-        return {};
-
-    // `length` counts the terminator, which the string then trims back off.
-    auto buffer = std::string(static_cast<std::size_t>(length), '\0');
-
-    auto written = WideCharToMultiByte(
-        CP_UTF8, 0, text, -1, buffer.data(), length, nullptr, nullptr);
-
-    if (written <= 0)
-        return {};
-
-    buffer.resize(std::strlen(buffer.c_str()));
-    return buffer;
-}
-
 std::string getDeviceName(Direction direction, int portNumber)
 {
     auto device = static_cast<UINT_PTR>(portNumber);
@@ -41,7 +18,7 @@ std::string getDeviceName(Direction direction, int portNumber)
 
         if (midiInGetDevCapsW(device, &caps, static_cast<UINT>(sizeof(caps)))
             == MMSYSERR_NOERROR)
-            return toUtf8(caps.szPname);
+            return eacp::Strings::narrow(caps.szPname);
 
         return {};
     }
@@ -50,7 +27,7 @@ std::string getDeviceName(Direction direction, int portNumber)
 
     if (midiOutGetDevCapsW(device, &caps, static_cast<UINT>(sizeof(caps)))
         == MMSYSERR_NOERROR)
-        return toUtf8(caps.szPname);
+        return eacp::Strings::narrow(caps.szPname);
 
     return {};
 }
@@ -69,8 +46,6 @@ Error getError(MMRESULT result)
         case MIDIERR_NODEVICE:
             return Error::INVALID_DEVICE;
 
-        // Someone else has the port. An ordinary desktop state rather than a
-        // fault, and the nearest thing the shared enum has to "busy".
         case MMSYSERR_ALLOCATED:
         case MMSYSERR_HANDLEBUSY:
         case MIDIERR_STILLPLAYING:
@@ -111,33 +86,10 @@ MidiTimePoint toTimePoint(MidiTimePoint start, DWORD millisecondsSinceStart)
 
 int getShortMessageLength(std::uint8_t status)
 {
-    if (status < 0x80)
-        return 0;
+    auto length = midiMessageLength(status);
+    auto isLoneSystemByte = length == 0 && status > MidiStatus::sysExStart;
 
-    if (status < 0xC0)
-        return 3;
-
-    if (status < 0xE0)
-        return 2;
-
-    if (status < 0xF0)
-        return 3;
-
-    switch (status)
-    {
-        case 0xF0:
-            return 0;
-
-        case 0xF1: // MTC quarter frame
-        case 0xF3: // song select
-            return 2;
-
-        case 0xF2: // song position
-            return 3;
-
-        default:
-            return 1;
-    }
+    return isLoneSystemByte ? 1 : length;
 }
 
 int unpackShortMessage(DWORD packed, std::array<std::uint8_t, 3>& out)

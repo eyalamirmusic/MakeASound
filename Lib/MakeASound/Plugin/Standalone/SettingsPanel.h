@@ -38,6 +38,13 @@ struct SettingsPanelCaptions
 
     // Where the MIDI inputs would be when there are none; empty shows nothing.
     std::string noMidiInputs = "None found";
+
+    std::string backend = "Driver";
+
+    // ASIO only: the output until a device is picked, and the button that opens the
+    // running driver's own settings.
+    std::string chooseDevice = "Choose a device";
+    std::string controlPanel = "Control Panel";
 };
 
 // The panel's geometry, in points. A row is rowHeight tall with its control
@@ -92,9 +99,9 @@ struct SettingsPanelOptions
     bool touch = false;
 
     // Unset: forTouch() with touch, else SettingsPanelMetrics's defaults.
-    std::optional<SettingsPanelMetrics> metrics;
+    std::optional<SettingsPanelMetrics> metrics {};
 
-    SettingsPanelCaptions captions;
+    SettingsPanelCaptions captions {};
 
     ChoiceStyle channelStyle = ChoiceStyle::standard;
     ChoiceStyle midiInputStyle = ChoiceStyle::standard;
@@ -112,13 +119,17 @@ struct SettingsPanelOptions
     bool hideChannelsWithoutDevice = false;
 
     // How a choice is labelled. Unset: "1", "1/2"; and the size alone, "512".
-    std::function<std::string(int firstChannel, int count)> channelLabel;
-    std::function<std::string(int blockSize, int sampleRate)> blockSizeLabel;
+    std::function<std::string(int firstChannel, int count)> channelLabel {};
+    std::function<std::string(int blockSize, int sampleRate)> blockSizeLabel {};
 
     // A button at the end of the output device's row, calling
     // SettingsPanel::onTestOutput -- StandaloneHost::playTestTone, say. Empty,
     // no button.
-    std::string testButtonLabel;
+    std::string testButtonLabel {};
+
+    // The audio driver's row, above the output's. It shows only where the
+    // machine has more than one driver to pick from.
+    bool showBackend = true;
 
     static SettingsPanelOptions forLayout(const BusLayout& layout);
 
@@ -154,6 +165,10 @@ public:
     void setMidiOutput(std::optional<int> portId);
     std::optional<int> getMidiOutput() const;
 
+    // Picking a driver switches the DeviceManager first, then reports the new
+    // driver's default output config here. ASIO stops the stream and reports nothing
+    // until a device is picked: call StandaloneHost::cancelBackendSwitch() when the
+    // panel closes.
     std::function<void(const StreamConfig&)> onConfigChanged;
     std::function<void(int portId, bool open)> onMidiInputToggled;
     std::function<void(std::optional<int> portId)> onMidiOutputChanged;
@@ -162,7 +177,8 @@ public:
     std::function<void()> onTestOutput;
 
     // Re-reads devices and ports and rebuilds every list, firing no callback.
-    // A 2 Hz timer of the panel's own calls it when either list changed.
+    // In a visible window the panel follows changes itself, looking twice a
+    // second and listing the devices off the message thread.
     void refresh();
 
     // A full-width button below the rows, in the order added: the iOS app's

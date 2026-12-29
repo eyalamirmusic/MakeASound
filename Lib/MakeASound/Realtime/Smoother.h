@@ -7,9 +7,7 @@
 namespace MakeASound
 {
 
-// One-pole exponential smoother that removes the zipper of block-rate parameter
-// steps. The ramp time is when it arrives: the coefficient covers all but
-// arrivalLevel of the distance by then, and the last step snaps onto the target.
+// One-pole smoother that lands exactly on the target at the end of the ramp time.
 class Smoother
 {
 public:
@@ -25,7 +23,6 @@ public:
         updateRamp();
     }
 
-    // Lands on `value` with no glide, for prepare or a preset load.
     void reset(float value) noexcept
     {
         current = value;
@@ -54,10 +51,12 @@ public:
         auto delta = target - current;
         auto settled = std::abs(delta) <= settleTolerance * (1.f + std::abs(target));
 
+        auto exactStep = static_cast<double>(coefficient) * delta;
+
         if (--stepsLeft <= 0 || settled)
             current = target;
         else
-            current += coefficient * delta;
+            current = static_cast<float>(current + exactStep);
 
         return current;
     }
@@ -68,22 +67,22 @@ public:
             sample = next();
     }
 
-    // Advances once per sample, so every channel shares the gain at each sample.
+    // Every channel gets the same gain at each sample.
     void applyGain(Buffer& buffer) noexcept
     {
-        if (!isSmoothing())
-        {
-            buffer.applyGain(current);
-            return;
-        }
+        auto unaliased = *this;
+        auto sample = 0;
 
-        for (auto sample = 0; sample < buffer.getNumSamples(); ++sample)
+        for (; unaliased.isSmoothing() && sample < buffer.getNumSamples(); ++sample)
         {
-            auto gain = next();
+            auto gain = unaliased.next();
 
             for (auto channel = 0; channel < buffer.getNumChannels(); ++channel)
                 buffer[channel][sample] *= gain;
         }
+
+        *this = unaliased;
+        buffer.getSubBuffer(sample).applyGain(current);
     }
 
 private:

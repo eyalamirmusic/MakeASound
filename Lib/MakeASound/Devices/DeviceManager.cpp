@@ -1,12 +1,25 @@
 #include "DeviceManager.h"
-#include "../MiniAudio/MiniAudioDeviceManager.h"
+#include "DeviceBackend.h"
+#include "DeviceNotifications.h"
+#include "VoiceProcessing.h"
+#include "VoiceProcessingBackend.h"
 
 namespace MakeASound
 {
 
 DeviceManager::DeviceManager()
-    : pimpl(EA::makeOwned<MiniAudio::DeviceManager>())
+    : DeviceManager(makeDeviceBackends())
 {
+}
+
+DeviceManager::DeviceManager(EA::OwnedVector<DeviceBackend>&& backendsToUse)
+    : notifications(EA::makeOwned<DeviceNotifications>())
+    , deviceBackends(std::move(backendsToUse))
+    , activeBackend(&pickDeviceBackend(Backend::Unknown))
+{
+    for (auto& backend: deviceBackends)
+        backend->notify = [&host = *notifications](DeviceNotification notification)
+        { host.notify(notification); };
 }
 
 DeviceManager::~DeviceManager()
@@ -14,38 +27,69 @@ DeviceManager::~DeviceManager()
     stop();
 }
 
+DeviceBackend& DeviceManager::pickDeviceBackend(Backend backendToUse) const
+{
+    for (auto& backend: deviceBackends)
+        if (backend->handles(backendToUse))
+            return *backend;
+
+    return *deviceBackends.back();
+}
+
+DeviceBackend& DeviceManager::activeDevices() const
+{
+    return *activeBackend.load();
+}
+
 Vector<DeviceInfo> DeviceManager::getDevices() const
 {
-    return pimpl->getDevices();
+    return activeDevices().getDevices();
 }
 
 DeviceInfo DeviceManager::getDefaultInputDevice() const
 {
-    return pimpl->getDefaultInputDevice();
+    return activeDevices().getDefaultInputDevice();
 }
 
 DeviceInfo DeviceManager::getDefaultOutputDevice() const
 {
-    return pimpl->getDefaultOutputDevice();
+    return activeDevices().getDefaultOutputDevice();
 }
 
 Vector<Backend> DeviceManager::getAvailableBackends() const
 {
-    return pimpl->getAvailableBackends();
+    auto& usual = pickDeviceBackend(Backend::Unknown);
+    auto available = Vector<Backend> {usual.getAvailableBackends()};
+
+    for (auto& backend: deviceBackends)
+        if (backend.get() != &usual)
+            available.addFrom(backend->getAvailableBackends());
+
+    return available;
 }
 
 Backend DeviceManager::getBackend() const
 {
-    return pimpl->getBackend();
+    return activeDevices().getBackend();
 }
 
 Error DeviceManager::setBackend(Backend backendToUse)
 {
-    auto error = pimpl->setBackend(backendToUse);
+    if (voicePimpl != nullptr)
+        voicePimpl->stop();
 
-    // The backend dropped its config; drop ours with it, and the remembered callback
-    // shape, so the next stream's first callback reads as dirty rather than being
-    // compared against one from a different API.
+    usingVoiceProcessing = false;
+    refusal = Error::NoError;
+
+    auto& picked = pickDeviceBackend(backendToUse);
+
+    if (&picked != &activeDevices())
+        activeDevices().stop();
+
+    activeBackend = &picked;
+
+    auto error = activeDevices().setBackend(backendToUse);
+
     config = {};
     prevInfo = {};
 
@@ -60,9 +104,6 @@ StreamConfig DeviceManager::makeDefaultConfig(bool wantsOutput,
     auto input = wantsInput ? getDefaultInputDevice() : DeviceInfo {};
     auto output = wantsOutput ? getDefaultOutputDevice() : DeviceInfo {};
 
-    // A side the machine doesn't have stays unset: asking for a duplex stream on a
-    // desktop with no microphone fails the whole open, taking the outputs down with
-    // the input that was never there.
     if (output.hasChannels(false))
         defaultConfig.output = StreamParameters(output, false);
 
@@ -98,14 +139,16 @@ StreamConfig DeviceManager::getDefaultConfig() const
 
 void DeviceManager::setSessionConfig(const SessionConfig& sessionConfigToUse) const
 {
-    // Straight onto the backend, like the notification callback: every open reads it
-    // there, including the ones recovery drives from its own thread.
-    pimpl->sessionConfig = sessionConfigToUse;
+    for (auto& backend: deviceBackends)
+        backend->sessionConfig = sessionConfigToUse;
+
+    if (voicePimpl != nullptr)
+        voicePimpl->sessionConfig = sessionConfigToUse;
 }
 
 SessionConfig DeviceManager::getSessionConfig() const
 {
-    return pimpl->sessionConfig;
+    return activeDevices().sessionConfig;
 }
 
 Error DeviceManager::setConfig(const StreamConfig& configToUse)
@@ -123,53 +166,126 @@ Error DeviceManager::start(const StreamConfig& configToUse, const Callback& cb)
 
 void DeviceManager::stop() const
 {
-    pimpl->stop();
+    activeDevices().stop();
+
+    if (voicePimpl != nullptr)
+        voicePimpl->stop();
+}
+
+Error DeviceManager::setVoiceProcessingOptions(const VoiceProcessingOptions& options)
+{
+    auto switching = options.enabled != config.voiceProcessing.enabled;
+    config.voiceProcessing = options;
+
+    if (!callback)
+        return Error::NoError;
+
+    if (!switching && usingVoiceProcessing && voicePimpl != nullptr
+        && voicePimpl->isRunning())
+        return voicePimpl->setOptions(options);
+
+    return setConfig(config);
+}
+
+bool DeviceManager::isUsingVoiceProcessing() const
+{
+    return usingVoiceProcessing;
+}
+
+StreamBackend& DeviceManager::activeStream() const
+{
+    if (usingVoiceProcessing && voicePimpl != nullptr)
+        return *voicePimpl;
+
+    return activeDevices();
+}
+
+VoiceProcessingBackend* DeviceManager::ensureVoiceBackend()
+{
+    if (voicePimpl == nullptr)
+    {
+        voicePimpl = makeVoiceProcessingBackend();
+
+        if (voicePimpl == nullptr)
+            return nullptr;
+
+        voicePimpl->sessionConfig = activeDevices().sessionConfig;
+        voicePimpl->autoRecover = activeDevices().autoRecover.load();
+        voicePimpl->notify = activeDevices().notify;
+    }
+
+    return voicePimpl.get();
 }
 
 void DeviceManager::setNotificationCallback(const NotificationCallback& cb) const
 {
-    // Straight onto the backend rather than forwarded at openStream, so it survives
-    // every re-open and is in place before the first one.
-    pimpl->notificationCallback = cb;
+    notifications->setCallback(cb);
 }
 
 Vector<DeviceNotification> DeviceManager::drainNotifications() const
 {
-    return pimpl->takeNotifications();
+    return notifications->take();
 }
 
 void DeviceManager::setAutoRecover(bool shouldRecover) const
 {
-    pimpl->autoRecover = shouldRecover;
+    for (auto& backend: deviceBackends)
+        backend->autoRecover = shouldRecover;
+
+    if (voicePimpl != nullptr)
+        voicePimpl->autoRecover = shouldRecover;
 }
 
 bool DeviceManager::isRunning() const
 {
-    return pimpl->isRunning();
+    return activeStream().isRunning();
 }
 
 Error DeviceManager::getLastError() const
 {
-    return pimpl->getLastError();
+    if (refusal != Error::NoError)
+        return refusal;
+
+    return activeStream().getLastError();
 }
 
 int DeviceManager::getStreamLatency() const
 {
-    return pimpl->getStreamLatency();
+    return activeStream().getStreamLatency();
 }
 
 int DeviceManager::getStreamSampleRate() const
 {
-    return pimpl->getStreamSampleRate();
+    return activeStream().getStreamSampleRate();
 }
 
 int DeviceManager::getStreamBlockSize() const
 {
-    return pimpl->getStreamBlockSize();
+    return activeStream().getStreamBlockSize();
+}
+
+Vector<int> DeviceManager::getBlockSizes(const DeviceInfo& device) const
+{
+    return activeDevices().getBlockSizes(device);
+}
+
+bool DeviceManager::hasControlPanel() const
+{
+    return !usingVoiceProcessing && activeDevices().hasControlPanel();
+}
+
+Error DeviceManager::openControlPanel() const
+{
+    if (!hasControlPanel())
+        return Error::NOT_SUPPORTED;
+
+    return activeDevices().openControlPanel();
 }
 
 Error DeviceManager::openStream()
 {
+    refusal = Error::NoError;
+
     if (!callback)
         return Error::INVALID_USE;
 
@@ -184,9 +300,54 @@ Error DeviceManager::openStream()
         callback(info);
     };
 
-    pimpl->callback = actualCallback;
+    if (wantsVoiceProcessing(config))
+        return openVoiceProcessingStream(actualCallback);
 
-    return pimpl->start(config);
+    usingVoiceProcessing = false;
+    activeDevices().callback = actualCallback;
+
+    return activeDevices().start(config);
+}
+
+Error DeviceManager::openVoiceProcessingStream(const Callback& wrapped)
+{
+    usingVoiceProcessing = false;
+
+    adoptSessionInput();
+
+    refusal = validateVoiceProcessingConfig(config);
+
+    if (refusal != Error::NoError)
+        return refusal;
+
+    auto* voice = ensureVoiceBackend();
+
+    if (voice == nullptr)
+    {
+        refusal = Error::NOT_SUPPORTED;
+        return refusal;
+    }
+
+    usingVoiceProcessing = true;
+    voice->callback = wrapped;
+
+    return voice->start(config);
+}
+
+void DeviceManager::adoptSessionInput()
+{
+    if (config.input.has_value() || !hasAudioSession()
+        || !isVoiceProcessingAvailable())
+        return;
+
+    auto session = makeVoiceSessionConfig(activeDevices().sessionConfig);
+
+    if (applySessionConfig(session, {.wantsInput = true, .mayAskUser = true})
+        != Error::NoError)
+        return;
+
+    if (auto input = getDefaultInputDevice(); input.hasChannels(true))
+        config.input = StreamParameters(input, true);
 }
 
 } // namespace MakeASound

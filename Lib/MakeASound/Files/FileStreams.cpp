@@ -6,14 +6,12 @@
 
 namespace MakeASound::Files
 {
-FileSource::FileSource(const std::filesystem::path& path)
+FileSource::FileSource(const FilePath& path)
     : file(Detail::openFile(path, false))
 {
     if (file == nullptr)
         return;
 
-    // Unbuffered: stdio would otherwise allocate its buffer on the first read,
-    // and read() promises not to allocate. The readers read in large blocks.
     std::setvbuf(file, nullptr, _IONBF, 0);
 
     auto length = Detail::seekFile(file, 0, SEEK_END) ? Detail::tellFile(file) : -1;
@@ -49,7 +47,6 @@ int FileSource::read(std::int64_t offset, Span<std::uint8_t> dest) noexcept
     if (file == nullptr || offset < 0 || offset >= fileSize || dest.empty())
         return 0;
 
-    // The count comes back as an int, so a larger request reads INT_MAX bytes.
     auto count = std::min({(std::int64_t) dest.getSize(),
                            fileSize - offset,
                            (std::int64_t) std::numeric_limits<int>::max()});
@@ -60,7 +57,7 @@ int FileSource::read(std::int64_t offset, Span<std::uint8_t> dest) noexcept
     return (int) std::fread(dest.data(), 1, (std::size_t) count, file);
 }
 
-FileSink::FileSink(const std::filesystem::path& path)
+FileSink::FileSink(const FilePath& path)
     : file(Detail::openFile(path, true))
 {
 }

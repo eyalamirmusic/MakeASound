@@ -2,11 +2,14 @@
 #include "Conversion.h"
 #include "Parameters.h"
 #include "State.h"
-#include "Text.h"
+#include "../AU/BufferTables.h"
 #include "../AU/ComponentType.h"
 #include "../AU/HostParameters.h"
 #include "../Core/Identity.h"
 #include "../Realtime/MessageThread.h"
+
+#include <eacp/Core/ObjC/Strings.h>
+#include <eacp/Core/Threads/ThreadUtils.h>
 
 #include <algorithm>
 #include <cstddef>
@@ -19,7 +22,9 @@ namespace MakeASound::AUv3
 
 namespace
 {
-constexpr auto maxPublishedChannels = 8;
+using AU::maxPublishedChannels;
+using eacp::Strings::toNSString;
+
 constexpr auto defaultSampleRate = 44100.0;
 constexpr auto treeSyncInterval = NSEC_PER_SEC / 30;
 
@@ -80,10 +85,6 @@ Vector<std::byte> bufferListStorage(int channels)
         offsetof(AudioBufferList, mBuffers)
         + static_cast<size_t>(std::max(1, channels)) * sizeof(AudioBuffer)));
 }
-
-// One render call's view of the plugin's buses, sized at allocate.
-template <typename Pointer>
-using Tables = Vector<Vector<Pointer>>;
 } // namespace
 
 // Everything the render block reaches: C++ and the host's blocks, held strongly
@@ -96,11 +97,8 @@ struct Adapter::Render
 
     Vector<Buffer> inputBuffers;
     Vector<Vector<std::byte>> inputLists;
-    Tables<const float*> inputTables;
-    Vector<char> inputBound;
-
     Vector<Buffer> outputBuffers;
-    Tables<float*> outputTables;
+    AU::BufferTables tables;
 
     // With several outputs the host renders bus by bus; the block runs on the
     // first call at a new time and later buses copy out what it left.
@@ -164,6 +162,8 @@ Adapter::Adapter(AUAudioUnit* unitToUse,
     , space(pluginDescription)
     , lastPluginValue(pluginWrapper.plugin().parameters().size(), 0.f)
     , undoHostWrite(pluginWrapper.plugin().parameters().size(), false)
+    , automatedValue(pluginWrapper.plugin().parameters().size(),
+                     std::numeric_limits<float>::quiet_NaN())
 {
     // No setHostName(): AUAudioUnit never names its host, so hostName() stays
     // empty. Out of process, hostProcessName() names the extension, not the host.
@@ -259,40 +259,13 @@ void Adapter::buildBusses()
 
 void Adapter::buildCapabilities()
 {
-    const auto& layout = pluginWrapper.busLayout();
     auto* pairs = [NSMutableArray<NSNumber*> array];
 
-    auto counts = [](bool hasBus)
+    for (const auto& pair:
+         AU::publishedChannelPairs(plugin(), pluginWrapper.busLayout()))
     {
-        auto result = Vector<int> {};
-
-        if (!hasBus)
-            result.add(0);
-        else
-            for (auto n = 1; n <= maxPublishedChannels; ++n)
-                result.add(n);
-
-        return result;
-    };
-
-    for (auto in: counts(!layout.inputs.empty()))
-    {
-        for (auto out: counts(!layout.outputs.empty()))
-        {
-            auto proposed = layout;
-
-            if (in > 0)
-                proposed.inputs[0].numChannels = in;
-
-            if (out > 0)
-                proposed.outputs[0].numChannels = out;
-
-            if (plugin().acceptsLayout(proposed))
-            {
-                [pairs addObject:@(in)];
-                [pairs addObject:@(out)];
-            }
-        }
+        [pairs addObject:@(pair.inChannels)];
+        [pairs addObject:@(pair.outChannels)];
     }
 
     capabilities = pairs;
@@ -372,7 +345,9 @@ bool Adapter::allocateRenderResources(NSError** outError)
     }
 
     auto maxFrames = static_cast<int>(owner.maximumFramesToRender);
-    pluginWrapper.prepare(outputSampleRate(), maxFrames);
+    auto offline = owner.renderingOffline == YES;
+    renderingOffline.store(offline, std::memory_order_relaxed);
+    pluginWrapper.prepare(outputSampleRate(), maxFrames, offline);
 
     const auto& layout = pluginWrapper.busLayout();
     auto render = EA::makeOwned<Render>();
@@ -383,15 +358,12 @@ bool Adapter::allocateRenderResources(NSError** outError)
     {
         render->inputBuffers.add(Buffer(bus.numChannels, maxFrames));
         render->inputLists.add(bufferListStorage(bus.numChannels));
-        render->inputTables.add(Vector<const float*>(bus.numChannels));
-        render->inputBound.add(0);
     }
 
     for (const auto& bus: layout.outputs)
-    {
         render->outputBuffers.add(Buffer(bus.numChannels, maxFrames));
-        render->outputTables.add(Vector<float*>(bus.numChannels));
-    }
+
+    render->tables.resize(layout);
 
     render->musicalContextOwner = owner.musicalContextBlock;
     render->transportStateOwner = owner.transportStateBlock;
@@ -404,7 +376,7 @@ bool Adapter::allocateRenderResources(NSError** outError)
 
     state = std::move(render);
 
-    resetPending = false;
+    resetPending.clear();
     pluginWrapper.reset();
     return true;
 }
@@ -412,6 +384,20 @@ bool Adapter::allocateRenderResources(NSError** outError)
 void Adapter::deallocateRenderResources()
 {
     state = {};
+}
+
+// As allocateRenderResources() prepares, with the layout, rate and tables it
+// left; JUCE's wrapper prepares again the same way. The host does not render
+// meanwhile.
+void Adapter::setRenderingOffline(bool offline)
+{
+    if (renderingOffline.exchange(offline) == offline || state.get() == nullptr)
+        return;
+
+    pluginWrapper.prepare(outputSampleRate(), state->maxFrames, offline);
+
+    resetPending.clear();
+    pluginWrapper.reset();
 }
 
 AUInternalRenderBlock Adapter::internalRenderBlock()
@@ -450,7 +436,7 @@ AUAudioUnitStatus
         return kAudioUnitErr_TooManyFramesToProcess;
 
     if (output == nullptr || outputBus < 0
-        || outputBus >= static_cast<NSInteger>(render->outputTables.size()))
+        || outputBus >= static_cast<NSInteger>(render->tables.outputs.size()))
         return kAudioUnitErr_InvalidElement;
 
     if (!render->multipleOutputs)
@@ -498,12 +484,18 @@ void Adapter::renderBlock(AudioUnitRenderActionFlags*,
 {
     auto& render = *state;
 
-    if (resetPending.exchange(false))
+    if (resetPending.take())
         pluginWrapper.reset();
 
     pluginWrapper.clearMidi();
     bindInputs(timestamp, frames, pullInput);
     applyEvents(events, timestamp, frames);
+    pluginWrapper.applyParameterChanges(static_cast<int>(frames));
+
+    for (auto index: pluginWrapper.appliedParameters())
+        automatedValue[index].store(pluginWrapper.getParameter(index),
+                                    std::memory_order_relaxed);
+
     pluginWrapper.setPlayhead(
         readPlayhead(render.musicalContext, render.transportState, timestamp));
     pluginWrapper.setOffline(renderingOffline.load(std::memory_order_relaxed));
@@ -522,17 +514,16 @@ void Adapter::bindInputs(const AudioTimeStamp* timestamp,
     auto numSamples = static_cast<int>(frames);
     auto bytes = static_cast<UInt32>(frames * sizeof(float));
 
-    for (auto bus = 0; bus < render.inputTables.size(); ++bus)
+    for (auto bus = 0; bus < render.tables.inputs.size(); ++bus)
     {
-        auto& table = render.inputTables[bus];
         auto& own = render.inputBuffers[bus];
         auto& list = bufferList(render.inputLists[bus]);
-        render.inputBound[bus] = 0;
+        auto channels = render.tables.inputs[bus].size();
 
         // Our memory, which the host fills or points elsewhere.
-        list.mNumberBuffers = static_cast<UInt32>(table.size());
+        list.mNumberBuffers = static_cast<UInt32>(channels);
 
-        for (auto ch = 0; ch < table.size(); ++ch)
+        for (auto ch = 0; ch < channels; ++ch)
             list.mBuffers[ch] = {1, bytes, own.getChannelPointer(ch)};
 
         auto pullFlags = AudioUnitRenderActionFlags {};
@@ -542,20 +533,11 @@ void Adapter::bindInputs(const AudioTimeStamp* timestamp,
                    &pullFlags, timestamp, frames, static_cast<NSInteger>(bus), &list)
                    == noErr;
 
-        if (!pulled)
-        {
-            pluginWrapper.bindInput(bus, nullptr, 0, numSamples);
-            continue;
-        }
-
-        auto channels =
-            std::min(table.size(), static_cast<int>(list.mNumberBuffers));
-
-        for (auto ch = 0; ch < channels; ++ch)
-            table[ch] = static_cast<const float*>(list.mBuffers[ch].mData);
-
-        pluginWrapper.bindInput(bus, table.data(), channels, numSamples);
-        render.inputBound[bus] = channels == table.size() ? 1 : 0;
+        render.tables.bindPulledInput(pluginWrapper,
+                                      bus,
+                                      pulled ? &list : nullptr,
+                                      numSamples,
+                                      AU::AbsentInput::unbound);
     }
 }
 
@@ -569,19 +551,10 @@ void Adapter::applyEvents(const AURenderEvent* events,
     {
         switch (event->head.eventType)
         {
-            // Written before the block, as every adapter does; a ramp lands on
-            // its end value.
             case AURenderEventParameter:
             case AURenderEventParameterRamp:
-            {
-                auto index = indexOfExposed(event->parameter.parameterAddress);
-
-                if (index >= 0)
-                    pluginWrapper.setParameter(
-                        index, plainFromTree(index, event->parameter.value));
-
+                pushParameterEvent(event->parameter, timestamp, frames);
                 break;
-            }
 
             case AURenderEventMIDI:
             case AURenderEventMIDISysEx:
@@ -604,6 +577,34 @@ void Adapter::applyEvents(const AURenderEvent* events,
     }
 }
 
+// A ramp is delivered only in the render cycle where it starts, so one that
+// outlives the block is the wrapper's to carry.
+void Adapter::pushParameterEvent(const AUParameterEvent& event,
+                                 const AudioTimeStamp* timestamp,
+                                 AUAudioFrameCount frames) noexcept
+{
+    auto index = indexOfExposed(event.parameterAddress);
+
+    if (index < 0)
+        return;
+
+    constexpr auto maxSamples = PluginWrapper::maxRampSamples;
+    const auto& param = plugin().parameters()[index];
+    auto normalized = param.toNormalized(plainFromTree(index, event.value));
+    auto stepped = param.isDiscrete() || param.numSteps() > 0;
+    auto ramp = event.eventType == AURenderEventParameterRamp && !stepped
+                    ? static_cast<int>(std::min<AUAudioFrameCount>(
+                          event.rampDurationSampleFrames, maxSamples))
+                    : 0;
+
+    // A late ramp keeps its distance, so the wrapper trims what has passed.
+    auto offset =
+        ramp > 0 ? rampOffset(event.eventSampleTime, timestamp, frames, maxSamples)
+                 : sampleOffset(event.eventSampleTime, timestamp, frames);
+
+    pluginWrapper.pushParameterChange(index, offset, normalized, ramp);
+}
+
 void Adapter::bindOutputs(AUAudioFrameCount frames,
                           AudioBufferList* singleOutput) noexcept
 {
@@ -611,9 +612,9 @@ void Adapter::bindOutputs(AUAudioFrameCount frames,
     auto numSamples = static_cast<int>(frames);
     auto bytes = static_cast<UInt32>(frames * sizeof(float));
 
-    for (auto bus = 0; bus < render.outputTables.size(); ++bus)
+    for (auto bus = 0; bus < render.tables.outputs.size(); ++bus)
     {
-        auto& table = render.outputTables[bus];
+        auto& table = render.tables.outputs[bus];
         auto& own = render.outputBuffers[bus];
         auto channels = table.size();
 
@@ -632,27 +633,17 @@ void Adapter::bindOutputs(AUAudioFrameCount frames,
                     buffer.mData = own.getChannelPointer(ch);
 
                 buffer.mDataByteSize = bytes;
-                table[ch] = static_cast<float*>(buffer.mData);
             }
-        }
-        else
-        {
-            for (auto ch = 0; ch < channels; ++ch)
-                table[ch] = own.getChannelPointer(ch);
-        }
 
-        auto matching = static_cast<const float* const*>(nullptr);
-        auto matchingChannels = 0;
-
-        if (bus < render.inputTables.size() && render.inputBound[bus] != 0
-            && render.inputTables[bus].size() == channels)
-        {
-            matching = render.inputTables[bus].data();
-            matchingChannels = channels;
+            render.tables.bindOutputFrom(
+                pluginWrapper, bus, singleOutput, numSamples);
+            continue;
         }
 
-        pluginWrapper.bindOutput(
-            bus, table.data(), channels, numSamples, matching, matchingChannels);
+        for (auto ch = 0; ch < channels; ++ch)
+            table[ch] = own.getChannelPointer(ch);
+
+        render.tables.bindOutput(pluginWrapper, bus, channels, numSamples);
     }
 }
 
@@ -672,13 +663,14 @@ void Adapter::emitMidiOut(const AudioTimeStamp* timestamp) noexcept
     {
         for (const auto& event: buses[bus])
         {
-            auto bytes = MIDI::toBytes(event);
+            auto scratch = MIDI::RawBytes {};
+            auto bytes = MIDI::wireBytes(event, scratch);
 
-            if (bytes.size > 0)
+            if (bytes.size() > 0)
                 render.midiOut(start + std::max(0, event.sampleOffset),
                                static_cast<uint8_t>(bus),
-                               bytes.size,
-                               bytes.data.data());
+                               bytes.size(),
+                               bytes.data());
         }
     }
 }
@@ -820,10 +812,16 @@ void Adapter::syncTreeFromPlugin(bool onlyReported)
     for (auto index: exposed)
     {
         auto undo = undoHostWrite[index].exchange(false);
+        auto value = pluginWrapper.getParameter(index);
+
+        // Where the host's automation left it: no plugin move to report.
+        if (auto automated = value; automatedValue[index].compare_exchange_strong(
+                automated, std::numeric_limits<float>::quiet_NaN()))
+            lastPluginValue[index] = value;
 
         // Left unreported, the tree's value provider still reads the plugin, so
         // a host that asks has the value all the same.
-        auto moved = pluginWrapper.getParameter(index) != lastPluginValue[index]
+        auto moved = value != lastPluginValue[index]
                      && (!onlyReported || list.entry(index).reportsPluginMoves);
 
         if (undo || moved)
@@ -845,7 +843,7 @@ void Adapter::hostWrites(int index, float plain) noexcept
     // next sync must not write the snapped form back over the host's.
     lastPluginValue[index] = pluginWrapper.getParameter(index);
 
-    if (isMessageThread())
+    if (eacp::Threads::isMainThread())
     {
         notifyHostIfLatencyChanged();
 
@@ -856,19 +854,15 @@ void Adapter::hostWrites(int index, float plain) noexcept
 
 NSTimeInterval Adapter::latency()
 {
-    auto latency = std::max(0, plugin().latencySamples());
-    lastReportedLatency = latency;
-    return static_cast<NSTimeInterval>(latency) / outputSampleRate();
+    return static_cast<NSTimeInterval>(knownLatency.read(plugin()))
+           / outputSampleRate();
 }
 
 NSTimeInterval Adapter::tailTime() const
 {
-    auto tail = pluginWrapper.plugin().tailSamples();
-
-    if (tail == Plugin::infiniteTail)
-        return std::numeric_limits<NSTimeInterval>::infinity();
-
-    return static_cast<NSTimeInterval>(std::max(0, tail)) / outputSampleRate();
+    return tailAs(pluginWrapper.plugin(),
+                  std::numeric_limits<NSTimeInterval>::infinity())
+           / outputSampleRate();
 }
 
 void Adapter::notifyKeyChanged(NSString* key) const
@@ -880,28 +874,16 @@ void Adapter::notifyKeyChanged(NSString* key) const
 
 void Adapter::notifyHostIfLatencyChanged()
 {
-    if (isMessageThread())
+    if (eacp::Threads::isMainThread())
         pluginWrapper.takeLatencyChanged();
 
-    auto reported = std::max(0, plugin().latencySamples());
-    auto previous = lastReportedLatency.load();
-
-    // Only the caller that moves the baseline tells the host, so a latency read
-    // racing in between is never told about a stale figure.
-    do
-    {
-        if (previous < 0 || previous == reported)
-            return;
-    } while (!lastReportedLatency.compare_exchange_weak(previous, reported));
-
-    notifyKeyChanged(@"latency");
+    if (knownLatency.takeChange(plugin()))
+        notifyKeyChanged(@"latency");
 }
 
 bool Adapter::shouldBypassEffect() const noexcept
 {
-    const auto& list = pluginWrapper.plugin().parameters();
-    auto index = list.bypassIndex();
-    return index >= 0 && list[index].getNormalized() >= 0.5f;
+    return pluginWrapper.isBypassed();
 }
 
 // The parameter's path, so a gesture holding it drops the write, and the tree
@@ -921,7 +903,7 @@ void Adapter::setShouldBypassEffect(bool bypass)
 void Adapter::reset() noexcept
 {
     // The base class does not serialise reset against render: the next block does.
-    resetPending = true;
+    resetPending.raise();
 }
 
 NSDictionary<NSString*, id>* Adapter::fullState(StateContext context)
@@ -941,37 +923,18 @@ void Adapter::setFullState(NSDictionary<NSString*, id>* fullState,
 {
     try
     {
-        if (auto document = readState(fullState, description))
-        {
-            pluginWrapper.loadState(*document, context);
-        }
-        else if (auto juceState = readJuceState(fullState, description))
-        {
-            // What a JUCE build saved; off the message thread it runs later, and
-            // its parameterValuesChanged syncs the tree then.
-            auto foreign = ForeignState {};
-            foreign.origin = ForeignOrigin::JuceAUv3;
-            foreign.bytes = *juceState;
-            foreign.context = context;
-            pluginWrapper.loadForeignState(foreign);
-        }
-        else if (auto plugState = readTamberPlugState(fullState, description))
-        {
-            // A Tamber Plug build's v2 ClassInfo, as the JUCE one above; where
-            // the identity makes it native its parameters land now, as ours do.
-            auto foreign = ForeignState {};
-            foreign.origin = ForeignOrigin::TamberPlugAU;
-            foreign.bytes = *plugState;
-            foreign.context = context;
-            pluginWrapper.loadForeignState(foreign);
-        }
-        else
-        {
+        auto saved = readState(fullState, description);
+
+        if (!saved)
             return;
-        }
+
+        // A JUCE or Tamber Plug build's runs later off the message thread, and
+        // its parameterValuesChanged syncs the tree then; Plug's, where the
+        // identity makes it native, sets the parameters now, as ours does.
+        saved->loadInto(pluginWrapper, context);
 
         // Off the message thread the timer carries the values into the tree.
-        if (isMessageThread())
+        if (eacp::Threads::isMainThread())
             syncTreeFromPlugin();
         else
             loadToSync = true;
@@ -1034,6 +997,11 @@ void Adapter::endParameterEdit(int index) noexcept
 void Adapter::latencyChanged() noexcept
 {
     notifyHostIfLatencyChanged();
+}
+
+void Adapter::tailChanged() noexcept
+{
+    notifyKeyChanged(@"tailTime");
 }
 
 // The tree hears of each value that moved now rather than at the next tick.

@@ -112,6 +112,7 @@ struct GainPluginOf : StatePlugin<GainStateOf<ParamsT>>
     {
         spec = specToUse;
         formatAtPrepare = this->format();
+        ++prepares;
     }
 
     void reset() noexcept override { ++resets; }
@@ -160,6 +161,7 @@ struct GainPluginOf : StatePlugin<GainStateOf<ParamsT>>
     PluginFormat formatAtConstruction = PluginFormat::Unknown;
     PluginFormat formatAtPrepare = PluginFormat::Unknown;
     ProcessSpec spec;
+    int prepares = 0;
     Playhead playhead;
 
     // The last block's ProcessContext::isOffline.
@@ -482,7 +484,8 @@ struct SynthParams : ParameterGroup
 };
 
 // Writes `level` into every output sample and echoes each MIDI event it is
-// handed to its MIDI output.
+// handed to its MIDI output. Silent as a standalone: the one format whose tests
+// open a real output device.
 struct SynthPlugin : StatePlugin<State<SynthParams>>
 {
     static constexpr int maxEvents = 16;
@@ -513,12 +516,52 @@ struct SynthPlugin : StatePlugin<State<SynthParams>>
             context.mainMidiOut().add(event);
         }
 
-        context.mainOutput().fill(params.level.get());
+        auto standalone = format() == PluginFormat::Standalone;
+        context.mainOutput().fill(standalone ? 0.f : params.level.get());
     }
 
     bool midiOutWasEmpty = false;
     int numEvents = 0;
     std::array<MIDI::Event, maxEvents> events {};
+};
+
+struct AutomationParams : ParameterGroup
+{
+    AutomationParams() { add(amount, mode, level); }
+
+    FloatParam amount {"Amount", 0.f, 1.f, 0.f, {.versionHint = 1}};
+    ChoiceParam mode {"Mode", {"A", "B", "C", "D", "E"}, 0, {.versionHint = 1}};
+    FloatParam level {"Level", 0.f, 1.f, 0.5f, {.versionHint = 1}};
+};
+
+// Copies the paramChanges each block hands it, and the amount it reads then.
+struct AutomationPlugin : StatePlugin<State<AutomationParams>>
+{
+    static constexpr int maxChanges = 32;
+
+    std::string_view name() const override { return "Automation"; }
+
+    BusLayout getBusLayout() const override { return BusLayout::stereoInOut(); }
+
+    void prepare(const ProcessSpec&) override {}
+
+    void process(ProcessContext& context) noexcept override
+    {
+        ++processed;
+        totalChanges = context.paramChanges.size();
+        numChanges = 0;
+        amountSeen = params.amount.getNormalized();
+
+        for (const auto& change: context.paramChanges)
+            if (numChanges < maxChanges)
+                changes[numChanges++] = change;
+    }
+
+    int processed = 0;
+    int totalChanges = 0;
+    int numChanges = 0;
+    float amountSeen = 0.f;
+    std::array<ParameterChange, maxChanges> changes {};
 };
 
 // What the test module (describeModule() in PluginTests.cpp) creates. A suite

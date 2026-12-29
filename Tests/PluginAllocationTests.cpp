@@ -9,9 +9,8 @@
 #include <NanoTest/NanoTest.h>
 
 #include <array>
-#include <chrono>
-#include <thread>
 #include <type_traits>
+#include <vector>
 
 namespace PluginAllocationTests
 {
@@ -128,6 +127,9 @@ int allocationsPerBlock(PluginWrapper& wrapper,
                         int& drained)
 {
     auto hostId = wrapper.plugin().parameters().entry(0).hostId;
+    auto numParameters = wrapper.plugin().parameters().size();
+    auto bypass = wrapper.plugin().parameters().bypassIndex();
+    auto maxPushes = 1 << 16;
     auto capacity = ProcessContext::defaultMidiCapacity;
     auto playhead = Playhead {};
     playhead.isValid = true;
@@ -139,6 +141,27 @@ int allocationsPerBlock(PluginWrapper& wrapper,
     {
         wrapper.setNormalizedParameter(0, 0.7f);
         wrapper.setParameterByHostId(hostId, 0.6f);
+
+        // Until the list is full and past it, with ramps that began before the
+        // block and ramps that carry into the next one; never the bypass, which
+        // would turn the block into a crossfade.
+        auto dropped = 0;
+
+        for (auto i = 0; dropped < 3 && i < maxPushes; ++i)
+        {
+            auto index = i % numParameters;
+
+            if (index == bypass)
+                continue;
+
+            if (!wrapper.pushParameterChange(index,
+                                             (i * 37) % (3 * blockSize) - blockSize,
+                                             i % 3 == 0 ? 0.25f : 0.75f,
+                                             (i % 2) * 2 * blockSize))
+                ++dropped;
+        }
+
+        wrapper.applyParameterChanges(blockSize);
         wrapper.setPlayhead(playhead);
         wrapper.clearMidi();
 
@@ -209,6 +232,57 @@ auto tUnboundBlock = test("Allocations/pluginWrapperUnboundBlockIsOffTheHeap") =
 
     check(count == 0);
     check(static_cast<GainPlugin&>(wrapper.plugin()).boundSamples == 0);
+};
+
+// SysEx past the inline size: pushMidiIn copies each host dump into the input
+// bus's arena until it is full, the plugin's echo copies it into the output bus's,
+// and the dumps past the arena are refused - all off the heap.
+auto tLongSysExBlock =
+    test("Allocations/pluginWrapperLongSysExBlockIsOffTheHeap") = []
+{
+    auto wrapper = PluginWrapper(EA::makeOwned<SynthPlugin>());
+    auto host = Host {};
+    auto dump = std::vector<uint8_t>(5000, 0x22);
+    dump.front() = 0xF0;
+    dump.back() = 0xF7;
+
+    constexpr auto pushes = 16;
+    constexpr auto fits = ProcessContext::defaultSysExCapacity / 5000;
+    static_assert(fits < pushes);
+
+    auto accepted = 0;
+    auto drained = 0;
+    auto dropped = 0;
+
+    auto block = [&]
+    {
+        wrapper.clearMidi();
+        accepted = 0;
+
+        for (auto i = 0; i < pushes; ++i)
+            accepted += wrapper.pushMidiIn(
+                            0,
+                            MIDI::Event::sysExReferring(
+                                dump.data(), static_cast<int>(dump.size()), i))
+                            ? 1
+                            : 0;
+
+        wrapper.pushMidiIn(0, MIDI::Event::noteOn(0, 60, 1.f, 3));
+        wrapper.sortMidiInByOffset();
+        wrapper.bindOutput(0, host.outputs.data(), 2, blockSize);
+        wrapper.process();
+
+        const auto& out = wrapper.midiOut()[0];
+        drained = out.size();
+        dropped = out.sysExDropped();
+    };
+
+    wrapper.prepare(48000, blockSize);
+    block();
+
+    check(allocationsIn(block) == 0);
+    check(accepted == fits);
+    check(drained == fits + 1 && dropped == 0);
 };
 
 // The bypass the wrapper adds: steady bypassed blocks through the latency delay,
